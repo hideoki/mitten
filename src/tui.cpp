@@ -20,6 +20,9 @@ namespace mitten {
 namespace {
 
 using namespace ftxui;
+using acp_v1::FormAction;
+using acp_v1::FormField;
+using acp_v1::FormValue;
 using acp_v1::Message;
 using acp_v1::ToolCall;
 using State = acp_v1::Client::State;
@@ -236,6 +239,22 @@ Element render_menu(const std::vector<Row>& rows, int height, int selected, int 
   return render_rows(rows, top, height, selected, selected < 0 ? -1 : selected + selection_height);
 }
 
+std::string form_value_label(const FormField& field, const FormValue& value) {
+  const auto choice_label = [&](const std::string& item) {
+    const auto found = std::ranges::find(field.choices, item, &acp_v1::FormChoice::value);
+    return found == field.choices.end() ? item : found->title;
+  };
+  if (const auto* text = std::get_if<std::string>(&value)) return choice_label(*text);
+  if (const auto* number = std::get_if<double>(&value)) return std::format("{}", *number);
+  if (const auto* boolean = std::get_if<bool>(&value)) return *boolean ? "Yes" : "No";
+  std::string result;
+  for (const auto& choice : std::get<std::vector<std::string>>(value)) {
+    if (!result.empty()) result += ", ";
+    result += choice_label(choice);
+  }
+  return result.empty() ? "None" : result;
+}
+
 class Transcript {
 public:
   void add(acp_v1::Event event) {
@@ -350,6 +369,8 @@ public:
     auto options = InputOption::Default();
     options.cursor_position = &cursor_;
     input_ = Input(&draft_, "Type a prompt or /help", options);
+    options.cursor_position = &form_cursor_;
+    form_input_ = Input(&form_text_, "Enter a value", options);
   }
 
   int run() {
@@ -380,6 +401,16 @@ private:
     bool details = false;
     int top = 0;
     int bottom = 0;
+  };
+
+  struct FormEditor {
+    enum class Mode { Review, Text, Choices };
+    Mode mode = Mode::Review;
+    acp_v1::FormValues values;
+    int selected = 0;
+    int choice = 0;
+    std::vector<std::string> checked;
+    std::string error;
   };
 
   void update() {
@@ -421,6 +452,19 @@ private:
       permission_choice_.reset();
       permission_top_ = 0;
       reveal_choice_ = false;
+    }
+    const auto form_sequence = client_.form_sequence();
+    if (form_sequence != form_sequence_) {
+      form_sequence_ = form_sequence;
+      form_editor_.reset();
+      form_text_.clear();
+      form_cursor_ = 0;
+      if (const auto* form = client_.form()) {
+        form_editor_.emplace();
+        for (const auto& field : form->fields) {
+          if (field.initial) form_editor_->values.emplace(field.name, *field.initial);
+        }
+      }
     }
   }
 
@@ -659,6 +703,104 @@ private:
     }
   }
 
+  void store_form_value(const FormField& field, FormValue value) {
+    auto& editor = *form_editor_;
+    if (!acp_v1::valid_form_value(field, value)) {
+      editor.error = "Check the value for " + field.title;
+      return;
+    }
+    editor.values.insert_or_assign(field.name, std::move(value));
+    editor.mode = FormEditor::Mode::Review;
+    editor.error.clear();
+  }
+
+  void handle_form_edit(const Event& event, const FormField& field) {
+    auto& editor = *form_editor_;
+    if (editor.mode == FormEditor::Mode::Text) {
+      if (event != Event::Return) {
+        form_input_->OnEvent(event);
+      } else if (field.type == FormField::Type::Text) {
+        store_form_value(field, form_text_);
+      } else if (const auto number = rpc::read<double>(form_text_)) {
+        store_form_value(field, *number);
+      } else {
+        editor.error = "Enter a number";
+      }
+      return;
+    }
+
+    editor.choice =
+        move_selection(event, editor.choice, static_cast<int>(field.choices.size()), std::max(1, pane_height_ - 3));
+    const auto& choice = field.choices[editor.choice];
+    if (field.type == FormField::Type::Select && event == Event::Return) {
+      store_form_value(field, choice.value);
+    } else if (field.type == FormField::Type::MultiSelect) {
+      if (event == Event::Character(' ')) {
+        if (std::erase(editor.checked, choice.value) == 0) editor.checked.push_back(choice.value);
+      } else if (event == Event::Return) {
+        store_form_value(field, editor.checked);
+      }
+    }
+  }
+
+  void handle_form(const Event& event) {
+    auto& editor = *form_editor_;
+    const auto& fields = client_.form()->fields;
+    if (event == Event::CtrlG || event == Event::CtrlC ||
+        (event == Event::Escape && editor.mode == FormEditor::Mode::Review)) {
+      client_.answer_form(FormAction::Cancel);
+      return;
+    }
+    if (event == Event::Escape) {
+      editor.mode = FormEditor::Mode::Review;
+      editor.error.clear();
+      return;
+    }
+    if (editor.mode != FormEditor::Mode::Review) {
+      handle_form_edit(event, fields[editor.selected]);
+      return;
+    }
+    const auto field_count = static_cast<int>(fields.size());
+    editor.selected = move_selection(event, editor.selected, field_count + 2, std::max(1, pane_height_ - 3));
+    if (editor.selected >= field_count) {
+      if (event == Event::Return) {
+        const auto action = editor.selected == field_count ? FormAction::Accept : FormAction::Decline;
+        if (const auto result = client_.answer_form(action, editor.values); !result) editor.error = result.error();
+      }
+      return;
+    }
+    const auto& field = fields[editor.selected];
+    if (event == Event::Backspace || event == Event::Delete) {
+      editor.values.erase(field.name);
+      editor.error.clear();
+      return;
+    }
+    if (event != Event::Return) {
+      return;
+    }
+    editor.error.clear();
+    const auto current = editor.values.find(field.name);
+    if (field.type == FormField::Type::Boolean) {
+      store_form_value(field, current == editor.values.end() || !std::get<bool>(current->second));
+    } else if (!field.choices.empty()) {
+      editor.mode = FormEditor::Mode::Choices;
+      editor.choice = 0;
+      editor.checked.clear();
+      if (current != editor.values.end()) {
+        if (const auto* selected = std::get_if<std::string>(&current->second)) {
+          const auto choice = std::ranges::find(field.choices, *selected, &acp_v1::FormChoice::value);
+          if (choice != field.choices.end()) editor.choice = static_cast<int>(choice - field.choices.begin());
+        } else {
+          editor.checked = std::get<std::vector<std::string>>(current->second);
+        }
+      }
+    } else {
+      editor.mode = FormEditor::Mode::Text;
+      form_text_ = current == editor.values.end() ? "" : form_value_label(field, current->second);
+      form_cursor_ = static_cast<int>(form_text_.size());
+    }
+  }
+
   bool handle(Event event) {
     update();
     if (event == Event::Custom) {
@@ -670,6 +812,10 @@ private:
     }
     if (std::exchange(ctrl_x_, false) && event == Event::CtrlC) {
       screen_.Exit();
+      return true;
+    }
+    if (form_editor_ && !client_.permission()) {
+      handle_form(event);
       return true;
     }
     if (session_browser_) {
@@ -906,22 +1052,64 @@ private:
     return render_rows(rows, browser.top, pane_height_);
   }
 
+  Element render_form(int width) {
+    const auto& editor = *form_editor_;
+    const auto& form = *client_.form();
+    std::vector<Row> rows;
+    wrap(rows, "Question from " + agent_name(), width, ACCENT, true);
+    wrap(rows, form.message, width);
+    int selection = static_cast<int>(rows.size());
+    const bool editing_text = editor.mode == FormEditor::Mode::Text;
+    if (editor.mode == FormEditor::Mode::Review) {
+      selection += editor.selected;
+      for (const auto& field : form.fields) {
+        const auto value = editor.values.find(field.name);
+        const auto label = display_text(field.title, false) + (field.required ? " (required)" : "");
+        const auto response = value == editor.values.end() ? "—" : form_value_label(field, value->second);
+        rows.push_back({label + "  " + display_text(response, false)});
+      }
+      rows.push_back({"Submit answer", ACCENT});
+      rows.push_back({"Decline", ATTENTION});
+    } else {
+      const auto& field = form.fields[editor.selected];
+      wrap(rows, field.title, width, ACCENT, true);
+      if (!field.description.empty()) wrap(rows, field.description, width, MUTED);
+      if (field.format) wrap(rows, "Format  " + *field.format, width, MUTED);
+      selection = static_cast<int>(rows.size()) + editor.choice;
+      for (const auto& choice : field.choices) {
+        const auto prefix = field.type == FormField::Type::MultiSelect
+                                ? (std::ranges::contains(editor.checked, choice.value) ? "[x] " : "[ ] ")
+                                : "";
+        rows.push_back({prefix + display_text(choice.title, false)});
+      }
+    }
+    const bool error = !editor.error.empty();
+    const auto height = std::max(1, pane_height_ - editing_text - error);
+    Elements layout{render_menu(rows, height, selection)};
+    if (editing_text) {
+      layout.push_back(hbox({text("› ") | color(ACCENT), form_input_->Render() | flex}));
+    }
+    if (error) layout.push_back(text(display_text(editor.error, false)) | color(ATTENTION));
+    return vbox(std::move(layout));
+  }
+
   Element render() {
     update();
     const auto [columns, lines] = Terminal::Size();
     const int width = std::max(2, columns - 4);
     const auto* permission = client_.permission();
-    const bool modal = permission || session_browser_ || config_browser_ || tool_browser_;
+    const bool modal = permission || form_editor_ || session_browser_ || config_browser_ || tool_browser_;
     const auto matches = modal ? std::vector<SlashCommand>{} : suggestions();
     const int input_height =
         modal ? 0 : std::clamp(static_cast<int>(std::ranges::count(draft_, '\n')) + 1, 1, std::clamp(lines / 4, 1, 5));
     const int matches_height = std::min(static_cast<int>(matches.size()), std::clamp(lines / 6, 0, 5));
     const auto summary = modal ? std::string{} : plan_summary();
     pane_height_ = std::max(1, lines - 4 - input_height - matches_height - !summary.empty());
-    Elements layout{render_header(width, permission || client_.state() == State::Failed)};
+    Elements layout{render_header(width, permission || form_editor_ || client_.state() == State::Failed)};
     if (!summary.empty()) layout.push_back(text(summary) | color(MUTED));
     layout.push_back(separator());
     layout.push_back(permission         ? render_permission(*permission, width)
+                     : form_editor_     ? render_form(width)
                      : session_browser_ ? render_sessions(width)
                      : config_browser_  ? render_config()
                      : tool_browser_    ? render_tools(width)
@@ -941,6 +1129,18 @@ private:
     const char* footer = "Enter send · C-g cancel · M-v/C-v scroll · /help";
     if (permission) {
       footer = "↑/↓ select · Enter confirm · PgUp/PgDn scroll · C-g cancel";
+    } else if (form_editor_) {
+      switch (form_editor_->mode) {
+        case FormEditor::Mode::Review:
+          footer = "↑/↓ select · Enter edit or submit · Del clear · Esc cancel";
+          break;
+        case FormEditor::Mode::Text:
+          footer = "Enter keep value · Esc back · C-g cancel";
+          break;
+        case FormEditor::Mode::Choices:
+          footer = "↑/↓ select · Space toggle multiple · Enter keep · Esc back";
+          break;
+      }
     } else if (session_browser_) {
       footer = session_browser_->next_cursor ? "↑/↓ select · Enter open · Tab scope · n more · Esc close"
                                              : "↑/↓ select · Enter open · Tab scope · Esc close";
@@ -969,6 +1169,11 @@ private:
   std::optional<ConfigBrowser> config_browser_;
   std::optional<ToolBrowser> tool_browser_;
   std::vector<acp_v1::Content> attachments_;
+  std::optional<std::uint64_t> form_sequence_;
+  std::optional<FormEditor> form_editor_;
+  std::string form_text_;
+  int form_cursor_ = 0;
+  Component form_input_;
   std::string draft_;
   std::string kill_buffer_;
   int cursor_ = 0;

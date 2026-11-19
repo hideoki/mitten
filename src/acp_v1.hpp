@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "agent_config.hpp"
+#include "elicitation.hpp"
 #include "json_rpc.hpp"
 
 namespace mitten::acp_v1 {
@@ -153,6 +154,9 @@ public:
   std::optional<SessionPage> take_session_page();
   bool set_config(std::string_view id, const ConfigValue& value);
   void choose_permission(std::size_t index);
+  const ElicitationForm* form() const;
+  std::optional<std::uint64_t> form_sequence() const;
+  std::expected<void, std::string> answer_form(FormAction action, FormValues values = {});
   void receive(std::string_view line);
   void disconnected(std::string reason);
 
@@ -194,10 +198,13 @@ private:
   void replace_config(const std::vector<rpc::Raw>& options);
   void on_response(const rpc::Incoming& message);
   void on_request(const rpc::Id& id, std::string_view method, std::string_view params);
+  void on_form_request(const rpc::Id& id, std::string_view params);
   void on_notification(std::string_view method, std::string_view params);
   void on_session_update(const SessionUpdate& update, bool replaying = false);
   void update_tool(const ToolCall& tool, bool initial = false);
   void cancel_permissions();
+  bool cancel_forms(const std::optional<rpc::Id>& request_id, bool include_session);
+  bool send_form_answer(const rpc::Id& id, FormAction action, std::optional<FormValues> values = {});
   bool answer_permission(const rpc::Id& id, std::optional<std::string> option);
   void respond_error(const rpc::Id& id, int code, std::string message);
   void transport_error();
@@ -207,6 +214,13 @@ private:
     rpc::Id id;
     std::uint64_t sequence;
     PermissionRequest request;
+  };
+
+  struct PendingForm {
+    rpc::Id id;
+    std::uint64_t sequence;
+    std::optional<rpc::Id> request_scope;
+    ElicitationForm form;
   };
 
   Send send_;
@@ -223,6 +237,7 @@ private:
   std::string session_id_;
   std::int64_t next_id_ = 0;
   std::uint64_t permission_sequence_ = 0;
+  std::uint64_t next_form_sequence_ = 0;
   std::optional<rpc::Id> pending_;
   std::vector<AuthMethod> auth_methods_;
   std::vector<Command> commands_;
@@ -232,6 +247,7 @@ private:
   std::vector<SessionUpdate> early_updates_;
   std::map<std::string, ToolCall, std::less<>> turn_tools_;
   std::deque<PendingPermission> permissions_;
+  std::deque<PendingForm> forms_;
   std::vector<Event> events_;
 };
 

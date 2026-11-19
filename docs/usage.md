@@ -108,6 +108,17 @@ Files are sent as resource links. When an agent supports image prompts, PNG,
 JPEG, GIF, and WebP files are embedded as images. Embedded images may be up
 to 4 MiB each, subject to the combined limit for a prompt.
 
+## Answer agent questions
+
+When the agent opens a form, use Up or Down to choose a field and Enter to
+edit it. Enter keeps the edited value, and Escape returns to the review
+screen. For multiple choices, use Space to toggle a choice and Enter to keep
+the selection. Delete clears the selected field.
+
+Review your answers and select **Submit answer** to send them. Select
+**Decline** to refuse the request, or press Escape from the review screen or
+C-g from anywhere in the form to cancel it.
+
 ## Keybindings
 
 `C-` means Control. `M-` means Meta, typically Option configured to send Escape.

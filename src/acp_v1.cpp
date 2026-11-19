@@ -33,8 +33,14 @@ struct ClientSessionCapabilities {
   ConfigCapabilities config_options;
 };
 
+struct ElicitationCapabilities {
+  struct Form {
+  } form;
+};
+
 struct ClientCapabilities {
   ClientSessionCapabilities session;
+  ElicitationCapabilities elicitation;
 };
 
 struct InitializeParams {
@@ -197,6 +203,19 @@ struct PermissionResult {
   PermissionOutcome outcome;
 };
 
+struct FormRequest {
+  std::string mode;
+  std::string message;
+  std::optional<std::string> session_id;
+  std::optional<rpc::Id> request_id;
+  std::optional<rpc::Raw> requested_schema;
+};
+
+struct FormAnswer {
+  std::string_view action;
+  std::optional<FormValues> content;
+};
+
 }  // namespace wire
 }  // namespace mitten::acp_v1
 
@@ -242,6 +261,8 @@ template <>
 struct glz::meta<mitten::acp_v1::wire::CancelRequest> : glz::camel_case {};
 template <>
 struct glz::meta<mitten::acp_v1::wire::PermissionOutcome> : glz::camel_case {};
+template <>
+struct glz::meta<mitten::acp_v1::wire::FormRequest> : glz::camel_case {};
 
 namespace mitten::acp_v1 {
 namespace {
@@ -471,6 +492,7 @@ void Client::cancel() {
     }
   }
   cancel_permissions();
+  cancel_forms(pending_, true);
 }
 
 void Client::authenticate(std::string_view method) {
@@ -493,6 +515,30 @@ void Client::authenticate(std::string_view method) {
 
 const PermissionRequest* Client::permission() const {
   return permissions_.empty() ? nullptr : &permissions_.front().request;
+}
+
+const ElicitationForm* Client::form() const { return forms_.empty() ? nullptr : &forms_.front().form; }
+
+std::optional<std::uint64_t> Client::form_sequence() const {
+  return forms_.empty() ? std::nullopt : std::optional{forms_.front().sequence};
+}
+
+std::expected<void, std::string> Client::answer_form(FormAction action, FormValues values) {
+  if (forms_.empty()) {
+    return std::unexpected("The question has closed.");
+  }
+  std::optional<FormValues> content;
+  if (action == FormAction::Accept) {
+    if (auto valid = validate_form(forms_.front().form, values); !valid) {
+      return valid;
+    }
+    content = std::move(values);
+  }
+  if (!send_form_answer(forms_.front().id, action, std::move(content))) {
+    return std::unexpected("Could not send the answer to the agent.");
+  }
+  forms_.pop_front();
+  return {};
 }
 
 std::optional<std::uint64_t> Client::permission_sequence() const {
@@ -531,6 +577,11 @@ void Client::receive(std::string_view line) {
 
 void Client::on_response(const rpc::Incoming& message) {
   if (!pending_ || message.id != pending_) {
+    return;
+  }
+  const bool ends_session_form =
+      state_ == State::Running || state_ == State::Cancelling || (state_ == State::LoadingSession && !message.error);
+  if (!cancel_forms(message.id, ends_session_form)) {
     return;
   }
   pending_.reset();
@@ -697,6 +748,10 @@ void Client::on_response(const rpc::Incoming& message) {
 }
 
 void Client::on_request(const rpc::Id& id, std::string_view method, std::string_view params) {
+  if (method == "elicitation/create") {
+    on_form_request(id, params);
+    return;
+  }
   if (method != "session/request_permission") {
     respond_error(id, -32601, "Method not supported");
     return;
@@ -725,6 +780,31 @@ void Client::on_request(const rpc::Id& id, std::string_view method, std::string_
   permissions_.push_back({id, ++permission_sequence_, std::move(*permission)});
 }
 
+void Client::on_form_request(const rpc::Id& id, std::string_view params) {
+  auto request = rpc::read<FormRequest>(params);
+  if (!request || request->mode != "form" || !request->requested_schema || request->message.empty()) {
+    respond_error(id, -32602, "Expected a form elicitation request");
+    return;
+  }
+  const bool session = request->session_id && !session_id_.empty() && *request->session_id == session_id_;
+  const bool pending = request->request_id && request->request_id == pending_;
+  if (state_ == State::Failed || request->session_id.has_value() == request->request_id.has_value() ||
+      (!session && !pending)) {
+    respond_error(id, -32602, "Invalid elicitation scope");
+    return;
+  }
+  if (std::ranges::contains(forms_, id, &PendingForm::id)) {
+    return;
+  }
+  auto fields = read_form_schema(request->requested_schema->str);
+  if (!fields) {
+    respond_error(id, -32602, fields.error());
+    return;
+  }
+  forms_.push_back(
+      {id, ++next_form_sequence_, std::move(request->request_id), {std::move(request->message), std::move(*fields)}});
+}
+
 void Client::on_notification(std::string_view method, std::string_view params) {
   if (method == "$/cancel_request") {
     const auto cancel = rpc::read<CancelRequest>(params);
@@ -738,6 +818,11 @@ void Client::on_notification(std::string_view method, std::string_view params) {
       } else {
         transport_error();
       }
+      return;
+    }
+    const auto form = std::ranges::find(forms_, *cancel->request_id, &PendingForm::id);
+    if (form != forms_.end() && send_form_answer(form->id, FormAction::Cancel)) {
+      forms_.erase(form);
     }
     return;
   }
@@ -843,6 +928,29 @@ void Client::cancel_permissions() {
   }
 }
 
+bool Client::cancel_forms(const std::optional<rpc::Id>& request_id, bool include_session) {
+  for (auto form = forms_.begin(); form != forms_.end();) {
+    const bool matches = form->request_scope ? form->request_scope == request_id : include_session;
+    if (!matches) {
+      ++form;
+    } else if (send_form_answer(form->id, FormAction::Cancel)) {
+      form = forms_.erase(form);
+    } else {
+      return false;
+    }
+  }
+  return true;
+}
+
+bool Client::send_form_answer(const rpc::Id& id, FormAction action, std::optional<FormValues> values) {
+  const auto name = action == FormAction::Accept ? "accept" : action == FormAction::Decline ? "decline" : "cancel";
+  if (send(rpc::Response<FormAnswer>{.id = id, .result = {name, std::move(values)}})) {
+    return true;
+  }
+  transport_error();
+  return false;
+}
+
 bool Client::answer_permission(const rpc::Id& id, std::optional<std::string> option) {
   const auto outcome = option ? "selected" : "cancelled";
   return send(rpc::Response<PermissionResult>{.id = id, .result = {{outcome, std::move(option)}}});
@@ -861,6 +969,7 @@ void Client::disconnected(std::string reason) {
   status_ = "Disconnected";
   pending_.reset();
   permissions_.clear();
+  forms_.clear();
   early_updates_.clear();
   report(std::move(reason));
 }
