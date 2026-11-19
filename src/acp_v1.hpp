@@ -223,6 +223,14 @@ private:
     ElicitationForm form;
   };
 
+  struct EarlyUpdates {
+    std::vector<SessionUpdate> updates;
+    std::size_t bytes = 0;
+    bool overflow = false;
+
+    void add(SessionUpdate update);
+  };
+
   Send send_;
   std::string cwd_;
   std::vector<McpServer> mcp_servers_;
@@ -244,7 +252,7 @@ private:
   std::vector<ConfigOption> config_options_;
   std::vector<PlanEntry> plan_;
   std::optional<ContextUsage> context_usage_;
-  std::vector<SessionUpdate> early_updates_;
+  EarlyUpdates early_updates_;
   std::map<std::string, ToolCall, std::less<>> turn_tools_;
   std::deque<PendingPermission> permissions_;
   std::deque<PendingForm> forms_;

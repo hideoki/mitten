@@ -127,6 +127,36 @@ TEST_F(AcpV1, RefusesUnnegotiatedProtocolVersion) {
   EXPECT_EQ(client.state(), State::Failed);
 }
 
+TEST_F(AcpV1, AppliesAllUpdatesBeforeSessionCreationIsConfirmed) {
+  initialize();
+  for (int i = 0; i < 150; ++i) {
+    update(R"({"sessionUpdate":"usage_update","used":)" + std::to_string(i) + R"(,"size":200})");
+  }
+  reply(R"({"sessionId":"session"})");
+  ASSERT_TRUE(client.context_usage());
+  EXPECT_EQ(client.context_usage()->used, 149);
+}
+
+TEST_F(AcpV1, RetainsTheActiveSessionWhenReplayExceedsTheBufferLimit) {
+  initialize(R"({"protocolVersion":1,"agentCapabilities":{"loadSession":true}})");
+  reply(R"({"sessionId":"session"})");
+  const acp_v1::SessionInfo target{"past", "/previous", {}, {}};
+  ASSERT_TRUE(client.load_session(target));
+  for (int i = 0; i <= 65536; ++i) {
+    update(R"({"sessionUpdate":"usage_update","used":1,"size":20})", "past");
+  }
+  reply("{}");
+  EXPECT_EQ(client.state(), State::Ready);
+  EXPECT_EQ(client.session_id(), "session");
+  EXPECT_FALSE(client.context_usage());
+  const auto events = client.take_events();
+  ASSERT_EQ(events.size(), 1);
+  EXPECT_TRUE(std::get<Message>(events.front()).text.contains("buffer limit"));
+  ASSERT_TRUE(client.load_session(target));
+  reply("{}");
+  EXPECT_EQ(client.session_id(), "past");
+}
+
 TEST_F(AcpV1Mcp, PassesConfiguredServersToNewAndLoadedSessions) {
   initialize(R"({"protocolVersion":1,"agentCapabilities":{"loadSession":true,"mcpCapabilities":{"http":true}}})");
   ASSERT_EQ(client.state(), State::CreatingSession);
@@ -263,6 +293,23 @@ TEST_F(AcpV1, KeepsLiveUpdatesOnFailedLoadAndPublishesOnlyTheNewHistoryOnSuccess
   const auto events = client.take_events();
   ASSERT_EQ(events.size(), 1);
   EXPECT_EQ(std::get<Message>(events.front()).text, "New history");
+}
+
+TEST_F(AcpV1, ClosesSessionQuestionsOnlyAfterCommittingASwitch) {
+  initialize(R"({"protocolVersion":1,"agentCapabilities":{"loadSession":true}})");
+  reply(R"({"sessionId":"session"})");
+  const acp_v1::SessionInfo target{"past", "/previous", {}, {}};
+  ASSERT_TRUE(client.load_session(target));
+  client.receive(R"({"jsonrpc":"2.0","id":9,"method":"elicitation/create","params":{
+    "mode":"form","sessionId":"session","message":"Continue?","requestedSchema":{"type":"object","properties":{}}}})");
+  ASSERT_TRUE(client.form());
+  reply("[]");
+  EXPECT_EQ(client.session_id(), "session");
+  EXPECT_TRUE(client.form());
+  ASSERT_TRUE(client.load_session(target));
+  reply("{}");
+  EXPECT_FALSE(client.form());
+  EXPECT_EQ(sent.back(), R"({"jsonrpc":"2.0","id":9,"result":{"action":"cancel"}})");
 }
 
 TEST_F(AcpV1, AuthenticatesOnlyAdvertisedAgentMethods) {

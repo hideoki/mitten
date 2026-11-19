@@ -429,16 +429,30 @@ void Client::load_failed(std::string error) {
     return;
   }
   load_target_.reset();
-  early_updates_.clear();
+  early_updates_ = {};
   state_ = State::Ready;
   status_ = "Ready · load failed";
   report(std::move(error));
 }
 
+void Client::EarlyUpdates::add(SessionUpdate update) {
+  constexpr std::size_t MAX_UPDATES = 65536;
+  constexpr std::size_t MAX_BYTES = 64 * 1024 * 1024;
+  if (overflow) return;
+  const auto size = update.session_id.size() + update.update.str.size();
+  if (updates.size() >= MAX_UPDATES || size > MAX_BYTES - bytes) {
+    updates.clear();
+    overflow = true;
+    return;
+  }
+  bytes += size;
+  updates.push_back(std::move(update));
+}
+
 void Client::session_ready(std::string session_id) {
   const bool replaying = state_ == State::LoadingSession;
   session_id_ = std::move(session_id);
-  for (const auto& update : std::exchange(early_updates_, {})) {
+  for (const auto& update : std::exchange(early_updates_, {}).updates) {
     on_session_update(update, replaying);
   }
   state_ = State::Ready;
@@ -579,9 +593,7 @@ void Client::on_response(const rpc::Incoming& message) {
   if (!pending_ || message.id != pending_) {
     return;
   }
-  const bool ends_session_form =
-      state_ == State::Running || state_ == State::Cancelling || (state_ == State::LoadingSession && !message.error);
-  if (!cancel_forms(message.id, ends_session_form)) {
+  if (!cancel_forms(message.id, state_ == State::Running || state_ == State::Cancelling)) {
     return;
   }
   pending_.reset();
@@ -622,7 +634,12 @@ void Client::on_response(const rpc::Incoming& message) {
         report(std::move(description));
       }
     }
-    early_updates_.clear();
+    early_updates_ = {};
+    return;
+  }
+
+  if (early_updates_.overflow) {
+    load_failed("Session updates exceeded the buffer limit before the agent confirmed the session.");
     return;
   }
 
@@ -688,6 +705,7 @@ void Client::on_response(const rpc::Incoming& message) {
         load_failed("Invalid session/load response");
         return;
       }
+      if (!cancel_forms({}, true)) return;
       auto target = std::exchange(load_target_, {});
       cwd_ = std::move(target->cwd);
       if (!session_id_.empty()) events_.clear();
@@ -840,13 +858,9 @@ void Client::on_notification(std::string_view method, std::string_view params) {
     report("Invalid session/update notification");
     return;
   }
-  if (state_ == State::LoadingSession && update->session_id == load_target_->session_id) {
-    // The agent replays history before confirming the load. Publish it only on success.
-    early_updates_.push_back(std::move(*update));
-  } else if (state_ == State::CreatingSession) {
-    if (early_updates_.size() < 128) {
-      early_updates_.push_back(std::move(*update));
-    }
+  if (state_ == State::CreatingSession ||
+      (state_ == State::LoadingSession && update->session_id == load_target_->session_id)) {
+    early_updates_.add(std::move(*update));
   } else {
     on_session_update(*update);
   }
@@ -973,7 +987,7 @@ void Client::disconnected(std::string reason) {
   pending_.reset();
   permissions_.clear();
   forms_.clear();
-  early_updates_.clear();
+  early_updates_ = {};
   report(std::move(reason));
 }
 
