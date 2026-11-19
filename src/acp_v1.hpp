@@ -3,6 +3,7 @@
 #include <deque>
 #include <functional>
 #include <map>
+#include <span>
 #include <vector>
 
 #include "json_rpc.hpp"
@@ -13,6 +14,9 @@ struct Content {
   std::string type;
   std::optional<std::string> text;
   std::optional<std::string> uri;
+  std::optional<std::string> name{};
+  std::optional<std::string> mime_type{};
+  std::optional<std::string> data{};
 };
 
 struct ToolContent {
@@ -140,7 +144,7 @@ public:
 
   Client(std::string cwd, Send send, std::string resume_id = {});
   void start();
-  bool submit(std::string prompt);
+  bool submit(std::string prompt, std::span<const Content> attachments = {});
   void cancel();
   void authenticate(std::string_view method);
   bool list_sessions(bool all, const std::optional<std::string>& cursor = {});
@@ -161,6 +165,7 @@ public:
   const std::vector<ConfigOption>& config_options() const { return config_options_; }
   const std::vector<PlanEntry>& plan() const { return plan_; }
   const std::optional<ContextUsage>& context_usage() const { return context_usage_; }
+  bool supports_images() const { return supports_images_; }
   const PermissionRequest* permission() const;
   std::optional<std::uint64_t> permission_sequence() const;
   std::vector<Event> take_events();
@@ -209,6 +214,7 @@ private:
   std::optional<SessionPage> session_page_;
   bool can_load_sessions_ = false;
   bool can_list_sessions_ = false;
+  bool supports_images_ = false;
   State state_ = State::Starting;
   std::string status_ = "Initializing ACP v1";
   std::string agent_;
@@ -229,6 +235,8 @@ private:
 
 }  // namespace mitten::acp_v1
 
+template <>
+struct glz::meta<mitten::acp_v1::Content> : glz::camel_case {};
 template <>
 struct glz::meta<mitten::acp_v1::ToolContent> : glz::camel_case {};
 template <>

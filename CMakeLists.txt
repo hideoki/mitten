@@ -70,6 +70,7 @@ add_library(mitten_core STATIC
     src/acp_v1.cpp
     src/agent_config.cpp
     src/json_rpc.cpp
+    src/prompt_attachment.cpp
     src/stdio_transport.cpp
 )
 

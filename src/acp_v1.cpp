@@ -47,9 +47,14 @@ struct SessionCapabilities {
   std::optional<rpc::Raw> list;
 };
 
+struct PromptCapabilities {
+  bool image = false;
+};
+
 struct AgentCapabilities {
   bool load_session = false;
   std::optional<SessionCapabilities> session_capabilities;
+  std::optional<PromptCapabilities> prompt_capabilities;
 };
 
 struct InitializeResult {
@@ -125,7 +130,7 @@ struct SessionId {
 
 struct PromptParams {
   std::string_view session_id;
-  std::array<Content, 1> prompt;
+  std::vector<Content> prompt;
 };
 
 struct PromptResult {
@@ -374,18 +379,31 @@ void Client::session_ready(std::string session_id) {
   status_ = "Ready";
 }
 
-bool Client::submit(std::string prompt) {
+bool Client::submit(std::string prompt, std::span<const Content> attachments) {
   if (state_ != State::Ready) {
     report("Agent is not ready for a prompt");
     return false;
   }
-  if (!request("session/prompt", PromptParams{session_id_, {Content{"text", prompt, {}}}})) {
+  if (!supports_images_ && std::ranges::contains(attachments, "image", &Content::type)) {
+    report("The agent does not accept image prompts.");
+    return false;
+  }
+  PromptParams params{session_id_, {}};
+  if (!prompt.empty() || attachments.empty()) {
+    params.prompt.push_back(Content{"text", prompt, {}});
+  }
+  for (const auto& attachment : attachments) params.prompt.push_back(attachment);
+  if (!request("session/prompt", params)) {
     report("Could not send prompt. Agent connection is closed or the message exceeds the transport limit.");
     return false;
   }
   turn_tools_.clear();
   state_ = State::Running;
   status_ = "Running";
+  for (const auto& attachment : attachments) {
+    if (!prompt.empty()) prompt += '\n';
+    prompt += "[Attached: " + attachment.name.value_or(attachment.mime_type.value_or(attachment.type)) + "]";
+  }
   events_.emplace_back(Message{Message::Role::User, std::move(prompt)});
   return true;
 }
@@ -530,6 +548,7 @@ void Client::on_response(const rpc::Incoming& message) {
       auth_methods_ = std::move(result->auth_methods);
       const auto capabilities = result->agent_capabilities.value_or(AgentCapabilities{});
       can_load_sessions_ = capabilities.load_session;
+      supports_images_ = capabilities.prompt_capabilities.value_or(PromptCapabilities{}).image;
       can_list_sessions_ = capabilities.session_capabilities && capabilities.session_capabilities->list.has_value();
       if (load_target_ && !can_load_sessions_) {
         state_ = State::Failed;

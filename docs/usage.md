@@ -76,6 +76,16 @@ and which step is in progress. Use `/plan` for the full plan. The header shows
 `Ctx` and the last reported context-window percentage, or a dash until the
 agent reports usage. `/status` shows the token counts when available.
 
+## Attach files
+
+Use `/attach PATH` to queue a file for the next prompt. Relative paths are
+resolved from the active session's working directory. Enter the path as it
+appears, including spaces. Use `/detach` to clear the queue.
+
+Files are sent as resource links. When an agent supports image prompts, PNG,
+JPEG, GIF, and WebP files are embedded as images. Embedded images may be up
+to 4 MiB each, subject to the combined limit for a prompt.
+
 ## Keybindings
 
 `C-` means Control. `M-` means Meta, typically Option configured to send Escape.

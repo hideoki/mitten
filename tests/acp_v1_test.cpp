@@ -362,6 +362,21 @@ TEST_F(AcpV1, StreamsTextAndMergesToolUpdates) {
   EXPECT_EQ(client.state(), State::Ready);
 }
 
+TEST_F(AcpV1, SendsAttachmentsAsPromptContentBlocks) {
+  initialize(R"({"protocolVersion":1,"agentCapabilities":{"promptCapabilities":{"image":true}}})");
+  reply(R"({"sessionId":"session"})");
+  const std::array attachments{
+      acp_v1::Content{.type = "resource_link", .text = {}, .uri = "file:///workspace/a", .name = "a"},
+      acp_v1::Content{.type = "image", .text = {}, .uri = {}, .mime_type = "image/png", .data = "YQ=="},
+  };
+  ASSERT_TRUE(client.submit("Compare", attachments));
+  const auto request = rpc::parse(sent.back());
+  ASSERT_TRUE(request) << sent.back();
+  EXPECT_EQ(request->params.str, R"({"sessionId":"session","prompt":[{"type":"text","text":"Compare"},)"
+                                 R"({"type":"resource_link","uri":"file:///workspace/a","name":"a"},)"
+                                 R"({"type":"image","mimeType":"image/png","data":"YQ=="}]})");
+}
+
 TEST_F(AcpV1, RepliesWithExplicitSelectionAndPreservesPermissionIdType) {
   ready();
   ASSERT_TRUE(client.submit("Prompt"));

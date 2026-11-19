@@ -13,6 +13,7 @@
 #include <utility>
 
 #include "acp_v1.hpp"
+#include "prompt_attachment.hpp"
 #include "stdio_transport.hpp"
 
 namespace mitten {
@@ -40,6 +41,8 @@ constexpr std::array LOCAL_COMMANDS{
     SlashCommand{"config", "Change model, mode and session settings"},
     SlashCommand{"tools", "Inspect tool calls, output and diffs"},
     SlashCommand{"plan", "Show the agent's execution plan"},
+    SlashCommand{"attach", "Attach a file to the next prompt", true},
+    SlashCommand{"detach", "Clear attachments from the next prompt"},
     SlashCommand{"cancel", "Cancel the current turn"},
     SlashCommand{"auth", "List sign-in methods or authenticate with /auth ID", true},
     SlashCommand{"quit", "Exit mitten and stop the agent"},
@@ -390,6 +393,7 @@ private:
       active_session_ = client_.session_id();
       transcript_ = Transcript{};
       tool_browser_.reset();
+      attachments_.clear();
     }
     auto page = client_.take_session_page();
     if (session_browser_ && session_browser_->waiting && client_.state() != State::ListingSessions) {
@@ -468,8 +472,35 @@ private:
     say(std::move(help));
   }
 
+  void attach(std::string_view file) {
+    if (client_.state() != State::Ready) {
+      say("Wait until the agent is ready to attach a file.");
+      return;
+    }
+    const std::filesystem::path path(file);
+    auto attachment = prepare_attachment(client_.cwd(), path, client_.supports_images());
+    if (!attachment) {
+      say(attachment.error());
+      return;
+    }
+    if (attachment->data) {
+      constexpr std::size_t MAX_QUEUED_IMAGE_DATA = 6 * 1024 * 1024;
+      auto bytes = attachment->data->size();
+      for (const auto& queued : attachments_) {
+        if (queued.data) bytes += queued.data->size();
+      }
+      if (bytes > MAX_QUEUED_IMAGE_DATA) {
+        say("Too much image data for one prompt. Send or detach the queued images first.");
+        return;
+      }
+    }
+    attachments_.push_back(std::move(*attachment));
+    say("Queued " + path.filename().string());
+  }
+
   void submit() {
-    if (draft_.find_first_not_of(" \r\n\t") == std::string::npos) {
+    const bool empty_prompt = draft_.find_first_not_of(" \r\n\t") == std::string::npos;
+    if (empty_prompt && attachments_.empty()) {
       return;
     }
     const auto last = draft_.find_last_not_of(" \t");
@@ -507,6 +538,12 @@ private:
         plan += "[" + entry.status + "] " + entry.content;
       }
       say(plan.empty() ? "The agent has not reported a plan." : std::move(plan));
+    } else if (command == "/attach") {
+      say("Use /attach PATH to attach a file to the next prompt.");
+    } else if (command.starts_with("/attach ")) {
+      attach(std::string_view(draft_).substr(8));
+    } else if (command == "/detach") {
+      attachments_.clear();
     } else if (command == "/cancel") {
       client_.cancel();
     } else if (command == "/auth") {
@@ -521,7 +558,8 @@ private:
       auto id = command.substr(6);
       id.remove_prefix(std::min(id.find_first_not_of(' '), id.size()));
       client_.authenticate(id);
-    } else if (client_.submit(draft_.starts_with("//") ? draft_.substr(1) : draft_)) {
+    } else if (client_.submit(empty_prompt ? "" : draft_.starts_with("//") ? draft_.substr(1) : draft_, attachments_)) {
+      attachments_.clear();
       transcript_.follow();
     } else {
       return;
@@ -915,7 +953,8 @@ private:
     if (ctrl_x_) {
       footer = "C-x · press C-c to exit";
     }
-    layout.push_back(text(footer) | color(MUTED));
+    const auto queued = !modal && !attachments_.empty() ? std::format("{} attached · ", attachments_.size()) : "";
+    layout.push_back(text(queued + footer) | color(MUTED));
     return hbox({text("  "), vbox(std::move(layout)) | flex, text("  ")});
   }
 
@@ -928,6 +967,7 @@ private:
   std::optional<SessionBrowser> session_browser_;
   std::optional<ConfigBrowser> config_browser_;
   std::optional<ToolBrowser> tool_browser_;
+  std::vector<acp_v1::Content> attachments_;
   std::string draft_;
   std::string kill_buffer_;
   int cursor_ = 0;
