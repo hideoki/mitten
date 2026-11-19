@@ -34,10 +34,10 @@ selects a typed DTO for the fields mitten uses. Raw JSON is retained for
 deferred decoding and for the agent's tool input, whose schema varies by tool.
 Glaze maps the C++ member names to the case used by the ACP v1 wire format.
 
-The client requests protocol version 1 and sends an empty
-`clientCapabilities` object. It requires the agent to select version 1 before
-it opens a session. Both `session/new` and `session/load` send an empty
-`mcpServers` array. Updates for other session IDs are ignored. Early updates
+The client requests protocol version 1 and advertises the capabilities it
+implements. It requires the agent to select version 1 before it opens a
+session. Both `session/new` and `session/load` include the preset's configured
+MCP servers. Updates for other session IDs are ignored. Early updates
 are buffered during `session/new` and applied once the agent returns the
 matching session ID.
 

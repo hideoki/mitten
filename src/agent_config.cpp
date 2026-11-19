@@ -4,6 +4,7 @@
 #include <cstdlib>
 #include <glaze/json/read.hpp>
 #include <glaze/yaml/read.hpp>
+#include <set>
 #include <system_error>
 #include <utility>
 
@@ -13,7 +14,8 @@ namespace config {
 struct Preset {
   std::string command;
   std::vector<std::string> args;
-  decltype(AgentCommand::env) env;
+  NamedValues env;
+  std::vector<McpServer> mcp_servers;
 };
 
 struct File {
@@ -29,6 +31,39 @@ struct ConfigReadOptions : glz::opts {
 };
 
 bool has_nul(std::string_view value) { return value.contains('\0'); }
+
+bool valid_environment(const NamedValues& env) {
+  return std::ranges::all_of(env, [](const auto& entry) {
+    const auto& [key, value] = entry;
+    return !key.empty() && !key.contains('=') && !has_nul(key) && !has_nul(value);
+  });
+}
+
+bool valid_header_name(std::string_view name) {
+  return !name.empty() && std::ranges::all_of(name, [](const unsigned char c) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+           std::string_view{"!#$%&'*+-.^`_|~"}.contains(c);
+  });
+}
+
+bool valid_mcp_server(const McpServer& server) {
+  if (server.name.empty() || has_nul(server.name)) {
+    return false;
+  }
+  if (server.type == "stdio") {
+    return std::filesystem::path(server.command).is_absolute() && !has_nul(server.command) &&
+           !std::ranges::any_of(server.args, has_nul) && valid_environment(server.env) && server.url.empty() &&
+           server.headers.empty();
+  }
+  const auto scheme = server.url.find("://");
+  return (server.type == "http" || server.type == "sse") &&
+         (server.url.starts_with("https://") || server.url.starts_with("http://")) && server.url.size() > scheme + 3 &&
+         !has_nul(server.url) && server.url.find_first_of(" \r\n\t") == std::string::npos && server.command.empty() &&
+         server.args.empty() && server.env.empty() && std::ranges::all_of(server.headers, [](const auto& entry) {
+           return valid_header_name(entry.first) && !has_nul(entry.second) &&
+                  entry.second.find_first_of("\r\n") == std::string::npos;
+         });
+}
 
 std::expected<std::filesystem::path, std::string> find_config_file(const std::filesystem::path& directory) {
   for (const auto* filename : {"config.yaml", "config.yml", "config.json"}) {
@@ -81,15 +116,19 @@ std::expected<AgentCommand, std::string> load_agent_preset(const std::filesystem
   if (preset.command.empty() || has_nul(preset.command) || std::ranges::any_of(preset.args, has_nul)) {
     return std::unexpected("Agent preset '" + std::string(name) + "' has an invalid command or argument");
   }
-  for (const auto& [key, value] : preset.env) {
-    if (key.empty() || key.contains('=') || has_nul(key) || has_nul(value)) {
-      return std::unexpected("Agent preset '" + std::string(name) + "' has an invalid environment entry");
+  if (!valid_environment(preset.env)) {
+    return std::unexpected("Agent preset '" + std::string(name) + "' has an invalid environment entry");
+  }
+  std::set<std::string_view> server_names;
+  for (const auto& server : preset.mcp_servers) {
+    if (!valid_mcp_server(server) || !server_names.insert(server.name).second) {
+      return std::unexpected("Agent preset '" + std::string(name) + "' has an invalid or duplicate MCP server");
     }
   }
 
   auto argv = std::move(preset.args);
   argv.insert(argv.begin(), std::move(preset.command));
-  return AgentCommand{std::move(argv), std::move(preset.env)};
+  return AgentCommand{std::move(argv), std::move(preset.env), std::move(preset.mcp_servers)};
 }
 
 }  // namespace mitten

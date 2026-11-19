@@ -73,6 +73,47 @@ TEST_F(AgentConfig, SelectsYamlBeforeYmlAndJson) {
   EXPECT_EQ(preset->argv, (std::vector<std::string>{"yaml-agent"}));
 }
 
+TEST_F(AgentConfig, ReadsMcpServersFromAYamlPreset) {
+  write(R"(
+agents:
+  demo:
+    command: example-agent
+    mcp_servers:
+      - name: local
+        command: /some/path with spaces/server
+        args: ["--stdio"]
+        env: {FLAG: "one"}
+      - name: remote
+        type: http
+        url: https://example.test/mcp
+        headers: {X-Test: "two"}
+)",
+        "config.yaml");
+  const auto preset = load_agent_preset(directory, "demo");
+  ASSERT_TRUE(preset) << preset.error();
+  ASSERT_EQ(preset->mcp_servers.size(), 2);
+  EXPECT_EQ(preset->mcp_servers[0].type, "stdio");
+  EXPECT_EQ(preset->mcp_servers[0].command, "/some/path with spaces/server");
+  EXPECT_EQ(preset->mcp_servers[0].env.at("FLAG"), "one");
+  EXPECT_EQ(preset->mcp_servers[1].type, "http");
+  EXPECT_EQ(preset->mcp_servers[1].headers.at("X-Test"), "two");
+}
+
+TEST_F(AgentConfig, RejectsInvalidMcpPresetsWithoutPrintingValues) {
+  for (
+      const auto servers : {
+          R"([{"name":"x","command":"relative"}])",
+          R"([{"name":"x","command":"/a"},{"name":"x","command":"/b"}])",
+          R"([{"name":"x","type":"http","url":"https://example.test","headers":{"X-Test":"private value\r\nOther: bad"}}])",
+      }) {
+    write(R"({"agents":{"demo":{"command":"example","mcp_servers":)" + std::string(servers) + "}}}");
+    const auto preset = load_agent_preset(directory, "demo");
+    ASSERT_FALSE(preset);
+    EXPECT_NE(preset.error().find("MCP server"), std::string::npos);
+    EXPECT_EQ(preset.error().find("private value"), std::string::npos);
+  }
+}
+
 TEST_F(AgentConfig, ReportsInvalidYamlEvenWhenLegacyJsonExists) {
   write(R"({"agents":{"demo":{"command":"json-agent"}}})");
   for (const auto invalid : {

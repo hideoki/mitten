@@ -341,10 +341,11 @@ class Tui {
 public:
   Tui(AgentCommand command, std::string cwd, std::string resume_id)
       : command_name_(command.argv.front()),
-        transport_(std::move(command), [this] { screen_.PostEvent(Event::Custom); }),
+        transport_(AgentCommand{std::move(command.argv), std::move(command.env)},
+                   [this] { screen_.PostEvent(Event::Custom); }),
         client_(
             std::move(cwd), [this](std::string frame) { return transport_.send(std::move(frame)); },
-            std::move(resume_id)) {
+            std::move(resume_id), std::move(command.mcp_servers)) {
     screen_.ForceHandleCtrlC(false);
     auto options = InputOption::Default();
     options.cursor_position = &cursor_;

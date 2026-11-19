@@ -51,10 +51,16 @@ struct PromptCapabilities {
   bool image = false;
 };
 
+struct McpCapabilities {
+  bool http = false;
+  bool sse = false;
+};
+
 struct AgentCapabilities {
   bool load_session = false;
   std::optional<SessionCapabilities> session_capabilities;
   std::optional<PromptCapabilities> prompt_capabilities;
+  std::optional<McpCapabilities> mcp_capabilities;
 };
 
 struct InitializeResult {
@@ -64,15 +70,30 @@ struct InitializeResult {
   std::optional<AgentCapabilities> agent_capabilities;
 };
 
+struct McpVariable {
+  std::string_view name;
+  std::string_view value;
+};
+
+struct McpServerParams {
+  std::string_view name;
+  std::optional<std::string_view> type{};
+  std::optional<std::string_view> command{};
+  std::optional<std::vector<std::string>> args{};
+  std::optional<std::vector<McpVariable>> env{};
+  std::optional<std::string_view> url{};
+  std::optional<std::vector<McpVariable>> headers{};
+};
+
 struct NewSessionParams {
   std::string_view cwd;
-  std::vector<rpc::Raw> mcp_servers{};
+  std::vector<McpServerParams> mcp_servers;
 };
 
 struct LoadSessionParams {
   std::string_view session_id;
   std::string_view cwd;
-  std::vector<rpc::Raw> mcp_servers{};
+  std::vector<McpServerParams> mcp_servers;
 };
 
 struct SessionConfig {
@@ -229,11 +250,34 @@ bool is_active(const ToolCall& tool) {
   return !tool.status || *tool.status == "pending" || *tool.status == "in_progress";
 }
 
+std::vector<wire::McpVariable> wire_variables(const NamedValues& entries) {
+  std::vector<wire::McpVariable> result;
+  result.reserve(entries.size());
+  for (const auto& [name, value] : entries) result.push_back({name, value});
+  return result;
+}
+
+std::vector<wire::McpServerParams> wire_servers(const std::vector<McpServer>& servers) {
+  std::vector<wire::McpServerParams> result;
+  result.reserve(servers.size());
+  for (const auto& server : servers) {
+    if (server.type == "stdio") {
+      result.push_back(
+          {.name = server.name, .command = server.command, .args = server.args, .env = wire_variables(server.env)});
+    } else {
+      result.push_back(
+          {.name = server.name, .type = server.type, .url = server.url, .headers = wire_variables(server.headers)});
+    }
+  }
+  return result;
+}
+
 }  // namespace
 
 using namespace wire;
 
-Client::Client(std::string cwd, Send send, std::string resume_id) : send_(std::move(send)), cwd_(std::move(cwd)) {
+Client::Client(std::string cwd, Send send, std::string resume_id, std::vector<McpServer> mcp_servers)
+    : send_(std::move(send)), cwd_(std::move(cwd)), mcp_servers_(std::move(mcp_servers)) {
   if (!resume_id.empty()) {
     load_target_ = SessionInfo{std::move(resume_id), cwd_, {}, {}};
   }
@@ -246,10 +290,11 @@ void Client::start() {
 }
 
 void Client::open_session() {
+  auto servers = wire_servers(mcp_servers_);
   if (!load_target_) {
     state_ = State::CreatingSession;
     status_ = "Creating session";
-    if (!request("session/new", NewSessionParams{cwd_})) {
+    if (!request("session/new", NewSessionParams{cwd_, std::move(servers)})) {
       transport_error();
     }
     return;
@@ -257,7 +302,7 @@ void Client::open_session() {
 
   state_ = State::LoadingSession;
   status_ = "Loading session";
-  if (!request("session/load", LoadSessionParams{load_target_->session_id, load_target_->cwd})) {
+  if (!request("session/load", LoadSessionParams{load_target_->session_id, load_target_->cwd, std::move(servers)})) {
     transport_error();
   }
 }
@@ -555,6 +600,15 @@ void Client::on_response(const rpc::Incoming& message) {
         status_ = "Setup failed";
         report("This agent does not support loading sessions (loadSession).");
         return;
+      }
+      const auto mcp = capabilities.mcp_capabilities.value_or(McpCapabilities{});
+      for (const auto& server : mcp_servers_) {
+        if ((server.type == "http" && !mcp.http) || (server.type == "sse" && !mcp.sse)) {
+          state_ = State::Failed;
+          status_ = "Setup failed";
+          report("The agent does not support the " + server.type + " transport for MCP server " + server.name + ".");
+          return;
+        }
       }
       open_session();
       break;

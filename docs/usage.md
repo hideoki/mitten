@@ -37,6 +37,28 @@ of the agent process.
 mitten looks for `config.yaml`, `config.yml`, and `config.json` in that order and
 reads the first file it finds. All three use the same fields.
 
+### MCP servers
+
+Add `mcp_servers` to an agent preset to pass connection details to the agent
+when it creates or loads a session.
+
+```yaml
+agents:
+  codex:
+    command: codex-acp
+    mcp_servers:
+      - name: local-tools
+        command: /absolute/path/to/mcp-server
+        args: ["--stdio"]
+      - name: remote-tools
+        type: http
+        url: https://example.test/mcp
+```
+
+The default transport is `stdio` and requires an absolute command path. Its
+`env` is an optional map. HTTP and SSE require a URL and support an optional
+`headers` map. The agent must advertise support for each remote transport used.
+
 ## Resume a session
 
 Use `/sessions` while the agent is idle to browse conversations for the current

@@ -35,14 +35,14 @@ TEST(JsonRpc, RejectsMalformedMessagesAndConflictingResults) {
 
 class AcpV1 : public testing::Test {
 protected:
-  explicit AcpV1(std::string resume_id = {})
+  explicit AcpV1(std::string resume_id = {}, std::vector<McpServer> mcp_servers = {})
       : client(
             "/workspace",
             [this](std::string message) {
               sent.push_back(std::move(message));
               return true;
             },
-            std::move(resume_id)) {}
+            std::move(resume_id), std::move(mcp_servers)) {}
 
   void initialize(std::string_view result = R"({"protocolVersion":1,"agentInfo":{"name":"fixture","version":"2"}})") {
     client.start();
@@ -91,6 +91,13 @@ protected:
   }
 };
 
+class AcpV1Mcp : public AcpV1 {
+protected:
+  AcpV1Mcp()
+      : AcpV1({}, {McpServer{"local", "stdio", "/usr/bin/example", {"--stdio"}, {{"FLAG", "one"}}, {}, {}},
+                   McpServer{"remote", "http", {}, {}, {}, "https://example.test/mcp", {{"X-Test", "two"}}}}) {}
+};
+
 TEST_F(AcpV1, AdvertisesSupportedCapabilitiesAndAppliesEarlyCommands) {
   initialize();
   ASSERT_EQ(sent.size(), 2);
@@ -116,6 +123,31 @@ TEST_F(AcpV1, RefusesUnnegotiatedProtocolVersion) {
   initialize(R"({"protocolVersion":2})");
   EXPECT_EQ(sent.size(), 1);
   EXPECT_EQ(client.state(), State::Failed);
+}
+
+TEST_F(AcpV1Mcp, PassesConfiguredServersToNewAndLoadedSessions) {
+  initialize(R"({"protocolVersion":1,"agentCapabilities":{"loadSession":true,"mcpCapabilities":{"http":true}}})");
+  ASSERT_EQ(client.state(), State::CreatingSession);
+  const auto request = rpc::parse(sent.back());
+  ASSERT_TRUE(request);
+  const std::string servers =
+      R"([{"name":"local","command":"/usr/bin/example","args":["--stdio"],"env":[{"name":"FLAG","value":"one"}]},)"
+      R"({"name":"remote","type":"http","url":"https://example.test/mcp","headers":[{"name":"X-Test","value":"two"}]}])";
+  EXPECT_EQ(request->params.str, R"({"cwd":"/workspace","mcpServers":)" + servers + "}");
+  reply(R"({"sessionId":"session"})");
+  ASSERT_TRUE(client.load_session({"past", "/old", {}, {}}));
+  const auto resumed = rpc::parse(sent.back());
+  ASSERT_TRUE(resumed);
+  EXPECT_EQ(resumed->params.str, R"({"sessionId":"past","cwd":"/old","mcpServers":)" + servers + "}");
+}
+
+TEST_F(AcpV1Mcp, RejectsRemoteTransportWithoutAnAgentCapability) {
+  initialize();
+  EXPECT_EQ(client.state(), State::Failed);
+  EXPECT_EQ(sent.size(), 1);
+  const auto events = client.take_events();
+  ASSERT_EQ(events.size(), 1);
+  EXPECT_NE(std::get<Message>(events[0]).text.find("http transport"), std::string::npos);
 }
 
 TEST_F(AcpV1, ListsSessionsWithScopeAndOpaqueCursor) {

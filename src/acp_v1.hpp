@@ -6,6 +6,7 @@
 #include <span>
 #include <vector>
 
+#include "agent_config.hpp"
 #include "json_rpc.hpp"
 
 namespace mitten::acp_v1 {
@@ -142,7 +143,7 @@ public:
 
   using Send = std::function<bool(std::string)>;
 
-  Client(std::string cwd, Send send, std::string resume_id = {});
+  Client(std::string cwd, Send send, std::string resume_id = {}, std::vector<McpServer> mcp_servers = {});
   void start();
   bool submit(std::string prompt, std::span<const Content> attachments = {});
   void cancel();
@@ -210,6 +211,7 @@ private:
 
   Send send_;
   std::string cwd_;
+  std::vector<McpServer> mcp_servers_;
   std::optional<SessionInfo> load_target_;
   std::optional<SessionPage> session_page_;
   bool can_load_sessions_ = false;
