@@ -100,21 +100,40 @@ bool exited(pid_t pid) {
   return result == 0 && info.si_pid != 0;
 }
 
-bool wait_for_exit(pid_t pid, std::chrono::milliseconds timeout) {
-  const auto deadline = Clock::now() + timeout;
-  while (!exited(pid) && Clock::now() < deadline) {
-    std::this_thread::sleep_for(10ms);
+struct AgentStderr {
+  FileDescriptor& pipe;
+  std::string tail;
+
+  bool read_chunk() {
+    std::array<char, 8192> bytes;
+    const auto count = read(pipe.get(), bytes.data(), bytes.size());
+    if (count > 0) {
+      tail.append(bytes.data(), static_cast<std::size_t>(count));
+      if (tail.size() > MAX_STDERR) tail.erase(0, tail.size() - MAX_STDERR);
+      return true;
+    }
+    if (count == 0 || (errno != EAGAIN && errno != EINTR)) pipe.reset();
+    return false;
   }
-  return exited(pid);
-}
+};
 
 struct Child {
   pid_t pid;
+  AgentStderr& errors;
+
+  void wait_for_exit(std::chrono::milliseconds timeout) {
+    const auto deadline = Clock::now() + timeout;
+    while (!exited(pid) && Clock::now() < deadline) {
+      pollfd fd{errors.pipe.get(), POLLIN, 0};
+      if (poll(&fd, 1, 10) > 0) errors.read_chunk();
+    }
+  }
+
   int finish() {
     // Keep the group leader unreaped until after signaling its process group.
-    wait_for_exit(pid, 150ms);
+    wait_for_exit(150ms);
     kill(-pid, SIGTERM);
-    wait_for_exit(pid, 250ms);
+    wait_for_exit(250ms);
     kill(-pid, SIGKILL);
     int status = 0;
     while (waitpid(pid, &status, 0) == -1 && errno == EINTR) {
@@ -256,7 +275,8 @@ void StdioTransport::run(std::stop_token stop, AgentCommand command) {
   check_error(posix_spawnp(&pid, argv.front(), &options.files, &options.attributes, argv.data(),
                            env.empty() ? environ : env.data()),
               "Start " + command.argv.front());
-  Child child{pid};
+  AgentStderr agent_stderr{errors.read_end, {}};
+  Child child{pid, agent_stderr};
   input.read_end.reset();
   output.write_end.reset();
   errors.write_end.reset();
@@ -264,7 +284,6 @@ void StdioTransport::run(std::stop_token stop, AgentCommand command) {
   std::string frame;
   std::size_t written = 0;
   std::string partial;
-  std::string stderr_tail;
   std::string failure;
   std::array<char, 8192> buffer;
   auto shutdown_deadline = Clock::time_point::max();
@@ -302,15 +321,7 @@ void StdioTransport::run(std::stop_token stop, AgentCommand command) {
     }
 
     if (fds[1].revents) {
-      const auto count = read(errors.read_end.get(), buffer.data(), buffer.size());
-      if (count > 0) {
-        stderr_tail.append(buffer.data(), static_cast<std::size_t>(count));
-        if (stderr_tail.size() > MAX_STDERR) {
-          stderr_tail.erase(0, stderr_tail.size() - MAX_STDERR);
-        }
-      } else if (count == 0) {
-        errors.read_end.reset();
-      }
+      agent_stderr.read_chunk();
     }
 
     if (fds[0].revents) {
@@ -326,7 +337,7 @@ void StdioTransport::run(std::stop_token stop, AgentCommand command) {
         failure = "Read agent output: " + std::string(std::strerror(errno));
         break;
       }
-    } else if (exited(pid)) {
+    } else if (exited(pid) && poll(fds.data(), 1, 0) == 0) {
       break;
     }
 
@@ -346,15 +357,18 @@ void StdioTransport::run(std::stop_token stop, AgentCommand command) {
 
   input.write_end.reset();
   output.read_end.reset();
-  errors.read_end.reset();
   const auto status = child.finish();
   if (!stop.stop_requested()) {
+    // A descendant can inherit stderr and outlive the process group.
+    const auto deadline = Clock::now() + 50ms;
+    while (errors.read_end.get() >= 0 && Clock::now() < deadline && agent_stderr.read_chunk()) {
+    }
     if (failure.empty()) {
       failure = partial.empty() ? "Agent disconnected" : "Agent disconnected during a JSON-RPC message";
     }
     failure += " (" + process_status(status) + ")";
-    if (!stderr_tail.empty()) {
-      failure += "\nAgent stderr:\n" + stderr_tail;
+    if (!agent_stderr.tail.empty()) {
+      failure += "\nAgent stderr:\n" + agent_stderr.tail;
     }
     disconnect(std::move(failure));
   }

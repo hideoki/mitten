@@ -63,6 +63,17 @@ TEST(StdioTransport, ReportsAnIncompleteMessageAtEof) {
   EXPECT_NE(batch.disconnect_reason.find("during a JSON-RPC message"), std::string::npos);
 }
 
+TEST(StdioTransport, CapturesTheFinalStderrTailAfterStdoutCloses) {
+  StdioTransport transport(
+      {.argv = {"/bin/sh", "-c",
+                "exec 1>&-; cat >/dev/null; head -c 131072 /dev/zero >&2; printf 'final diagnostic' >&2; exit 7"}},
+      [] {});
+  const auto batch = collect(transport, 0, true);
+  EXPECT_TRUE(batch.disconnect_reason.contains("exit 7"));
+  EXPECT_TRUE(batch.disconnect_reason.ends_with("final diagnostic"));
+  EXPECT_LT(batch.disconnect_reason.size(), 4200u);
+}
+
 TEST(StdioTransport, StopsAnAgentWithABlockedInputPipe) {
   const auto start = std::chrono::steady_clock::now();
   {
