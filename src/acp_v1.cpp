@@ -27,41 +27,41 @@ struct Implementation {
 struct ClientCapabilities {};
 
 struct InitializeParams {
-  int protocolVersion = PROTOCOL_VERSION;
-  ClientCapabilities clientCapabilities{};
-  Implementation clientInfo{"mitten", "mitten", MITTEN_VERSION};
+  int protocol_version = PROTOCOL_VERSION;
+  ClientCapabilities client_capabilities{};
+  Implementation client_info{"mitten", "mitten", MITTEN_VERSION};
 };
 
 struct InitializeResult {
-  int protocolVersion{};
-  std::optional<Implementation> agentInfo;
-  std::vector<AuthMethod> authMethods;
+  int protocol_version{};
+  std::optional<Implementation> agent_info;
+  std::vector<AuthMethod> auth_methods;
 };
 
 struct NewSessionParams {
   std::string_view cwd;
-  std::vector<rpc::Raw> mcpServers{};
+  std::vector<rpc::Raw> mcp_servers{};
 };
 
 struct SessionId {
-  std::string sessionId;
+  std::string session_id;
 };
 
 struct PromptParams {
-  std::string_view sessionId;
+  std::string_view session_id;
   std::array<Content, 1> prompt;
 };
 
 struct PromptResult {
-  std::string stopReason;
+  std::string stop_reason;
 };
 
 struct AuthenticateParams {
-  std::string_view methodId;
+  std::string_view method_id;
 };
 
 struct UpdateKind {
-  std::string sessionUpdate;
+  std::string session_update;
 };
 
 struct ContentUpdate {
@@ -69,16 +69,16 @@ struct ContentUpdate {
 };
 
 struct CommandsUpdate {
-  std::vector<Command> availableCommands;
+  std::vector<Command> available_commands;
 };
 
 struct CancelRequest {
-  std::optional<rpc::Id> requestId;
+  std::optional<rpc::Id> request_id;
 };
 
 struct PermissionOutcome {
   std::string_view outcome;
-  std::optional<std::string> optionId;
+  std::optional<std::string> option_id;
 };
 
 struct PermissionResult {
@@ -86,7 +86,32 @@ struct PermissionResult {
 };
 
 }  // namespace wire
+}  // namespace mitten::acp_v1
 
+template <>
+struct glz::meta<mitten::acp_v1::wire::InitializeParams> : glz::camel_case {};
+template <>
+struct glz::meta<mitten::acp_v1::wire::InitializeResult> : glz::camel_case {};
+template <>
+struct glz::meta<mitten::acp_v1::wire::NewSessionParams> : glz::camel_case {};
+template <>
+struct glz::meta<mitten::acp_v1::wire::SessionId> : glz::camel_case {};
+template <>
+struct glz::meta<mitten::acp_v1::wire::PromptParams> : glz::camel_case {};
+template <>
+struct glz::meta<mitten::acp_v1::wire::PromptResult> : glz::camel_case {};
+template <>
+struct glz::meta<mitten::acp_v1::wire::AuthenticateParams> : glz::camel_case {};
+template <>
+struct glz::meta<mitten::acp_v1::wire::UpdateKind> : glz::camel_case {};
+template <>
+struct glz::meta<mitten::acp_v1::wire::CommandsUpdate> : glz::camel_case {};
+template <>
+struct glz::meta<mitten::acp_v1::wire::CancelRequest> : glz::camel_case {};
+template <>
+struct glz::meta<mitten::acp_v1::wire::PermissionOutcome> : glz::camel_case {};
+
+namespace mitten::acp_v1 {
 namespace {
 
 bool is_active(const ToolCall& tool) {
@@ -183,7 +208,7 @@ void Client::choose_permission(std::size_t index) {
     return;
   }
   const auto& pending = permissions_.front();
-  if (answer_permission(pending.id, pending.request.options[index].optionId)) {
+  if (answer_permission(pending.id, pending.request.options[index].option_id)) {
     permissions_.pop_front();
   } else {
     transport_error();
@@ -244,19 +269,19 @@ void Client::on_response(const rpc::Incoming& message) {
   switch (state_) {
     case State::Starting: {
       auto result = rpc::read<InitializeResult>(message.result.str);
-      if (!result || result->protocolVersion == 0) {
+      if (!result || result->protocol_version == 0) {
         disconnected("Invalid initialize response");
         return;
       }
-      if (result->protocolVersion != PROTOCOL_VERSION) {
-        disconnected("Agent selected unsupported ACP v" + std::to_string(result->protocolVersion));
+      if (result->protocol_version != PROTOCOL_VERSION) {
+        disconnected("Agent selected unsupported ACP v" + std::to_string(result->protocol_version));
         return;
       }
-      if (result->agentInfo) {
-        const auto& info = *result->agentInfo;
+      if (result->agent_info) {
+        const auto& info = *result->agent_info;
         agent_ = info.title.value_or(info.name);
       }
-      auth_methods_ = std::move(result->authMethods);
+      auth_methods_ = std::move(result->auth_methods);
       create_session();
       break;
     }
@@ -270,11 +295,11 @@ void Client::on_response(const rpc::Incoming& message) {
       break;
     case State::CreatingSession: {
       auto result = rpc::read<SessionId>(message.result.str);
-      if (!result || result->sessionId.empty()) {
+      if (!result || result->session_id.empty()) {
         disconnected("Invalid session/new response");
         return;
       }
-      session_id_ = std::move(result->sessionId);
+      session_id_ = std::move(result->session_id);
       state_ = State::Ready;
       status_ = "Ready";
       for (const auto& update : std::exchange(early_updates_, {})) {
@@ -290,13 +315,13 @@ void Client::on_response(const rpc::Incoming& message) {
       }
       const auto result = rpc::read<PromptResult>(message.result.str);
       state_ = State::Ready;
-      if (!result || result->stopReason.empty()) {
+      if (!result || result->stop_reason.empty()) {
         status_ = "Ready · invalid prompt response";
         report("Invalid session/prompt response");
-      } else if (result->stopReason == "end_turn") {
+      } else if (result->stop_reason == "end_turn") {
         status_ = "Ready";
       } else {
-        status_ = "Ready · " + result->stopReason;
+        status_ = "Ready · " + result->stop_reason;
       }
       break;
     }
@@ -312,10 +337,10 @@ void Client::on_request(const rpc::Id& id, std::string_view method, std::string_
   }
 
   auto permission = rpc::read<PermissionRequest>(params);
-  if (!permission || permission->sessionId != session_id_ || session_id_.empty() ||
-      permission->toolCall.toolCallId.empty() || permission->options.empty() ||
+  if (!permission || permission->session_id != session_id_ || session_id_.empty() ||
+      permission->tool_call.tool_call_id.empty() || permission->options.empty() ||
       std::ranges::any_of(permission->options, [](const PermissionOption& option) {
-        return option.optionId.empty() || option.name.empty() || option.kind.empty();
+        return option.option_id.empty() || option.name.empty() || option.kind.empty();
       })) {
     respond_error(id, -32602, "Invalid permission request");
     return;
@@ -329,18 +354,18 @@ void Client::on_request(const rpc::Id& id, std::string_view method, std::string_
   if (std::ranges::any_of(permissions_, [&](const PendingPermission& entry) { return entry.id == id; })) {
     return;
   }
-  update_tool(permission->toolCall);
-  permission->toolCall = turn_tools_.at(permission->toolCall.toolCallId);
+  update_tool(permission->tool_call);
+  permission->tool_call = turn_tools_.at(permission->tool_call.tool_call_id);
   permissions_.push_back({id, ++permission_sequence_, std::move(*permission)});
 }
 
 void Client::on_notification(std::string_view method, std::string_view params) {
   if (method == "$/cancel_request") {
     const auto cancel = rpc::read<CancelRequest>(params);
-    if (!cancel || !cancel->requestId) {
+    if (!cancel || !cancel->request_id) {
       return;
     }
-    const auto found = std::ranges::find(permissions_, *cancel->requestId, &PendingPermission::id);
+    const auto found = std::ranges::find(permissions_, *cancel->request_id, &PendingPermission::id);
     if (found != permissions_.end()) {
       if (answer_permission(found->id, {})) {
         permissions_.erase(found);
@@ -355,7 +380,7 @@ void Client::on_notification(std::string_view method, std::string_view params) {
   }
 
   auto update = rpc::read<SessionUpdate>(params);
-  if (!update || update->sessionId.empty() || update->update.str.empty()) {
+  if (!update || update->session_id.empty() || update->update.str.empty()) {
     report("Invalid session/update notification");
     return;
   }
@@ -369,7 +394,7 @@ void Client::on_notification(std::string_view method, std::string_view params) {
 }
 
 void Client::on_session_update(const SessionUpdate& update) {
-  if (session_id_.empty() || update.sessionId != session_id_) {
+  if (session_id_.empty() || update.session_id != session_id_) {
     return;
   }
 
@@ -377,17 +402,17 @@ void Client::on_session_update(const SessionUpdate& update) {
   if (!kind) {
     return;
   }
-  if (kind->sessionUpdate == "available_commands_update") {
+  if (kind->session_update == "available_commands_update") {
     if (auto data = rpc::read<CommandsUpdate>(update.update.str)) {
-      commands_ = std::move(data->availableCommands);
+      commands_ = std::move(data->available_commands);
     }
-  } else if (kind->sessionUpdate == "tool_call" || kind->sessionUpdate == "tool_call_update") {
-    if (const auto data = rpc::read<ToolCall>(update.update.str); data && !data->toolCallId.empty()) {
-      update_tool(*data, kind->sessionUpdate == "tool_call");
+  } else if (kind->session_update == "tool_call" || kind->session_update == "tool_call_update") {
+    if (const auto data = rpc::read<ToolCall>(update.update.str); data && !data->tool_call_id.empty()) {
+      update_tool(*data, kind->session_update == "tool_call");
     }
-  } else if (kind->sessionUpdate == "agent_message_chunk" || kind->sessionUpdate == "agent_thought_chunk") {
+  } else if (kind->session_update == "agent_message_chunk" || kind->session_update == "agent_thought_chunk") {
     if (const auto data = rpc::read<ContentUpdate>(update.update.str); data && !data->content.type.empty()) {
-      const auto role = kind->sessionUpdate == "agent_message_chunk" ? Message::Role::Agent : Message::Role::Thought;
+      const auto role = kind->session_update == "agent_message_chunk" ? Message::Role::Agent : Message::Role::Thought;
       const auto& content = data->content;
       auto text = content.type == "text" ? content.text.value_or("") : "[" + content.type + "]";
       if (content.type != "text" && content.uri) {
@@ -401,7 +426,7 @@ void Client::on_session_update(const SessionUpdate& update) {
 }
 
 void Client::update_tool(const ToolCall& update, bool initial) {
-  auto [entry, inserted] = turn_tools_.try_emplace(update.toolCallId, update);
+  auto [entry, inserted] = turn_tools_.try_emplace(update.tool_call_id, update);
   auto& tool = entry->second;
   if (!inserted) {
     if (update.title) tool.title = update.title;
@@ -409,7 +434,7 @@ void Client::update_tool(const ToolCall& update, bool initial) {
     if (update.status) tool.status = update.status;
     if (update.locations) tool.locations = update.locations;
     if (update.content) tool.content = update.content;
-    if (update.rawInput) tool.rawInput = update.rawInput;
+    if (update.raw_input) tool.raw_input = update.raw_input;
   }
   if (initial && !tool.status) {
     tool.status = "pending";

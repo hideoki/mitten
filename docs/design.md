@@ -32,6 +32,7 @@ queues.
 Glaze decodes the JSON-RPC envelope first. The method or session-update tag
 selects a typed DTO for the fields mitten uses. Raw JSON is retained for
 deferred decoding and for the agent's tool input, whose schema varies by tool.
+Glaze maps the C++ member names to the case used by the ACP v1 wire format.
 
 The client requests protocol version 1 and sends an empty
 `clientCapabilities` object. It requires the agent to select version 1 before

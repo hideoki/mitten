@@ -96,8 +96,8 @@ void describe_tool(std::vector<Row>& rows, const ToolCall& tool, int width) {
       wrap(rows, location.path + suffix, width);
     }
   }
-  if (tool.rawInput) {
-    wrap(rows, tool.rawInput->str, width);
+  if (tool.raw_input) {
+    wrap(rows, tool.raw_input->str, width);
   }
   if (tool.content) {
     for (const auto& item : *tool.content) {
@@ -137,7 +137,7 @@ class Transcript {
 public:
   void add(acp_v1::Event event) {
     if (auto* tool = std::get_if<ToolCall>(&event)) {
-      const auto [entry, inserted] = tools_.try_emplace(tool->toolCallId, entries_.size());
+      const auto [entry, inserted] = tools_.try_emplace(tool->tool_call_id, entries_.size());
       if (!inserted) {
         entries_[entry->second] = std::move(event);
         invalidate(entry->second);
@@ -179,7 +179,7 @@ public:
       } else {
         const auto& tool = std::get<ToolCall>(entries_[index]);
         const auto status = tool.status.value_or("pending");
-        wrap(rows_, "Tool · " + status + " · " + tool.title.value_or(tool.toolCallId), width, ATTENTION, true);
+        wrap(rows_, "Tool · " + status + " · " + tool.title.value_or(tool.tool_call_id), width, ATTENTION, true);
       }
     }
 
@@ -466,8 +466,8 @@ private:
   Element render_permission(const acp_v1::PermissionRequest& request, int width) {
     std::vector<Row> rows;
     wrap(rows, "Permission request", width, ATTENTION, true);
-    wrap(rows, request.toolCall.title.value_or(request.toolCall.toolCallId), width);
-    describe_tool(rows, request.toolCall, width);
+    wrap(rows, request.tool_call.title.value_or(request.tool_call.tool_call_id), width);
+    describe_tool(rows, request.tool_call, width);
     rows.push_back({});
 
     int start = -1;

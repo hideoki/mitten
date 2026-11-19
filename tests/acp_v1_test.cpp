@@ -152,9 +152,9 @@ TEST_F(AcpV1, RepliesWithExplicitSelectionAndPreservesPermissionIdType) {
   permission(R"("first")");
   permission("12");
   ASSERT_NE(client.permission(), nullptr);
-  EXPECT_EQ(client.permission()->toolCall.title, "Read a file");
-  ASSERT_TRUE(client.permission()->toolCall.rawInput.has_value());
-  EXPECT_EQ(client.permission()->toolCall.rawInput->str, R"({"path":"file"})");
+  EXPECT_EQ(client.permission()->tool_call.title, "Read a file");
+  ASSERT_TRUE(client.permission()->tool_call.raw_input.has_value());
+  EXPECT_EQ(client.permission()->tool_call.raw_input->str, R"({"path":"file"})");
   const auto before = sent.size();
   client.choose_permission(100);
   EXPECT_EQ(sent.size(), before);

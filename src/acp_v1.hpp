@@ -27,13 +27,13 @@ struct Location {
 };
 
 struct ToolCall {
-  std::string toolCallId;
+  std::string tool_call_id;
   std::optional<std::string> title;
   std::optional<std::string> kind;
   std::optional<std::string> status;
   std::optional<std::vector<Location>> locations;
   std::optional<std::vector<ToolContent>> content;
-  std::optional<rpc::Raw> rawInput;
+  std::optional<rpc::Raw> raw_input;
 };
 
 struct CommandInput {
@@ -53,14 +53,14 @@ struct AuthMethod {
 };
 
 struct PermissionOption {
-  std::string optionId;
+  std::string option_id;
   std::string name;
   std::string kind;
 };
 
 struct PermissionRequest {
-  std::string sessionId;
-  ToolCall toolCall;
+  std::string session_id;
+  ToolCall tool_call;
   std::vector<PermissionOption> options;
 };
 
@@ -74,7 +74,7 @@ struct Message {
 using Event = std::variant<Message, ToolCall>;
 
 struct SessionUpdate {
-  std::string sessionId;
+  std::string session_id;
   rpc::Raw update;
 };
 
@@ -165,3 +165,12 @@ private:
 };
 
 }  // namespace mitten::acp_v1
+
+template <>
+struct glz::meta<mitten::acp_v1::ToolCall> : glz::camel_case {};
+template <>
+struct glz::meta<mitten::acp_v1::PermissionOption> : glz::camel_case {};
+template <>
+struct glz::meta<mitten::acp_v1::PermissionRequest> : glz::camel_case {};
+template <>
+struct glz::meta<mitten::acp_v1::SessionUpdate> : glz::camel_case {};
