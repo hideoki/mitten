@@ -69,6 +69,7 @@ struct Message {
   Role role;
   std::string text;
   bool append = false;
+  std::optional<std::string> id{};
 };
 
 using Event = std::variant<Message, ToolCall>;
@@ -83,6 +84,7 @@ public:
   enum class State {
     Starting,
     CreatingSession,
+    LoadingSession,
     AuthenticationRequired,
     Authenticating,
     Ready,
@@ -93,7 +95,7 @@ public:
 
   using Send = std::function<bool(std::string)>;
 
-  Client(std::string cwd, Send send);
+  Client(std::string cwd, Send send, std::string resume_id = {});
   void start();
   bool submit(std::string prompt);
   void cancel();
@@ -129,11 +131,12 @@ private:
     return true;
   }
 
-  void create_session();
+  void open_session();
+  void session_ready(std::string session_id);
   void on_response(const rpc::Incoming& message);
   void on_request(const rpc::Id& id, std::string_view method, std::string_view params);
   void on_notification(std::string_view method, std::string_view params);
-  void on_session_update(const SessionUpdate& update);
+  void on_session_update(const SessionUpdate& update, bool replaying = false);
   void update_tool(const ToolCall& tool, bool initial = false);
   void cancel_permissions();
   bool answer_permission(const rpc::Id& id, std::optional<std::string> option);
@@ -149,6 +152,7 @@ private:
 
   Send send_;
   std::string cwd_;
+  std::string resume_id_;
   State state_ = State::Starting;
   std::string status_ = "Initializing ACP v1";
   std::string agent_;

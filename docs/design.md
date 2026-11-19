@@ -1,6 +1,6 @@
 # Design
 
-mitten starts one agent process and creates one ACP v1 session in the current
+mitten starts one agent process and opens one ACP v1 session in the current
 working directory. Prompts contain text. The transcript and any outstanding
 permissions are held in memory.
 
@@ -11,7 +11,7 @@ permissions are held in memory.
 | `agent_config` | Read YAML or JSON presets and validate the command, arguments, and environment before launch. |
 | `stdio_transport` | Start the subprocess, frame messages by newline, and exchange queued input and output on a worker thread. |
 | `json_rpc` | Decode and validate JSON-RPC envelopes. Encode requests, notifications, and responses with typed parameters and results. |
-| `acp_v1` | Negotiate the version, create the session, and handle turns, tool updates, slash commands, authentication, and permissions. |
+| `acp_v1` | Negotiate the version, open the session, and handle turns, tool updates, slash commands, authentication, and permissions. |
 | `tui` | Edit prompts, render the transcript and connection status, scroll history, and collect permission decisions. |
 
 The transport starts the agent directly with `posix_spawnp`. Each command-line
@@ -36,9 +36,15 @@ Glaze maps the C++ member names to the case used by the ACP v1 wire format.
 
 The client requests protocol version 1 and sends an empty
 `clientCapabilities` object. It requires the agent to select version 1 before
-it creates a session. Session creation sends an empty `mcpServers` array.
-Updates for other session IDs are ignored. Early updates are buffered during
-`session/new` and applied once the agent returns the matching session ID.
+it opens a session. Both `session/new` and `session/load` send an empty
+`mcpServers` array. Updates for other session IDs are ignored. Early updates
+are buffered during `session/new` and applied once the agent returns the
+matching session ID.
+
+With `--resume`, the client checks the agent's `loadSession` capability before
+calling `session/load`. The client buffers replayed updates for the requested
+session and publishes them after a successful response. Replay includes user
+messages. Live user prompts are displayed when submitted.
 
 mitten allows one prompt at a time. `session/cancel` moves the turn to
 `Cancelling`, marks unfinished tools as cancelled, and answers pending

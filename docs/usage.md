@@ -37,6 +37,20 @@ of the agent process.
 mitten looks for `config.yaml`, `config.yml`, and `config.json` in that order and
 reads the first file it finds. All three use the same fields.
 
+## Resume a session
+
+Run `/status` in an open conversation to see its session ID. To resume it,
+start mitten from the session's working directory and use the same agent.
+
+```sh
+./build/mitten --resume SESSION_ID codex
+./build/mitten --resume SESSION_ID -- codex-acp
+```
+
+The agent must advertise ACP's `loadSession` capability. Once the agent
+finishes replaying the conversation, mitten displays the history and accepts
+new prompts in that session.
+
 ## Keybindings
 
 `C-` means Control. `M-` means Meta, typically Option configured to send Escape.

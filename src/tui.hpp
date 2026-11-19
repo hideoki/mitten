@@ -6,6 +6,6 @@
 
 namespace mitten {
 
-int run_tui(AgentCommand command, std::string cwd);
+int run_tui(AgentCommand command, std::string cwd, std::string resume_id);
 
 }  // namespace mitten

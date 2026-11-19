@@ -35,6 +35,15 @@ TEST(JsonRpc, RejectsMalformedMessagesAndConflictingResults) {
 
 class AcpV1 : public testing::Test {
 protected:
+  explicit AcpV1(std::string resume_id = {})
+      : client(
+            "/workspace",
+            [this](std::string message) {
+              sent.push_back(std::move(message));
+              return true;
+            },
+            std::move(resume_id)) {}
+
   void initialize(std::string_view result = R"({"protocolVersion":1,"agentInfo":{"name":"fixture","version":"2"}})") {
     client.start();
     reply(result);
@@ -69,10 +78,17 @@ protected:
   }
 
   std::vector<std::string> sent;
-  Client client{"/workspace", [this](std::string message) {
-                  sent.push_back(std::move(message));
-                  return true;
-                }};
+  Client client;
+};
+
+class AcpV1Resume : public AcpV1 {
+protected:
+  AcpV1Resume() : AcpV1("session") {}
+
+  void begin_loading() {
+    initialize(R"({"protocolVersion":1,"agentCapabilities":{"loadSession":true}})");
+    ASSERT_EQ(client.state(), State::LoadingSession);
+  }
 };
 
 TEST_F(AcpV1, InitializesWithNoOptionalCapabilitiesAndAppliesEarlyCommands) {
@@ -117,6 +133,106 @@ TEST_F(AcpV1, AuthenticatesOnlyAdvertisedAgentMethods) {
   EXPECT_EQ(client.state(), State::CreatingSession);
   reply(R"({"sessionId":"session"})");
   EXPECT_EQ(client.state(), State::Ready);
+}
+
+TEST_F(AcpV1Resume, LoadsHistoryBeforeAcceptingPromptsForTheSameSession) {
+  begin_loading();
+  ASSERT_EQ(sent.size(), 2);
+  EXPECT_EQ(
+      sent.back(),
+      R"({"jsonrpc":"2.0","id":2,"method":"session/load","params":{"sessionId":"session","cwd":"/workspace","mcpServers":[]}})");
+  EXPECT_FALSE(client.submit("Too early"));
+  EXPECT_EQ(sent.size(), 2);
+  client.take_events();
+
+  update(
+      R"({"sessionUpdate":"user_message_chunk","messageId":"user-1","content":{"type":"text","text":"Old prompt"}})");
+  update(R"({"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Unrelated"}})", "other");
+  for (int i = 0; i < 130; ++i) {
+    update(R"({"sessionUpdate":"agent_message_chunk","messageId":"agent-1","content":{"type":"text","text":"chunk"}})");
+  }
+  update(R"({"sessionUpdate":"tool_call","toolCallId":"old-tool","status":"completed"})");
+  EXPECT_TRUE(client.session_id().empty());
+  EXPECT_TRUE(client.take_events().empty());
+
+  reply(R"({"configOptions":[]})");
+  EXPECT_EQ(client.state(), State::Ready);
+  EXPECT_EQ(client.session_id(), "session");
+  const auto events = client.take_events();
+  ASSERT_EQ(events.size(), 132);
+  const auto& user = std::get<Message>(events.front());
+  EXPECT_EQ(user.role, Message::Role::User);
+  EXPECT_EQ(user.text, "Old prompt");
+  EXPECT_EQ(user.id, "user-1");
+  const auto& last_chunk = std::get<Message>(events[130]);
+  EXPECT_EQ(last_chunk.role, Message::Role::Agent);
+  EXPECT_EQ(last_chunk.id, "agent-1");
+  EXPECT_EQ(std::get<ToolCall>(events.back()).tool_call_id, "old-tool");
+
+  ASSERT_TRUE(client.submit("Continue"));
+  EXPECT_EQ(
+      sent.back(),
+      R"({"jsonrpc":"2.0","id":3,"method":"session/prompt","params":{"sessionId":"session","prompt":[{"type":"text","text":"Continue"}]}})");
+  update(R"({"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"Continue"}})");
+  EXPECT_EQ(client.take_events().size(), 1);
+}
+
+TEST_F(AcpV1Resume, RequiresAnAdvertisedLoadSessionCapability) {
+  initialize();
+  EXPECT_EQ(client.state(), State::Failed);
+  EXPECT_EQ(sent.size(), 1);
+  const auto events = client.take_events();
+  ASSERT_EQ(events.size(), 1);
+  EXPECT_NE(std::get<Message>(events.front()).text.find("loadSession"), std::string::npos);
+}
+
+TEST_F(AcpV1Resume, RejectsAnExplicitlyDisabledLoadSessionCapability) {
+  initialize(R"({"protocolVersion":1,"agentCapabilities":{"loadSession":false}})");
+  EXPECT_EQ(client.state(), State::Failed);
+  EXPECT_EQ(sent.size(), 1);
+}
+
+TEST_F(AcpV1Resume, RetriesTheSameLoadAfterAuthentication) {
+  initialize(
+      R"({"protocolVersion":1,"agentCapabilities":{"loadSession":true},"authMethods":[{"id":"agent","name":"Agent"}]})");
+  ASSERT_EQ(client.state(), State::LoadingSession);
+  update(R"({"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"Incomplete history"}})");
+  client.receive(R"({"jsonrpc":"2.0","id":2,"error":{"code":-32000,"message":"Sign in"}})");
+  ASSERT_EQ(client.state(), State::AuthenticationRequired);
+  client.take_events();
+  client.authenticate("agent");
+  ASSERT_EQ(client.state(), State::Authenticating);
+  reply("{}");
+  ASSERT_EQ(client.state(), State::LoadingSession);
+  EXPECT_EQ(
+      sent.back(),
+      R"({"jsonrpc":"2.0","id":4,"method":"session/load","params":{"sessionId":"session","cwd":"/workspace","mcpServers":[]}})");
+
+  update(R"({"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"Replayed history"}})");
+  reply("{}");
+  ASSERT_EQ(client.state(), State::Ready);
+  const auto events = client.take_events();
+  ASSERT_EQ(events.size(), 1);
+  EXPECT_EQ(std::get<Message>(events.front()).text, "Replayed history");
+}
+
+TEST_F(AcpV1Resume, DiscardsHistoryAndFailsWhenTheAgentRejectsTheLoad) {
+  begin_loading();
+  update(R"({"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"Incomplete history"}})");
+  client.receive(R"({"jsonrpc":"2.0","id":2,"error":{"code":-32002,"message":"Unknown session"}})");
+  EXPECT_EQ(client.state(), State::Failed);
+  EXPECT_TRUE(client.session_id().empty());
+  EXPECT_EQ(sent.size(), 2);
+  const auto events = client.take_events();
+  ASSERT_EQ(events.size(), 1);
+  EXPECT_EQ(std::get<Message>(events.front()).text, "Agent error -32002: Unknown session");
+}
+
+TEST_F(AcpV1Resume, RejectsAnInvalidLoadResult) {
+  begin_loading();
+  reply("null");
+  EXPECT_EQ(client.state(), State::Failed);
+  EXPECT_TRUE(client.session_id().empty());
 }
 
 TEST_F(AcpV1, StreamsTextAndMergesToolUpdates) {

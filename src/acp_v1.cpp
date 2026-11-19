@@ -32,16 +32,29 @@ struct InitializeParams {
   Implementation client_info{"mitten", "mitten", MITTEN_VERSION};
 };
 
+struct AgentCapabilities {
+  bool load_session = false;
+};
+
 struct InitializeResult {
   int protocol_version{};
   std::optional<Implementation> agent_info;
   std::vector<AuthMethod> auth_methods;
+  std::optional<AgentCapabilities> agent_capabilities;
 };
 
 struct NewSessionParams {
   std::string_view cwd;
   std::vector<rpc::Raw> mcp_servers{};
 };
+
+struct LoadSessionParams {
+  std::string_view session_id;
+  std::string_view cwd;
+  std::vector<rpc::Raw> mcp_servers{};
+};
+
+struct LoadSessionResult {};
 
 struct SessionId {
   std::string session_id;
@@ -66,6 +79,7 @@ struct UpdateKind {
 
 struct ContentUpdate {
   Content content;
+  std::optional<std::string> message_id;
 };
 
 struct CommandsUpdate {
@@ -91,9 +105,13 @@ struct PermissionResult {
 template <>
 struct glz::meta<mitten::acp_v1::wire::InitializeParams> : glz::camel_case {};
 template <>
+struct glz::meta<mitten::acp_v1::wire::AgentCapabilities> : glz::camel_case {};
+template <>
 struct glz::meta<mitten::acp_v1::wire::InitializeResult> : glz::camel_case {};
 template <>
 struct glz::meta<mitten::acp_v1::wire::NewSessionParams> : glz::camel_case {};
+template <>
+struct glz::meta<mitten::acp_v1::wire::LoadSessionParams> : glz::camel_case {};
 template <>
 struct glz::meta<mitten::acp_v1::wire::SessionId> : glz::camel_case {};
 template <>
@@ -104,6 +122,8 @@ template <>
 struct glz::meta<mitten::acp_v1::wire::AuthenticateParams> : glz::camel_case {};
 template <>
 struct glz::meta<mitten::acp_v1::wire::UpdateKind> : glz::camel_case {};
+template <>
+struct glz::meta<mitten::acp_v1::wire::ContentUpdate> : glz::camel_case {};
 template <>
 struct glz::meta<mitten::acp_v1::wire::CommandsUpdate> : glz::camel_case {};
 template <>
@@ -122,7 +142,8 @@ bool is_active(const ToolCall& tool) {
 
 using namespace wire;
 
-Client::Client(std::string cwd, Send send) : send_(std::move(send)), cwd_(std::move(cwd)) {}
+Client::Client(std::string cwd, Send send, std::string resume_id)
+    : send_(std::move(send)), cwd_(std::move(cwd)), resume_id_(std::move(resume_id)) {}
 
 void Client::start() {
   if (!request("initialize", InitializeParams{})) {
@@ -130,12 +151,31 @@ void Client::start() {
   }
 }
 
-void Client::create_session() {
-  state_ = State::CreatingSession;
-  status_ = "Creating session";
-  if (!request("session/new", NewSessionParams{cwd_, {}})) {
+void Client::open_session() {
+  if (resume_id_.empty()) {
+    state_ = State::CreatingSession;
+    status_ = "Creating session";
+    if (!request("session/new", NewSessionParams{cwd_})) {
+      transport_error();
+    }
+    return;
+  }
+
+  state_ = State::LoadingSession;
+  status_ = "Loading session";
+  if (!request("session/load", LoadSessionParams{resume_id_, cwd_})) {
     transport_error();
   }
+}
+
+void Client::session_ready(std::string session_id) {
+  const bool replaying = state_ == State::LoadingSession;
+  session_id_ = std::move(session_id);
+  for (const auto& update : std::exchange(early_updates_, {})) {
+    on_session_update(update, replaying);
+  }
+  state_ = State::Ready;
+  status_ = "Ready";
 }
 
 bool Client::submit(std::string prompt) {
@@ -282,12 +322,18 @@ void Client::on_response(const rpc::Incoming& message) {
         agent_ = info.title.value_or(info.name);
       }
       auth_methods_ = std::move(result->auth_methods);
-      create_session();
+      if (!resume_id_.empty() && !result->agent_capabilities.value_or(AgentCapabilities{}).load_session) {
+        state_ = State::Failed;
+        status_ = "Setup failed";
+        report("This agent does not support loading sessions (loadSession).");
+        return;
+      }
+      open_session();
       break;
     }
     case State::Authenticating:
       if (session_id_.empty()) {
-        create_session();
+        open_session();
       } else {
         state_ = State::Ready;
         status_ = "Ready";
@@ -299,12 +345,15 @@ void Client::on_response(const rpc::Incoming& message) {
         disconnected("Invalid session/new response");
         return;
       }
-      session_id_ = std::move(result->session_id);
-      state_ = State::Ready;
-      status_ = "Ready";
-      for (const auto& update : std::exchange(early_updates_, {})) {
-        on_session_update(update);
+      session_ready(std::move(result->session_id));
+      break;
+    }
+    case State::LoadingSession: {
+      if (!rpc::read<LoadSessionResult>(message.result.str)) {
+        disconnected("Invalid session/load response");
+        return;
       }
+      session_ready(std::move(resume_id_));
       break;
     }
     case State::Running:
@@ -384,7 +433,12 @@ void Client::on_notification(std::string_view method, std::string_view params) {
     report("Invalid session/update notification");
     return;
   }
-  if (state_ == State::CreatingSession) {
+  if (state_ == State::LoadingSession) {
+    // The agent replays history before confirming the load. Publish it only on success.
+    if (update->session_id == resume_id_) {
+      early_updates_.push_back(std::move(*update));
+    }
+  } else if (state_ == State::CreatingSession) {
     if (early_updates_.size() < 128) {
       early_updates_.push_back(std::move(*update));
     }
@@ -393,7 +447,7 @@ void Client::on_notification(std::string_view method, std::string_view params) {
   }
 }
 
-void Client::on_session_update(const SessionUpdate& update) {
+void Client::on_session_update(const SessionUpdate& update, bool replaying) {
   if (session_id_.empty() || update.session_id != session_id_) {
     return;
   }
@@ -410,16 +464,22 @@ void Client::on_session_update(const SessionUpdate& update) {
     if (const auto data = rpc::read<ToolCall>(update.update.str); data && !data->tool_call_id.empty()) {
       update_tool(*data, kind->session_update == "tool_call");
     }
-  } else if (kind->session_update == "agent_message_chunk" || kind->session_update == "agent_thought_chunk") {
-    if (const auto data = rpc::read<ContentUpdate>(update.update.str); data && !data->content.type.empty()) {
-      const auto role = kind->session_update == "agent_message_chunk" ? Message::Role::Agent : Message::Role::Thought;
+  } else if (kind->session_update == "agent_message_chunk" || kind->session_update == "agent_thought_chunk" ||
+             (replaying && kind->session_update == "user_message_chunk")) {
+    if (auto data = rpc::read<ContentUpdate>(update.update.str); data && !data->content.type.empty()) {
+      auto role = Message::Role::Agent;
+      if (kind->session_update == "agent_thought_chunk") {
+        role = Message::Role::Thought;
+      } else if (kind->session_update == "user_message_chunk") {
+        role = Message::Role::User;
+      }
       const auto& content = data->content;
       auto text = content.type == "text" ? content.text.value_or("") : "[" + content.type + "]";
       if (content.type != "text" && content.uri) {
         text += " " + *content.uri;
       }
       if (!text.empty()) {
-        events_.emplace_back(Message{role, std::move(text), true});
+        events_.emplace_back(Message{role, std::move(text), true, std::move(data->message_id)});
       }
     }
   }

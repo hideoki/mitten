@@ -145,7 +145,7 @@ public:
       }
     } else if (const auto& message = std::get<Message>(event); message.append && !entries_.empty()) {
       auto* previous = std::get_if<Message>(&entries_.back());
-      if (previous && previous->role == message.role) {
+      if (previous && previous->role == message.role && previous->id == message.id) {
         previous->text += message.text;
         invalidate(entries_.size() - 1);
         return;
@@ -227,10 +227,12 @@ private:
 
 class Tui {
 public:
-  Tui(AgentCommand command, std::string cwd)
+  Tui(AgentCommand command, std::string cwd, std::string resume_id)
       : command_name_(command.argv.front()),
         transport_(std::move(command), [this] { screen_.PostEvent(Event::Custom); }),
-        client_(std::move(cwd), [this](std::string frame) { return transport_.send(std::move(frame)); }) {
+        client_(
+            std::move(cwd), [this](std::string frame) { return transport_.send(std::move(frame)); },
+            std::move(resume_id)) {
     screen_.ForceHandleCtrlC(false);
     auto options = InputOption::Default();
     options.cursor_position = &cursor_;
@@ -559,6 +561,8 @@ private:
 
 }  // namespace
 
-int run_tui(AgentCommand command, std::string cwd) { return Tui(std::move(command), std::move(cwd)).run(); }
+int run_tui(AgentCommand command, std::string cwd, std::string resume_id) {
+  return Tui(std::move(command), std::move(cwd), std::move(resume_id)).run();
+}
 
 }  // namespace mitten

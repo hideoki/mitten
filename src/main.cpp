@@ -1,9 +1,11 @@
 #include <unistd.h>
 
+#include <algorithm>
 #include <cli/argument.hh>
 #include <cli/parser.hh>
 #include <filesystem>
 #include <iostream>
+#include <iterator>
 
 #include "tui.hpp"
 
@@ -12,6 +14,7 @@ namespace {
 struct Args {
   cli::Description description{"Interactive ACP v1 client. Use mitten -- AGENT [ARG ...] or mitten PRESET."};
   cli::Help<> help{{.help = "Show help"}};
+  cli::StringOption<"resume"> resume{{.help = "Load an existing ACP session by ID"}};
   cli::Positional<std::string, cli::nargs::one_or_more> agent{
       {.help = "Agent preset or command and arguments", .presence = cli::required}};
 };
@@ -34,7 +37,15 @@ std::expected<mitten::AgentCommand, std::string> resolve_command(bool explicit_c
 
 int main(int argc, char** argv) {
   auto args = cli::parse_or_exit<Args>(argc, argv);
-  auto command = resolve_command(argc > 1 && std::string_view(argv[1]) == "--", args.agent.value());
+  if (args.resume.provided() && args.resume.value().empty()) {
+    std::cerr << "--resume requires a non-empty session ID.\n";
+    return 1;
+  }
+
+  const auto end = argv + argc;
+  const auto separator = std::find_if(argv + 1, end, [](std::string_view argument) { return argument == "--"; });
+  const bool explicit_command = separator != end && end - separator - 1 == std::ssize(args.agent.value());
+  auto command = resolve_command(explicit_command, std::move(args.agent.value()));
   if (!command) {
     std::cerr << command.error() << '\n';
     return 1;
@@ -52,5 +63,5 @@ int main(int argc, char** argv) {
     return 1;
   }
 
-  return mitten::run_tui(std::move(*command), cwd.string());
+  return mitten::run_tui(std::move(*command), cwd.string(), std::move(args.resume.value()));
 }
