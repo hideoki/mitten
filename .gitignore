@@ -1,0 +1,21 @@
+*.out
+build
+.vscode
+.idea/
+cmake-build-*/
+**/BuildInfo.hpp
+**/build_info.hpp
+*result.png
+keep/
+.gemini/
+!.gemini/settings.json
+.geminiignore
+tmp/
+
+# Local agent-client state
+.antigravitycli/
+/.codex/...
+
+# Local environment / tools
+.venv/
+mcp.json
