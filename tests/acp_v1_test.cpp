@@ -245,6 +245,26 @@ TEST_F(AcpV1, PreservesTheCurrentSessionUntilASwitchSucceeds) {
   EXPECT_EQ(std::get<Message>(events.back()).text, "Previous prompt");
 }
 
+TEST_F(AcpV1, KeepsLiveUpdatesOnFailedLoadAndPublishesOnlyTheNewHistoryOnSuccess) {
+  initialize(R"({"protocolVersion":1,"agentCapabilities":{"loadSession":true}})");
+  reply(R"({"sessionId":"session"})");
+  const acp_v1::SessionInfo target{"past", "/previous", {}, {}};
+  ASSERT_TRUE(client.load_session(target));
+  update(R"({"sessionUpdate":"usage_update","used":1,"size":20})");
+  update(R"({"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Discarded"}})", "past");
+  client.receive(R"({"jsonrpc":"2.0","id":3,"error":{"code":-32002,"message":"Unknown session"}})");
+  ASSERT_TRUE(client.context_usage());
+  EXPECT_EQ(client.context_usage()->used, 1);
+
+  ASSERT_TRUE(client.load_session(target));
+  update(R"({"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Old session"}})");
+  update(R"({"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"New history"}})", "past");
+  reply("{}");
+  const auto events = client.take_events();
+  ASSERT_EQ(events.size(), 1);
+  EXPECT_EQ(std::get<Message>(events.front()).text, "New history");
+}
+
 TEST_F(AcpV1, AuthenticatesOnlyAdvertisedAgentMethods) {
   initialize(
       R"({"protocolVersion":1,"authMethods":[{"id":"shell","name":"Terminal","type":"terminal"},{"id":"agent","name":"Agent"}]})");
@@ -466,6 +486,20 @@ TEST_F(AcpV1, ScopesQuestionsAndClearsThemOnCancellation) {
   EXPECT_EQ(client.form(), nullptr);
   client.receive(R"({"jsonrpc":"2.0","id":2,"result":{"sessionId":"session"}})");
   EXPECT_EQ(client.state(), State::Ready);
+}
+
+TEST_F(AcpV1, CancelsQuestionsArrivingWhileTheTurnIsCancelling) {
+  ready();
+  ASSERT_TRUE(client.submit("Prompt"));
+  client.cancel();
+  for (const auto scope : {R"("sessionId":"session")", R"("requestId":3)"}) {
+    client.receive(R"({"jsonrpc":"2.0","id":9,"method":"elicitation/create","params":{)" + std::string(scope) +
+                   R"(,"mode":"form","message":"Continue?","requestedSchema":{"type":"object","properties":{}}}})");
+    EXPECT_FALSE(client.form());
+    EXPECT_EQ(sent.back(), R"({"jsonrpc":"2.0","id":9,"result":{"action":"cancel"}})");
+  }
+  client.receive(R"({"jsonrpc":"2.0","id":3,"result":{"stopReason":"cancelled"}})");
+  EXPECT_TRUE(client.submit("Next prompt"));
 }
 
 TEST_F(AcpV1, RepliesWithExplicitSelectionAndPreservesPermissionIdType) {

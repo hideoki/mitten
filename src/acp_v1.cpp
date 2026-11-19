@@ -690,6 +690,7 @@ void Client::on_response(const rpc::Incoming& message) {
       }
       auto target = std::exchange(load_target_, {});
       cwd_ = std::move(target->cwd);
+      if (!session_id_.empty()) events_.clear();
       commands_.clear();
       turn_tools_.clear();
       config_options_.clear();
@@ -796,6 +797,10 @@ void Client::on_form_request(const rpc::Id& id, std::string_view params) {
   if (std::ranges::contains(forms_, id, &PendingForm::id)) {
     return;
   }
+  if (state_ == State::Cancelling) {
+    send_form_answer(id, FormAction::Cancel);
+    return;
+  }
   auto fields = read_form_schema(request->requested_schema->str);
   if (!fields) {
     respond_error(id, -32602, fields.error());
@@ -835,11 +840,9 @@ void Client::on_notification(std::string_view method, std::string_view params) {
     report("Invalid session/update notification");
     return;
   }
-  if (state_ == State::LoadingSession) {
+  if (state_ == State::LoadingSession && update->session_id == load_target_->session_id) {
     // The agent replays history before confirming the load. Publish it only on success.
-    if (update->session_id == load_target_->session_id) {
-      early_updates_.push_back(std::move(*update));
-    }
+    early_updates_.push_back(std::move(*update));
   } else if (state_ == State::CreatingSession) {
     if (early_updates_.size() < 128) {
       early_updates_.push_back(std::move(*update));
