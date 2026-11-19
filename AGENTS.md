@@ -7,6 +7,20 @@
 - Read relevant existing instructions, documentation and build definitions before making changes.
 - Make reasonable implementation decisions independently. Ask only when a missing decision materially affects the outcome.
 
+## Repository layout
+
+- `src/` contains the application and its private headers. Keep each component's header beside its implementation.
+  - `main.cpp` handles command-line parsing and selects the agent command. `tui.cpp` handles FTXUI rendering and input.
+  - `agent_config.*` reads and validates agent presets.
+  - `stdio_transport.*` manages the agent subprocess, message framing, and I/O on a worker thread.
+  - `json_rpc.*` handles JSON-RPC envelopes. `acp_v1.*` handles ACP v1 messages and session state.
+- `tests/` contains GoogleTest sources. Register new test source files in `tests/CMakeLists.txt`.
+- `docs/` contains the [design](docs/design.md) and [usage](docs/usage.md) guides. `README.md` gives the build and launch commands.
+
+Define dependencies and application targets in the root `CMakeLists.txt`.
+`mitten_core` contains the configuration, transport, JSON-RPC, and ACP code shared by
+`mitten` and `mitten_tests`. Keep the FTXUI and CLI20 dependencies on the `mitten` executable.
+
 ## Coding style
 
 - Use C++23 and follow existing interfaces and conventions.
