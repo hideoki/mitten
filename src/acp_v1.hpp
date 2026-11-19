@@ -107,6 +107,7 @@ public:
   State state() const { return state_; }
   std::string_view status() const { return status_; }
   std::string_view agent() const { return agent_; }
+  std::string_view cwd() const { return cwd_; }
   std::string_view session_id() const { return session_id_; }
   const std::vector<Command>& commands() const { return commands_; }
   const std::vector<AuthMethod>& auth_methods() const { return auth_methods_; }

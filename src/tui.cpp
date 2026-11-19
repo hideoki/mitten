@@ -61,6 +61,33 @@ std::string display_text(std::string_view input, bool multiline = true) {
   return output;
 }
 
+std::string fit_tail(std::string text, int width) {
+  if (width <= 0) {
+    return {};
+  }
+  if (string_width(text) <= width) {
+    return text;
+  }
+
+  const auto glyphs = Utf8ToGlyphs(text);
+  auto first = glyphs.size();
+  int remaining = width - 1;
+  while (first > 0) {
+    const int glyph_width = string_width(glyphs[first - 1]);
+    if (glyph_width > remaining) {
+      break;
+    }
+    remaining -= glyph_width;
+    --first;
+  }
+
+  std::string shortened = "…";
+  for (const auto& glyph : glyphs | std::views::drop(first)) {
+    shortened += glyph;
+  }
+  return shortened;
+}
+
 struct Row {
   std::string text;
   Color color = Color::Default;
@@ -465,6 +492,19 @@ private:
 
   std::string agent_name() const { return client_.agent().empty() ? command_name_ : std::string(client_.agent()); }
 
+  Element render_header(int width, bool attention) const {
+    const auto status = display_text(client_.status(), false);
+    const int available = std::max(0, width - string_width(status) - 2);
+    auto cwd = display_text(client_.cwd(), false);
+    const int agent_width = available - 2 - std::min(string_width(cwd), available / 2);
+    const auto agent = fit_tail(display_text(agent_name(), false), agent_width);
+    const auto agent_label = agent.empty() ? std::string{} : agent + "  ";
+    cwd = fit_tail(std::move(cwd), available - string_width(agent_label));
+
+    return hbox({text(cwd) | bold | color(ACCENT) | flex, text("  " + agent_label),
+                 text(status) | color(attention ? ATTENTION : ACCENT) | bold});
+  }
+
   Element render_permission(const acp_v1::PermissionRequest& request, int width) {
     std::vector<Row> rows;
     wrap(rows, "Permission request", width, ATTENTION, true);
@@ -507,12 +547,8 @@ private:
                    : std::clamp(static_cast<int>(std::ranges::count(draft_, '\n')) + 1, 1, std::clamp(lines / 4, 1, 5));
     const int matches_height = std::min(static_cast<int>(matches.size()), std::clamp(lines / 6, 0, 5));
     pane_height_ = std::max(1, lines - 4 - input_height - matches_height);
-    const auto status_color = permission || client_.state() == State::Failed ? ATTENTION : ACCENT;
-    auto header = hbox({text("mitten") | bold | color(ACCENT), text("  " + display_text(agent_name(), false)) | flex,
-                        text(display_text(client_.status(), false)) | color(status_color) | bold});
-
     Elements layout{
-        std::move(header),
+        render_header(width, permission || client_.state() == State::Failed),
         separator(),
         permission ? render_permission(*permission, width) : transcript_.render(width, pane_height_),
         separator(),
