@@ -1,8 +1,8 @@
 #include "agent_config.hpp"
 
 #include <gtest/gtest.h>
-#include <unistd.h>
 
+#include <cstdlib>
 #include <fstream>
 
 namespace mitten {
@@ -11,38 +11,89 @@ namespace {
 class AgentConfig : public testing::Test {
 protected:
   void SetUp() override {
-    path = (std::filesystem::temp_directory_path() / "mitten-config.XXXXXX").string();
-    const int fd = mkstemp(path.data());
-    ASSERT_NE(fd, -1);
-    close(fd);
+    auto path = (std::filesystem::temp_directory_path() / "mitten-config.XXXXXX").string();
+    ASSERT_NE(mkdtemp(path.data()), nullptr);
+    directory = path;
   }
 
   void TearDown() override {
     std::error_code error;
-    std::filesystem::remove(path, error);
+    std::filesystem::remove_all(directory, error);
   }
 
-  void write(std::string_view json) { std::ofstream(path) << json; }
+  void write(std::string_view contents, std::string_view filename = "config.json") {
+    std::ofstream(directory / filename) << contents;
+  }
 
-  std::string path;
+  std::filesystem::path directory;
 };
 
-TEST_F(AgentConfig, LoadsCommandArgumentsAndEnvironment) {
+TEST_F(AgentConfig, LoadsLegacyJson) {
   write(
       R"({"agents":{"demo":{"command":"/path with spaces/agent","args":["--stdio","with spaces",""],"env":{"KEY":"a=b"}}}})");
-  const auto preset = load_agent_preset(path, "demo");
+  const auto preset = load_agent_preset(directory, "demo");
   ASSERT_TRUE(preset) << preset.error();
   EXPECT_EQ(preset->argv, (std::vector<std::string>{"/path with spaces/agent", "--stdio", "with spaces", ""}));
   EXPECT_EQ(preset->env.at("KEY"), "a=b");
 }
 
+TEST_F(AgentConfig, LoadsYamlWithCommentsArgumentsAndEnvironment) {
+  write(R"(
+# Preset for the fixture agent
+agents:
+  demo:
+    command: /path with spaces/agent
+    args:
+      - --stdio
+      - "with spaces: # literal"
+      - "" # An empty argument
+    env:
+      KEY: 'a=b # value'
+      FLAG: "1"
+)",
+        "config.yaml");
+  const auto preset = load_agent_preset(directory, "demo");
+  ASSERT_TRUE(preset) << preset.error();
+  EXPECT_EQ(preset->argv,
+            (std::vector<std::string>{"/path with spaces/agent", "--stdio", "with spaces: # literal", ""}));
+  EXPECT_EQ(preset->env.at("KEY"), "a=b # value");
+  EXPECT_EQ(preset->env.at("FLAG"), "1");
+}
+
+TEST_F(AgentConfig, SelectsYamlBeforeYmlAndJson) {
+  write(R"({"agents":{"demo":{"command":"json-agent"}}})");
+  write("agents: {demo: {command: yml-agent}}\n", "config.yml");
+  auto preset = load_agent_preset(directory, "demo");
+  ASSERT_TRUE(preset) << preset.error();
+  EXPECT_EQ(preset->argv, (std::vector<std::string>{"yml-agent"}));
+
+  write("agents: {demo: {command: yaml-agent}}\n", "config.yaml");
+  preset = load_agent_preset(directory, "demo");
+  ASSERT_TRUE(preset) << preset.error();
+  EXPECT_EQ(preset->argv, (std::vector<std::string>{"yaml-agent"}));
+}
+
+TEST_F(AgentConfig, ReportsInvalidYamlEvenWhenLegacyJsonExists) {
+  write(R"({"agents":{"demo":{"command":"json-agent"}}})");
+  for (const auto invalid : {
+           "agents: {demo: {command: yaml-agent, args: [hidden fixture value}}\n",
+           "agents: {demo: {command: yaml-agent, env: {BAD=KEY: hidden fixture value}}}\n",
+           "agents: {demo: {command: yaml-agent, args: [\"hidden fixture value\\0\"]}}\n",
+       }) {
+    write(invalid, "config.yaml");
+    const auto preset = load_agent_preset(directory, "demo");
+    ASSERT_FALSE(preset);
+    EXPECT_EQ(preset.error().find("hidden fixture value"), std::string::npos);
+  }
+}
+
 TEST_F(AgentConfig, AllowsACommandOnlyAndReportsAnUnknownPreset) {
-  write(R"({"agents":{"demo":{"command":"my-agent"}}})");
-  const auto preset = load_agent_preset(path, "demo");
+  write("agents:\n  demo:\n    command: my-agent\n", "config.yaml");
+  const auto preset = load_agent_preset(directory, "demo");
   ASSERT_TRUE(preset) << preset.error();
   EXPECT_EQ(preset->argv, (std::vector<std::string>{"my-agent"}));
   EXPECT_TRUE(preset->env.empty());
-  const auto missing = load_agent_preset(path, "missing");
+  const auto missing = load_agent_preset(directory, "missing");
   ASSERT_FALSE(missing);
   EXPECT_NE(missing.error().find("Unknown agent preset"), std::string::npos);
 }
@@ -55,10 +106,16 @@ TEST_F(AgentConfig, RejectsInvalidConfigWithoutIncludingItsContentInErrors) {
            R"({"agents":{"demo":{"command":"agent","env":{"KEY":"hidden fixture value"}}}} false)",
        }) {
     write(json);
-    const auto preset = load_agent_preset(path, "demo");
+    const auto preset = load_agent_preset(directory, "demo");
     ASSERT_FALSE(preset);
     EXPECT_EQ(preset.error().find("hidden fixture value"), std::string::npos);
   }
+}
+
+TEST_F(AgentConfig, SuggestsYamlWhenNoPresetFileExists) {
+  const auto preset = load_agent_preset(directory, "demo");
+  ASSERT_FALSE(preset);
+  EXPECT_NE(preset.error().find((directory / "config.yaml").string()), std::string::npos);
 }
 
 }  // namespace

@@ -14,7 +14,8 @@ struct AgentCommand {
   std::map<std::string, std::string, std::less<>> env;
 };
 
-std::expected<std::filesystem::path, std::string> agent_config_path();
-std::expected<AgentCommand, std::string> load_agent_preset(const std::filesystem::path& config, std::string_view name);
+std::expected<std::filesystem::path, std::string> agent_config_directory();
+std::expected<AgentCommand, std::string> load_agent_preset(const std::filesystem::path& directory,
+                                                           std::string_view name);
 
 }  // namespace mitten

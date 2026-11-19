@@ -8,7 +8,7 @@ permissions are held in memory.
 
 | Component | Responsibility |
 | --- | --- |
-| `agent_config` | Read JSON presets and validate the command, arguments, and environment before launch. |
+| `agent_config` | Read YAML or JSON presets and validate the command, arguments, and environment before launch. |
 | `stdio_transport` | Start the subprocess, frame messages by newline, and exchange queued input and output on a worker thread. |
 | `json_rpc` | Decode and validate JSON-RPC envelopes. Encode requests, notifications, and responses with typed parameters and results. |
 | `acp_v1` | Negotiate the version, create the session, and handle turns, tool updates, slash commands, authentication, and permissions. |

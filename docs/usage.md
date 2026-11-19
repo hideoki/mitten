@@ -19,26 +19,23 @@ Use `/auth ID` to start one of those methods.
 
 ## Agent presets
 
-Save presets in `~/.config/mitten/config.json`. If `XDG_CONFIG_HOME` is an
-absolute path, use `$XDG_CONFIG_HOME/mitten/config.json`.
+Save presets in `~/.config/mitten/config.yaml`. If `XDG_CONFIG_HOME` is an
+absolute path, use `$XDG_CONFIG_HOME/mitten/config.yaml`.
 
-```json
-{
-  "agents": {
-    "codex": {
-      "command": "codex-acp",
-      "args": [],
-      "env": {
-        "NO_BROWSER": "1"
-      }
-    }
-  }
-}
+```yaml
+agents:
+  codex:
+    command: codex-acp
+    env:
+      NO_BROWSER: "1"
 ```
 
 Start the preset with `./build/mitten codex`. Only `command` is required. Each
 item in `args` becomes one argument. Values in `env` override the environment
 of the agent process.
+
+mitten looks for `config.yaml`, `config.yml`, and `config.json` in that order and
+reads the first file it finds. All three use the same fields.
 
 ## Keybindings
 

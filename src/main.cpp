@@ -26,8 +26,8 @@ std::expected<mitten::AgentCommand, std::string> resolve_command(bool explicit_c
   if (args.size() != 1) {
     return std::unexpected("Use mitten PRESET or mitten -- AGENT [ARG ...].");
   }
-  return mitten::agent_config_path().and_then(
-      [&](const auto& path) { return mitten::load_agent_preset(path, args[0]); });
+  return mitten::agent_config_directory().and_then(
+      [&](const auto& directory) { return mitten::load_agent_preset(directory, args[0]); });
 }
 
 }  // namespace
