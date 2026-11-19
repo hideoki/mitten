@@ -1,0 +1,564 @@
+#include "tui.hpp"
+
+#include <algorithm>
+#include <array>
+#include <ftxui/component/app.hpp>
+#include <ftxui/component/component.hpp>
+#include <ftxui/component/event.hpp>
+#include <ftxui/dom/elements.hpp>
+#include <ftxui/screen/string.hpp>
+#include <map>
+#include <ranges>
+#include <utility>
+
+#include "acp_v1.hpp"
+#include "stdio_transport.hpp"
+
+namespace mitten {
+namespace {
+
+using namespace ftxui;
+using acp_v1::Message;
+using acp_v1::ToolCall;
+using State = acp_v1::Client::State;
+
+const Color ACCENT = Color::CyanLight;
+const Color MUTED = Color::GrayLight;
+const Color ATTENTION = Color::YellowLight;
+
+struct SlashCommand {
+  std::string_view name;
+  std::string_view description;
+  bool accepts_argument = false;
+};
+
+constexpr std::array LOCAL_COMMANDS{
+    SlashCommand{"help", "Show keybindings and slash commands"},
+    SlashCommand{"status", "Show connection and session details"},
+    SlashCommand{"cancel", "Cancel the current turn"},
+    SlashCommand{"auth", "List sign-in methods or authenticate with /auth ID", true},
+    SlashCommand{"quit", "Exit mitten and stop the agent"},
+};
+
+constexpr std::string_view KEY_HELP =
+    "Enter sends · C-o inserts a newline\n"
+    "C-a/C-e move to line ends · C-b/C-f move the cursor · M-b/M-f move by word\n"
+    "C-p/C-n move by line · C-d/C-h delete · C-k cuts to the end of the line · C-y pastes\n"
+    "M-v and C-v scroll by page · mouse wheel scrolls by line · M-> follows new output\n"
+    "Tab completes a slash command · C-g or C-c cancels · C-x C-c exits";
+
+std::string display_text(std::string_view input, bool multiline = true) {
+  std::string output;
+  for (const unsigned char byte : input) {
+    if (byte == '\n') {
+      output += multiline ? '\n' : ' ';
+    } else if (byte == '\t') {
+      output += "    ";
+    } else if (byte >= 32 && byte != 127) {
+      output += static_cast<char>(byte);
+    }
+  }
+  return output;
+}
+
+struct Row {
+  std::string text;
+  Color color = Color::Default;
+  bool bold = false;
+};
+
+void wrap(std::vector<Row>& rows, std::string_view value, int width, Color color = Color::Default, bool bold = false) {
+  const auto clean = display_text(value);
+  for (const auto part : std::views::split(clean, '\n')) {
+    std::string line;
+    int columns = 0;
+    const auto line_text = std::string_view(part);
+    for (const auto& glyph : Utf8ToGlyphs(line_text)) {
+      const int glyph_width = string_width(glyph);
+      if (columns > 0 && columns + glyph_width > width) {
+        rows.push_back({std::exchange(line, {}), color, bold});
+        columns = 0;
+      }
+      line += glyph;
+      columns += glyph_width;
+    }
+    rows.push_back({std::move(line), color, bold});
+  }
+}
+
+void describe_tool(std::vector<Row>& rows, const ToolCall& tool, int width) {
+  if (tool.kind) {
+    wrap(rows, "Kind  " + *tool.kind, width, MUTED);
+  }
+  if (tool.locations) {
+    for (const auto& location : *tool.locations) {
+      const auto suffix = location.line ? ":" + std::to_string(*location.line) : "";
+      wrap(rows, location.path + suffix, width);
+    }
+  }
+  if (tool.rawInput) {
+    wrap(rows, tool.rawInput->str, width);
+  }
+  if (tool.content) {
+    for (const auto& item : *tool.content) {
+      if (item.path) {
+        wrap(rows, *item.path, width);
+      }
+      if (item.content && item.content->text) {
+        wrap(rows, *item.content->text, width);
+      }
+    }
+  }
+}
+
+int last_page(std::size_t rows, int height) { return std::max(0, static_cast<int>(rows) - height); }
+
+Element render_rows(const std::vector<Row>& rows, int top, int height, int highlight_start = -1,
+                    int highlight_end = -1) {
+  Elements lines;
+  for (int index = top; index < static_cast<int>(rows.size()) && index < top + height; ++index) {
+    const auto& row = rows[index];
+    auto element = text(row.text) | color(row.color);
+    if (row.bold) {
+      element = element | bold;
+    }
+    if (index >= highlight_start && index < highlight_end) {
+      element = element | inverted;
+    }
+    lines.push_back(std::move(element));
+  }
+  if (top + height >= static_cast<int>(rows.size())) {
+    lines.push_back(filler());
+  }
+  return vbox(std::move(lines)) | size(HEIGHT, EQUAL, height);
+}
+
+class Transcript {
+public:
+  void add(acp_v1::Event event) {
+    if (auto* tool = std::get_if<ToolCall>(&event)) {
+      const auto [entry, inserted] = tools_.try_emplace(tool->toolCallId, entries_.size());
+      if (!inserted) {
+        entries_[entry->second] = std::move(event);
+        invalidate(entry->second);
+        return;
+      }
+    } else if (const auto& message = std::get<Message>(event); message.append && !entries_.empty()) {
+      auto* previous = std::get_if<Message>(&entries_.back());
+      if (previous && previous->role == message.role) {
+        previous->text += message.text;
+        invalidate(entries_.size() - 1);
+        return;
+      }
+    }
+    entries_.push_back(std::move(event));
+  }
+
+  void scroll(int lines) {
+    const int bottom = last_page(rows_.size(), height_);
+    const int next = std::clamp(top_.value_or(bottom) + lines, 0, bottom);
+    top_ = next < bottom ? std::optional{next} : std::nullopt;
+  }
+
+  void follow() { top_.reset(); }
+  bool following() const { return !top_; }
+
+  Element render(int width, int height) {
+    height_ = height;
+    if (width != width_) {
+      width_ = width;
+      invalidate(0);
+    }
+    for (auto index = row_offsets_.size(); index < entries_.size(); ++index) {
+      row_offsets_.push_back(rows_.size());
+      if (index != 0) {
+        rows_.push_back({});
+      }
+      if (const auto* message = std::get_if<Message>(&entries_[index])) {
+        render_message(*message, width);
+      } else {
+        const auto& tool = std::get<ToolCall>(entries_[index]);
+        const auto status = tool.status.value_or("pending");
+        wrap(rows_, "Tool · " + status + " · " + tool.title.value_or(tool.toolCallId), width, ATTENTION, true);
+      }
+    }
+
+    const int bottom = last_page(rows_.size(), height);
+    if (top_ && *top_ >= bottom) {
+      follow();
+    }
+    return render_rows(rows_, top_.value_or(bottom), height);
+  }
+
+private:
+  void invalidate(std::size_t index) {
+    if (index < row_offsets_.size()) {
+      rows_.resize(row_offsets_[index]);
+      row_offsets_.resize(index);
+    }
+  }
+
+  void render_message(const Message& message, int width) {
+    switch (message.role) {
+      case Message::Role::User:
+        wrap(rows_, "You", width, ACCENT, true);
+        break;
+      case Message::Role::Agent:
+        wrap(rows_, "Agent", width, Color::GreenLight, true);
+        break;
+      case Message::Role::Thought:
+        wrap(rows_, "Thinking", width, MUTED, true);
+        break;
+      case Message::Role::System:
+        wrap(rows_, "mitten", width, ATTENTION, true);
+        break;
+    }
+    wrap(rows_, message.text, width, message.role == Message::Role::Thought ? MUTED : Color::Default);
+  }
+
+  std::vector<acp_v1::Event> entries_;
+  std::map<std::string, std::size_t, std::less<>> tools_;
+  std::vector<Row> rows_;
+  std::vector<std::size_t> row_offsets_;
+  std::optional<int> top_;
+  int width_ = 0;
+  int height_ = 0;
+};
+
+class Tui {
+public:
+  Tui(std::vector<std::string> command, std::string cwd)
+      : command_name_(command.front()),
+        transport_(std::move(command), [this] { screen_.PostEvent(Event::Custom); }),
+        client_(std::move(cwd), [this](std::string frame) { return transport_.send(std::move(frame)); }) {
+    screen_.ForceHandleCtrlC(false);
+    auto options = InputOption::Default();
+    options.cursor_position = &cursor_;
+    input_ = Input(&draft_, "Type a prompt or /help", options);
+  }
+
+  int run() {
+    client_.start();
+    auto component = Renderer(input_, [this] { return render(); });
+    screen_.Loop(CatchEvent(component, [this](Event event) { return handle(std::move(event)); }));
+    client_.cancel();
+    return client_.state() == State::Failed ? 1 : 0;
+  }
+
+private:
+  void update() {
+    auto batch = transport_.drain();
+    for (const auto& message : batch.messages) {
+      client_.receive(message);
+    }
+    if (!batch.disconnect_reason.empty()) {
+      client_.disconnected(std::move(batch.disconnect_reason));
+    }
+    for (auto& event : client_.take_events()) {
+      transcript_.add(std::move(event));
+    }
+    const auto sequence = client_.permission_sequence();
+    if (sequence != permission_sequence_) {
+      permission_sequence_ = sequence;
+      permission_choice_.reset();
+      permission_top_ = 0;
+      reveal_choice_ = false;
+    }
+  }
+
+  void say(std::string text) {
+    transcript_.add(Message{Message::Role::System, std::move(text)});
+    transcript_.follow();
+  }
+
+  std::vector<SlashCommand> suggestions() const {
+    std::vector<SlashCommand> matches;
+    if (!draft_.starts_with('/') || draft_.find_first_of(" \t\n") != std::string::npos) {
+      return matches;
+    }
+    const bool agent_only = draft_.starts_with("//");
+    const auto prefix = std::string_view(draft_).substr(agent_only ? 2 : 1);
+    if (!agent_only) {
+      for (auto entry : LOCAL_COMMANDS) {
+        if (entry.name.starts_with(prefix)) {
+          matches.push_back(entry);
+        }
+      }
+    }
+    for (const auto& command : client_.commands()) {
+      if (!command.name.empty() && command.name.starts_with(prefix) &&
+          (agent_only ||
+           std::ranges::find(LOCAL_COMMANDS, command.name, &SlashCommand::name) == LOCAL_COMMANDS.end())) {
+        matches.push_back({command.name, command.description, command.input.has_value()});
+      }
+    }
+    return matches;
+  }
+
+  void show_help() {
+    std::string help{KEY_HELP};
+    help += "\n\nLocal commands";
+    for (const auto& command : LOCAL_COMMANDS) {
+      help += "\n/" + std::string(command.name) + "  " + std::string(command.description);
+    }
+    if (!client_.commands().empty()) {
+      help += "\n\nAgent commands";
+      for (const auto& command : client_.commands()) {
+        help += "\n/" + command.name;
+        if (command.input) {
+          help += " " + command.input->hint;
+        }
+        help += "  " + command.description;
+      }
+      help += "\nUse //command to send a slash command directly to the agent.";
+    }
+    say(std::move(help));
+  }
+
+  void submit() {
+    if (draft_.find_first_not_of(" \r\n\t") == std::string::npos) {
+      return;
+    }
+    const auto last = draft_.find_last_not_of(" \t");
+    const auto command = std::string_view(draft_).substr(0, last + 1);
+    if (command == "/quit") {
+      screen_.Exit();
+    } else if (command == "/help") {
+      show_help();
+    } else if (command == "/status") {
+      say("ACP v1 · " + agent_name() + "\n" + std::string(client_.status()) +
+          (client_.session_id().empty() ? "" : "\nSession  " + std::string(client_.session_id())));
+    } else if (command == "/cancel") {
+      client_.cancel();
+    } else if (command == "/auth") {
+      std::string text = "Sign in with the agent before starting mitten.";
+      for (const auto& method : client_.auth_methods()) {
+        if (!method.type || *method.type == "agent") {
+          text += "\n/auth " + method.id + "  " + method.name;
+        }
+      }
+      say(std::move(text));
+    } else if (command.starts_with("/auth ")) {
+      auto id = command.substr(6);
+      id.remove_prefix(std::min(id.find_first_not_of(' '), id.size()));
+      client_.authenticate(id);
+    } else if (client_.submit(draft_.starts_with("//") ? draft_.substr(1) : draft_)) {
+      transcript_.follow();
+    } else {
+      return;
+    }
+    draft_.clear();
+    cursor_ = 0;
+  }
+
+  void move_choice(int step) {
+    const auto* request = client_.permission();
+    if (request) {
+      const int size = static_cast<int>(request->options.size());
+      const int current = permission_choice_.value_or(step > 0 ? -1 : size);
+      permission_choice_ = std::clamp(current + step, 0, size - 1);
+      reveal_choice_ = true;
+    }
+  }
+
+  bool handle(Event event) {
+    update();
+    if (event == Event::Custom) {
+      return true;
+    }
+    if (event == Event::CtrlX) {
+      ctrl_x_ = true;
+      return true;
+    }
+    if (std::exchange(ctrl_x_, false) && event == Event::CtrlC) {
+      screen_.Exit();
+      return true;
+    }
+    if (event == Event::CtrlG || event == Event::CtrlC) {
+      client_.cancel();
+      return true;
+    }
+
+    int scroll = 0;
+    if (event == Event::PageUp || event == Event::AltV) scroll = -std::max(1, pane_height_ - 1);
+    if (event == Event::PageDown || event == Event::CtrlV) scroll = std::max(1, pane_height_ - 1);
+    if (event.is_mouse() && event.mouse().button == Mouse::WheelUp) scroll = -3;
+    if (event.is_mouse() && event.mouse().button == Mouse::WheelDown) scroll = 3;
+    if (scroll != 0) {
+      if (client_.permission()) {
+        permission_top_ = std::clamp(permission_top_ + scroll, 0, permission_bottom_);
+      } else {
+        transcript_.scroll(scroll);
+      }
+      return true;
+    }
+
+    if (client_.permission()) {
+      if (event == Event::ArrowUp || event == Event::CtrlP) move_choice(-1);
+      if (event == Event::ArrowDown || event == Event::CtrlN || event == Event::Tab) move_choice(1);
+      if (event == Event::Return && permission_choice_) {
+        client_.choose_permission(static_cast<std::size_t>(*permission_choice_));
+        permission_choice_.reset();
+        permission_top_ = 0;
+      }
+      return true;
+    }
+
+    if (event == Event::Special("\x1b>")) {
+      transcript_.follow();
+      return true;
+    }
+    if (event == Event::Return) {
+      submit();
+      return true;
+    }
+    if (event == Event::Tab) {
+      const auto matches = suggestions();
+      if (!matches.empty()) {
+        const auto& first = matches.front();
+        draft_ = (draft_.starts_with("//") ? "//" : "/") + std::string(first.name);
+        if (first.accepts_argument) {
+          draft_ += ' ';
+        }
+        cursor_ = static_cast<int>(draft_.size());
+      }
+      return true;
+    }
+
+    if (event == Event::CtrlO) {
+      draft_.insert(static_cast<std::size_t>(cursor_++), 1, '\n');
+      return true;
+    }
+    if (event == Event::CtrlA || event == Event::CtrlE || event == Event::CtrlK) {
+      const auto position = static_cast<std::size_t>(cursor_);
+      const auto newline = draft_.find('\n', position);
+      const auto end = std::min(draft_.size(), newline);
+      if (event == Event::CtrlA) {
+        const auto previous = position == 0 ? std::string::npos : draft_.rfind('\n', position - 1);
+        cursor_ = previous == std::string::npos ? 0 : static_cast<int>(previous + 1);
+      } else if (event == Event::CtrlE) {
+        cursor_ = static_cast<int>(end);
+      } else {
+        const auto length = end == position && newline != std::string::npos ? 1 : end - position;
+        kill_buffer_ = draft_.substr(position, length);
+        draft_.erase(position, length);
+      }
+      return true;
+    }
+    if (event == Event::CtrlY) {
+      draft_.insert(static_cast<std::size_t>(cursor_), kill_buffer_);
+      cursor_ += static_cast<int>(kill_buffer_.size());
+      return true;
+    }
+    if (event == Event::CtrlB) return input_->OnEvent(Event::ArrowLeft);
+    if (event == Event::CtrlF) return input_->OnEvent(Event::ArrowRight);
+    if (event == Event::CtrlP) return input_->OnEvent(Event::ArrowUp);
+    if (event == Event::CtrlN) return input_->OnEvent(Event::ArrowDown);
+    if (event == Event::AltB) return input_->OnEvent(Event::ArrowLeftCtrl);
+    if (event == Event::AltF) return input_->OnEvent(Event::ArrowRightCtrl);
+    if (event == Event::CtrlH) return input_->OnEvent(Event::Backspace);
+    if (event == Event::CtrlD) return input_->OnEvent(Event::Delete);
+    return false;
+  }
+
+  std::string agent_name() const { return client_.agent().empty() ? command_name_ : std::string(client_.agent()); }
+
+  Element render_permission(const acp_v1::PermissionRequest& request, int width) {
+    std::vector<Row> rows;
+    wrap(rows, "Permission request", width, ATTENTION, true);
+    wrap(rows, request.toolCall.title.value_or(request.toolCall.toolCallId), width);
+    describe_tool(rows, request.toolCall, width);
+    rows.push_back({});
+
+    int start = -1;
+    int end = -1;
+    for (auto index = 0; index < static_cast<int>(request.options.size()); ++index) {
+      const auto& option = request.options[index];
+      const int first = static_cast<int>(rows.size());
+      wrap(rows, "  " + option.name + " [" + option.kind + "]", width);
+      if (permission_choice_ == index) {
+        start = first;
+        end = static_cast<int>(rows.size());
+      }
+    }
+
+    permission_bottom_ = last_page(rows.size(), pane_height_);
+    if (std::exchange(reveal_choice_, false) && start >= 0) {
+      if (start < permission_top_ || end - start > pane_height_) {
+        permission_top_ = start;
+      } else if (end > permission_top_ + pane_height_) {
+        permission_top_ = end - pane_height_;
+      }
+    }
+    permission_top_ = std::clamp(permission_top_, 0, permission_bottom_);
+    return render_rows(rows, permission_top_, pane_height_, start, end);
+  }
+
+  Element render() {
+    update();
+    const auto [columns, lines] = Terminal::Size();
+    const int width = std::max(2, columns - 4);
+    const auto* permission = client_.permission();
+    const auto matches = permission ? std::vector<SlashCommand>{} : suggestions();
+    const int input_height =
+        permission ? 0
+                   : std::clamp(static_cast<int>(std::ranges::count(draft_, '\n')) + 1, 1, std::clamp(lines / 4, 1, 5));
+    const int matches_height = std::min(static_cast<int>(matches.size()), std::clamp(lines / 6, 0, 5));
+    pane_height_ = std::max(1, lines - 4 - input_height - matches_height);
+    const auto status_color = permission || client_.state() == State::Failed ? ATTENTION : ACCENT;
+    auto header = hbox({text("mitten") | bold | color(ACCENT), text("  " + display_text(agent_name(), false)) | flex,
+                        text(display_text(client_.status(), false)) | color(status_color) | bold});
+
+    Elements layout{
+        std::move(header),
+        separator(),
+        permission ? render_permission(*permission, width) : transcript_.render(width, pane_height_),
+        separator(),
+    };
+    for (int index = 0; index < matches_height; ++index) {
+      const auto& match = matches[index];
+      const std::string name = (draft_.starts_with("//") ? "//" : "/") + std::string(match.name);
+      layout.push_back(hbox({text(display_text(name, false)) | color(ACCENT) | bold,
+                             text("  " + display_text(match.description, false)) | color(MUTED) | flex}));
+    }
+    if (!permission) {
+      layout.push_back(hbox({text("› ") | color(ACCENT) | bold, input_->Render() | flex}) |
+                       size(HEIGHT, EQUAL, input_height));
+    }
+
+    const char* footer = "Enter send · C-g cancel · M-v/C-v scroll · /help";
+    if (permission) {
+      footer = "↑/↓ select · Enter confirm · PgUp/PgDn scroll · C-g cancel";
+    } else if (!transcript_.following()) {
+      footer = "M-v/C-v scroll · M-> follow · /help";
+    }
+    if (ctrl_x_) {
+      footer = "C-x · press C-c to exit";
+    }
+    layout.push_back(text(footer) | color(MUTED));
+    return hbox({text("  "), vbox(std::move(layout)) | flex, text("  ")});
+  }
+
+  App screen_ = App::Fullscreen();
+  std::string command_name_;
+  StdioTransport transport_;
+  acp_v1::Client client_;
+  Transcript transcript_;
+  std::string draft_;
+  std::string kill_buffer_;
+  int cursor_ = 0;
+  Component input_;
+  int pane_height_ = 1;
+  int permission_top_ = 0;
+  int permission_bottom_ = 0;
+  std::optional<std::uint64_t> permission_sequence_;
+  std::optional<int> permission_choice_;
+  bool reveal_choice_ = false;
+  bool ctrl_x_ = false;
+};
+
+}  // namespace
+
+int run_tui(std::vector<std::string> command, std::string cwd) { return Tui(std::move(command), std::move(cwd)).run(); }
+
+}  // namespace mitten

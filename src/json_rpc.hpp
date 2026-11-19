@@ -1,0 +1,69 @@
+#pragma once
+
+#include <cstdint>
+#include <expected>
+#include <glaze/glaze.hpp>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <variant>
+
+namespace mitten::rpc {
+
+using Id = std::variant<std::int64_t, std::string>;
+using Raw = glz::raw_json;
+
+struct ReadOptions : glz::opts {
+  bool validate_skipped = true;
+  bool validate_trailing_whitespace = true;
+};
+
+struct Error {
+  int code{};
+  std::string message;
+};
+
+struct Incoming {
+  std::string jsonrpc;
+  std::optional<Id> id;
+  std::optional<std::string> method;
+  Raw params;
+  Raw result;
+  std::optional<Error> error;
+};
+
+template <class T>
+std::expected<T, std::string> read(std::string_view json) {
+  T value{};
+  constexpr ReadOptions options{{.error_on_unknown_keys = false}};
+  if (const auto error = glz::read<options>(value, json)) {
+    // Glaze's formatted diagnostic includes the source JSON.
+    return std::unexpected(glz::format_error(error.ec));
+  }
+  return value;
+}
+
+std::expected<Incoming, std::string> parse(std::string_view line);
+
+template <class Params>
+struct Request {
+  std::string_view jsonrpc = "2.0";
+  std::optional<Id> id;
+  std::string_view method;
+  Params params;
+};
+
+template <class Result>
+struct Response {
+  std::string_view jsonrpc = "2.0";
+  Id id;
+  Result result;
+};
+
+struct ErrorResponse {
+  std::string_view jsonrpc = "2.0";
+  Id id;
+  Error error;
+};
+
+}  // namespace mitten::rpc

@@ -1,0 +1,6 @@
+add_executable(mitten_tests
+    acp_v1_test.cpp
+    stdio_transport_test.cpp
+)
+target_link_libraries(mitten_tests PRIVATE mitten_core GTest::gtest_main)
+gtest_discover_tests(mitten_tests)

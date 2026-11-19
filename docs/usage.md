@@ -1,0 +1,52 @@
+# Usage
+
+Start mitten from the directory you want the agent to work in. Put `--` before
+the agent command to pass its arguments through unchanged.
+
+```sh
+./build/mitten -- my-agent-acp --agent-option 'argument with spaces'
+```
+
+If the Codex ACP adapter is on your `PATH`, start it with the following command.
+
+```sh
+./build/mitten -- codex-acp
+```
+
+If the agent requires sign-in, use its usual sign-in flow before starting
+mitten. In the TUI, `/auth` lists any methods that the agent handles through ACP.
+Use `/auth ID` to start one of those methods.
+
+## Keybindings
+
+`C-` means Control. `M-` means Meta, typically Option configured to send Escape.
+
+| Action | Keys |
+| --- | --- |
+| Send the prompt | Enter |
+| Insert a newline | C-o |
+| Move the cursor | C-b, C-f, or Left and Right |
+| Move by word | M-b, M-f |
+| Move by line | C-p, C-n, or Up and Down |
+| Move to the start or end of a line | C-a, C-e |
+| Delete before or after the cursor | C-h, C-d |
+| Cut to the end of a line or paste the last cut | C-k, C-y |
+| Scroll the conversation | M-v, C-v, Page Up, Page Down, or mouse wheel |
+| Follow new output | M-> or scroll to the end |
+| Complete the first slash command suggestion | Tab |
+| Cancel the current turn | C-g or C-c |
+| Exit and stop the agent | C-x C-c or `/quit` |
+
+Type `/` to see command suggestions. `/help` lists the local commands and commands
+advertised by the agent. Use `/status` to see the connection state and session ID.
+If a local command and an agent command have the same name, type two slashes.
+For example, `//status` sends `/status` to the agent.
+
+When a permission request opens, read the tool details and the agent's options.
+Use Up or Down to choose an option, then press Enter. Page Up and Page Down
+scroll long requests. No option is selected when the request opens. C-g cancels
+the turn and any pending permission requests.
+
+The transcript is available for the lifetime of the application. Tool rows
+show the most recent reported status. The status bar shows when the agent is
+ready for another prompt and displays stop reasons such as `cancelled`.

@@ -1,0 +1,52 @@
+# Design
+
+mitten starts one agent process and creates one ACP v1 session in the current
+working directory. Prompts contain text. The transcript and any outstanding
+permissions are held in memory.
+
+## Components
+
+| Component | Responsibility |
+| --- | --- |
+| `stdio_transport` | Start the subprocess, frame messages by newline, and exchange queued input and output on a worker thread. |
+| `json_rpc` | Decode and validate JSON-RPC envelopes. Encode requests, notifications, and responses with typed parameters and results. |
+| `acp_v1` | Negotiate the version, create the session, and handle turns, tool updates, slash commands, authentication, and permissions. |
+| `tui` | Edit prompts, render the transcript and connection status, scroll history, and collect permission decisions. |
+
+The transport starts the agent directly with `posix_spawnp`. Each command-line
+argument reaches the agent as a separate argument. The worker uses nonblocking
+pipes for stdin, stdout, and stderr. When stdout produces complete messages,
+the worker posts an FTXUI event. The UI thread drains the queue, processes the
+ACP messages, and updates the view. When the agent disconnects, the transcript
+shows the exit status and the captured tail of stderr.
+
+On exit, mitten gives queued messages a short interval to reach the agent and
+closes stdin. It then signals the agent's process group and reaps the child.
+The transport limits each JSON-RPC message to 8 MiB and bounds its pending
+queues.
+
+## Protocol and session state
+
+Glaze decodes the JSON-RPC envelope first. The method or session-update tag
+selects a typed DTO for the fields mitten uses. Raw JSON is retained for
+deferred decoding and for the agent's tool input, whose schema varies by tool.
+
+The client requests protocol version 1 and sends an empty
+`clientCapabilities` object. It requires the agent to select version 1 before
+it creates a session. Session creation sends an empty `mcpServers` array.
+Updates for other session IDs are ignored. Early updates are buffered during
+`session/new` and applied once the agent returns the matching session ID.
+
+mitten allows one prompt at a time. `session/cancel` moves the turn to
+`Cancelling`, marks unfinished tools as cancelled, and answers pending
+permission requests with the `cancelled` outcome. The UI resumes accepting
+prompts when the agent finishes the cancelled turn. Permission requests retain
+the agent's JSON-RPC ID and the options it supplied.
+
+ACP v2 would require a separate protocol implementation. The subprocess
+transport and JSON-RPC envelope code have no dependency on ACP session methods.
+The current UI calls the v1 client directly. Its transcript consumes message
+and tool events, and its permission view consumes the pending request.
+
+For the wire contract, see the [ACP v1 schema](https://github.com/agentclientprotocol/agent-client-protocol/blob/main/schema/v1/schema.json)
+and [stdio transport specification](https://agentclientprotocol.com/protocol/v1/transports).

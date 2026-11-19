@@ -1,0 +1,344 @@
+#include "stdio_transport.hpp"
+
+#include <fcntl.h>
+#include <poll.h>
+#include <signal.h>
+#include <spawn.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#include <array>
+#include <cerrno>
+#include <chrono>
+#include <cstring>
+#include <system_error>
+#include <utility>
+
+extern char** environ;
+
+namespace mitten {
+namespace {
+
+using namespace std::chrono_literals;
+using Clock = std::chrono::steady_clock;
+constexpr std::size_t MAX_MESSAGE = 8 * 1024 * 1024;
+constexpr std::size_t MAX_QUEUED = 2 * MAX_MESSAGE;
+constexpr std::size_t MAX_FRAMES = 8192;
+constexpr std::size_t MAX_STDERR = 4096;
+
+class FileDescriptor {
+public:
+  explicit FileDescriptor(int fd = -1) : fd_(fd) {}
+  ~FileDescriptor() { reset(); }
+  FileDescriptor(const FileDescriptor&) = delete;
+  FileDescriptor& operator=(const FileDescriptor&) = delete;
+
+  int get() const { return fd_; }
+  void reset(int fd = -1) {
+    if (fd_ != -1) {
+      close(fd_);
+    }
+    fd_ = fd;
+  }
+
+private:
+  int fd_;
+};
+
+void check_error(int error, const std::string& operation) {
+  if (error != 0) {
+    throw std::system_error(error, std::generic_category(), operation);
+  }
+}
+
+void check_syscall(int result, const char* operation) {
+  if (result == -1) {
+    check_error(errno, operation);
+  }
+}
+
+struct Pipe {
+  FileDescriptor read_end;
+  FileDescriptor write_end;
+
+  Pipe() {
+    int pair[2];
+    check_syscall(pipe(pair), "Create agent pipe");
+    read_end.reset(pair[0]);
+    write_end.reset(pair[1]);
+    check_syscall(fcntl(pair[0], F_SETFD, FD_CLOEXEC), "Set close-on-exec");
+    check_syscall(fcntl(pair[1], F_SETFD, FD_CLOEXEC), "Set close-on-exec");
+  }
+};
+
+struct SpawnOptions {
+  posix_spawn_file_actions_t files;
+  posix_spawnattr_t attributes;
+
+  SpawnOptions() {
+    check_error(posix_spawn_file_actions_init(&files), "Initialize agent file actions");
+    const int error = posix_spawnattr_init(&attributes);
+    if (error != 0) {
+      posix_spawn_file_actions_destroy(&files);
+      check_error(error, "Initialize agent spawn attributes");
+    }
+  }
+
+  ~SpawnOptions() {
+    posix_spawn_file_actions_destroy(&files);
+    posix_spawnattr_destroy(&attributes);
+  }
+};
+
+void make_nonblocking(const FileDescriptor& fd) {
+  check_syscall(fcntl(fd.get(), F_SETFL, O_NONBLOCK), "Set nonblocking mode");
+}
+
+bool exited(pid_t pid) {
+  siginfo_t info{};
+  const int result = waitid(P_PID, static_cast<id_t>(pid), &info, WEXITED | WNOHANG | WNOWAIT);
+  return result == 0 && info.si_pid != 0;
+}
+
+bool wait_for_exit(pid_t pid, std::chrono::milliseconds timeout) {
+  const auto deadline = Clock::now() + timeout;
+  while (!exited(pid) && Clock::now() < deadline) {
+    std::this_thread::sleep_for(10ms);
+  }
+  return exited(pid);
+}
+
+struct Child {
+  pid_t pid;
+  int finish() {
+    // Keep the group leader unreaped until after signaling its process group.
+    wait_for_exit(pid, 150ms);
+    kill(-pid, SIGTERM);
+    wait_for_exit(pid, 250ms);
+    kill(-pid, SIGKILL);
+    int status = 0;
+    while (waitpid(pid, &status, 0) == -1 && errno == EINTR) {
+    }
+    pid = -1;
+    return status;
+  }
+  ~Child() {
+    if (pid > 0) {
+      finish();
+    }
+  }
+};
+
+std::string process_status(int status) {
+  if (WIFEXITED(status)) {
+    return "exit " + std::to_string(WEXITSTATUS(status));
+  }
+  if (WIFSIGNALED(status)) {
+    return "signal " + std::to_string(WTERMSIG(status));
+  }
+  return "unknown exit status";
+}
+
+}  // namespace
+
+StdioTransport::StdioTransport(std::vector<std::string> command, std::function<void()> wake_ui)
+    : wake_ui_(std::move(wake_ui)), worker_([this, command = std::move(command)](std::stop_token stop) mutable {
+        try {
+          run(stop, std::move(command));
+        } catch (const std::system_error& error) {
+          disconnect(error.what());
+        }
+      }) {}
+
+StdioTransport::~StdioTransport() = default;
+
+bool StdioTransport::send(std::string message) {
+  std::lock_guard lock(mutex_);
+  if (!connected_ || message.size() > MAX_MESSAGE || outgoing_.size() >= MAX_FRAMES ||
+      outgoing_bytes_ + message.size() + 1 > MAX_QUEUED) {
+    return false;
+  }
+  message.push_back('\n');
+  outgoing_bytes_ += message.size();
+  outgoing_.push_back(std::move(message));
+  return true;
+}
+
+StdioTransport::Batch StdioTransport::drain() {
+  std::lock_guard lock(mutex_);
+  incoming_bytes_ = 0;
+  return std::exchange(incoming_, {});
+}
+
+bool StdioTransport::receive(std::string_view bytes, std::string& partial) {
+  bool wake = false;
+  {
+    std::lock_guard lock(mutex_);
+    wake = incoming_.messages.empty();
+    while (!bytes.empty()) {
+      const auto newline = bytes.find('\n');
+      partial.append(bytes.substr(0, newline));
+      if (partial.size() > MAX_MESSAGE) {
+        return false;
+      }
+      if (newline == std::string_view::npos) {
+        break;
+      }
+      if (incoming_.messages.size() >= MAX_FRAMES || incoming_bytes_ + partial.size() > MAX_QUEUED) {
+        return false;
+      }
+      if (!partial.empty()) {
+        incoming_bytes_ += partial.size();
+        incoming_.messages.push_back(std::exchange(partial, {}));
+      }
+      bytes.remove_prefix(newline + 1);
+    }
+    wake = wake && !incoming_.messages.empty();
+  }
+  if (wake) {
+    wake_ui_();
+  }
+  return true;
+}
+
+void StdioTransport::disconnect(std::string reason) {
+  {
+    std::lock_guard lock(mutex_);
+    connected_ = false;
+    incoming_.disconnect_reason = std::move(reason);
+  }
+  wake_ui_();
+}
+
+void StdioTransport::run(std::stop_token stop, std::vector<std::string> command) {
+  Pipe input;
+  Pipe output;
+  Pipe errors;
+  make_nonblocking(input.write_end);
+  make_nonblocking(output.read_end);
+  make_nonblocking(errors.read_end);
+  check_syscall(fcntl(input.write_end.get(), F_SETNOSIGPIPE, 1), "Disable SIGPIPE on agent input");
+
+  SpawnOptions options;
+  check_error(posix_spawn_file_actions_adddup2(&options.files, input.read_end.get(), STDIN_FILENO), "Redirect stdin");
+  check_error(posix_spawn_file_actions_adddup2(&options.files, output.write_end.get(), STDOUT_FILENO),
+              "Redirect stdout");
+  check_error(posix_spawn_file_actions_adddup2(&options.files, errors.write_end.get(), STDERR_FILENO),
+              "Redirect stderr");
+  check_error(posix_spawnattr_setpgroup(&options.attributes, 0), "Set agent process group");
+  check_error(posix_spawnattr_setflags(&options.attributes, POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_CLOEXEC_DEFAULT),
+              "Set agent spawn flags");
+
+  std::vector<char*> argv;
+  for (auto& arg : command) {
+    argv.push_back(arg.data());
+  }
+  argv.push_back(nullptr);
+  pid_t pid = -1;
+  check_error(posix_spawnp(&pid, argv.front(), &options.files, &options.attributes, argv.data(), environ),
+              "Start " + command.front());
+  Child child{pid};
+  input.read_end.reset();
+  output.write_end.reset();
+  errors.write_end.reset();
+
+  std::string frame;
+  std::size_t written = 0;
+  std::string partial;
+  std::string stderr_tail;
+  std::string failure;
+  std::array<char, 8192> buffer;
+  auto shutdown_deadline = Clock::time_point::max();
+  for (;;) {
+    if (frame.empty()) {
+      std::lock_guard lock(mutex_);
+      if (!outgoing_.empty()) {
+        frame = std::move(outgoing_.front());
+        outgoing_.pop_front();
+        outgoing_bytes_ -= frame.size();
+        written = 0;
+      }
+    }
+
+    if (stop.stop_requested()) {
+      if (shutdown_deadline == Clock::time_point::max()) {
+        shutdown_deadline = Clock::now() + 100ms;
+      }
+      if (frame.empty() || Clock::now() >= shutdown_deadline) {
+        break;
+      }
+    }
+
+    std::array<pollfd, 3> fds{{
+        {output.read_end.get(), POLLIN, 0},
+        {errors.read_end.get(), POLLIN, 0},
+        {frame.empty() ? -1 : input.write_end.get(), POLLOUT, 0},
+    }};
+    if (poll(fds.data(), fds.size(), 20) < 0) {
+      if (errno == EINTR) {
+        continue;
+      }
+      failure = "Poll agent pipes: " + std::string(std::strerror(errno));
+      break;
+    }
+
+    if (fds[1].revents) {
+      const auto count = read(errors.read_end.get(), buffer.data(), buffer.size());
+      if (count > 0) {
+        stderr_tail.append(buffer.data(), static_cast<std::size_t>(count));
+        if (stderr_tail.size() > MAX_STDERR) {
+          stderr_tail.erase(0, stderr_tail.size() - MAX_STDERR);
+        }
+      } else if (count == 0) {
+        errors.read_end.reset();
+      }
+    }
+
+    if (fds[0].revents) {
+      const auto count = read(output.read_end.get(), buffer.data(), buffer.size());
+      if (count > 0) {
+        if (!receive({buffer.data(), static_cast<std::size_t>(count)}, partial)) {
+          failure = "Agent message or receive queue exceeded its size limit";
+          break;
+        }
+      } else if (count == 0) {
+        break;
+      } else if (errno != EINTR && errno != EAGAIN) {
+        failure = "Read agent output: " + std::string(std::strerror(errno));
+        break;
+      }
+    } else if (exited(pid)) {
+      break;
+    }
+
+    if (fds[2].revents) {
+      const auto count = write(input.write_end.get(), frame.data() + written, frame.size() - written);
+      if (count > 0) {
+        written += static_cast<std::size_t>(count);
+        if (written == frame.size()) {
+          frame.clear();
+        }
+      } else if (count < 0 && errno != EINTR && errno != EAGAIN) {
+        failure = "Write to agent: " + std::string(std::strerror(errno));
+        break;
+      }
+    }
+  }
+
+  input.write_end.reset();
+  output.read_end.reset();
+  errors.read_end.reset();
+  const auto status = child.finish();
+  if (!stop.stop_requested()) {
+    if (failure.empty()) {
+      failure = partial.empty() ? "Agent disconnected" : "Agent disconnected during a JSON-RPC message";
+    }
+    failure += " (" + process_status(status) + ")";
+    if (!stderr_tail.empty()) {
+      failure += "\nAgent stderr:\n" + stderr_tail;
+    }
+    disconnect(std::move(failure));
+  }
+}
+
+}  // namespace mitten

@@ -1,0 +1,167 @@
+#pragma once
+
+#include <deque>
+#include <functional>
+#include <map>
+#include <vector>
+
+#include "json_rpc.hpp"
+
+namespace mitten::acp_v1 {
+
+struct Content {
+  std::string type;
+  std::optional<std::string> text;
+  std::optional<std::string> uri;
+};
+
+struct ToolContent {
+  std::string type;
+  std::optional<Content> content;
+  std::optional<std::string> path;
+};
+
+struct Location {
+  std::string path;
+  std::optional<int> line;
+};
+
+struct ToolCall {
+  std::string toolCallId;
+  std::optional<std::string> title;
+  std::optional<std::string> kind;
+  std::optional<std::string> status;
+  std::optional<std::vector<Location>> locations;
+  std::optional<std::vector<ToolContent>> content;
+  std::optional<rpc::Raw> rawInput;
+};
+
+struct CommandInput {
+  std::string hint;
+};
+
+struct Command {
+  std::string name;
+  std::string description;
+  std::optional<CommandInput> input;
+};
+
+struct AuthMethod {
+  std::string id;
+  std::string name;
+  std::optional<std::string> type;
+};
+
+struct PermissionOption {
+  std::string optionId;
+  std::string name;
+  std::string kind;
+};
+
+struct PermissionRequest {
+  std::string sessionId;
+  ToolCall toolCall;
+  std::vector<PermissionOption> options;
+};
+
+struct Message {
+  enum class Role { User, Agent, Thought, System };
+  Role role;
+  std::string text;
+  bool append = false;
+};
+
+using Event = std::variant<Message, ToolCall>;
+
+struct SessionUpdate {
+  std::string sessionId;
+  rpc::Raw update;
+};
+
+class Client {
+public:
+  enum class State {
+    Starting,
+    CreatingSession,
+    AuthenticationRequired,
+    Authenticating,
+    Ready,
+    Running,
+    Cancelling,
+    Failed
+  };
+
+  using Send = std::function<bool(std::string)>;
+
+  Client(std::string cwd, Send send);
+  void start();
+  bool submit(std::string prompt);
+  void cancel();
+  void authenticate(std::string_view method);
+  void choose_permission(std::size_t index);
+  void receive(std::string_view line);
+  void disconnected(std::string reason);
+
+  State state() const { return state_; }
+  std::string_view status() const { return status_; }
+  std::string_view agent() const { return agent_; }
+  std::string_view session_id() const { return session_id_; }
+  const std::vector<Command>& commands() const { return commands_; }
+  const std::vector<AuthMethod>& auth_methods() const { return auth_methods_; }
+  const PermissionRequest* permission() const;
+  std::optional<std::uint64_t> permission_sequence() const;
+  std::vector<Event> take_events();
+
+private:
+  template <class T>
+  bool send(const T& message) {
+    auto encoded = glz::write_json(message);
+    return encoded && send_(std::move(*encoded));
+  }
+
+  template <class Params>
+  bool request(std::string_view method, const Params& params) {
+    const rpc::Id id = ++next_id_;
+    if (!send(rpc::Request<Params>{.id = id, .method = method, .params = params})) {
+      return false;
+    }
+    pending_ = id;
+    return true;
+  }
+
+  void create_session();
+  void on_response(const rpc::Incoming& message);
+  void on_request(const rpc::Id& id, std::string_view method, std::string_view params);
+  void on_notification(std::string_view method, std::string_view params);
+  void on_session_update(const SessionUpdate& update);
+  void update_tool(const ToolCall& tool, bool initial = false);
+  void cancel_permissions();
+  bool answer_permission(const rpc::Id& id, std::optional<std::string> option);
+  void respond_error(const rpc::Id& id, int code, std::string message);
+  void transport_error();
+  void report(std::string text);
+
+  struct PendingPermission {
+    rpc::Id id;
+    std::uint64_t sequence;
+    PermissionRequest request;
+  };
+
+  Send send_;
+  std::string cwd_;
+  State state_ = State::Starting;
+  std::string status_ = "Initializing ACP v1";
+  std::string agent_;
+  std::string session_id_;
+  std::int64_t next_id_ = 0;
+  std::uint64_t permission_sequence_ = 0;
+  std::optional<rpc::Id> pending_;
+  std::vector<AuthMethod> auth_methods_;
+  std::vector<Command> commands_;
+  std::vector<SessionUpdate> early_updates_;
+  std::map<std::string, ToolCall, std::less<>> turn_tools_;
+  std::deque<PendingPermission> permissions_;
+  std::vector<Event> events_;
+};
+
+}  // namespace mitten::acp_v1

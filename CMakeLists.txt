@@ -56,8 +56,7 @@ set(CXX_CLI20_ENABLE_MODULE OFF)
 FetchContent_Declare(
     cli20
     GIT_REPOSITORY https://github.com/CLI20-dev/cli20.git
-    GIT_TAG main
-    GIT_SHALLOW TRUE
+    GIT_TAG 85c9cddf69b63978943420316a324d4deebbafa9
     EXCLUDE_FROM_ALL
 )
 
@@ -67,33 +66,31 @@ FetchContent_MakeAvailable(ftxui glaze cli20)
 # Application
 # ------------------------------------------------------------------------------
 
-add_executable(${PROJECT_NAME}
-    src/main.cpp
+add_library(mitten_core STATIC
+    src/acp_v1.cpp
+    src/json_rpc.cpp
+    src/stdio_transport.cpp
 )
 
-target_include_directories(${PROJECT_NAME}
-    PRIVATE
-        ${PROJECT_SOURCE_DIR}/include
+target_include_directories(mitten_core PUBLIC ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(mitten_core PUBLIC glaze::glaze Threads::Threads)
+target_compile_definitions(mitten_core PRIVATE MITTEN_VERSION="${PROJECT_VERSION}")
+
+add_executable(${PROJECT_NAME}
+    src/main.cpp
+    src/tui.cpp
 )
 
 target_link_libraries(${PROJECT_NAME}
     PRIVATE
-        ftxui::screen
-        ftxui::dom
+        mitten_core
         ftxui::component
-        glaze::glaze
         cli20::cli20
-        Threads::Threads
 )
 
-target_compile_options(${PROJECT_NAME}
-    PRIVATE
-        $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:
-            -Wall
-            -Wextra
-            -Wpedantic
-        >
-)
+foreach(target IN ITEMS mitten_core ${PROJECT_NAME})
+    target_compile_options(${target} PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-Wall;-Wextra;-Wpedantic>)
+endforeach()
 
 # ------------------------------------------------------------------------------
 # Tests
