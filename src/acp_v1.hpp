@@ -110,6 +110,16 @@ struct ConfigOption {
   std::vector<ConfigChoice> choices;
 };
 
+struct PlanEntry {
+  std::string content;
+  std::string status;
+};
+
+struct ContextUsage {
+  std::uint64_t used;
+  std::uint64_t size;
+};
+
 class Client {
 public:
   enum class State {
@@ -149,6 +159,8 @@ public:
   const std::vector<Command>& commands() const { return commands_; }
   const std::vector<AuthMethod>& auth_methods() const { return auth_methods_; }
   const std::vector<ConfigOption>& config_options() const { return config_options_; }
+  const std::vector<PlanEntry>& plan() const { return plan_; }
+  const std::optional<ContextUsage>& context_usage() const { return context_usage_; }
   const PermissionRequest* permission() const;
   std::optional<std::uint64_t> permission_sequence() const;
   std::vector<Event> take_events();
@@ -207,6 +219,8 @@ private:
   std::vector<AuthMethod> auth_methods_;
   std::vector<Command> commands_;
   std::vector<ConfigOption> config_options_;
+  std::vector<PlanEntry> plan_;
+  std::optional<ContextUsage> context_usage_;
   std::vector<SessionUpdate> early_updates_;
   std::map<std::string, ToolCall, std::less<>> turn_tools_;
   std::deque<PendingPermission> permissions_;

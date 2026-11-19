@@ -69,6 +69,13 @@ inspect a call's reported output, file locations, and diffs. Use Page Up and
 Page Down to scroll and Escape to return. The permission prompt also shows
 any diff the agent supplies for the requested call.
 
+## Progress and context
+
+During a turn, the agent's reported plan shows how many steps are complete
+and which step is in progress. Use `/plan` for the full plan. The header shows
+`Ctx` and the last reported context-window percentage, or a dash until the
+agent reports usage. `/status` shows the token counts when available.
+
 ## Keybindings
 
 `C-` means Control. `M-` means Meta, typically Option configured to send Escape.

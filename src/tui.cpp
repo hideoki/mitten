@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <format>
 #include <ftxui/component/app.hpp>
 #include <ftxui/component/component.hpp>
 #include <ftxui/component/event.hpp>
@@ -38,6 +39,7 @@ constexpr std::array LOCAL_COMMANDS{
     SlashCommand{"sessions", "List and reopen sessions"},
     SlashCommand{"config", "Change model, mode and session settings"},
     SlashCommand{"tools", "Inspect tool calls, output and diffs"},
+    SlashCommand{"plan", "Show the agent's execution plan"},
     SlashCommand{"cancel", "Cancel the current turn"},
     SlashCommand{"auth", "List sign-in methods or authenticate with /auth ID", true},
     SlashCommand{"quit", "Exit mitten and stop the agent"},
@@ -478,7 +480,8 @@ private:
       show_help();
     } else if (command == "/status") {
       say("ACP v1 · " + agent_name() + "\n" + std::string(client_.status()) +
-          (client_.session_id().empty() ? "" : "\nSession  " + std::string(client_.session_id())));
+          (client_.session_id().empty() ? "" : "\nSession  " + std::string(client_.session_id())) + "\n" +
+          context_label(true));
     } else if (command == "/sessions") {
       if (client_.list_sessions(false)) {
         session_browser_.emplace();
@@ -497,6 +500,13 @@ private:
       } else {
         tool_browser_.emplace();
       }
+    } else if (command == "/plan") {
+      std::string plan;
+      for (const auto& entry : client_.plan()) {
+        if (!plan.empty()) plan += '\n';
+        plan += "[" + entry.status + "] " + entry.content;
+      }
+      say(plan.empty() ? "The agent has not reported a plan." : std::move(plan));
     } else if (command == "/cancel") {
       client_.cancel();
     } else if (command == "/auth") {
@@ -726,9 +736,34 @@ private:
 
   std::string agent_name() const { return client_.agent().empty() ? command_name_ : std::string(client_.agent()); }
 
+  std::string context_label(bool detailed = false) const {
+    const auto& usage = client_.context_usage();
+    if (!usage) {
+      return detailed ? "Context usage unavailable" : "Ctx —";
+    }
+    const auto rate = 100.0 * static_cast<double>(usage->used) / static_cast<double>(usage->size);
+    if (detailed) {
+      return std::format("Context {:.0f}% ({}/{} tokens)", rate, usage->used, usage->size);
+    }
+    return std::format("Ctx {:.0f}%", rate);
+  }
+
+  std::string plan_summary() const {
+    const auto& plan = client_.plan();
+    if (plan.empty() || (client_.state() != State::Running && client_.state() != State::Cancelling)) {
+      return {};
+    }
+    const auto done = std::ranges::count(plan, "completed", &acp_v1::PlanEntry::status);
+    const auto current = std::ranges::find(plan, "in_progress", &acp_v1::PlanEntry::status);
+    return std::format("Plan {}/{}{}", done, plan.size(),
+                       current == plan.end() ? "" : "  " + display_text(current->content, false));
+  }
+
   Element render_header(int width, bool attention) const {
-    const auto status = display_text(client_.status(), false);
-    const int available = std::max(0, width - string_width(status) - 2);
+    const auto context = "  " + context_label();
+    const int status_space = width - string_width(context) - 2;
+    const auto status = fit_tail(display_text(client_.status(), false), status_space);
+    const int available = std::max(0, status_space - string_width(status));
     auto cwd = display_text(client_.cwd(), false);
     const int agent_width = available - 2 - std::min(string_width(cwd), available / 2);
     const auto agent = fit_tail(display_text(agent_name(), false), agent_width);
@@ -736,7 +771,7 @@ private:
     cwd = fit_tail(std::move(cwd), available - string_width(agent_label));
 
     return hbox({text(cwd) | bold | color(ACCENT) | flex, text("  " + agent_label),
-                 text(status) | color(attention ? ATTENTION : ACCENT) | bold});
+                 text(status) | color(attention ? ATTENTION : ACCENT) | bold, text(context) | color(MUTED)});
   }
 
   Element render_permission(const acp_v1::PermissionRequest& request, int width) {
@@ -842,17 +877,17 @@ private:
     const int input_height =
         modal ? 0 : std::clamp(static_cast<int>(std::ranges::count(draft_, '\n')) + 1, 1, std::clamp(lines / 4, 1, 5));
     const int matches_height = std::min(static_cast<int>(matches.size()), std::clamp(lines / 6, 0, 5));
-    pane_height_ = std::max(1, lines - 4 - input_height - matches_height);
-    Elements layout{
-        render_header(width, permission || client_.state() == State::Failed),
-        separator(),
-        permission         ? render_permission(*permission, width)
-        : session_browser_ ? render_sessions(width)
-        : config_browser_  ? render_config()
-        : tool_browser_    ? render_tools(width)
-                           : transcript_.render(width, pane_height_),
-        separator(),
-    };
+    const auto summary = modal ? std::string{} : plan_summary();
+    pane_height_ = std::max(1, lines - 4 - input_height - matches_height - !summary.empty());
+    Elements layout{render_header(width, permission || client_.state() == State::Failed)};
+    if (!summary.empty()) layout.push_back(text(summary) | color(MUTED));
+    layout.push_back(separator());
+    layout.push_back(permission         ? render_permission(*permission, width)
+                     : session_browser_ ? render_sessions(width)
+                     : config_browser_  ? render_config()
+                     : tool_browser_    ? render_tools(width)
+                                        : transcript_.render(width, pane_height_));
+    layout.push_back(separator());
     for (int index = 0; index < matches_height; ++index) {
       const auto& match = matches[index];
       const std::string name = (draft_.starts_with("//") ? "//" : "/") + std::string(match.name);

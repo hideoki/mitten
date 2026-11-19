@@ -149,6 +149,15 @@ struct CommandsUpdate {
   std::vector<Command> available_commands;
 };
 
+struct PlanUpdate {
+  std::optional<std::vector<PlanEntry>> entries;
+};
+
+struct UsageUpdate {
+  std::optional<std::uint64_t> used;
+  std::optional<std::uint64_t> size;
+};
+
 struct CancelRequest {
   std::optional<rpc::Id> request_id;
 };
@@ -560,6 +569,8 @@ void Client::on_response(const rpc::Incoming& message) {
       commands_.clear();
       turn_tools_.clear();
       config_options_.clear();
+      plan_.clear();
+      context_usage_.reset();
       session_ready(std::move(target->session_id));
       if (result->config_options) replace_config(*result->config_options);
       break;
@@ -696,6 +707,15 @@ void Client::on_session_update(const SessionUpdate& update, bool replaying) {
   } else if (kind->session_update == "config_option_update") {
     if (const auto data = rpc::read<SessionConfig>(update.update.str); data && data->config_options) {
       replace_config(*data->config_options);
+    }
+  } else if (kind->session_update == "plan") {
+    if (auto data = rpc::read<PlanUpdate>(update.update.str); data && data->entries) {
+      plan_ = std::move(*data->entries);
+    }
+  } else if (kind->session_update == "usage_update") {
+    if (const auto data = rpc::read<UsageUpdate>(update.update.str);
+        data && data->used && data->size && *data->size > 0) {
+      context_usage_ = ContextUsage{*data->used, *data->size};
     }
   } else if (kind->session_update == "tool_call" || kind->session_update == "tool_call_update") {
     if (const auto data = rpc::read<ToolCall>(update.update.str); data && !data->tool_call_id.empty()) {

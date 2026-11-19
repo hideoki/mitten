@@ -166,6 +166,30 @@ TEST_F(AcpV1, PresentsAndChangesAgentSuppliedConfigOptions) {
   EXPECT_TRUE(client.config_options().empty());
 }
 
+TEST_F(AcpV1, ReplacesPlanAndKeepsValidContextUsageForTheActiveSession) {
+  initialize(R"({"protocolVersion":1,"agentCapabilities":{"loadSession":true}})");
+  reply(R"({"sessionId":"session"})");
+  EXPECT_FALSE(client.context_usage());
+  update(
+      R"({"sessionUpdate":"plan","entries":[{"content":"First","status":"pending"},{"content":"Second","status":"pending"}]})");
+  ASSERT_EQ(client.plan().size(), 2);
+  update(R"({"sessionUpdate":"plan","entries":[{"content":"Second","status":"in_progress"}]})");
+  ASSERT_EQ(client.plan().size(), 1);
+  EXPECT_EQ(client.plan()[0].status, "in_progress");
+
+  update(R"({"sessionUpdate":"usage_update","used":50,"size":200})");
+  update(R"({"sessionUpdate":"usage_update","used":80,"size":100})", "other");
+  update(R"({"sessionUpdate":"usage_update","used":80,"size":0})");
+  ASSERT_TRUE(client.context_usage());
+  EXPECT_EQ(client.context_usage()->used, 50);
+  EXPECT_EQ(client.context_usage()->size, 200);
+
+  ASSERT_TRUE(client.load_session({"other", "/workspace", {}, {}}));
+  reply("{}");
+  EXPECT_FALSE(client.context_usage());
+  EXPECT_TRUE(client.plan().empty());
+}
+
 TEST_F(AcpV1, PreservesTheCurrentSessionUntilASwitchSucceeds) {
   initialize(R"({"protocolVersion":1,"agentCapabilities":{"loadSession":true}})");
   reply(R"({"sessionId":"session"})");
