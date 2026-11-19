@@ -13,6 +13,7 @@
 #include <utility>
 
 #include "acp_v1.hpp"
+#include "line_diff.hpp"
 #include "prompt_attachment.hpp"
 #include "stdio_transport.hpp"
 
@@ -130,43 +131,36 @@ void wrap(std::vector<Row>& rows, std::string_view value, int width, Color color
 }
 
 void describe_diff(std::vector<Row>& rows, std::string_view before, std::string_view after, int width) {
-  auto lines = [](std::string_view text) {
-    std::vector<std::string_view> result;
-    for (auto line : std::views::split(text, '\n')) result.emplace_back(line);
-    if (text.ends_with('\n')) result.pop_back();
-    return result;
+  const auto diff = line_diff(before, after);
+  const auto mark_unterminated = [&](std::string_view text) {
+    if (!text.empty() && !text.ends_with('\n')) {
+      wrap(rows, "\\ No newline at end of file", width, MUTED);
+    }
   };
-  const auto old_lines = lines(before);
-  const auto new_lines = lines(after);
-  const std::size_t stride = new_lines.size() + 1;
-  constexpr std::size_t MAX_DIFF_CELLS = 1'000'000;
-  if (old_lines.size() + 1 > MAX_DIFF_CELLS / stride) {
+  if (!diff) {
     wrap(rows, "Before", width, ATTENTION, true);
     wrap(rows, before, width);
+    mark_unterminated(before);
     wrap(rows, "After", width, ACCENT, true);
     wrap(rows, after, width);
+    mark_unterminated(after);
     return;
   }
-  std::vector<unsigned> lengths((old_lines.size() + 1) * stride);
-  const auto length = [&](std::size_t old_line, std::size_t new_line) -> unsigned& {
-    return lengths[old_line * stride + new_line];
-  };
-  for (std::size_t i = old_lines.size(); i > 0; --i) {
-    for (std::size_t j = new_lines.size(); j > 0; --j) {
-      length(i - 1, j - 1) =
-          old_lines[i - 1] == new_lines[j - 1] ? 1 + length(i, j) : std::max(length(i, j - 1), length(i - 1, j));
+  for (const auto& [kind, line] : *diff) {
+    auto text = line;
+    if (text.ends_with('\n')) text.remove_suffix(1);
+    switch (kind) {
+      case DiffLine::Kind::Context:
+        wrap(rows, "  " + std::string(text), width, MUTED);
+        break;
+      case DiffLine::Kind::Removed:
+        wrap(rows, "- " + std::string(text), width, Color::RedLight);
+        break;
+      case DiffLine::Kind::Added:
+        wrap(rows, "+ " + std::string(text), width, Color::GreenLight);
+        break;
     }
-  }
-  for (std::size_t i = 0, j = 0; i < old_lines.size() || j < new_lines.size();) {
-    if (i < old_lines.size() && j < new_lines.size() && old_lines[i] == new_lines[j]) {
-      wrap(rows, "  " + std::string(old_lines[i]), width, MUTED);
-      ++i;
-      ++j;
-    } else if (i < old_lines.size() && (j == new_lines.size() || length(i + 1, j) >= length(i, j + 1))) {
-      wrap(rows, "- " + std::string(old_lines[i++]), width, Color::RedLight);
-    } else {
-      wrap(rows, "+ " + std::string(new_lines[j++]), width, Color::GreenLight);
-    }
+    mark_unterminated(line);
   }
 }
 

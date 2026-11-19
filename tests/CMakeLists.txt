@@ -1,6 +1,7 @@
 add_executable(mitten_tests
     acp_v1_test.cpp
     agent_config_test.cpp
+    line_diff_test.cpp
     prompt_attachment_test.cpp
     stdio_transport_test.cpp
 )
