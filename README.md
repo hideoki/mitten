@@ -1,6 +1,9 @@
 # mitten
 
-mitten is a macOS terminal client for agents that speak ACP v1 over stdio.
+**Mitten — A lightweight terminal frontend for AI agents.**
+
+Mitten is an Agent Client Protocol (ACP) v1 client for macOS. It communicates
+with agents over stdio.
 
 ```sh
 cmake -S . -B build
