@@ -56,6 +56,12 @@ The agent must advertise ACP's `loadSession` capability. Once the agent
 finishes replaying the conversation, mitten displays the history and accepts
 new prompts in that session.
 
+## Session settings
+
+Use `/config` while the agent is idle to see the settings it provides, such
+as the model, reasoning level, or operating mode. Press Enter to open a
+setting and Enter again to apply the selected value. Escape goes back.
+
 ## Keybindings
 
 `C-` means Control. `M-` means Meta, typically Option configured to send Escape.

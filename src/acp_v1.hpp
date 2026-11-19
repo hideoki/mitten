@@ -91,6 +91,22 @@ struct SessionPage {
   std::optional<std::string> next_cursor;
 };
 
+using ConfigValue = std::variant<std::string, bool>;
+
+struct ConfigChoice {
+  ConfigValue value;
+  std::string name;
+  std::optional<std::string> description;
+};
+
+struct ConfigOption {
+  std::string id;
+  std::string name;
+  std::optional<std::string> description;
+  ConfigValue current;
+  std::vector<ConfigChoice> choices;
+};
+
 class Client {
 public:
   enum class State {
@@ -98,6 +114,7 @@ public:
     CreatingSession,
     LoadingSession,
     ListingSessions,
+    SettingConfig,
     AuthenticationRequired,
     Authenticating,
     Ready,
@@ -116,6 +133,7 @@ public:
   bool list_sessions(bool all, const std::optional<std::string>& cursor = {});
   bool load_session(const SessionInfo& session);
   std::optional<SessionPage> take_session_page();
+  bool set_config(std::string_view id, const ConfigValue& value);
   void choose_permission(std::size_t index);
   void receive(std::string_view line);
   void disconnected(std::string reason);
@@ -127,6 +145,7 @@ public:
   std::string_view session_id() const { return session_id_; }
   const std::vector<Command>& commands() const { return commands_; }
   const std::vector<AuthMethod>& auth_methods() const { return auth_methods_; }
+  const std::vector<ConfigOption>& config_options() const { return config_options_; }
   const PermissionRequest* permission() const;
   std::optional<std::uint64_t> permission_sequence() const;
   std::vector<Event> take_events();
@@ -151,6 +170,7 @@ private:
   void open_session();
   void session_ready(std::string session_id);
   void load_failed(std::string error);
+  void replace_config(const std::vector<rpc::Raw>& options);
   void on_response(const rpc::Incoming& message);
   void on_request(const rpc::Id& id, std::string_view method, std::string_view params);
   void on_notification(std::string_view method, std::string_view params);
@@ -183,6 +203,7 @@ private:
   std::optional<rpc::Id> pending_;
   std::vector<AuthMethod> auth_methods_;
   std::vector<Command> commands_;
+  std::vector<ConfigOption> config_options_;
   std::vector<SessionUpdate> early_updates_;
   std::map<std::string, ToolCall, std::less<>> turn_tools_;
   std::deque<PendingPermission> permissions_;

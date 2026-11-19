@@ -91,11 +91,11 @@ protected:
   }
 };
 
-TEST_F(AcpV1, InitializesWithNoOptionalCapabilitiesAndAppliesEarlyCommands) {
+TEST_F(AcpV1, AdvertisesSupportedCapabilitiesAndAppliesEarlyCommands) {
   initialize();
   ASSERT_EQ(sent.size(), 2);
   EXPECT_NE(sent[0].find(R"("protocolVersion":1)"), std::string::npos);
-  EXPECT_NE(sent[0].find(R"("clientCapabilities":{})"), std::string::npos);
+  EXPECT_NE(sent[0].find(R"("clientCapabilities":{"session":{"configOptions":{"boolean":{}}}})"), std::string::npos);
   EXPECT_NE(sent[0].find(R"("name":"mitten")"), std::string::npos);
   EXPECT_NE(sent[1].find(R"("cwd":"/workspace")"), std::string::npos);
   EXPECT_NE(sent[1].find(R"("mcpServers":[])"), std::string::npos);
@@ -135,6 +135,35 @@ TEST_F(AcpV1, ListsSessionsWithScopeAndOpaqueCursor) {
   EXPECT_EQ(rpc::parse(sent.back())->params.str, R"({"cursor":"opaque"})");
   reply(R"({"sessions":[]})");
   EXPECT_FALSE(client.take_session_page()->next_cursor);
+}
+
+TEST_F(AcpV1, PresentsAndChangesAgentSuppliedConfigOptions) {
+  initialize();
+  reply(R"({"sessionId":"session","configOptions":[
+    {"id":"model","name":"Model","type":"select","currentValue":"fast","options":[
+      {"group":"recommended","name":"Recommended","options":[{"value":"fast","name":"Fast"},{"value":"deep","name":"Deep"}]}]},
+    {"id":"verbose","name":"Verbose","type":"boolean","currentValue":false},
+    {"id":"future","name":"Future","type":"future","currentValue":{"some":1}}
+  ]})");
+  ASSERT_EQ(client.config_options().size(), 2);
+  EXPECT_EQ(client.config_options()[0].choices[1].name, "Recommended / Deep");
+  EXPECT_FALSE(client.set_config("model", std::string("unknown")));
+  ASSERT_TRUE(client.set_config("model", std::string("deep")));
+  const auto set_model = rpc::parse(sent.back());
+  ASSERT_TRUE(set_model) << sent.back();
+  EXPECT_EQ(set_model->params.str, R"({"sessionId":"session","configId":"model","value":"deep"})");
+  reply(R"({"configOptions":[{"id":"verbose","name":"Verbose","type":"boolean","currentValue":false}]})");
+  ASSERT_EQ(client.config_options().size(), 1);
+  EXPECT_EQ(client.config_options()[0].id, "verbose");
+  ASSERT_TRUE(client.set_config("verbose", true));
+  const auto set_boolean = rpc::parse(sent.back());
+  ASSERT_TRUE(set_boolean) << sent.back();
+  EXPECT_EQ(set_boolean->params.str, R"({"sessionId":"session","configId":"verbose","value":true,"type":"boolean"})");
+  reply(R"({"configOptions":[{"id":"verbose","name":"Verbose","type":"boolean","currentValue":true}]})");
+  ASSERT_EQ(client.state(), State::Ready);
+  EXPECT_EQ(client.config_options()[0].current, acp_v1::ConfigValue{true});
+  update(R"({"sessionUpdate":"config_option_update","configOptions":[]})");
+  EXPECT_TRUE(client.config_options().empty());
 }
 
 TEST_F(AcpV1, PreservesTheCurrentSessionUntilASwitchSucceeds) {

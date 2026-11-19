@@ -24,7 +24,18 @@ struct Implementation {
   std::string version;
 };
 
-struct ClientCapabilities {};
+struct ConfigCapabilities {
+  struct Boolean {
+  } boolean;
+};
+
+struct ClientSessionCapabilities {
+  ConfigCapabilities config_options;
+};
+
+struct ClientCapabilities {
+  ClientSessionCapabilities session;
+};
 
 struct InitializeParams {
   int protocol_version = PROTOCOL_VERSION;
@@ -59,7 +70,44 @@ struct LoadSessionParams {
   std::vector<rpc::Raw> mcp_servers{};
 };
 
-struct LoadSessionResult {};
+struct SessionConfig {
+  std::optional<std::vector<rpc::Raw>> config_options;
+};
+
+struct NewSessionResult {
+  std::string session_id;
+  std::optional<std::vector<rpc::Raw>> config_options;
+};
+
+struct SelectValue {
+  std::string value;
+  std::string name;
+  std::optional<std::string> description;
+};
+
+struct SelectEntry {
+  std::string value;
+  std::string name;
+  std::optional<std::string> description;
+  std::vector<SelectValue> options;
+};
+
+struct ConfigEntry {
+  std::string id;
+  std::string name;
+  std::optional<std::string> description;
+  std::string type;
+  std::optional<ConfigValue> current_value;
+  std::vector<SelectEntry> options;
+};
+
+template <class T>
+struct SetConfigParams {
+  std::string_view session_id;
+  std::string_view config_id;
+  T value;
+  std::optional<std::string_view> type;
+};
 
 struct ListSessionsParams {
   std::optional<std::string_view> cwd;
@@ -120,6 +168,8 @@ struct PermissionResult {
 template <>
 struct glz::meta<mitten::acp_v1::wire::InitializeParams> : glz::camel_case {};
 template <>
+struct glz::meta<mitten::acp_v1::wire::ClientSessionCapabilities> : glz::camel_case {};
+template <>
 struct glz::meta<mitten::acp_v1::wire::AgentCapabilities> : glz::camel_case {};
 template <>
 struct glz::meta<mitten::acp_v1::wire::InitializeResult> : glz::camel_case {};
@@ -131,6 +181,14 @@ template <>
 struct glz::meta<mitten::acp_v1::SessionInfo> : glz::camel_case {};
 template <>
 struct glz::meta<mitten::acp_v1::wire::ListSessionsResult> : glz::camel_case {};
+template <>
+struct glz::meta<mitten::acp_v1::wire::SessionConfig> : glz::camel_case {};
+template <>
+struct glz::meta<mitten::acp_v1::wire::NewSessionResult> : glz::camel_case {};
+template <>
+struct glz::meta<mitten::acp_v1::wire::ConfigEntry> : glz::camel_case {};
+template <class T>
+struct glz::meta<mitten::acp_v1::wire::SetConfigParams<T>> : glz::camel_case {};
 template <>
 struct glz::meta<mitten::acp_v1::wire::SessionId> : glz::camel_case {};
 template <>
@@ -211,6 +269,63 @@ bool Client::list_sessions(bool all, const std::optional<std::string>& cursor) {
 }
 
 std::optional<SessionPage> Client::take_session_page() { return std::exchange(session_page_, {}); }
+
+bool Client::set_config(std::string_view id, const ConfigValue& value) {
+  if (state_ != State::Ready) {
+    report("Wait until the agent is ready to change settings.");
+    return false;
+  }
+  const auto option = std::ranges::find(config_options_, id, &ConfigOption::id);
+  if (option == config_options_.end() || !std::ranges::contains(option->choices, value, &ConfigChoice::value)) {
+    report("The setting or value is no longer available.");
+    return false;
+  }
+  if (option->current == value) {
+    return true;
+  }
+  const auto type = std::holds_alternative<bool>(value) ? std::optional<std::string_view>{"boolean"} : std::nullopt;
+  const bool sent = std::visit(
+      [&](const auto& choice) {
+        return request("session/set_config_option", SetConfigParams{session_id_, id, choice, type});
+      },
+      value);
+  if (!sent) {
+    transport_error();
+    return false;
+  }
+  state_ = State::SettingConfig;
+  status_ = "Updating settings";
+  return true;
+}
+
+void Client::replace_config(const std::vector<rpc::Raw>& options) {
+  config_options_.clear();
+  for (const auto& raw : options) {
+    auto entry = rpc::read<ConfigEntry>(raw.str);
+    if (!entry || entry->id.empty() || entry->name.empty() || !entry->current_value) {
+      continue;
+    }
+    std::vector<ConfigChoice> choices;
+    if (entry->type == "boolean" && std::holds_alternative<bool>(*entry->current_value)) {
+      choices = {{true, "On", {}}, {false, "Off", {}}};
+    } else if (entry->type == "select" && std::holds_alternative<std::string>(*entry->current_value)) {
+      for (auto& option : entry->options) {
+        if (!option.value.empty()) {
+          choices.push_back({std::move(option.value), std::move(option.name), std::move(option.description)});
+        }
+        for (auto& value : option.options) {
+          if (!value.value.empty()) {
+            choices.push_back({std::move(value.value), option.name + " / " + value.name, std::move(value.description)});
+          }
+        }
+      }
+    }
+    if (!choices.empty()) {
+      config_options_.push_back({std::move(entry->id), std::move(entry->name), std::move(entry->description),
+                                 std::move(*entry->current_value), std::move(choices)});
+    }
+  }
+}
 
 bool Client::load_session(const SessionInfo& session) {
   if (!can_load_sessions_) {
@@ -375,8 +490,12 @@ void Client::on_response(const rpc::Incoming& message) {
         load_failed(std::move(description));
       } else {
         const bool listing = state_ == State::ListingSessions;
-        state_ = in_turn || listing ? State::Ready : State::Failed;
-        status_ = in_turn ? "Ready · prompt failed" : listing ? "Ready · list failed" : "Setup failed";
+        const bool setting = state_ == State::SettingConfig;
+        state_ = in_turn || listing || setting ? State::Ready : State::Failed;
+        status_ = in_turn   ? "Ready · prompt failed"
+                  : listing ? "Ready · list failed"
+                  : setting ? "Ready · setting failed"
+                            : "Setup failed";
         report(std::move(description));
       }
     }
@@ -421,16 +540,18 @@ void Client::on_response(const rpc::Incoming& message) {
       }
       break;
     case State::CreatingSession: {
-      auto result = rpc::read<SessionId>(message.result.str);
+      auto result = rpc::read<NewSessionResult>(message.result.str);
       if (!result || result->session_id.empty()) {
         disconnected("Invalid session/new response");
         return;
       }
       session_ready(std::move(result->session_id));
+      if (result->config_options) replace_config(*result->config_options);
       break;
     }
     case State::LoadingSession: {
-      if (!rpc::read<LoadSessionResult>(message.result.str)) {
+      const auto result = rpc::read<SessionConfig>(message.result.str);
+      if (!result) {
         load_failed("Invalid session/load response");
         return;
       }
@@ -438,7 +559,9 @@ void Client::on_response(const rpc::Incoming& message) {
       cwd_ = std::move(target->cwd);
       commands_.clear();
       turn_tools_.clear();
+      config_options_.clear();
       session_ready(std::move(target->session_id));
+      if (result->config_options) replace_config(*result->config_options);
       break;
     }
     case State::ListingSessions: {
@@ -453,6 +576,17 @@ void Client::on_response(const rpc::Incoming& message) {
         return entry.session_id.empty() || !entry.cwd.starts_with('/') || entry.cwd.contains('\0');
       });
       session_page_ = SessionPage{std::move(*result->sessions), std::move(result->next_cursor)};
+      break;
+    }
+    case State::SettingConfig: {
+      const auto result = rpc::read<SessionConfig>(message.result.str);
+      state_ = State::Ready;
+      status_ = "Ready";
+      if (result && result->config_options) {
+        replace_config(*result->config_options);
+      } else {
+        report("Invalid session/set_config_option response");
+      }
       break;
     }
     case State::Running:
@@ -558,6 +692,10 @@ void Client::on_session_update(const SessionUpdate& update, bool replaying) {
   if (kind->session_update == "available_commands_update") {
     if (auto data = rpc::read<CommandsUpdate>(update.update.str)) {
       commands_ = std::move(data->available_commands);
+    }
+  } else if (kind->session_update == "config_option_update") {
+    if (const auto data = rpc::read<SessionConfig>(update.update.str); data && data->config_options) {
+      replace_config(*data->config_options);
     }
   } else if (kind->session_update == "tool_call" || kind->session_update == "tool_call_update") {
     if (const auto data = rpc::read<ToolCall>(update.update.str); data && !data->tool_call_id.empty()) {

@@ -36,6 +36,7 @@ constexpr std::array LOCAL_COMMANDS{
     SlashCommand{"help", "Show keybindings and slash commands"},
     SlashCommand{"status", "Show connection and session details"},
     SlashCommand{"sessions", "List and reopen sessions"},
+    SlashCommand{"config", "Change model, mode and session settings"},
     SlashCommand{"cancel", "Cancel the current turn"},
     SlashCommand{"auth", "List sign-in methods or authenticate with /auth ID", true},
     SlashCommand{"quit", "Exit mitten and stop the agent"},
@@ -166,6 +167,19 @@ Element render_rows(const std::vector<Row>& rows, int top, int height, int highl
   return vbox(std::move(lines)) | size(HEIGHT, EQUAL, height);
 }
 
+int move_selection(const Event& event, int selected, int count, int page_size) {
+  if (event == Event::ArrowUp || event == Event::CtrlP) --selected;
+  if (event == Event::ArrowDown || event == Event::CtrlN) ++selected;
+  if (event == Event::PageUp) selected -= page_size;
+  if (event == Event::PageDown) selected += page_size;
+  return std::clamp(selected, 0, count - 1);
+}
+
+Element render_menu(const std::vector<Row>& rows, int height, int selected, int selection_height = 1) {
+  const int top = std::clamp(selected + selection_height - height, 0, last_page(rows.size(), height));
+  return render_rows(rows, top, height, selected, selected < 0 ? -1 : selected + selection_height);
+}
+
 class Transcript {
 public:
   void add(acp_v1::Event event) {
@@ -290,6 +304,12 @@ private:
     int selected = 0;
   };
 
+  struct ConfigBrowser {
+    std::vector<acp_v1::ConfigOption> options;
+    std::optional<int> option;
+    int selected = 0;
+  };
+
   void update() {
     auto batch = transport_.drain();
     for (const auto& message : batch.messages) {
@@ -396,6 +416,14 @@ private:
       if (client_.list_sessions(false)) {
         session_browser_.emplace();
       }
+    } else if (command == "/config") {
+      if (client_.state() != State::Ready) {
+        say("Wait until the agent is ready to change settings.");
+      } else if (client_.config_options().empty()) {
+        say("The agent did not provide session settings.");
+      } else {
+        config_browser_ = ConfigBrowser{client_.config_options(), {}};
+      }
     } else if (command == "/cancel") {
       client_.cancel();
     } else if (command == "/auth") {
@@ -453,15 +481,40 @@ private:
     if (browser.entries.empty()) {
       return;
     }
-    const int last = static_cast<int>(browser.entries.size()) - 1;
-    if (event == Event::ArrowUp || event == Event::CtrlP) browser.selected = std::max(0, browser.selected - 1);
-    if (event == Event::ArrowDown || event == Event::CtrlN) browser.selected = std::min(last, browser.selected + 1);
-    if (event == Event::PageUp) browser.selected = std::max(0, browser.selected - std::max(1, pane_height_ / 2));
-    if (event == Event::PageDown) browser.selected = std::min(last, browser.selected + std::max(1, pane_height_ / 2));
+    browser.selected = move_selection(event, browser.selected, static_cast<int>(browser.entries.size()),
+                                      std::max(1, pane_height_ / 2));
     if (event == Event::Return) {
       client_.load_session(browser.entries[browser.selected]);
       session_browser_.reset();
     }
+  }
+
+  void handle_config(const Event& event) {
+    auto& browser = *config_browser_;
+    if (event == Event::CtrlG || event == Event::CtrlC || (event == Event::Escape && !browser.option)) {
+      config_browser_.reset();
+      return;
+    }
+    if (event == Event::Escape) {
+      browser.selected = *browser.option;
+      browser.option.reset();
+      return;
+    }
+    const auto* option = browser.option ? &browser.options[*browser.option] : nullptr;
+    const auto count = option ? option->choices.size() : browser.options.size();
+    browser.selected = move_selection(event, browser.selected, static_cast<int>(count), std::max(1, pane_height_ - 1));
+    if (event != Event::Return) {
+      return;
+    }
+    if (option) {
+      client_.set_config(option->id, option->choices[browser.selected].value);
+      config_browser_.reset();
+      return;
+    }
+    browser.option = browser.selected;
+    const auto& selected = browser.options[browser.selected];
+    const auto current = std::ranges::find(selected.choices, selected.current, &acp_v1::ConfigChoice::value);
+    browser.selected = current == selected.choices.end() ? 0 : static_cast<int>(current - selected.choices.begin());
   }
 
   bool handle(Event event) {
@@ -479,6 +532,10 @@ private:
     }
     if (session_browser_) {
       handle_sessions(event);
+      return true;
+    }
+    if (config_browser_) {
+      handle_config(event);
       return true;
     }
     if (event == Event::CtrlG || event == Event::CtrlC) {
@@ -628,8 +685,31 @@ private:
       rows.push_back({fit_tail(std::move(details), width), MUTED});
     }
     const int selected = browser.entries.empty() ? -1 : 1 + browser.selected * 2;
-    const int top = std::clamp(selected + 2 - pane_height_, 0, last_page(rows.size(), pane_height_));
-    return render_rows(rows, top, pane_height_, selected, selected < 0 ? -1 : selected + 2);
+    return render_menu(rows, pane_height_, selected, 2);
+  }
+
+  Element render_config() const {
+    const auto& browser = *config_browser_;
+    std::vector<Row> rows;
+    if (browser.option) {
+      const auto& option = browser.options[*browser.option];
+      rows.push_back({display_text(option.name, false), ACCENT, true});
+      for (const auto& choice : option.choices) {
+        auto name = display_text(choice.name, false);
+        if (choice.value == option.current) name += " (current)";
+        if (choice.description) name += "  " + display_text(*choice.description, false);
+        rows.push_back({std::move(name)});
+      }
+    } else {
+      rows.push_back({"Session settings", ACCENT, true});
+      for (const auto& option : browser.options) {
+        auto line = display_text(option.name, false);
+        const auto selected = std::ranges::find(option.choices, option.current, &acp_v1::ConfigChoice::value);
+        if (selected != option.choices.end()) line += "  " + display_text(selected->name, false);
+        rows.push_back({std::move(line)});
+      }
+    }
+    return render_menu(rows, pane_height_, browser.selected + 1);
   }
 
   Element render() {
@@ -637,7 +717,7 @@ private:
     const auto [columns, lines] = Terminal::Size();
     const int width = std::max(2, columns - 4);
     const auto* permission = client_.permission();
-    const bool modal = permission || session_browser_;
+    const bool modal = permission || session_browser_ || config_browser_;
     const auto matches = modal ? std::vector<SlashCommand>{} : suggestions();
     const int input_height =
         modal ? 0 : std::clamp(static_cast<int>(std::ranges::count(draft_, '\n')) + 1, 1, std::clamp(lines / 4, 1, 5));
@@ -648,6 +728,7 @@ private:
         separator(),
         permission         ? render_permission(*permission, width)
         : session_browser_ ? render_sessions(width)
+        : config_browser_  ? render_config()
                            : transcript_.render(width, pane_height_),
         separator(),
     };
@@ -668,6 +749,8 @@ private:
     } else if (session_browser_) {
       footer = session_browser_->next_cursor ? "↑/↓ select · Enter open · Tab scope · n more · Esc close"
                                              : "↑/↓ select · Enter open · Tab scope · Esc close";
+    } else if (config_browser_) {
+      footer = "↑/↓ select · Enter confirm · Esc back · C-g close";
     } else if (!transcript_.following()) {
       footer = "M-v/C-v scroll · M-> follow · /help";
     }
@@ -685,6 +768,7 @@ private:
   Transcript transcript_;
   std::string active_session_;
   std::optional<SessionBrowser> session_browser_;
+  std::optional<ConfigBrowser> config_browser_;
   std::string draft_;
   std::string kill_buffer_;
   int cursor_ = 0;
