@@ -94,22 +94,27 @@ struct Row {
   bool bold = false;
 };
 
-void wrap(std::vector<Row>& rows, std::string_view value, int width, Color color = Color::Default, bool bold = false) {
+void wrap(std::vector<Row>& rows, std::string_view value, int width, Color color = Color::Default, bool bold = false,
+          std::string_view prefix = {}) {
   const auto clean = display_text(value);
+  const int prefix_width = string_width(prefix);
+  const int indent_width = width >= prefix_width + 2 ? prefix_width : 0;
+  const std::string indent(indent_width, ' ');
+  std::string line(prefix);
+  int columns = prefix_width;
   for (const auto part : std::views::split(clean, '\n')) {
-    std::string line;
-    int columns = 0;
     const auto line_text = std::string_view(part);
     for (const auto& glyph : Utf8ToGlyphs(line_text)) {
       const int glyph_width = string_width(glyph);
-      if (columns > 0 && columns + glyph_width > width) {
-        rows.push_back({std::exchange(line, {}), color, bold});
-        columns = 0;
+      if (columns > indent_width && columns + glyph_width > width) {
+        rows.push_back({std::exchange(line, indent), color, bold});
+        columns = indent_width;
       }
       line += glyph;
       columns += glyph_width;
     }
-    rows.push_back({std::move(line), color, bold});
+    rows.push_back({std::exchange(line, indent), color, bold});
+    columns = indent_width;
   }
 }
 
@@ -226,12 +231,13 @@ private:
   }
 
   void render_message(const Message& message, int width) {
+    std::string_view prefix;
     switch (message.role) {
       case Message::Role::User:
-        wrap(rows_, "You", width, ACCENT, true);
+        prefix = "> ";
         break;
       case Message::Role::Agent:
-        wrap(rows_, "Agent", width, Color::GreenLight, true);
+        prefix = "* ";
         break;
       case Message::Role::Thought:
         wrap(rows_, "Thinking", width, MUTED, true);
@@ -240,7 +246,7 @@ private:
         wrap(rows_, "mitten", width, ATTENTION, true);
         break;
     }
-    wrap(rows_, message.text, width, message.role == Message::Role::Thought ? MUTED : Color::Default);
+    wrap(rows_, message.text, width, message.role == Message::Role::Thought ? MUTED : Color::Default, false, prefix);
   }
 
   std::vector<acp_v1::Event> entries_;
