@@ -19,6 +19,8 @@ struct ToolContent {
   std::string type;
   std::optional<Content> content;
   std::optional<std::string> path;
+  std::optional<std::string> old_text;
+  std::optional<std::string> new_text;
 };
 
 struct Location {
@@ -34,6 +36,7 @@ struct ToolCall {
   std::optional<std::vector<Location>> locations;
   std::optional<std::vector<ToolContent>> content;
   std::optional<rpc::Raw> raw_input;
+  std::optional<rpc::Raw> raw_output;
 };
 
 struct CommandInput {
@@ -212,6 +215,8 @@ private:
 
 }  // namespace mitten::acp_v1
 
+template <>
+struct glz::meta<mitten::acp_v1::ToolContent> : glz::camel_case {};
 template <>
 struct glz::meta<mitten::acp_v1::ToolCall> : glz::camel_case {};
 template <>

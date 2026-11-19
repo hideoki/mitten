@@ -37,6 +37,7 @@ constexpr std::array LOCAL_COMMANDS{
     SlashCommand{"status", "Show connection and session details"},
     SlashCommand{"sessions", "List and reopen sessions"},
     SlashCommand{"config", "Change model, mode and session settings"},
+    SlashCommand{"tools", "Inspect tool calls, output and diffs"},
     SlashCommand{"cancel", "Cancel the current turn"},
     SlashCommand{"auth", "List sign-in methods or authenticate with /auth ID", true},
     SlashCommand{"quit", "Exit mitten and stop the agent"},
@@ -120,6 +121,47 @@ void wrap(std::vector<Row>& rows, std::string_view value, int width, Color color
   }
 }
 
+void describe_diff(std::vector<Row>& rows, std::string_view before, std::string_view after, int width) {
+  auto lines = [](std::string_view text) {
+    std::vector<std::string_view> result;
+    for (auto line : std::views::split(text, '\n')) result.emplace_back(line);
+    if (text.ends_with('\n')) result.pop_back();
+    return result;
+  };
+  const auto old_lines = lines(before);
+  const auto new_lines = lines(after);
+  const std::size_t stride = new_lines.size() + 1;
+  constexpr std::size_t MAX_DIFF_CELLS = 1'000'000;
+  if (old_lines.size() + 1 > MAX_DIFF_CELLS / stride) {
+    wrap(rows, "Before", width, ATTENTION, true);
+    wrap(rows, before, width);
+    wrap(rows, "After", width, ACCENT, true);
+    wrap(rows, after, width);
+    return;
+  }
+  std::vector<unsigned> lengths((old_lines.size() + 1) * stride);
+  const auto length = [&](std::size_t old_line, std::size_t new_line) -> unsigned& {
+    return lengths[old_line * stride + new_line];
+  };
+  for (std::size_t i = old_lines.size(); i > 0; --i) {
+    for (std::size_t j = new_lines.size(); j > 0; --j) {
+      length(i - 1, j - 1) =
+          old_lines[i - 1] == new_lines[j - 1] ? 1 + length(i, j) : std::max(length(i, j - 1), length(i - 1, j));
+    }
+  }
+  for (std::size_t i = 0, j = 0; i < old_lines.size() || j < new_lines.size();) {
+    if (i < old_lines.size() && j < new_lines.size() && old_lines[i] == new_lines[j]) {
+      wrap(rows, "  " + std::string(old_lines[i]), width, MUTED);
+      ++i;
+      ++j;
+    } else if (i < old_lines.size() && (j == new_lines.size() || length(i + 1, j) >= length(i, j + 1))) {
+      wrap(rows, "- " + std::string(old_lines[i++]), width, Color::RedLight);
+    } else {
+      wrap(rows, "+ " + std::string(new_lines[j++]), width, Color::GreenLight);
+    }
+  }
+}
+
 void describe_tool(std::vector<Row>& rows, const ToolCall& tool, int width) {
   if (tool.kind) {
     wrap(rows, "Kind  " + *tool.kind, width, MUTED);
@@ -133,6 +175,11 @@ void describe_tool(std::vector<Row>& rows, const ToolCall& tool, int width) {
   if (tool.raw_input) {
     wrap(rows, tool.raw_input->str, width);
   }
+  if (tool.raw_output) {
+    wrap(rows, "Output", width, MUTED, true);
+    const auto text = rpc::read<std::string>(tool.raw_output->str);
+    wrap(rows, text ? *text : tool.raw_output->str, width);
+  }
   if (tool.content) {
     for (const auto& item : *tool.content) {
       if (item.path) {
@@ -140,6 +187,10 @@ void describe_tool(std::vector<Row>& rows, const ToolCall& tool, int width) {
       }
       if (item.content && item.content->text) {
         wrap(rows, *item.content->text, width);
+      }
+      if (item.type == "diff" && item.new_text) {
+        const std::string_view before = item.old_text ? *item.old_text : std::string_view{};
+        describe_diff(rows, before, *item.new_text, width);
       }
     }
   }
@@ -209,6 +260,14 @@ public:
 
   void follow() { top_.reset(); }
   bool following() const { return !top_; }
+
+  std::vector<const ToolCall*> tools() const {
+    std::vector<const ToolCall*> result;
+    for (const auto& event : entries_) {
+      if (const auto* tool = std::get_if<ToolCall>(&event)) result.push_back(tool);
+    }
+    return result;
+  }
 
   Element render(int width, int height) {
     height_ = height;
@@ -310,6 +369,13 @@ private:
     int selected = 0;
   };
 
+  struct ToolBrowser {
+    int selected = 0;
+    bool details = false;
+    int top = 0;
+    int bottom = 0;
+  };
+
   void update() {
     auto batch = transport_.drain();
     for (const auto& message : batch.messages) {
@@ -321,6 +387,7 @@ private:
     if (active_session_ != client_.session_id()) {
       active_session_ = client_.session_id();
       transcript_ = Transcript{};
+      tool_browser_.reset();
     }
     auto page = client_.take_session_page();
     if (session_browser_ && session_browser_->waiting && client_.state() != State::ListingSessions) {
@@ -424,6 +491,12 @@ private:
       } else {
         config_browser_ = ConfigBrowser{client_.config_options(), {}};
       }
+    } else if (command == "/tools") {
+      if (transcript_.tools().empty()) {
+        say("No tool calls in this conversation.");
+      } else {
+        tool_browser_.emplace();
+      }
     } else if (command == "/cancel") {
       client_.cancel();
     } else if (command == "/auth") {
@@ -517,6 +590,26 @@ private:
     browser.selected = current == selected.choices.end() ? 0 : static_cast<int>(current - selected.choices.begin());
   }
 
+  void handle_tools(const Event& event, int scroll) {
+    auto& browser = *tool_browser_;
+    if (event == Event::Escape) {
+      if (browser.details) {
+        browser.details = false;
+      } else {
+        tool_browser_.reset();
+      }
+    } else if (browser.details) {
+      browser.top = std::clamp(browser.top + scroll, 0, browser.bottom);
+    } else {
+      const auto count = static_cast<int>(transcript_.tools().size());
+      browser.selected = move_selection(event, browser.selected, count, std::max(1, pane_height_ - 1));
+      if (event == Event::Return) {
+        browser.details = true;
+        browser.top = 0;
+      }
+    }
+  }
+
   bool handle(Event event) {
     update();
     if (event == Event::Custom) {
@@ -551,6 +644,8 @@ private:
     if (scroll != 0) {
       if (client_.permission()) {
         permission_top_ = std::clamp(permission_top_ + scroll, 0, permission_bottom_);
+      } else if (tool_browser_) {
+        handle_tools(event, scroll);
       } else {
         transcript_.scroll(scroll);
       }
@@ -565,6 +660,10 @@ private:
         permission_choice_.reset();
         permission_top_ = 0;
       }
+      return true;
+    }
+    if (tool_browser_) {
+      handle_tools(event, 0);
       return true;
     }
 
@@ -712,12 +811,33 @@ private:
     return render_menu(rows, pane_height_, browser.selected + 1);
   }
 
+  Element render_tools(int width) {
+    auto& browser = *tool_browser_;
+    const auto tools = transcript_.tools();
+    std::vector<Row> rows;
+    if (!browser.details) {
+      rows.push_back({"Tool calls", ACCENT, true});
+      for (const auto* tool : tools) {
+        rows.push_back(
+            {display_text(tool->status.value_or("pending") + "  " + tool->title.value_or(tool->tool_call_id), false)});
+      }
+      return render_menu(rows, pane_height_, browser.selected + 1);
+    }
+    const auto& tool = *tools[browser.selected];
+    wrap(rows, tool.title.value_or(tool.tool_call_id), width, ACCENT, true);
+    wrap(rows, tool.status.value_or("pending"), width, MUTED);
+    describe_tool(rows, tool, width);
+    browser.bottom = last_page(rows.size(), pane_height_);
+    browser.top = std::clamp(browser.top, 0, browser.bottom);
+    return render_rows(rows, browser.top, pane_height_);
+  }
+
   Element render() {
     update();
     const auto [columns, lines] = Terminal::Size();
     const int width = std::max(2, columns - 4);
     const auto* permission = client_.permission();
-    const bool modal = permission || session_browser_ || config_browser_;
+    const bool modal = permission || session_browser_ || config_browser_ || tool_browser_;
     const auto matches = modal ? std::vector<SlashCommand>{} : suggestions();
     const int input_height =
         modal ? 0 : std::clamp(static_cast<int>(std::ranges::count(draft_, '\n')) + 1, 1, std::clamp(lines / 4, 1, 5));
@@ -729,6 +849,7 @@ private:
         permission         ? render_permission(*permission, width)
         : session_browser_ ? render_sessions(width)
         : config_browser_  ? render_config()
+        : tool_browser_    ? render_tools(width)
                            : transcript_.render(width, pane_height_),
         separator(),
     };
@@ -751,6 +872,8 @@ private:
                                              : "↑/↓ select · Enter open · Tab scope · Esc close";
     } else if (config_browser_) {
       footer = "↑/↓ select · Enter confirm · Esc back · C-g close";
+    } else if (tool_browser_) {
+      footer = tool_browser_->details ? "PgUp/PgDn scroll · Esc back" : "↑/↓ select · Enter inspect · Esc close";
     } else if (!transcript_.following()) {
       footer = "M-v/C-v scroll · M-> follow · /help";
     }
@@ -769,6 +892,7 @@ private:
   std::string active_session_;
   std::optional<SessionBrowser> session_browser_;
   std::optional<ConfigBrowser> config_browser_;
+  std::optional<ToolBrowser> tool_browser_;
   std::string draft_;
   std::string kill_buffer_;
   int cursor_ = 0;

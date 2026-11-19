@@ -732,6 +732,7 @@ void Client::update_tool(const ToolCall& update, bool initial) {
     if (update.locations) tool.locations = update.locations;
     if (update.content) tool.content = update.content;
     if (update.raw_input) tool.raw_input = update.raw_input;
+    if (update.raw_output) tool.raw_output = update.raw_output;
   }
   if (initial && !tool.status) {
     tool.status = "pending";

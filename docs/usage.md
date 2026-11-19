@@ -62,6 +62,13 @@ Use `/config` while the agent is idle to see the settings it provides, such
 as the model, reasoning level, or operating mode. Press Enter to open a
 setting and Enter again to apply the selected value. Escape goes back.
 
+## Tool details
+
+Use `/tools` to browse tool calls in the current conversation. Press Enter to
+inspect a call's reported output, file locations, and diffs. Use Page Up and
+Page Down to scroll and Escape to return. The permission prompt also shows
+any diff the agent supplies for the requested call.
+
 ## Keybindings
 
 `C-` means Control. `M-` means Meta, typically Option configured to send Escape.

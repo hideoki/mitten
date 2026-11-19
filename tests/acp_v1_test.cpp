@@ -316,7 +316,9 @@ TEST_F(AcpV1, StreamsTextAndMergesToolUpdates) {
   update(R"({"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Hello "}})");
   update(R"({"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"world"}})");
   update(R"({"sessionUpdate":"tool_call","toolCallId":"tool","title":"Read a file","kind":"read"})");
-  update(R"({"sessionUpdate":"tool_call_update","toolCallId":"tool","status":"completed","title":null})");
+  update(
+      R"({"sessionUpdate":"tool_call_update","toolCallId":"tool","status":"completed","title":null,"rawOutput":"done",
+    "content":[{"type":"diff","path":"/workspace/file","oldText":"old","newText":"new"}]})");
   const auto events = client.take_events();
   ASSERT_EQ(events.size(), 4);
   EXPECT_EQ(std::get<Message>(events[0]).text, "Hello ");
@@ -324,6 +326,13 @@ TEST_F(AcpV1, StreamsTextAndMergesToolUpdates) {
   EXPECT_EQ(std::get<ToolCall>(events[2]).status, "pending");
   EXPECT_EQ(std::get<ToolCall>(events[3]).status, "completed");
   EXPECT_EQ(std::get<ToolCall>(events[3]).title, "Read a file");
+  const auto& completed = std::get<ToolCall>(events[3]);
+  ASSERT_TRUE(completed.raw_output);
+  EXPECT_EQ(completed.raw_output->str, R"("done")");
+  ASSERT_TRUE(completed.content);
+  ASSERT_EQ(completed.content->size(), 1);
+  EXPECT_EQ(completed.content->front().old_text, "old");
+  EXPECT_EQ(completed.content->front().new_text, "new");
 
   reply(R"({"stopReason":"end_turn"})");
   EXPECT_EQ(client.state(), State::Ready);
