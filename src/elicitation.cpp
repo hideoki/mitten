@@ -4,6 +4,7 @@
 #include <chrono>
 #include <cmath>
 #include <set>
+#include <span>
 
 namespace mitten::acp_v1::form_wire {
 
@@ -13,6 +14,7 @@ struct Choice {
 };
 
 struct Choices {
+  std::optional<std::string> type;
   std::optional<std::vector<std::string>> values;
   std::optional<std::vector<Choice>> one_of;
   std::optional<std::vector<Choice>> any_of;
@@ -21,24 +23,22 @@ struct Choices {
 struct Field {
   std::string type;
   std::optional<std::string> title;
-  std::string description;
-  std::optional<FormValue> initial;
+  std::optional<std::string> description;
+  std::optional<rpc::Raw> initial;
   std::optional<std::string> format;
   std::optional<std::size_t> min_length;
   std::optional<std::size_t> max_length;
   std::optional<std::size_t> min_items;
   std::optional<std::size_t> max_items;
-  std::optional<double> minimum;
-  std::optional<double> maximum;
   std::optional<std::vector<std::string>> values;
   std::optional<std::vector<Choice>> one_of;
   std::optional<Choices> items;
 };
 
 struct Schema {
-  std::string type;
-  std::optional<std::map<std::string, rpc::Raw, std::less<>>> properties;
-  std::vector<std::string> required;
+  std::string type = "object";
+  std::map<std::string, rpc::Raw, std::less<>> properties;
+  std::optional<std::vector<std::string>> required;
 };
 
 }  // namespace mitten::acp_v1::form_wire
@@ -52,17 +52,17 @@ struct glz::meta<mitten::acp_v1::form_wire::Choice> {
 template <>
 struct glz::meta<mitten::acp_v1::form_wire::Choices> {
   using T = mitten::acp_v1::form_wire::Choices;
-  static constexpr auto value = glz::object("enum", &T::values, "oneOf", &T::one_of, "anyOf", &T::any_of);
+  static constexpr auto value =
+      glz::object("type", &T::type, "enum", &T::values, "oneOf", &T::one_of, "anyOf", &T::any_of);
 };
 
 template <>
 struct glz::meta<mitten::acp_v1::form_wire::Field> {
   using T = mitten::acp_v1::form_wire::Field;
-  static constexpr auto value =
-      glz::object("type", &T::type, "title", &T::title, "description", &T::description, "default", &T::initial,
-                  "format", &T::format, "minLength", &T::min_length, "maxLength", &T::max_length, "minItems",
-                  &T::min_items, "maxItems", &T::max_items, "minimum", &T::minimum, "maximum", &T::maximum, "enum",
-                  &T::values, "oneOf", &T::one_of, "items", &T::items);
+  static constexpr auto value = glz::object("type", &T::type, "title", &T::title, "description", &T::description,
+                                            "default", &T::initial, "format", &T::format, "minLength", &T::min_length,
+                                            "maxLength", &T::max_length, "minItems", &T::min_items, "maxItems",
+                                            &T::max_items, "enum", &T::values, "oneOf", &T::one_of, "items", &T::items);
 };
 
 namespace mitten::acp_v1 {
@@ -154,10 +154,24 @@ bool choice_values(FormField& target, const std::optional<std::vector<std::strin
          std::ranges::all_of(target.choices, [&](const auto& choice) { return seen.insert(choice.value).second; });
 }
 
+template <class T>
+bool read_range(std::string_view json, FormRange<T>& range) {
+  auto parsed = rpc::read<FormRange<T>>(json);
+  if (!parsed || (parsed->minimum && parsed->maximum && *parsed->minimum > *parsed->maximum)) return false;
+  range = *parsed;
+  return true;
+}
+
+template <class T>
+std::optional<FormValue> read_answer(std::string_view json) {
+  if (auto value = rpc::read<T>(json)) return std::move(*value);
+  return {};
+}
+
 std::optional<FormField> read_field(const std::string& name, const rpc::Raw& value, bool required) {
   const auto field = rpc::read<form_wire::Field>(value.str);
   if (!field) return {};
-  FormField result{name, field->title.value_or(name), field->description, Type::Text, required, {}};
+  FormField result{name, field->title.value_or(name), field->description.value_or(""), Type::Text, required, {}};
   if (field->type == "string") {
     result.format = field->format;
     result.min_count = field->min_length;
@@ -166,10 +180,12 @@ std::optional<FormField> read_field(const std::string& name, const rpc::Raw& val
       result.type = Type::Select;
       if (!choice_values(result, field->values, field->one_of)) return {};
     }
-  } else if (field->type == "number" || field->type == "integer") {
-    result.type = field->type == "integer" ? Type::Integer : Type::Number;
-    result.minimum = field->minimum;
-    result.maximum = field->maximum;
+  } else if (field->type == "number") {
+    result.type = Type::Number;
+    if (!read_range(value.str, result.numbers)) return {};
+  } else if (field->type == "integer") {
+    result.type = Type::Integer;
+    if (!read_range(value.str, result.integers)) return {};
   } else if (field->type == "boolean") {
     result.type = Type::Boolean;
   } else if (field->type == "array" && field->items) {
@@ -177,22 +193,40 @@ std::optional<FormField> read_field(const std::string& name, const rpc::Raw& val
     result.min_count = field->min_items;
     result.max_count = field->max_items;
     const auto& items = *field->items;
+    if (items.type && *items.type != "string") return {};
     if (items.any_of && items.one_of) return {};
     if (!choice_values(result, items.values, items.any_of ? items.any_of : items.one_of)) return {};
   } else {
     return {};
   }
-  if ((result.min_count && result.max_count && *result.min_count > *result.max_count) ||
-      (result.minimum && result.maximum && *result.minimum > *result.maximum)) {
+  if (result.min_count && result.max_count && *result.min_count > *result.max_count) {
     return {};
   }
-  if (field->initial && valid_form_value(result, *field->initial)) {
-    result.initial = field->initial;
+  if (field->initial) {
+    auto initial = read_form_value(result.type, field->initial->str);
+    if (initial && valid_form_value(result, *initial)) result.initial = std::move(initial);
   }
   return result;
 }
 
 }  // namespace
+
+std::optional<FormValue> read_form_value(FormField::Type type, std::string_view json) {
+  switch (type) {
+    case Type::Text:
+    case Type::Select:
+      return read_answer<std::string>(json);
+    case Type::Integer:
+      return read_answer<std::int64_t>(json);
+    case Type::Number:
+      return read_answer<double>(json);
+    case Type::Boolean:
+      return read_answer<bool>(json);
+    case Type::MultiSelect:
+      return read_answer<std::vector<std::string>>(json);
+  }
+  return {};
+}
 
 bool valid_form_value(const FormField& field, const FormValue& value) {
   const auto within_count = [&](std::size_t count) {
@@ -210,11 +244,13 @@ bool valid_form_value(const FormField& field, const FormValue& value) {
       return within_count(static_cast<std::size_t>(length)) && matches_format(field.format, *text) &&
              (field.type == Type::Text || choice_exists(*text));
     }
-    case Type::Number:
-    case Type::Integer: {
+    case Type::Number: {
       const auto* number = std::get_if<double>(&value);
-      return number && std::isfinite(*number) && (field.type == Type::Number || std::trunc(*number) == *number) &&
-             (!field.minimum || *number >= *field.minimum) && (!field.maximum || *number <= *field.maximum);
+      return number && std::isfinite(*number) && field.numbers.contains(*number);
+    }
+    case Type::Integer: {
+      const auto* integer = std::get_if<std::int64_t>(&value);
+      return integer && field.integers.contains(*integer);
     }
     case Type::Boolean:
       return std::holds_alternative<bool>(value);
@@ -231,15 +267,17 @@ bool valid_form_value(const FormField& field, const FormValue& value) {
 
 std::expected<std::vector<FormField>, std::string> read_form_schema(std::string_view json) {
   const auto schema = rpc::read<form_wire::Schema>(json);
-  if (!schema || schema->type != "object" || !schema->properties) {
+  if (!schema || schema->type != "object") {
     return std::unexpected("Expected a flat form schema");
   }
-  for (const auto& name : schema->required) {
-    if (!schema->properties->contains(name)) return std::unexpected("Unknown required field");
+  const std::span<const std::string> required =
+      schema->required ? std::span{*schema->required} : std::span<const std::string>{};
+  for (const auto& name : required) {
+    if (!schema->properties.contains(name)) return std::unexpected("Unknown required field");
   }
   std::vector<FormField> result;
-  for (const auto& [name, field] : *schema->properties) {
-    auto parsed = read_field(name, field, std::ranges::contains(schema->required, name));
+  for (const auto& [name, field] : schema->properties) {
+    auto parsed = read_field(name, field, std::ranges::contains(required, name));
     if (!parsed) return std::unexpected("Unsupported or invalid form field");
     result.push_back(std::move(*parsed));
   }

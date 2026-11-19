@@ -239,6 +239,7 @@ std::string form_value_label(const FormField& field, const FormValue& value) {
     return found == field.choices.end() ? item : found->title;
   };
   if (const auto* text = std::get_if<std::string>(&value)) return choice_label(*text);
+  if (const auto* integer = std::get_if<std::int64_t>(&value)) return std::to_string(*integer);
   if (const auto* number = std::get_if<double>(&value)) return std::format("{}", *number);
   if (const auto* boolean = std::get_if<bool>(&value)) return *boolean ? "Yes" : "No";
   std::string result;
@@ -715,10 +716,10 @@ private:
         form_input_->OnEvent(event);
       } else if (field.type == FormField::Type::Text) {
         store_form_value(field, form_text_);
-      } else if (const auto number = rpc::read<double>(form_text_)) {
+      } else if (const auto number = acp_v1::read_form_value(field.type, form_text_)) {
         store_form_value(field, *number);
       } else {
-        editor.error = "Enter a number";
+        editor.error = field.type == FormField::Type::Integer ? "Enter a 64-bit integer" : "Enter a number";
       }
       return;
     }

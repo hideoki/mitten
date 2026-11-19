@@ -7,12 +7,20 @@
 
 namespace mitten::acp_v1 {
 
-using FormValue = std::variant<std::string, double, bool, std::vector<std::string>>;
+using FormValue = std::variant<std::string, std::int64_t, double, bool, std::vector<std::string>>;
 using FormValues = std::map<std::string, FormValue, std::less<>>;
 
 struct FormChoice {
   std::string value;
   std::string title;
+};
+
+template <class T>
+struct FormRange {
+  std::optional<T> minimum;
+  std::optional<T> maximum;
+
+  bool contains(T value) const { return (!minimum || value >= *minimum) && (!maximum || value <= *maximum); }
 };
 
 struct FormField {
@@ -27,8 +35,8 @@ struct FormField {
   std::optional<std::string> format{};
   std::optional<std::size_t> min_count{};
   std::optional<std::size_t> max_count{};
-  std::optional<double> minimum{};
-  std::optional<double> maximum{};
+  FormRange<double> numbers{};
+  FormRange<std::int64_t> integers{};
 };
 
 struct ElicitationForm {
@@ -39,6 +47,7 @@ struct ElicitationForm {
 enum class FormAction { Accept, Decline, Cancel };
 
 std::expected<std::vector<FormField>, std::string> read_form_schema(std::string_view json);
+std::optional<FormValue> read_form_value(FormField::Type type, std::string_view json);
 bool valid_form_value(const FormField& field, const FormValue& value);
 std::expected<void, std::string> validate_form(const ElicitationForm& form, const FormValues& values);
 

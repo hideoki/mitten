@@ -499,7 +499,7 @@ TEST_F(AcpV1, ValidatesAndAnswersStructuredQuestions) {
   EXPECT_FALSE(client.answer_form(acp_v1::FormAction::Accept,
                                   {{"strategy", std::string("safe")}, {"tags", std::vector<std::string>{"a", "a"}}}));
   EXPECT_EQ(sent.size(), count);
-  ASSERT_TRUE(client.answer_form(acp_v1::FormAction::Accept, {{"copies", 2.0},
+  ASSERT_TRUE(client.answer_form(acp_v1::FormAction::Accept, {{"copies", std::int64_t{2}},
                                                               {"email", std::string("a@example.test")},
                                                               {"notify", true},
                                                               {"strategy", std::string("safe")},
@@ -508,6 +508,35 @@ TEST_F(AcpV1, ValidatesAndAnswersStructuredQuestions) {
             R"({"jsonrpc":"2.0","id":"question","result":{"action":"accept",)"
             R"("content":{"copies":2,"email":"a@example.test","notify":true,"strategy":"safe","tags":["a","c"]}}})");
   EXPECT_EQ(client.form(), nullptr);
+}
+
+TEST(Elicitation, AcceptsSchemaDefaultsAndRejectsUnknownChoiceItemTypes) {
+  const auto empty = acp_v1::read_form_schema(R"({"required":null})");
+  ASSERT_TRUE(empty);
+  EXPECT_TRUE(empty->empty());
+  EXPECT_FALSE(acp_v1::read_form_schema(R"({"required":["missing"]})"));
+  EXPECT_FALSE(acp_v1::read_form_schema(R"({"properties":{"items":{"type":"array",
+    "items":{"type":"_future","enum":["a"]}}}})"));
+}
+
+TEST_F(AcpV1, PreservesIntegerFormDefaultsBoundsAndAnswersExactly) {
+  ready();
+  client.receive(R"({"jsonrpc":"2.0","id":9,"method":"elicitation/create","params":{
+    "mode":"form","sessionId":"session","message":"Choose an ID","requestedSchema":{"type":"object","properties":{
+      "id":{"type":"integer","description":null,"minimum":9007199254740993,"maximum":9223372036854775807,
+            "default":9007199254740993}},"required":["id"]}}})");
+  ASSERT_TRUE(client.form());
+  const auto& field = client.form()->fields.at(0);
+  ASSERT_TRUE(field.initial);
+  EXPECT_EQ(std::get<std::int64_t>(*field.initial), 9007199254740993LL);
+  EXPECT_FALSE(client.answer_form(acp_v1::FormAction::Accept, {{"id", std::int64_t{9007199254740992LL}}}));
+  EXPECT_FALSE(acp_v1::read_form_value(field.type, "9223372036854775808"));
+  EXPECT_FALSE(acp_v1::read_form_value(field.type, "1.25"));
+  const auto value = acp_v1::read_form_value(field.type, "9223372036854775807");
+  ASSERT_TRUE(value);
+  ASSERT_TRUE(client.answer_form(acp_v1::FormAction::Accept, {{"id", *value}}));
+  EXPECT_EQ(sent.back(),
+            R"({"jsonrpc":"2.0","id":9,"result":{"action":"accept","content":{"id":9223372036854775807}}})");
 }
 
 TEST_F(AcpV1, ScopesQuestionsAndClearsThemOnCancellation) {

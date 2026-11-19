@@ -117,6 +117,7 @@ The complete JSON-RPC message, including prompt text, must fit within 8 MiB.
 When the agent opens a form, use Up or Down to choose a field and Enter to
 edit it. Enter toggles a boolean field directly. In a text or choice field,
 Enter keeps the edited value, and Escape returns to the review screen.
+For integer fields, enter a signed 64-bit integer in decimal notation.
 For multiple choices, use Space to toggle a choice and Enter to keep
 the selection. Delete clears the selected field.
 

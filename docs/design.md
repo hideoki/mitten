@@ -70,5 +70,10 @@ events. Permission and form views use the original JSON-RPC request ID when
 returning the user's selection. The transport and JSON-RPC envelope code are
 independent of ACP session methods.
 
+Form validation checks required fields, choices, lengths, numeric bounds, and
+supported string formats. Integer fields use signed 64-bit values throughout
+editing and serialization. Agents can enforce additional string constraints
+such as regular expression patterns when processing the answer.
+
 For the wire contract, see the [ACP v1 schema](https://github.com/agentclientprotocol/agent-client-protocol/blob/main/schema/v1/schema.json)
 and [stdio transport specification](https://agentclientprotocol.com/protocol/v1/transports).
