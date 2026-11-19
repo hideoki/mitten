@@ -17,6 +17,29 @@ If the agent requires sign-in, use its usual sign-in flow before starting
 mitten. In the TUI, `/auth` lists any methods that the agent handles through ACP.
 Use `/auth ID` to start one of those methods.
 
+## Agent presets
+
+Save presets in `~/.config/mitten/config.json`. If `XDG_CONFIG_HOME` is an
+absolute path, use `$XDG_CONFIG_HOME/mitten/config.json`.
+
+```json
+{
+  "agents": {
+    "codex": {
+      "command": "codex-acp",
+      "args": [],
+      "env": {
+        "NO_BROWSER": "1"
+      }
+    }
+  }
+}
+```
+
+Start the preset with `./build/mitten codex`. Only `command` is required. Each
+item in `args` becomes one argument. Values in `env` override the environment
+of the agent process.
+
 ## Keybindings
 
 `C-` means Control. `M-` means Meta, typically Option configured to send Escape.

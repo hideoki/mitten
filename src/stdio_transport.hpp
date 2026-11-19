@@ -5,7 +5,8 @@
 #include <mutex>
 #include <string>
 #include <thread>
-#include <vector>
+
+#include "agent_config.hpp"
 
 namespace mitten {
 
@@ -16,14 +17,14 @@ public:
     std::string disconnect_reason;
   };
 
-  StdioTransport(std::vector<std::string> command, std::function<void()> wake_ui);
+  StdioTransport(AgentCommand command, std::function<void()> wake_ui);
   ~StdioTransport();
 
   bool send(std::string message);
   Batch drain();
 
 private:
-  void run(std::stop_token stop, std::vector<std::string> command);
+  void run(std::stop_token stop, AgentCommand command);
   bool receive(std::string_view bytes, std::string& partial);
   void disconnect(std::string reason);
 

@@ -227,8 +227,8 @@ private:
 
 class Tui {
 public:
-  Tui(std::vector<std::string> command, std::string cwd)
-      : command_name_(command.front()),
+  Tui(AgentCommand command, std::string cwd)
+      : command_name_(command.argv.front()),
         transport_(std::move(command), [this] { screen_.PostEvent(Event::Custom); }),
         client_(std::move(cwd), [this](std::string frame) { return transport_.send(std::move(frame)); }) {
     screen_.ForceHandleCtrlC(false);
@@ -559,6 +559,6 @@ private:
 
 }  // namespace
 
-int run_tui(std::vector<std::string> command, std::string cwd) { return Tui(std::move(command), std::move(cwd)).run(); }
+int run_tui(AgentCommand command, std::string cwd) { return Tui(std::move(command), std::move(cwd)).run(); }
 
 }  // namespace mitten

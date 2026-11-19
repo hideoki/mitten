@@ -1,10 +1,11 @@
 #pragma once
 
 #include <string>
-#include <vector>
+
+#include "agent_config.hpp"
 
 namespace mitten {
 
-int run_tui(std::vector<std::string> command, std::string cwd);
+int run_tui(AgentCommand command, std::string cwd);
 
 }  // namespace mitten

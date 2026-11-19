@@ -8,13 +8,15 @@ permissions are held in memory.
 
 | Component | Responsibility |
 | --- | --- |
+| `agent_config` | Read JSON presets and validate the command, arguments, and environment before launch. |
 | `stdio_transport` | Start the subprocess, frame messages by newline, and exchange queued input and output on a worker thread. |
 | `json_rpc` | Decode and validate JSON-RPC envelopes. Encode requests, notifications, and responses with typed parameters and results. |
 | `acp_v1` | Negotiate the version, create the session, and handle turns, tool updates, slash commands, authentication, and permissions. |
 | `tui` | Edit prompts, render the transcript and connection status, scroll history, and collect permission decisions. |
 
 The transport starts the agent directly with `posix_spawnp`. Each command-line
-argument reaches the agent as a separate argument. The worker uses nonblocking
+argument reaches the agent as a separate argument. Preset environment values
+are applied to the child. The worker uses nonblocking
 pipes for stdin, stdout, and stderr. When stdout produces complete messages,
 the worker posts an FTXUI event. The UI thread drains the queue, processes the
 ACP messages, and updates the view. When the agent disconnects, the transcript

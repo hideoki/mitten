@@ -141,7 +141,7 @@ std::string process_status(int status) {
 
 }  // namespace
 
-StdioTransport::StdioTransport(std::vector<std::string> command, std::function<void()> wake_ui)
+StdioTransport::StdioTransport(AgentCommand command, std::function<void()> wake_ui)
     : wake_ui_(std::move(wake_ui)), worker_([this, command = std::move(command)](std::stop_token stop) mutable {
         try {
           run(stop, std::move(command));
@@ -210,7 +210,7 @@ void StdioTransport::disconnect(std::string reason) {
   wake_ui_();
 }
 
-void StdioTransport::run(std::stop_token stop, std::vector<std::string> command) {
+void StdioTransport::run(std::stop_token stop, AgentCommand command) {
   Pipe input;
   Pipe output;
   Pipe errors;
@@ -230,13 +230,32 @@ void StdioTransport::run(std::stop_token stop, std::vector<std::string> command)
               "Set agent spawn flags");
 
   std::vector<char*> argv;
-  for (auto& arg : command) {
+  for (auto& arg : command.argv) {
     argv.push_back(arg.data());
   }
   argv.push_back(nullptr);
+
+  std::vector<char*> env;
+  std::vector<std::string> overrides;
+  if (!command.env.empty()) {
+    for (auto entry = environ; *entry; ++entry) {
+      const std::string_view variable(*entry);
+      if (!command.env.contains(variable.substr(0, variable.find('=')))) {
+        env.push_back(*entry);
+      }
+    }
+    overrides.reserve(command.env.size());
+    for (const auto& [key, value] : command.env) {
+      overrides.push_back(key + "=" + value);
+      env.push_back(overrides.back().data());
+    }
+    env.push_back(nullptr);
+  }
+
   pid_t pid = -1;
-  check_error(posix_spawnp(&pid, argv.front(), &options.files, &options.attributes, argv.data(), environ),
-              "Start " + command.front());
+  check_error(posix_spawnp(&pid, argv.front(), &options.files, &options.attributes, argv.data(),
+                           env.empty() ? environ : env.data()),
+              "Start " + command.argv.front());
   Child child{pid};
   input.read_end.reset();
   output.write_end.reset();
