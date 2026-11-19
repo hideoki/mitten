@@ -74,9 +74,11 @@ start mitten from the session's working directory and use the same agent.
 ./build/mitten --resume SESSION_ID -- codex-acp
 ```
 
-The agent must advertise ACP's `loadSession` capability. Once the agent
-finishes replaying the conversation, mitten displays the history and accepts
-new prompts in that session.
+Browsing requires the agent's session-list capability. Loading from the browser
+or with `--resume` requires `loadSession`. A successful switch replaces the
+transcript and clears queued attachments. If the switch fails, the current
+conversation and queued attachments stay available. A replay exceeding 65,536
+updates or 64 MiB of buffered data fails with a buffer-limit message.
 
 ## Session settings
 
@@ -89,7 +91,8 @@ setting and Enter again to apply the selected value. Escape goes back.
 Use `/tools` to browse tool calls in the current conversation. Press Enter to
 inspect a call's reported output, file locations, and diffs. Use Page Up and
 Page Down to scroll and Escape to return. The permission prompt also shows
-any diff the agent supplies for the requested call.
+any diff the agent supplies for the requested call. A marker identifies a
+final line that has no terminating newline.
 
 ## Progress and context
 
@@ -106,13 +109,15 @@ appears, including spaces. Use `/detach` to clear the queue.
 
 Files are sent as resource links. When an agent supports image prompts, PNG,
 JPEG, GIF, and WebP files are embedded as images. Embedded images may be up
-to 4 MiB each, subject to the combined limit for a prompt.
+to 4 MiB each. The queue accepts up to 6 MiB of base64 image data in total.
+The complete JSON-RPC message, including prompt text, must fit within 8 MiB.
 
 ## Answer agent questions
 
 When the agent opens a form, use Up or Down to choose a field and Enter to
-edit it. Enter keeps the edited value, and Escape returns to the review
-screen. For multiple choices, use Space to toggle a choice and Enter to keep
+edit it. Enter toggles a boolean field directly. In a text or choice field,
+Enter keeps the edited value, and Escape returns to the review screen.
+For multiple choices, use Space to toggle a choice and Enter to keep
 the selection. Delete clears the selected field.
 
 Review your answers and select **Submit answer** to send them. Select
@@ -149,6 +154,6 @@ Use Up or Down to choose an option, then press Enter. Page Up and Page Down
 scroll long requests. No option is selected when the request opens. C-g cancels
 the turn and any pending permission requests.
 
-The transcript is available for the lifetime of the application. Tool rows
+The transcript stays in memory until you switch conversations or exit. Tool rows
 show the most recent reported status. The status bar shows when the agent is
 ready for another prompt and displays stop reasons such as `cancelled`.

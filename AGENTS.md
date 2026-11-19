@@ -14,6 +14,8 @@
   - `agent_config.*` reads and validates agent presets.
   - `stdio_transport.*` manages the agent subprocess, message framing, and I/O on a worker thread.
   - `json_rpc.*` handles JSON-RPC envelopes. `acp_v1.*` handles ACP v1 messages and session state.
+  - `prompt_attachment.*` prepares prompt content blocks. `elicitation.*` parses forms and validates answers.
+  - `line_diff.*` compares tool edits for the permission and tool detail views.
 - `tests/` contains GoogleTest sources. Register new test source files in `tests/CMakeLists.txt`.
 - `docs/` contains the [design](docs/design.md) and [usage](docs/usage.md) guides. `README.md` gives the build and launch commands.
 

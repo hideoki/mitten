@@ -1,18 +1,22 @@
 # Design
 
-mitten starts one agent process and opens one ACP v1 session in the current
-working directory. Prompts contain text. The transcript and any outstanding
-permissions are held in memory.
+mitten starts one agent process and displays one active ACP v1 session at a
+time. On startup it creates or loads a session in the current working directory.
+The user can then switch to a conversation listed by the agent. The transcript,
+queued attachments, permission requests, and form answers are held in memory.
 
 ## Components
 
 | Component | Responsibility |
 | --- | --- |
-| `agent_config` | Read YAML or JSON presets and validate the command, arguments, and environment before launch. |
+| `agent_config` | Read YAML or JSON presets and validate the agent command, arguments, environment, and MCP server definitions. |
 | `stdio_transport` | Start the subprocess, frame messages by newline, and exchange queued input and output on a worker thread. |
 | `json_rpc` | Decode and validate JSON-RPC envelopes. Encode requests, notifications, and responses with typed parameters and results. |
-| `acp_v1` | Negotiate the version, open the session, and handle turns, tool updates, slash commands, authentication, and permissions. |
-| `tui` | Edit prompts, render the transcript and connection status, scroll history, and collect permission decisions. |
+| `acp_v1` | Negotiate capabilities, manage session and request state, and apply agent updates including tool calls, plans, context usage, and settings. |
+| `prompt_attachment` | Resolve local files against the active working directory and prepare resource links or base64 image blocks. |
+| `elicitation` | Decode form schemas and validate answers before submission. |
+| `line_diff` | Compare the lines in a tool's proposed edit, preserving final newlines. |
+| `tui` | Edit prompts, browse sessions and settings, display transcripts and tool diffs, and collect permission decisions and form answers. |
 
 The transport starts the agent directly with `posix_spawnp`. Each command-line
 argument reaches the agent as a separate argument. Preset environment values
@@ -20,7 +24,8 @@ are applied to the child. The worker uses nonblocking
 pipes for stdin, stdout, and stderr. When stdout produces complete messages,
 the worker posts an FTXUI event. The UI thread drains the queue, processes the
 ACP messages, and updates the view. When the agent disconnects, the transcript
-shows the exit status and the captured tail of stderr.
+shows the exit status and up to the last 4 KiB of stderr, including diagnostics
+written during shutdown.
 
 On exit, mitten gives queued messages a short interval to reach the agent and
 closes stdin. It then signals the agent's process group and reaps the child.
@@ -41,21 +46,29 @@ MCP servers. Updates for other session IDs are ignored. Early updates
 are buffered during `session/new` and applied once the agent returns the
 matching session ID.
 
-With `--resume`, the client checks the agent's `loadSession` capability before
-calling `session/load`. The client buffers replayed updates for the requested
-session and publishes them after a successful response. Replay includes user
-messages. Live user prompts are displayed when submitted.
+The session browser uses `session/list` when the agent supports it. Both the
+browser and `--resume` require the agent's `loadSession` capability to load a
+conversation. During a switch the client continues applying live updates to the
+active session while buffering replay for the target. A successful load replaces
+the displayed transcript, clears queued attachments, and adopts the target's
+working directory. A failed switch preserves the current conversation.
+
+The client buffers up to 65,536 updates and 64 MiB of session IDs and update
+payloads while waiting for `session/new` or `session/load` to finish. Exceeding
+either limit fails the operation. Replay includes user messages. Live user
+prompts are displayed when submitted.
 
 mitten allows one prompt at a time. `session/cancel` moves the turn to
 `Cancelling`, marks unfinished tools as cancelled, and answers pending
-permission requests with the `cancelled` outcome. The UI resumes accepting
+permission requests with the `cancelled` outcome. It also answers outstanding
+forms and forms received during cancellation with the `cancel` action. The UI resumes accepting
 prompts when the agent finishes the cancelled turn. Permission requests retain
 the agent's JSON-RPC ID and the options it supplied.
 
-ACP v2 would require a separate protocol implementation. The subprocess
-transport and JSON-RPC envelope code have no dependency on ACP session methods.
-The current UI calls the v1 client directly. Its transcript consumes message
-and tool events, and its permission view consumes the pending request.
+The UI calls the v1 client directly. The transcript consumes message and tool
+events. Permission and form views use the original JSON-RPC request ID when
+returning the user's selection. The transport and JSON-RPC envelope code are
+independent of ACP session methods.
 
 For the wire contract, see the [ACP v1 schema](https://github.com/agentclientprotocol/agent-client-protocol/blob/main/schema/v1/schema.json)
 and [stdio transport specification](https://agentclientprotocol.com/protocol/v1/transports).
