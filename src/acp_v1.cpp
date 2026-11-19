@@ -32,8 +32,13 @@ struct InitializeParams {
   Implementation client_info{"mitten", "mitten", MITTEN_VERSION};
 };
 
+struct SessionCapabilities {
+  std::optional<rpc::Raw> list;
+};
+
 struct AgentCapabilities {
   bool load_session = false;
+  std::optional<SessionCapabilities> session_capabilities;
 };
 
 struct InitializeResult {
@@ -55,6 +60,16 @@ struct LoadSessionParams {
 };
 
 struct LoadSessionResult {};
+
+struct ListSessionsParams {
+  std::optional<std::string_view> cwd;
+  std::optional<std::string> cursor;
+};
+
+struct ListSessionsResult {
+  std::optional<std::vector<SessionInfo>> sessions;
+  std::optional<std::string> next_cursor;
+};
 
 struct SessionId {
   std::string session_id;
@@ -113,6 +128,10 @@ struct glz::meta<mitten::acp_v1::wire::NewSessionParams> : glz::camel_case {};
 template <>
 struct glz::meta<mitten::acp_v1::wire::LoadSessionParams> : glz::camel_case {};
 template <>
+struct glz::meta<mitten::acp_v1::SessionInfo> : glz::camel_case {};
+template <>
+struct glz::meta<mitten::acp_v1::wire::ListSessionsResult> : glz::camel_case {};
+template <>
 struct glz::meta<mitten::acp_v1::wire::SessionId> : glz::camel_case {};
 template <>
 struct glz::meta<mitten::acp_v1::wire::PromptParams> : glz::camel_case {};
@@ -142,8 +161,11 @@ bool is_active(const ToolCall& tool) {
 
 using namespace wire;
 
-Client::Client(std::string cwd, Send send, std::string resume_id)
-    : send_(std::move(send)), cwd_(std::move(cwd)), resume_id_(std::move(resume_id)) {}
+Client::Client(std::string cwd, Send send, std::string resume_id) : send_(std::move(send)), cwd_(std::move(cwd)) {
+  if (!resume_id.empty()) {
+    load_target_ = SessionInfo{std::move(resume_id), cwd_, {}, {}};
+  }
+}
 
 void Client::start() {
   if (!request("initialize", InitializeParams{})) {
@@ -152,7 +174,7 @@ void Client::start() {
 }
 
 void Client::open_session() {
-  if (resume_id_.empty()) {
+  if (!load_target_) {
     state_ = State::CreatingSession;
     status_ = "Creating session";
     if (!request("session/new", NewSessionParams{cwd_})) {
@@ -163,9 +185,59 @@ void Client::open_session() {
 
   state_ = State::LoadingSession;
   status_ = "Loading session";
-  if (!request("session/load", LoadSessionParams{resume_id_, cwd_})) {
+  if (!request("session/load", LoadSessionParams{load_target_->session_id, load_target_->cwd})) {
     transport_error();
   }
+}
+
+bool Client::list_sessions(bool all, const std::optional<std::string>& cursor) {
+  if (!can_list_sessions_) {
+    report("This agent does not support listing sessions.");
+    return false;
+  }
+  if (state_ != State::Ready) {
+    report("Wait until the agent is ready to list sessions.");
+    return false;
+  }
+  const auto cwd = all ? std::nullopt : std::optional<std::string_view>{cwd_};
+  if (!request("session/list", ListSessionsParams{cwd, cursor})) {
+    transport_error();
+    return false;
+  }
+  session_page_.reset();
+  state_ = State::ListingSessions;
+  status_ = "Listing sessions";
+  return true;
+}
+
+std::optional<SessionPage> Client::take_session_page() { return std::exchange(session_page_, {}); }
+
+bool Client::load_session(const SessionInfo& session) {
+  if (!can_load_sessions_) {
+    report("This agent does not support loading sessions (loadSession).");
+    return false;
+  }
+  if (state_ != State::Ready) {
+    report("Wait until the agent is ready to switch sessions.");
+    return false;
+  }
+  if (session.session_id != session_id_) {
+    load_target_ = session;
+    open_session();
+  }
+  return state_ != State::Failed;
+}
+
+void Client::load_failed(std::string error) {
+  if (session_id_.empty()) {
+    disconnected(std::move(error));
+    return;
+  }
+  load_target_.reset();
+  early_updates_.clear();
+  state_ = State::Ready;
+  status_ = "Ready · load failed";
+  report(std::move(error));
 }
 
 void Client::session_ready(std::string session_id) {
@@ -298,9 +370,15 @@ void Client::on_response(const rpc::Incoming& message) {
       status_ = "Authentication required";
       report("Agent: " + error.message + "\nUse /auth to list available sign-in methods.");
     } else {
-      state_ = in_turn ? State::Ready : State::Failed;
-      status_ = in_turn ? "Ready · prompt failed" : "Setup failed";
-      report("Agent error " + std::to_string(error.code) + ": " + error.message);
+      auto description = "Agent error " + std::to_string(error.code) + ": " + error.message;
+      if (state_ == State::LoadingSession && !session_id_.empty()) {
+        load_failed(std::move(description));
+      } else {
+        const bool listing = state_ == State::ListingSessions;
+        state_ = in_turn || listing ? State::Ready : State::Failed;
+        status_ = in_turn ? "Ready · prompt failed" : listing ? "Ready · list failed" : "Setup failed";
+        report(std::move(description));
+      }
     }
     early_updates_.clear();
     return;
@@ -322,7 +400,10 @@ void Client::on_response(const rpc::Incoming& message) {
         agent_ = info.title.value_or(info.name);
       }
       auth_methods_ = std::move(result->auth_methods);
-      if (!resume_id_.empty() && !result->agent_capabilities.value_or(AgentCapabilities{}).load_session) {
+      const auto capabilities = result->agent_capabilities.value_or(AgentCapabilities{});
+      can_load_sessions_ = capabilities.load_session;
+      can_list_sessions_ = capabilities.session_capabilities && capabilities.session_capabilities->list.has_value();
+      if (load_target_ && !can_load_sessions_) {
         state_ = State::Failed;
         status_ = "Setup failed";
         report("This agent does not support loading sessions (loadSession).");
@@ -332,7 +413,7 @@ void Client::on_response(const rpc::Incoming& message) {
       break;
     }
     case State::Authenticating:
-      if (session_id_.empty()) {
+      if (session_id_.empty() || load_target_) {
         open_session();
       } else {
         state_ = State::Ready;
@@ -350,10 +431,28 @@ void Client::on_response(const rpc::Incoming& message) {
     }
     case State::LoadingSession: {
       if (!rpc::read<LoadSessionResult>(message.result.str)) {
-        disconnected("Invalid session/load response");
+        load_failed("Invalid session/load response");
         return;
       }
-      session_ready(std::move(resume_id_));
+      auto target = std::exchange(load_target_, {});
+      cwd_ = std::move(target->cwd);
+      commands_.clear();
+      turn_tools_.clear();
+      session_ready(std::move(target->session_id));
+      break;
+    }
+    case State::ListingSessions: {
+      auto result = rpc::read<ListSessionsResult>(message.result.str);
+      state_ = State::Ready;
+      status_ = "Ready";
+      if (!result || !result->sessions) {
+        report("Invalid session/list response");
+        break;
+      }
+      std::erase_if(*result->sessions, [](const SessionInfo& entry) {
+        return entry.session_id.empty() || !entry.cwd.starts_with('/') || entry.cwd.contains('\0');
+      });
+      session_page_ = SessionPage{std::move(*result->sessions), std::move(result->next_cursor)};
       break;
     }
     case State::Running:
@@ -435,7 +534,7 @@ void Client::on_notification(std::string_view method, std::string_view params) {
   }
   if (state_ == State::LoadingSession) {
     // The agent replays history before confirming the load. Publish it only on success.
-    if (update->session_id == resume_id_) {
+    if (update->session_id == load_target_->session_id) {
       early_updates_.push_back(std::move(*update));
     }
   } else if (state_ == State::CreatingSession) {

@@ -39,6 +39,11 @@ reads the first file it finds. All three use the same fields.
 
 ## Resume a session
 
+Use `/sessions` while the agent is idle to browse conversations for the current
+directory. Use Up or Down to select a conversation and Enter to load it. Press
+Tab to switch between the current directory and all directories, `n` to fetch
+the next page when available, or Escape to leave the list.
+
 Run `/status` in an open conversation to see its session ID. To resume it,
 start mitten from the session's working directory and use the same agent.
 

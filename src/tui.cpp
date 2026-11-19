@@ -35,6 +35,7 @@ struct SlashCommand {
 constexpr std::array LOCAL_COMMANDS{
     SlashCommand{"help", "Show keybindings and slash commands"},
     SlashCommand{"status", "Show connection and session details"},
+    SlashCommand{"sessions", "List and reopen sessions"},
     SlashCommand{"cancel", "Cancel the current turn"},
     SlashCommand{"auth", "List sign-in methods or authenticate with /auth ID", true},
     SlashCommand{"quit", "Exit mitten and stop the agent"},
@@ -281,6 +282,14 @@ public:
   }
 
 private:
+  struct SessionBrowser {
+    bool all = false;
+    bool waiting = true;
+    std::vector<acp_v1::SessionInfo> entries;
+    std::optional<std::string> next_cursor;
+    int selected = 0;
+  };
+
   void update() {
     auto batch = transport_.drain();
     for (const auto& message : batch.messages) {
@@ -288,6 +297,26 @@ private:
     }
     if (!batch.disconnect_reason.empty()) {
       client_.disconnected(std::move(batch.disconnect_reason));
+    }
+    if (active_session_ != client_.session_id()) {
+      active_session_ = client_.session_id();
+      transcript_ = Transcript{};
+    }
+    auto page = client_.take_session_page();
+    if (session_browser_ && session_browser_->waiting && client_.state() != State::ListingSessions) {
+      if (page) {
+        auto& browser = *session_browser_;
+        for (auto& entry : page->sessions) {
+          if (std::ranges::find(browser.entries, entry.session_id, &acp_v1::SessionInfo::session_id) ==
+              browser.entries.end()) {
+            browser.entries.push_back(std::move(entry));
+          }
+        }
+        browser.next_cursor = std::move(page->next_cursor);
+        browser.waiting = false;
+      } else {
+        session_browser_.reset();
+      }
     }
     for (auto& event : client_.take_events()) {
       transcript_.add(std::move(event));
@@ -363,6 +392,10 @@ private:
     } else if (command == "/status") {
       say("ACP v1 · " + agent_name() + "\n" + std::string(client_.status()) +
           (client_.session_id().empty() ? "" : "\nSession  " + std::string(client_.session_id())));
+    } else if (command == "/sessions") {
+      if (client_.list_sessions(false)) {
+        session_browser_.emplace();
+      }
     } else if (command == "/cancel") {
       client_.cancel();
     } else if (command == "/auth") {
@@ -396,6 +429,41 @@ private:
     }
   }
 
+  void handle_sessions(const Event& event) {
+    auto& browser = *session_browser_;
+    if (event == Event::Escape || event == Event::CtrlG || event == Event::CtrlC) {
+      session_browser_.reset();
+      return;
+    }
+    if (browser.waiting) {
+      return;
+    }
+    if (event == Event::Tab) {
+      const bool all = !browser.all;
+      if (client_.list_sessions(all)) {
+        session_browser_.emplace();
+        session_browser_->all = all;
+      }
+      return;
+    }
+    if (event == Event::Character('n') && browser.next_cursor) {
+      browser.waiting = client_.list_sessions(browser.all, browser.next_cursor);
+      return;
+    }
+    if (browser.entries.empty()) {
+      return;
+    }
+    const int last = static_cast<int>(browser.entries.size()) - 1;
+    if (event == Event::ArrowUp || event == Event::CtrlP) browser.selected = std::max(0, browser.selected - 1);
+    if (event == Event::ArrowDown || event == Event::CtrlN) browser.selected = std::min(last, browser.selected + 1);
+    if (event == Event::PageUp) browser.selected = std::max(0, browser.selected - std::max(1, pane_height_ / 2));
+    if (event == Event::PageDown) browser.selected = std::min(last, browser.selected + std::max(1, pane_height_ / 2));
+    if (event == Event::Return) {
+      client_.load_session(browser.entries[browser.selected]);
+      session_browser_.reset();
+    }
+  }
+
   bool handle(Event event) {
     update();
     if (event == Event::Custom) {
@@ -407,6 +475,10 @@ private:
     }
     if (std::exchange(ctrl_x_, false) && event == Event::CtrlC) {
       screen_.Exit();
+      return true;
+    }
+    if (session_browser_) {
+      handle_sessions(event);
       return true;
     }
     if (event == Event::CtrlG || event == Event::CtrlC) {
@@ -542,21 +614,41 @@ private:
     return render_rows(rows, permission_top_, pane_height_, start, end);
   }
 
+  Element render_sessions(int width) const {
+    const auto& browser = *session_browser_;
+    std::vector<Row> rows;
+    rows.push_back({browser.all ? "Sessions · all directories" : "Sessions · current directory", ACCENT, true});
+    if (browser.entries.empty()) {
+      rows.push_back({browser.waiting ? "Loading sessions…" : "No sessions found", MUTED});
+    }
+    for (const auto& entry : browser.entries) {
+      rows.push_back({display_text(entry.title.value_or(entry.session_id), false)});
+      auto details = display_text(entry.cwd, false);
+      if (entry.updated_at) details += "  " + display_text(*entry.updated_at, false);
+      rows.push_back({fit_tail(std::move(details), width), MUTED});
+    }
+    const int selected = browser.entries.empty() ? -1 : 1 + browser.selected * 2;
+    const int top = std::clamp(selected + 2 - pane_height_, 0, last_page(rows.size(), pane_height_));
+    return render_rows(rows, top, pane_height_, selected, selected < 0 ? -1 : selected + 2);
+  }
+
   Element render() {
     update();
     const auto [columns, lines] = Terminal::Size();
     const int width = std::max(2, columns - 4);
     const auto* permission = client_.permission();
-    const auto matches = permission ? std::vector<SlashCommand>{} : suggestions();
+    const bool modal = permission || session_browser_;
+    const auto matches = modal ? std::vector<SlashCommand>{} : suggestions();
     const int input_height =
-        permission ? 0
-                   : std::clamp(static_cast<int>(std::ranges::count(draft_, '\n')) + 1, 1, std::clamp(lines / 4, 1, 5));
+        modal ? 0 : std::clamp(static_cast<int>(std::ranges::count(draft_, '\n')) + 1, 1, std::clamp(lines / 4, 1, 5));
     const int matches_height = std::min(static_cast<int>(matches.size()), std::clamp(lines / 6, 0, 5));
     pane_height_ = std::max(1, lines - 4 - input_height - matches_height);
     Elements layout{
         render_header(width, permission || client_.state() == State::Failed),
         separator(),
-        permission ? render_permission(*permission, width) : transcript_.render(width, pane_height_),
+        permission         ? render_permission(*permission, width)
+        : session_browser_ ? render_sessions(width)
+                           : transcript_.render(width, pane_height_),
         separator(),
     };
     for (int index = 0; index < matches_height; ++index) {
@@ -565,7 +657,7 @@ private:
       layout.push_back(hbox({text(display_text(name, false)) | color(ACCENT) | bold,
                              text("  " + display_text(match.description, false)) | color(MUTED) | flex}));
     }
-    if (!permission) {
+    if (!modal) {
       layout.push_back(hbox({text("› ") | color(ACCENT) | bold, input_->Render() | flex}) |
                        size(HEIGHT, EQUAL, input_height));
     }
@@ -573,6 +665,9 @@ private:
     const char* footer = "Enter send · C-g cancel · M-v/C-v scroll · /help";
     if (permission) {
       footer = "↑/↓ select · Enter confirm · PgUp/PgDn scroll · C-g cancel";
+    } else if (session_browser_) {
+      footer = session_browser_->next_cursor ? "↑/↓ select · Enter open · Tab scope · n more · Esc close"
+                                             : "↑/↓ select · Enter open · Tab scope · Esc close";
     } else if (!transcript_.following()) {
       footer = "M-v/C-v scroll · M-> follow · /help";
     }
@@ -588,6 +683,8 @@ private:
   StdioTransport transport_;
   acp_v1::Client client_;
   Transcript transcript_;
+  std::string active_session_;
+  std::optional<SessionBrowser> session_browser_;
   std::string draft_;
   std::string kill_buffer_;
   int cursor_ = 0;

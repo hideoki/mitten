@@ -79,12 +79,25 @@ struct SessionUpdate {
   rpc::Raw update;
 };
 
+struct SessionInfo {
+  std::string session_id;
+  std::string cwd;
+  std::optional<std::string> title;
+  std::optional<std::string> updated_at;
+};
+
+struct SessionPage {
+  std::vector<SessionInfo> sessions;
+  std::optional<std::string> next_cursor;
+};
+
 class Client {
 public:
   enum class State {
     Starting,
     CreatingSession,
     LoadingSession,
+    ListingSessions,
     AuthenticationRequired,
     Authenticating,
     Ready,
@@ -100,6 +113,9 @@ public:
   bool submit(std::string prompt);
   void cancel();
   void authenticate(std::string_view method);
+  bool list_sessions(bool all, const std::optional<std::string>& cursor = {});
+  bool load_session(const SessionInfo& session);
+  std::optional<SessionPage> take_session_page();
   void choose_permission(std::size_t index);
   void receive(std::string_view line);
   void disconnected(std::string reason);
@@ -134,6 +150,7 @@ private:
 
   void open_session();
   void session_ready(std::string session_id);
+  void load_failed(std::string error);
   void on_response(const rpc::Incoming& message);
   void on_request(const rpc::Id& id, std::string_view method, std::string_view params);
   void on_notification(std::string_view method, std::string_view params);
@@ -153,7 +170,10 @@ private:
 
   Send send_;
   std::string cwd_;
-  std::string resume_id_;
+  std::optional<SessionInfo> load_target_;
+  std::optional<SessionPage> session_page_;
+  bool can_load_sessions_ = false;
+  bool can_list_sessions_ = false;
   State state_ = State::Starting;
   std::string status_ = "Initializing ACP v1";
   std::string agent_;

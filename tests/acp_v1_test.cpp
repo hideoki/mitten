@@ -118,6 +118,46 @@ TEST_F(AcpV1, RefusesUnnegotiatedProtocolVersion) {
   EXPECT_EQ(client.state(), State::Failed);
 }
 
+TEST_F(AcpV1, ListsSessionsWithScopeAndOpaqueCursor) {
+  initialize(R"({"protocolVersion":1,"agentCapabilities":{"loadSession":true,"sessionCapabilities":{"list":{}}}})");
+  reply(R"({"sessionId":"session"})");
+  ASSERT_TRUE(client.list_sessions(false));
+  ASSERT_EQ(client.state(), State::ListingSessions);
+  EXPECT_EQ(rpc::parse(sent.back())->params.str, R"({"cwd":"/workspace"})");
+  reply(
+      R"({"sessions":[{"sessionId":"past","cwd":"/workspace","title":"Past","updatedAt":"2026-11-19T03:00:00Z"}],"nextCursor":"opaque"})");
+  const auto page = client.take_session_page();
+  ASSERT_TRUE(page);
+  ASSERT_EQ(page->sessions.size(), 1);
+  EXPECT_EQ(page->sessions[0].title, "Past");
+  EXPECT_EQ(page->sessions[0].updated_at, "2026-11-19T03:00:00Z");
+  ASSERT_TRUE(client.list_sessions(true, page->next_cursor));
+  EXPECT_EQ(rpc::parse(sent.back())->params.str, R"({"cursor":"opaque"})");
+  reply(R"({"sessions":[]})");
+  EXPECT_FALSE(client.take_session_page()->next_cursor);
+}
+
+TEST_F(AcpV1, PreservesTheCurrentSessionUntilASwitchSucceeds) {
+  initialize(R"({"protocolVersion":1,"agentCapabilities":{"loadSession":true}})");
+  reply(R"({"sessionId":"session"})");
+  EXPECT_FALSE(client.list_sessions(false));
+  const acp_v1::SessionInfo previous{"past", "/previous", {}, {}};
+  ASSERT_TRUE(client.load_session(previous));
+  EXPECT_EQ(rpc::parse(sent.back())->params.str, R"({"sessionId":"past","cwd":"/previous","mcpServers":[]})");
+  EXPECT_EQ(client.session_id(), "session");
+  client.receive(R"({"jsonrpc":"2.0","id":3,"error":{"code":-32002,"message":"Unknown session"}})");
+  EXPECT_EQ(client.state(), State::Ready);
+  EXPECT_EQ(client.cwd(), "/workspace");
+  ASSERT_TRUE(client.load_session(previous));
+  update(R"({"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"Previous prompt"}})", "past");
+  reply("{}");
+  EXPECT_EQ(client.state(), State::Ready);
+  EXPECT_EQ(client.session_id(), "past");
+  EXPECT_EQ(client.cwd(), "/previous");
+  const auto events = client.take_events();
+  EXPECT_EQ(std::get<Message>(events.back()).text, "Previous prompt");
+}
+
 TEST_F(AcpV1, AuthenticatesOnlyAdvertisedAgentMethods) {
   initialize(
       R"({"protocolVersion":1,"authMethods":[{"id":"shell","name":"Terminal","type":"terminal"},{"id":"agent","name":"Agent"}]})");
