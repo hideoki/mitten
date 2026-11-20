@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <cmath>
 #include <utility>
 
 #include "acp_v1.hpp"
@@ -59,6 +60,12 @@ struct PlanRemoved {
 struct UsageUpdate {
   std::optional<std::uint64_t> used;
   std::optional<std::uint64_t> size;
+  rpc::Raw cost;
+};
+
+struct UsageCost {
+  std::optional<double> amount;
+  std::string currency;
 };
 
 }  // namespace mitten::acp_v1::wire
@@ -196,9 +203,16 @@ void Client::on_session_update(const SessionUpdate& update, bool replaying) {
       std::erase_if(plans_, [&](const Plan& plan) { return plan.id == data->plan_id; });
     }
   } else if (kind->session_update == "usage_update") {
-    if (const auto data = rpc::read<UsageUpdate>(update.update.str);
-        data && data->used && data->size && *data->size > 0) {
+    const auto data = rpc::read<UsageUpdate>(update.update.str);
+    if (!data || !data->used || !data->size) return;
+    if (*data->size > 0) {
       context_usage_ = ContextUsage{*data->used, *data->size};
+    }
+    if (!data->cost.str.empty() && data->cost.str != "null") {
+      if (auto cost = rpc::read<UsageCost>(data->cost.str);
+          cost && cost->amount && std::isfinite(*cost->amount) && !cost->currency.empty()) {
+        session_cost_ = SessionCost{*cost->amount, std::move(cost->currency)};
+      }
     }
   } else if (kind->session_update == "session_info_update") {
     if (const auto data = rpc::read<SessionInfoUpdate>(update.update.str)) {

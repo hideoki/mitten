@@ -177,7 +177,8 @@ final line that has no terminating newline.
 During a turn, the agent's checklists show how many steps are complete
 and which step is in progress. Use `M-x plan` to read checklists and Markdown plans.
 The header shows `Ctx` and the last reported context-window percentage, or a dash until the
-agent reports usage. `M-x status` shows the token counts when available.
+agent reports usage. `M-x status` shows the token counts and the last reported
+cumulative cost for the current session, when available.
 
 Agent notices appear in the conversation with their severity. When an agent
 compacts its context, the transcript shows the compaction's progress, summary,

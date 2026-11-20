@@ -159,6 +159,11 @@ struct ContextUsage {
   std::uint64_t size;
 };
 
+struct SessionCost {
+  double amount;
+  std::string currency;
+};
+
 struct UrlElicitation {
   std::string id;
   std::string message;
@@ -223,6 +228,7 @@ public:
   const std::vector<ConfigOption>& config_options() const { return config_options_; }
   const std::vector<Plan>& plans() const { return plans_; }
   const std::optional<ContextUsage>& context_usage() const { return context_usage_; }
+  const std::optional<SessionCost>& session_cost() const { return session_cost_; }
   bool supports_images() const { return supports_images_; }
   const PermissionRequest* permission() const;
   std::optional<std::uint64_t> permission_sequence() const;
@@ -317,6 +323,7 @@ private:
   std::vector<ConfigOption> config_options_;
   std::vector<Plan> plans_;
   std::optional<ContextUsage> context_usage_;
+  std::optional<SessionCost> session_cost_;
   EarlyUpdates early_updates_;
   std::map<std::string, ToolCall, std::less<>> turn_tools_;
   std::deque<PendingPermission> permissions_;

@@ -425,6 +425,7 @@ void Client::clear_session_data() {
   config_options_.clear();
   plans_.clear();
   context_usage_.reset();
+  session_cost_.reset();
 }
 
 void Client::session_setup_failed(std::string error) {

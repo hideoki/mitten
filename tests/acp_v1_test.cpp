@@ -277,6 +277,37 @@ TEST_F(AcpV1, ReplacesPlansByIdAndRemovesOnlyTheNamedPlan) {
   EXPECT_TRUE(std::get<std::vector<acp_v1::PlanEntry>>(client.plans().front().content).empty());
 }
 
+TEST_F(AcpV1, TracksReportedSessionCostIndependentlyOfContextUpdates) {
+  initialize(R"({"protocolVersion":1,"agentCapabilities":{"loadSession":true}})");
+  reply(R"({"sessionId":"session"})");
+  EXPECT_FALSE(client.session_cost());
+  update(R"({"sessionUpdate":"usage_update","used":0,"size":0,"cost":{"amount":0,"currency":"credits"}})");
+  ASSERT_TRUE(client.session_cost());
+  EXPECT_EQ(client.session_cost()->amount, 0);
+  EXPECT_EQ(client.session_cost()->currency, "credits");
+  EXPECT_FALSE(client.context_usage());
+
+  update(R"({"sessionUpdate":"usage_update","used":50,"size":200,"cost":{"amount":0.002,"currency":"USD"}})");
+  update(R"({"sessionUpdate":"usage_update","used":60,"size":200,"cost":null})");
+  update(R"({"sessionUpdate":"usage_update","used":70,"size":200,"cost":{"currency":"USD"}})");
+  update(R"({"sessionUpdate":"usage_update","used":80,"size":200,"cost":{"amount":"invalid","currency":"USD"}})");
+  ASSERT_TRUE(client.session_cost());
+  EXPECT_DOUBLE_EQ(client.session_cost()->amount, 0.002);
+  EXPECT_EQ(client.session_cost()->currency, "USD");
+  ASSERT_TRUE(client.context_usage());
+  EXPECT_EQ(client.context_usage()->used, 80);
+
+  update(R"({"sessionUpdate":"usage_update","used":90,"size":200,"cost":{"amount":0.015,"currency":"USD"}})");
+  ASSERT_TRUE(client.session_cost());
+  EXPECT_DOUBLE_EQ(client.session_cost()->amount, 0.015);
+  update(R"({"sessionUpdate":"usage_update","used":90,"size":200,"cost":{"amount":5,"currency":"USD"}})", "past");
+  ASSERT_TRUE(client.session_cost());
+  EXPECT_DOUBLE_EQ(client.session_cost()->amount, 0.015);
+  ASSERT_TRUE(client.load_session({"past", "/workspace", {}, {}}));
+  reply("{}");
+  EXPECT_FALSE(client.session_cost());
+}
+
 TEST_F(AcpV1, PreservesTheCurrentSessionUntilASwitchSucceeds) {
   initialize(R"({"protocolVersion":1,"agentCapabilities":{"loadSession":true}})");
   reply(R"({"sessionId":"session"})");

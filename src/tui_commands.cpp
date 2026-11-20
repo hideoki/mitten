@@ -111,7 +111,11 @@ void Tui::run_local_command(std::string_view command, std::string_view argument)
     if (metadata.updated_at && !metadata.updated_at->empty()) {
       session += "\nUpdated  " + display_text(*metadata.updated_at, false);
     }
-    say("ACP v1 · " + agent_name() + "\n" + std::string(client_.status()) + session + "\n" + context_label(true));
+    auto details = "ACP v1 · " + agent_name() + "\n" + std::string(client_.status()) + session + "\n" + context_label(true);
+    if (const auto& cost = client_.session_cost()) {
+      details += std::format("\nSession cost  {} {}", cost->amount, display_text(cost->currency, false));
+    }
+    say(std::move(details));
   } else if (command == "restart-agent") {
     restart_agent(argument.substr(0, argument.find_last_not_of(" \t") + 1));
   } else if (command == "new-session") {
