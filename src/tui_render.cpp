@@ -249,8 +249,9 @@ Element Tui::render() {
   const auto [columns, lines] = Terminal::Size();
   const int width = std::max(2, columns - 4);
   const auto* permission = client_.permission();
+  const auto* url = client_.url_elicitation();
   const auto* editor = active_form_editor();
-  const bool modal = permission || editor || session_browser_ || config_browser_ || tool_browser_;
+  const bool modal = permission || url || editor || session_browser_ || config_browser_ || tool_browser_;
   const bool palette = palette_open_ && !modal;
   const auto matches = modal ? std::vector<CommandSuggestion>{} : palette ? local_suggestions() : agent_suggestions();
   const int draft_height =
@@ -260,10 +261,11 @@ Element Tui::render() {
       std::min(palette && matches.empty() ? 1 : static_cast<int>(matches.size()), std::clamp(lines / 6, 0, 5));
   const auto summary = modal ? std::string{} : plan_summary();
   pane_height_ = std::max(1, lines - 4 - input_height - matches_height - !summary.empty());
-  Elements layout{render_header(width, permission || editor || client_.state() == State::Failed)};
+  Elements layout{render_header(width, permission || url || editor || client_.state() == State::Failed)};
   if (!summary.empty()) layout.push_back(text(summary) | color(MUTED));
   layout.push_back(separator());
   layout.push_back(permission         ? render_permission(*permission, width)
+                   : url              ? render_url(width, *url)
                    : editor           ? render_form(width, *editor)
                    : session_browser_ ? render_sessions(width)
                    : config_browser_  ? render_config()
@@ -303,6 +305,9 @@ Element Tui::render() {
   const char* footer = "Enter send · C-g cancel · M-v/C-v scroll · M-x local commands";
   if (permission) {
     footer = "↑/↓ select · Enter confirm · PgUp/PgDn scroll · C-g cancel";
+  } else if (url) {
+    footer = url_review_.reviewed ? "o open in browser · d decline · Esc cancel · PgUp/PgDn scroll"
+                                  : "PgDn review URL · d decline · Esc cancel";
   } else if (editor) {
     switch (editor->mode) {
       case FormEditor::Mode::Review:
@@ -339,8 +344,8 @@ Element Tui::render() {
   }
   const auto queued = !modal && !attachments_.empty() ? std::format("{} attached · ", attachments_.size()) : "";
   const bool show_delete = session_browser_ && !session_browser_->confirm_delete && !session_browser_->deleting &&
-                           !session_browser_->waiting && !session_browser_->entries.empty() && !permission && !editor &&
-                           client_.can_delete_sessions() && !ctrl_x_;
+                           !session_browser_->waiting && !session_browser_->entries.empty() && !permission && !url &&
+                           !editor && client_.can_delete_sessions() && !ctrl_x_;
   layout.push_back(text(queued + (show_delete ? "d remove · " : "") + footer) | color(MUTED));
   return hbox({text("  "), vbox(std::move(layout)) | flex, text("  ")});
 }

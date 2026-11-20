@@ -3,6 +3,7 @@
 #include <deque>
 #include <functional>
 #include <map>
+#include <set>
 #include <span>
 #include <vector>
 
@@ -158,6 +159,13 @@ struct ContextUsage {
   std::uint64_t size;
 };
 
+struct UrlElicitation {
+  std::string id;
+  std::string message;
+  std::string url;
+  std::string host;
+};
+
 class Client {
 public:
   enum class State {
@@ -197,8 +205,10 @@ public:
   bool set_config(std::string_view id, const ConfigValue& value);
   void choose_permission(std::size_t index);
   const ElicitationForm* form() const;
-  std::optional<std::uint64_t> form_sequence() const;
+  const UrlElicitation* url_elicitation() const;
+  std::optional<std::uint64_t> elicitation_sequence() const;
   std::expected<void, std::string> answer_form(FormAction action, FormValues values = {});
+  std::expected<void, std::string> answer_url(FormAction action);
   void receive(std::string_view line);
   void disconnected(std::string reason);
 
@@ -244,14 +254,15 @@ private:
   void on_response(const rpc::Incoming& message);
   void on_prompt_response(std::string_view payload);
   void on_request(const rpc::Id& id, std::string_view method, std::string_view params);
-  void on_form_request(const rpc::Id& id, std::string_view params);
+  void on_elicitation_request(const rpc::Id& id, std::string_view params);
+  void on_elicitation_complete(std::string_view params);
   void on_notification(std::string_view method, std::string_view params);
   void on_cancel_request(std::string_view params);
   void on_session_update(const SessionUpdate& update, bool replaying = false);
   void update_tool(const ToolCall& tool, bool initial = false);
   void cancel_permissions();
-  bool cancel_forms(const std::optional<rpc::Id>& request_id, bool include_session);
-  bool send_form_answer(const rpc::Id& id, FormAction action, std::optional<FormValues> values = {});
+  bool cancel_elicitations(const std::optional<rpc::Id>& request_id, bool include_session);
+  bool send_elicitation_answer(const rpc::Id& id, FormAction action, std::optional<FormValues> values = {});
   bool answer_permission(const rpc::Id& id, std::optional<std::string> option);
   void respond_error(const rpc::Id& id, int code, std::string message);
   void transport_error();
@@ -263,11 +274,11 @@ private:
     PermissionRequest request;
   };
 
-  struct PendingForm {
+  struct PendingElicitation {
     rpc::Id id;
     std::uint64_t sequence;
     std::optional<rpc::Id> request_scope;
-    ElicitationForm form;
+    std::variant<ElicitationForm, UrlElicitation> content;
   };
 
   struct EarlyUpdates {
@@ -299,7 +310,7 @@ private:
   SessionMetadata session_metadata_;
   std::int64_t next_id_ = 0;
   std::uint64_t permission_sequence_ = 0;
-  std::uint64_t next_form_sequence_ = 0;
+  std::uint64_t next_elicitation_sequence_ = 0;
   std::optional<rpc::Id> pending_;
   std::vector<AuthMethod> auth_methods_;
   std::vector<Command> commands_;
@@ -309,7 +320,8 @@ private:
   EarlyUpdates early_updates_;
   std::map<std::string, ToolCall, std::less<>> turn_tools_;
   std::deque<PendingPermission> permissions_;
-  std::deque<PendingForm> forms_;
+  std::deque<PendingElicitation> elicitations_;
+  std::set<std::string, std::less<>> accepted_urls_;
   std::vector<Event> events_;
 };
 

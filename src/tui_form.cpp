@@ -1,16 +1,56 @@
+#include <fcntl.h>
+#include <spawn.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
 #include <algorithm>
+#include <cerrno>
+#include <cctype>
 #include <format>
 #include <ftxui/component/component.hpp>
 #include <ranges>
+#include <system_error>
+#include <thread>
 #include <utility>
 
 #include "tui_app.hpp"
+
+extern char** environ;
 
 namespace mitten::tui {
 
 using namespace ftxui;
 
 namespace {
+
+std::expected<void, std::string> open_browser(std::string url) {
+#if defined(__APPLE__)
+  std::string opener = "/usr/bin/open";
+#else
+  std::string opener = "/usr/bin/xdg-open";
+#endif
+  posix_spawn_file_actions_t files;
+  if (const auto error = posix_spawn_file_actions_init(&files)) {
+    return std::unexpected("Could not prepare the browser launcher: " + std::generic_category().message(error));
+  }
+  int error = 0;
+  for (const int fd : {STDIN_FILENO, STDOUT_FILENO, STDERR_FILENO}) {
+    error = posix_spawn_file_actions_addopen(&files, fd, "/dev/null", fd == STDIN_FILENO ? O_RDONLY : O_WRONLY, 0);
+    if (error) break;
+  }
+  char* args[]{opener.data(), url.data(), nullptr};
+  pid_t pid{};
+  if (!error) error = posix_spawn(&pid, opener.c_str(), &files, nullptr, args, environ);
+  posix_spawn_file_actions_destroy(&files);
+  if (error) return std::unexpected("Could not start the browser launcher: " + std::generic_category().message(error));
+
+  // Desktop launchers can stay alive while the browser runs.
+  std::thread([pid] {
+    while (waitpid(pid, nullptr, 0) == -1 && errno == EINTR) {
+    }
+  }).detach();
+  return {};
+}
 
 std::string form_value_label(const FormField& field, const FormValue& value) {
   const auto choice_label = [&](const std::string& item) {
@@ -158,6 +198,50 @@ void Tui::handle_form(const Event& event, FormEditor& editor) {
     editor.text = current == editor.values.end() ? "" : form_value_label(field, current->second);
     editor.cursor = static_cast<int>(editor.text.size());
   }
+}
+
+void Tui::handle_url(const Event& event, const acp_v1::UrlElicitation& request) {
+  const auto page = std::max(1, pane_height_ - 1);
+  auto& review = url_review_;
+  if (event == Event::PageUp) review.top = std::max(0, review.top - page);
+  if (event == Event::PageDown) review.top = std::min(review.bottom, review.top + page);
+  std::optional<FormAction> action;
+  if (event == Event::Escape || event == Event::CtrlG || event == Event::CtrlC) {
+    action = FormAction::Cancel;
+  } else if (event == Event::Character('d')) {
+    action = FormAction::Decline;
+  } else if (event == Event::Character('o') && review.reviewed) {
+    if (const auto result = open_browser(request.url); !result) {
+      review.error = result.error();
+      return;
+    }
+    action = FormAction::Accept;
+  }
+  if (action) {
+    if (const auto result = client_.answer_url(*action); !result) say(result.error());
+  }
+}
+
+Element Tui::render_url(int width, const acp_v1::UrlElicitation& request) {
+  std::vector<Row> rows;
+  wrap(rows, "Browser request from " + agent_name(), width, ACCENT, true);
+  wrap(rows, request.message, width);
+  wrap(rows, request.host, width, ACCENT, true, "Host  ");
+  wrap(rows, request.url, width, Color::Default, false, "URL   ");
+  if (request.url.starts_with("http://")) wrap(rows, "This URL uses unencrypted HTTP.", width, ATTENTION);
+  auto host = request.host;
+  std::ranges::transform(host, host.begin(), [](unsigned char c) { return std::tolower(c); });
+  if (host.starts_with("xn--") || host.contains(".xn--")) {
+    wrap(rows, "This hostname contains Punycode. Check the destination carefully.", width, ATTENTION);
+  }
+  auto& review = url_review_;
+  const auto height = std::max(1, pane_height_ - !review.error.empty());
+  review.bottom = last_page(rows.size(), height);
+  review.top = std::clamp(review.top, 0, review.bottom);
+  review.reviewed = review.reviewed || review.top == review.bottom;
+  Elements layout{render_rows(rows, review.top, height)};
+  if (!review.error.empty()) layout.push_back(text(display_text(review.error, false)) | color(ATTENTION));
+  return vbox(std::move(layout));
 }
 
 Element Tui::render_form(int width, const FormEditor& editor) {

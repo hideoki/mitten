@@ -41,6 +41,8 @@ struct ClientSessionCapabilities {
 struct ElicitationCapabilities {
   struct Form {
   } form;
+  struct Url {
+  } url;
 };
 
 struct ClientCapabilities {
@@ -502,7 +504,7 @@ void Client::on_response(const rpc::Incoming& message) {
   if (!pending_ || message.id != pending_) {
     return;
   }
-  if (!cancel_forms(message.id, state_ == State::Running || state_ == State::Cancelling)) {
+  if (!cancel_elicitations(message.id, state_ == State::Running || state_ == State::Cancelling)) {
     return;
   }
   pending_.reset();
@@ -518,7 +520,7 @@ void Client::on_response(const rpc::Incoming& message) {
       report("Invalid " + std::string(method) + " response");
     } else {
       if (closing || *target == session_id_) {
-        if (!cancel_forms({}, true)) return;
+        if (!cancel_elicitations({}, true)) return;
         session_id_.clear();
         session_closed_ = true;
         events_.clear();
@@ -659,7 +661,7 @@ void Client::on_response(const rpc::Incoming& message) {
         session_setup_failed("Invalid session/new response");
         return;
       }
-      if (!cancel_forms({}, true)) return;
+      if (!cancel_elicitations({}, true)) return;
       if (!session_id_.empty() || session_closed_) events_.clear();
       clear_session_data();
       session_ready(std::move(result->session_id));
@@ -672,7 +674,7 @@ void Client::on_response(const rpc::Incoming& message) {
         session_setup_failed("Invalid " + std::string(reopen_method()) + " response");
         return;
       }
-      if (!cancel_forms({}, true)) return;
+      if (!cancel_elicitations({}, true)) return;
       auto target = std::exchange(load_target_, {});
       cwd_ = std::move(target->cwd);
       if (!session_id_.empty() || session_closed_) events_.clear();
@@ -723,7 +725,8 @@ void Client::disconnected(std::string reason) {
   status_ = "Disconnected";
   pending_.reset();
   permissions_.clear();
-  forms_.clear();
+  elicitations_.clear();
+  accepted_urls_.clear();
   early_updates_ = {};
   report(std::move(reason));
 }

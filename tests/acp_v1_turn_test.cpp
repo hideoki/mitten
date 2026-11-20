@@ -209,6 +209,72 @@ TEST_F(AcpV1, CancelsQuestionsArrivingWhileTheTurnIsCancelling) {
   EXPECT_TRUE(client.submit("Next prompt"));
 }
 
+TEST_F(AcpV1, QueuesUrlElicitationsWithFormsAndTracksCompletionAfterConsent) {
+  ready();
+  client.receive(R"({"jsonrpc":"2.0","id":51,"method":"elicitation/create","params":{
+    "mode":"url","sessionId":"session","message":"Connect the test account",
+    "elicitationId":"login","url":"https://login.example.test:8443/oauth?state=one"}})");
+  client.receive(R"({"jsonrpc":"2.0","id":52,"method":"elicitation/create","params":{
+    "mode":"form","sessionId":"session","message":"Continue?",
+    "requestedSchema":{"type":"object","properties":{}}}})");
+  ASSERT_TRUE(client.url_elicitation());
+  EXPECT_EQ(client.url_elicitation()->host, "login.example.test");
+  EXPECT_EQ(client.url_elicitation()->url, "https://login.example.test:8443/oauth?state=one");
+  EXPECT_FALSE(client.form());
+  EXPECT_FALSE(client.answer_form(acp_v1::FormAction::Accept));
+
+  const auto complete = R"({"jsonrpc":"2.0","method":"elicitation/complete","params":{"elicitationId":"login"}})";
+  client.receive(complete);
+  EXPECT_TRUE(client.take_events().empty());
+  ASSERT_TRUE(client.answer_url(acp_v1::FormAction::Accept));
+  EXPECT_EQ(sent.back(), R"({"jsonrpc":"2.0","id":51,"result":{"action":"accept"}})");
+  EXPECT_TRUE(client.form());
+  EXPECT_FALSE(client.url_elicitation());
+
+  client.receive(complete);
+  client.receive(complete);
+  const auto events = client.take_events();
+  ASSERT_EQ(events.size(), 1);
+  EXPECT_TRUE(std::get<Message>(events.front()).text.contains("browser interaction completed"));
+}
+
+TEST_F(AcpV1, RejectsUnsafeBrowserDestinationsAndDuplicateElicitationIds) {
+  ready();
+  const auto request = [&](int id, std::string_view url) {
+    client.receive(R"({"jsonrpc":"2.0","id":)" + std::to_string(id) +
+                   R"(,"method":"elicitation/create","params":{"mode":"url","sessionId":"session",)"
+                   R"("message":"Open link","elicitationId":"one","url":")" + std::string(url) + R"("}})");
+  };
+  for (const auto url : {"file:///etc/hosts", "https://safe.example@other.example/", "https://%65xample.test",
+                         "https://example.test:/", "https://example.test:65536/", "https:///path", "https://one two/"}) {
+    request(51, url);
+    const auto reply = rpc::parse(sent.back());
+    ASSERT_TRUE(reply && reply->error);
+    EXPECT_EQ(reply->error->code, -32602);
+    EXPECT_FALSE(client.url_elicitation());
+  }
+  request(51, "http://[::1]:8000/auth");
+  ASSERT_TRUE(client.url_elicitation());
+  EXPECT_EQ(client.url_elicitation()->host, "[::1]");
+  request(52, "https://example.test/");
+  const auto reply = rpc::parse(sent.back());
+  ASSERT_TRUE(reply && reply->error);
+  EXPECT_EQ(reply->error->code, -32602);
+  ASSERT_TRUE(client.answer_url(acp_v1::FormAction::Decline));
+  EXPECT_EQ(sent.back(), R"({"jsonrpc":"2.0","id":51,"result":{"action":"decline"}})");
+}
+
+TEST_F(AcpV1, CancelsARequestScopedUrlWhenTheOriginatingRequestEnds) {
+  initialize();
+  client.receive(R"({"jsonrpc":"2.0","id":51,"method":"elicitation/create","params":{
+    "mode":"url","requestId":2,"message":"Sign in","elicitationId":"login","url":"https://login.example.test/"}})");
+  ASSERT_TRUE(client.url_elicitation());
+  client.receive(R"({"jsonrpc":"2.0","id":2,"result":{"sessionId":"session"}})");
+  EXPECT_FALSE(client.url_elicitation());
+  EXPECT_EQ(sent.back(), R"({"jsonrpc":"2.0","id":51,"result":{"action":"cancel"}})");
+  EXPECT_EQ(client.state(), State::Ready);
+}
+
 TEST_F(AcpV1, RepliesWithExplicitSelectionAndPreservesPermissionIdType) {
   ready();
   ASSERT_TRUE(client.submit("Prompt"));

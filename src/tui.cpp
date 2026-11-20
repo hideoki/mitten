@@ -73,8 +73,9 @@ void Tui::restart_agent(std::string_view argument) {
   permission_choice_.reset();
   permission_top_ = 0;
   reveal_choice_ = false;
-  form_sequence_.reset();
+  elicitation_sequence_.reset();
   form_editor_.reset();
+  url_review_ = {};
   client_.start();
 }
 
@@ -135,9 +136,10 @@ void Tui::update() {
     permission_top_ = 0;
     reveal_choice_ = false;
   }
-  const auto form_sequence = client_.form_sequence();
-  if (form_sequence != form_sequence_) {
-    form_sequence_ = form_sequence;
+  const auto elicitation_sequence = client_.elicitation_sequence();
+  if (elicitation_sequence != elicitation_sequence_) {
+    elicitation_sequence_ = elicitation_sequence;
+    url_review_ = {};
     if (const auto* form = client_.form()) {
       form_editor_.emplace(*form);
     } else {

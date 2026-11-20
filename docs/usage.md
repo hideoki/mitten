@@ -225,6 +225,12 @@ Review your answers and select **Submit answer** to send them. Select
 **Decline** to refuse the request, or press Escape from the review screen or
 C-g from anywhere in the form to cancel it.
 
+When the agent asks you to open a URL, review the requesting agent, host, and
+full URL. Use Page Up and Page Down to scroll if needed. Press `o` to open
+the URL in your default browser, `d` to decline, or Escape to cancel. The
+agent may report completion after you finish the interaction in the browser.
+On Debian, opening a URL requires `xdg-open` and a graphical browser session.
+
 ## Keybindings
 
 `C-` means Control. `M-` means Meta, typically Option configured to send Escape.

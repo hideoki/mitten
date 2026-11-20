@@ -81,6 +81,13 @@ private:
     FormEditor form;
   };
 
+  struct UrlReview {
+    int top = 0;
+    int bottom = 0;
+    bool reviewed = false;
+    std::string error;
+  };
+
   acp_v1::Client make_client(std::string cwd, std::string session_id, SessionOptions options);
   void restart_agent(std::string_view argument);
   void update();
@@ -113,6 +120,7 @@ private:
   void handle_form_edit(const ftxui::Event& event, FormEditor& editor, const FormField& field);
   void finish_form(FormEditor& editor, FormAction action);
   void handle_form(const ftxui::Event& event, FormEditor& editor);
+  void handle_url(const ftxui::Event& event, const acp_v1::UrlElicitation& request);
 
   ftxui::Element render();
   ftxui::Element render_header(int width, bool attention) const;
@@ -121,6 +129,7 @@ private:
   ftxui::Element render_config() const;
   ftxui::Element render_tools(int width);
   ftxui::Element render_form(int width, const FormEditor& editor);
+  ftxui::Element render_url(int width, const acp_v1::UrlElicitation& request);
 
   ftxui::App screen_ = ftxui::App::Fullscreen();
   LoadAgentCommand load_command_;
@@ -134,8 +143,9 @@ private:
   std::optional<ConfigBrowser> config_browser_;
   std::optional<ToolBrowser> tool_browser_;
   std::vector<acp_v1::Content> attachments_;
-  std::optional<std::uint64_t> form_sequence_;
+  std::optional<std::uint64_t> elicitation_sequence_;
   std::optional<FormEditor> form_editor_;
+  UrlReview url_review_;
   std::optional<SnippetEditor> snippet_editor_;
   std::optional<std::expected<PromptSnippetFiles, std::string>> snippet_files_;
   bool palette_open_ = false;

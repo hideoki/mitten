@@ -1,4 +1,6 @@
 #include <algorithm>
+#include <arpa/inet.h>
+#include <charconv>
 #include <utility>
 
 #include "acp_v1.hpp"
@@ -28,12 +30,18 @@ struct PermissionResult {
   PermissionOutcome outcome;
 };
 
-struct FormRequest {
+struct ElicitationRequest {
   std::string mode;
   std::string message;
   std::optional<std::string> session_id;
   std::optional<rpc::Id> request_id;
   std::optional<rpc::Raw> requested_schema;
+  std::optional<std::string> elicitation_id;
+  std::optional<std::string> url;
+};
+
+struct ElicitationComplete {
+  std::string elicitation_id;
 };
 
 struct FormAnswer {
@@ -52,13 +60,50 @@ struct glz::meta<mitten::acp_v1::wire::CancelRequest> : glz::camel_case {};
 template <>
 struct glz::meta<mitten::acp_v1::wire::PermissionOutcome> : glz::camel_case {};
 template <>
-struct glz::meta<mitten::acp_v1::wire::FormRequest> : glz::camel_case {};
+struct glz::meta<mitten::acp_v1::wire::ElicitationRequest> : glz::camel_case {};
+template <>
+struct glz::meta<mitten::acp_v1::wire::ElicitationComplete> : glz::camel_case {};
 
 namespace mitten::acp_v1 {
 namespace {
 
 bool is_active(const ToolCall& tool) {
   return !tool.status || *tool.status == "pending" || *tool.status == "in_progress";
+}
+
+std::optional<std::string> url_host(std::string_view url) {
+  if ((!url.starts_with("https://") && !url.starts_with("http://")) ||
+      std::ranges::any_of(url, [](unsigned char c) { return c <= 32 || c >= 127 || c == '\\'; })) {
+    return {};
+  }
+  url.remove_prefix(url.find("://") + 3);
+  const auto authority = url.substr(0, url.find_first_of("/?#"));
+  if (authority.empty()) return {};
+  auto host = authority;
+  if (authority.starts_with('[')) {
+    const auto end = authority.find(']');
+    if (end == std::string_view::npos) return {};
+    host = authority.substr(0, end + 1);
+    in6_addr address{};
+    const std::string literal(authority.substr(1, end - 1));
+    if (inet_pton(AF_INET6, literal.c_str(), &address) != 1) return {};
+  } else {
+    host = authority.substr(0, authority.find(':'));
+    if (host.empty() || !std::ranges::all_of(host, [](unsigned char c) {
+          return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+                 c == '.' || c == '-';
+        })) {
+      return {};
+    }
+  }
+  const auto suffix = authority.substr(host.size());
+  if (!suffix.empty()) {
+    if (!suffix.starts_with(':')) return {};
+    unsigned port{};
+    const auto [end, error] = std::from_chars(suffix.data() + 1, suffix.data() + suffix.size(), port);
+    if (error != std::errc{} || end != suffix.data() + suffix.size() || port > 65535) return {};
+  }
+  return std::string(host);
 }
 
 }  // namespace
@@ -112,7 +157,7 @@ void Client::cancel() {
     }
   }
   cancel_permissions();
-  cancel_forms(pending_, true);
+  cancel_elicitations(pending_, true);
 }
 
 void Client::on_prompt_response(std::string_view payload) {
@@ -136,28 +181,52 @@ const PermissionRequest* Client::permission() const {
   return permissions_.empty() ? nullptr : &permissions_.front().request;
 }
 
-const ElicitationForm* Client::form() const { return forms_.empty() ? nullptr : &forms_.front().form; }
+const ElicitationForm* Client::form() const {
+  return elicitations_.empty() ? nullptr : std::get_if<ElicitationForm>(&elicitations_.front().content);
+}
 
-std::optional<std::uint64_t> Client::form_sequence() const {
-  return forms_.empty() ? std::nullopt : std::optional{forms_.front().sequence};
+const UrlElicitation* Client::url_elicitation() const {
+  return elicitations_.empty() ? nullptr : std::get_if<UrlElicitation>(&elicitations_.front().content);
+}
+
+std::optional<std::uint64_t> Client::elicitation_sequence() const {
+  return elicitations_.empty() ? std::nullopt : std::optional{elicitations_.front().sequence};
 }
 
 std::expected<void, std::string> Client::answer_form(FormAction action, FormValues values) {
-  if (forms_.empty()) {
+  const auto* question = form();
+  if (!question) {
     return std::unexpected("The question has closed.");
   }
   std::optional<FormValues> content;
   if (action == FormAction::Accept) {
-    if (auto valid = validate_form(forms_.front().form, values); !valid) {
+    if (auto valid = validate_form(*question, values); !valid) {
       return valid;
     }
     content = std::move(values);
   }
-  if (!send_form_answer(forms_.front().id, action, std::move(content))) {
+  if (!send_elicitation_answer(elicitations_.front().id, action, std::move(content))) {
     return std::unexpected("Could not send the answer to the agent.");
   }
-  forms_.pop_front();
+  elicitations_.pop_front();
   return {};
+}
+
+std::expected<void, std::string> Client::answer_url(FormAction action) {
+  const auto* question = url_elicitation();
+  if (!question) return std::unexpected("The browser request has closed.");
+  if (!send_elicitation_answer(elicitations_.front().id, action)) {
+    return std::unexpected("Could not send the answer to the agent.");
+  }
+  if (action == FormAction::Accept) accepted_urls_.insert(question->id);
+  elicitations_.pop_front();
+  return {};
+}
+
+void Client::on_elicitation_complete(std::string_view params) {
+  if (const auto data = rpc::read<ElicitationComplete>(params); data && accepted_urls_.erase(data->elicitation_id)) {
+    report("The agent reported that the browser interaction completed.");
+  }
 }
 
 std::optional<std::uint64_t> Client::permission_sequence() const {
@@ -181,7 +250,7 @@ void Client::choose_permission(std::size_t index) {
 
 void Client::on_request(const rpc::Id& id, std::string_view method, std::string_view params) {
   if (method == "elicitation/create") {
-    on_form_request(id, params);
+    on_elicitation_request(id, params);
     return;
   }
   if (method != "session/request_permission") {
@@ -212,10 +281,10 @@ void Client::on_request(const rpc::Id& id, std::string_view method, std::string_
   permissions_.push_back({id, ++permission_sequence_, std::move(*permission)});
 }
 
-void Client::on_form_request(const rpc::Id& id, std::string_view params) {
-  auto request = rpc::read<FormRequest>(params);
-  if (!request || request->mode != "form" || !request->requested_schema || request->message.empty()) {
-    respond_error(id, -32602, "Expected a form elicitation request");
+void Client::on_elicitation_request(const rpc::Id& id, std::string_view params) {
+  auto request = rpc::read<ElicitationRequest>(params);
+  if (!request || (request->mode != "form" && request->mode != "url") || request->message.empty()) {
+    respond_error(id, -32602, "Expected a form or URL elicitation request");
     return;
   }
   const bool session = request->session_id && !session_id_.empty() && *request->session_id == session_id_;
@@ -225,11 +294,36 @@ void Client::on_form_request(const rpc::Id& id, std::string_view params) {
     respond_error(id, -32602, "Invalid elicitation scope");
     return;
   }
-  if (std::ranges::contains(forms_, id, &PendingForm::id)) {
+  if (std::ranges::contains(elicitations_, id, &PendingElicitation::id)) {
     return;
   }
   if (state_ == State::Cancelling) {
-    send_form_answer(id, FormAction::Cancel);
+    send_elicitation_answer(id, FormAction::Cancel);
+    return;
+  }
+  if (request->mode == "url") {
+    const auto host = request->url ? url_host(*request->url) : std::nullopt;
+    if (!request->elicitation_id || request->elicitation_id->empty() || !host) {
+      respond_error(id, -32602, "Expected an elicitation ID and an HTTP or HTTPS URL with an unambiguous host");
+      return;
+    }
+    if (accepted_urls_.contains(*request->elicitation_id) ||
+        std::ranges::any_of(elicitations_, [&](const PendingElicitation& pending) {
+          const auto* question = std::get_if<UrlElicitation>(&pending.content);
+          return question && question->id == *request->elicitation_id;
+        })) {
+      respond_error(id, -32602, "Duplicate URL elicitation ID");
+      return;
+    }
+    elicitations_.push_back({id,
+                            ++next_elicitation_sequence_,
+                            std::move(request->request_id),
+                            UrlElicitation{std::move(*request->elicitation_id), std::move(request->message),
+                                           std::move(*request->url), *host}});
+    return;
+  }
+  if (!request->requested_schema) {
+    respond_error(id, -32602, "Form elicitation requires a schema");
     return;
   }
   auto fields = read_form_schema(request->requested_schema->str);
@@ -237,8 +331,8 @@ void Client::on_form_request(const rpc::Id& id, std::string_view params) {
     respond_error(id, -32602, fields.error());
     return;
   }
-  forms_.push_back(
-      {id, ++next_form_sequence_, std::move(request->request_id), {std::move(request->message), std::move(*fields)}});
+  elicitations_.push_back({id, ++next_elicitation_sequence_, std::move(request->request_id),
+                           ElicitationForm{std::move(request->message), std::move(*fields)}});
 }
 
 void Client::on_cancel_request(std::string_view params) {
@@ -255,9 +349,9 @@ void Client::on_cancel_request(std::string_view params) {
     }
     return;
   }
-  const auto form = std::ranges::find(forms_, *cancel->request_id, &PendingForm::id);
-  if (form != forms_.end() && send_form_answer(form->id, FormAction::Cancel)) {
-    forms_.erase(form);
+  const auto question = std::ranges::find(elicitations_, *cancel->request_id, &PendingElicitation::id);
+  if (question != elicitations_.end() && send_elicitation_answer(question->id, FormAction::Cancel)) {
+    elicitations_.erase(question);
   }
 }
 
@@ -271,13 +365,13 @@ void Client::cancel_permissions() {
   }
 }
 
-bool Client::cancel_forms(const std::optional<rpc::Id>& request_id, bool include_session) {
-  for (auto form = forms_.begin(); form != forms_.end();) {
-    const bool matches = form->request_scope ? form->request_scope == request_id : include_session;
+bool Client::cancel_elicitations(const std::optional<rpc::Id>& request_id, bool include_session) {
+  for (auto question = elicitations_.begin(); question != elicitations_.end();) {
+    const bool matches = question->request_scope ? question->request_scope == request_id : include_session;
     if (!matches) {
-      ++form;
-    } else if (send_form_answer(form->id, FormAction::Cancel)) {
-      form = forms_.erase(form);
+      ++question;
+    } else if (send_elicitation_answer(question->id, FormAction::Cancel)) {
+      question = elicitations_.erase(question);
     } else {
       return false;
     }
@@ -285,7 +379,7 @@ bool Client::cancel_forms(const std::optional<rpc::Id>& request_id, bool include
   return true;
 }
 
-bool Client::send_form_answer(const rpc::Id& id, FormAction action, std::optional<FormValues> values) {
+bool Client::send_elicitation_answer(const rpc::Id& id, FormAction action, std::optional<FormValues> values) {
   const auto name = action == FormAction::Accept ? "accept" : action == FormAction::Decline ? "decline" : "cancel";
   if (send(rpc::Response<FormAnswer>{.id = id, .result = {name, std::move(values)}})) {
     return true;

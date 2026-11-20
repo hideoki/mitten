@@ -134,6 +134,10 @@ void Client::on_notification(std::string_view method, std::string_view params) {
     on_cancel_request(params);
     return;
   }
+  if (method == "elicitation/complete") {
+    on_elicitation_complete(params);
+    return;
+  }
   if (method != "session/update") {
     return;
   }

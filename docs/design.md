@@ -81,10 +81,10 @@ explicit nulls clear them.
 
 mitten allows one prompt at a time. `session/cancel` moves the turn to
 `Cancelling`, marks unfinished tools as cancelled, and answers pending
-permission requests with the `cancelled` outcome. It also answers outstanding
-forms and forms received during cancellation with the `cancel` action. The UI resumes accepting
-prompts when the agent finishes the cancelled turn. Permission requests retain
-the agent's JSON-RPC ID and the options it supplied.
+permission requests with the `cancelled` outcome. It also sends the `cancel`
+action for outstanding elicitations and those received during cancellation.
+The UI resumes accepting prompts when the agent finishes the cancelled turn.
+Permission requests retain the agent's JSON-RPC ID and the options it supplied.
 
 `Tui::make_client` binds the v1 client to the transport. The transcript
 consumes message, tool, notice, and compaction events. The UI submits permission

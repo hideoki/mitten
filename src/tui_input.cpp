@@ -146,6 +146,10 @@ bool Tui::handle(Event event) {
     screen_.Exit();
     return true;
   }
+  if (const auto* url = client_.url_elicitation(); url && !client_.permission()) {
+    handle_url(event, *url);
+    return true;
+  }
   if (auto* editor = active_form_editor(); editor && !client_.permission()) {
     handle_form(event, *editor);
     return true;

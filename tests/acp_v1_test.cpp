@@ -43,7 +43,7 @@ TEST_F(AcpV1, AdvertisesSupportedCapabilitiesAndAppliesEarlyCommands) {
   EXPECT_NE(sent[0].find(R"("protocolVersion":1)"), std::string::npos);
   EXPECT_NE(
       sent[0].find(
-          R"("clientCapabilities":{"session":{"configOptions":{"boolean":{}},"notices":{},"compaction":{}},"plan":{},"elicitation":{"form":{}}})"),
+          R"("clientCapabilities":{"session":{"configOptions":{"boolean":{}},"notices":{},"compaction":{}},"plan":{},"elicitation":{"form":{},"url":{}}})"),
       std::string::npos);
   EXPECT_NE(sent[0].find(R"("name":"mitten")"), std::string::npos);
   EXPECT_NE(sent[1].find(R"("cwd":"/workspace")"), std::string::npos);
