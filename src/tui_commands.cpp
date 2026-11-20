@@ -27,6 +27,7 @@ constexpr std::array LOCAL_COMMANDS{
     CommandSuggestion{"detach", "Clear attachments from the next prompt"},
     CommandSuggestion{"cancel", "Cancel the current turn"},
     CommandSuggestion{"auth", "List sign-in methods or authenticate with auth ID", true},
+    CommandSuggestion{"logout", "Sign out of the agent"},
     CommandSuggestion{"quit", "Exit mitten and stop the agent"},
 };
 
@@ -167,6 +168,8 @@ void Tui::run_local_command(std::string_view command, std::string_view argument)
     attachments_.clear();
   } else if (command == "cancel") {
     client_.cancel();
+  } else if (command == "logout") {
+    client_.logout();
   } else if (command == "auth") {
     if (!argument.empty()) {
       client_.authenticate(argument.substr(0, argument.find_last_not_of(" \t") + 1));

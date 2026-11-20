@@ -82,6 +82,10 @@ struct AgentCapabilities {
   std::optional<SessionCapabilities> session_capabilities;
   std::optional<PromptCapabilities> prompt_capabilities;
   std::optional<McpCapabilities> mcp_capabilities;
+  struct Auth {
+    std::optional<rpc::Raw> logout;
+  };
+  std::optional<Auth> auth;
 };
 
 struct InitializeResult {
@@ -469,8 +473,8 @@ void Client::session_ready(std::string session_id) {
 }
 
 void Client::authenticate(std::string_view method) {
-  if (state_ != State::AuthenticationRequired) {
-    report("No authentication request is pending");
+  if (state_ != State::AuthenticationRequired && state_ != State::Ready && state_ != State::Closed) {
+    report("Wait until the agent is idle to sign in.");
     return;
   }
   const auto found = std::ranges::find(auth_methods_, method, &AuthMethod::id);
@@ -479,10 +483,45 @@ void Client::authenticate(std::string_view method) {
     return;
   }
 
+  authentication_was_required_ = state_ == State::AuthenticationRequired;
   state_ = State::Authenticating;
   status_ = "Authenticating";
   if (!request("authenticate", AuthenticateParams{method})) {
     transport_error();
+  }
+}
+
+void Client::logout() {
+  if (!can_logout_) {
+    report("This agent does not support signing out through ACP.");
+    return;
+  }
+  if (state_ != State::Ready && state_ != State::Closed) {
+    report("Wait until the agent is idle to sign out.");
+    return;
+  }
+  state_ = State::LoggingOut;
+  status_ = "Signing out";
+  if (!request("logout", EmptySessionResult{})) transport_error();
+}
+
+void Client::restore_idle_state() {
+  state_ = session_closed_ ? State::Closed : State::Ready;
+  status_ = session_closed_ ? "Session closed" : "Ready";
+}
+
+void Client::report_authentication_required(std::string reason) {
+  state_ = State::AuthenticationRequired;
+  status_ = "Authentication required";
+  report(std::move(reason) + "\nUse M-x auth to list available sign-in methods.");
+}
+
+void Client::authentication_failed(std::string reason) {
+  if (authentication_was_required_) {
+    report_authentication_required(std::move(reason));
+  } else {
+    restore_idle_state();
+    report(std::move(reason));
   }
 }
 
@@ -510,6 +549,30 @@ void Client::on_response(const rpc::Incoming& message) {
   }
   pending_.reset();
 
+  if (state_ == State::LoggingOut) {
+    restore_idle_state();
+    if (message.error) {
+      report("Sign-out failed: " + message.error->message);
+    } else if (!rpc::read<EmptySessionResult>(message.result.str)) {
+      report("Invalid logout response");
+    } else {
+      report("Signed out. Use M-x auth to sign in again.");
+    }
+    return;
+  }
+
+  const bool in_turn = state_ == State::Running || state_ == State::Cancelling;
+  if (message.error && message.error->code == AUTH_REQUIRED && state_ != State::Starting &&
+      state_ != State::Authenticating) {
+    if (in_turn) cancel_permissions();
+    if (state_ == State::Failed) return;
+    retry_session_setup_ = state_ == State::CreatingSession || state_ == State::LoadingSession;
+    early_updates_ = {};
+    deleting_session_.reset();
+    report_authentication_required("Agent: " + message.error->message);
+    return;
+  }
+
   if (state_ == State::ClosingSession || state_ == State::DeletingSession) {
     const bool closing = state_ == State::ClosingSession;
     const auto method = closing ? "session/close" : "session/delete";
@@ -534,8 +597,7 @@ void Client::on_response(const rpc::Incoming& message) {
         deleted_session_ = std::move(target);
       }
     }
-    state_ = session_closed_ ? State::Closed : State::Ready;
-    status_ = session_closed_ ? "Session closed" : "Ready";
+    restore_idle_state();
     return;
   }
 
@@ -547,7 +609,6 @@ void Client::on_response(const rpc::Incoming& message) {
       return;
     }
 
-    const bool in_turn = state_ == State::Running || state_ == State::Cancelling;
     if (in_turn) {
       cancel_permissions();
       if (state_ == State::Failed) {
@@ -555,13 +616,8 @@ void Client::on_response(const rpc::Incoming& message) {
       }
     }
 
-    const bool creating_with_active_session = state_ == State::CreatingSession && !session_id_.empty();
-    const bool can_authenticate = state_ != State::Starting && !creating_with_active_session &&
-                                  !(session_closed_ && state_ == State::ListingSessions) && error.code == AUTH_REQUIRED;
-    if (can_authenticate || state_ == State::Authenticating) {
-      state_ = State::AuthenticationRequired;
-      status_ = "Authentication required";
-      report("Agent: " + error.message + "\nUse M-x auth to list available sign-in methods.");
+    if (state_ == State::Authenticating) {
+      authentication_failed("Sign-in failed: " + error.message);
     } else {
       auto description = "Agent error " + std::to_string(error.code) + ": " + error.message;
       if ((state_ == State::LoadingSession || state_ == State::CreatingSession) &&
@@ -605,6 +661,8 @@ void Client::on_response(const rpc::Incoming& message) {
       }
       auth_methods_ = std::move(result->auth_methods);
       const auto capabilities = result->agent_capabilities.value_or(AgentCapabilities{});
+      can_logout_ = capabilities.auth && capabilities.auth->logout &&
+                    rpc::read<EmptySessionResult>(capabilities.auth->logout->str).has_value();
       can_load_sessions_ = capabilities.load_session;
       if (capabilities.session_capabilities && capabilities.session_capabilities->resume) {
         can_resume_sessions_ = rpc::read<SessionCapabilities::Resume>(capabilities.session_capabilities->resume->str)
@@ -649,11 +707,13 @@ void Client::on_response(const rpc::Incoming& message) {
       break;
     }
     case State::Authenticating:
-      if (session_id_.empty() || load_target_) {
+      if (!rpc::read<EmptySessionResult>(message.result.str)) {
+        authentication_failed("Invalid authenticate response");
+      } else if (std::exchange(retry_session_setup_, false)) {
         open_session();
       } else {
-        state_ = State::Ready;
-        status_ = "Ready";
+        restore_idle_state();
+        report("Signed in.");
       }
       break;
     case State::CreatingSession: {

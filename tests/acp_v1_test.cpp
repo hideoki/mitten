@@ -382,10 +382,73 @@ TEST_F(AcpV1, AuthenticatesOnlyAdvertisedAgentMethods) {
   ASSERT_EQ(sent.size(), 3);
   EXPECT_NE(sent.back().find(R"("method":"authenticate")"), std::string::npos);
   EXPECT_NE(sent.back().find(R"("methodId":"agent")"), std::string::npos);
+  reply("null");
+  ASSERT_EQ(client.state(), State::AuthenticationRequired);
+  client.authenticate("agent");
   reply("{}");
   EXPECT_EQ(client.state(), State::CreatingSession);
   reply(R"({"sessionId":"session"})");
   EXPECT_EQ(client.state(), State::Ready);
+}
+
+TEST_F(AcpV1, RequiresAnObjectCapabilityToLogOut) {
+  initialize(R"({"protocolVersion":1,"agentCapabilities":{"auth":{"logout":null}}})");
+  reply(R"({"sessionId":"session"})");
+  EXPECT_FALSE(client.can_logout());
+  client.logout();
+  EXPECT_EQ(client.state(), State::Ready);
+  EXPECT_EQ(sent.size(), 2);
+}
+
+TEST_F(AcpV1, SignsOutAndRetriesSessionCreationAfterSigningIn) {
+  initialize(R"({"protocolVersion":1,"agentCapabilities":{"auth":{"logout":{}}},"authMethods":[
+    {"id":"login","name":"Agent","type":"agent"}]})");
+  reply(R"({"sessionId":"session"})");
+  ASSERT_TRUE(client.can_logout());
+  client.logout();
+  ASSERT_EQ(client.state(), State::LoggingOut);
+  EXPECT_EQ(sent.back(), R"({"jsonrpc":"2.0","id":3,"method":"logout","params":{}})");
+  EXPECT_FALSE(client.submit("Wait until logout finishes"));
+  reply("{}");
+  EXPECT_EQ(client.state(), State::Ready);
+  EXPECT_EQ(client.session_id(), "session");
+
+  ASSERT_TRUE(client.new_session());
+  client.receive(R"({"jsonrpc":"2.0","id":4,"error":{"code":-32000,"message":"Sign in"}})");
+  ASSERT_EQ(client.state(), State::AuthenticationRequired);
+  EXPECT_EQ(client.session_id(), "session");
+  client.authenticate("login");
+  reply("{}");
+  ASSERT_EQ(client.state(), State::CreatingSession);
+  EXPECT_EQ(client.session_id(), "session");
+  reply(R"({"sessionId":"next"})");
+  EXPECT_EQ(client.state(), State::Ready);
+  EXPECT_EQ(client.session_id(), "next");
+}
+
+TEST_F(AcpV1, PreservesTheClosedStateAcrossLogoutAndAuthentication) {
+  initialize(R"({"protocolVersion":1,"agentCapabilities":{"auth":{"logout":{}},"sessionCapabilities":{"close":{},"list":{}}},
+    "authMethods":[{"id":"login","name":"Agent"}]})");
+  reply(R"({"sessionId":"session"})");
+  ASSERT_TRUE(client.close_session());
+  reply("{}");
+  ASSERT_EQ(client.state(), State::Closed);
+
+  client.logout();
+  client.receive(R"({"jsonrpc":"2.0","id":4,"error":{"code":-32603,"message":"Failed"}})");
+  EXPECT_EQ(client.state(), State::Closed);
+  client.logout();
+  reply("{}");
+  EXPECT_EQ(client.state(), State::Closed);
+
+  ASSERT_TRUE(client.list_sessions(false));
+  client.receive(R"({"jsonrpc":"2.0","id":6,"error":{"code":-32000,"message":"Sign in"}})");
+  ASSERT_EQ(client.state(), State::AuthenticationRequired);
+  client.authenticate("login");
+  reply("{}");
+  EXPECT_EQ(client.state(), State::Closed);
+  EXPECT_TRUE(client.session_id().empty());
+  EXPECT_EQ(sent.size(), 7);
 }
 
 TEST_F(AcpV1Resume, LoadsHistoryBeforeAcceptingPromptsForTheSameSession) {

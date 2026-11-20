@@ -17,6 +17,11 @@ If the agent requires sign-in, use its usual sign-in flow before starting
 mitten. In the TUI, `M-x auth` lists any methods that the agent handles through ACP.
 Use `M-x auth ID` to start one of those methods.
 
+Use `M-x logout` while the agent is idle if it supports ACP sign-out. The
+agent decides whether its open sessions remain usable after signing out.
+Use `M-x auth ID` to sign in again. Mitten retries a new or reopened session
+that was waiting for sign-in. You can repeat other operations after signing in.
+
 ## Agent presets
 
 Save presets in `~/.config/mitten/config.yaml`. If `XDG_CONFIG_HOME` is an

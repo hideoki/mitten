@@ -184,6 +184,7 @@ public:
     SettingConfig,
     AuthenticationRequired,
     Authenticating,
+    LoggingOut,
     Ready,
     Running,
     Cancelling,
@@ -197,6 +198,7 @@ public:
   bool submit(std::string prompt, std::span<const Content> attachments = {});
   void cancel();
   void authenticate(std::string_view method);
+  void logout();
   bool list_sessions(bool all, const std::optional<std::string>& cursor = {});
   bool new_session();
   bool close_session();
@@ -205,6 +207,7 @@ public:
   bool can_reopen_sessions() const { return can_load_sessions_ || can_resume_sessions_; }
   bool replays_session_history() const { return can_load_sessions_; }
   bool can_delete_sessions() const { return can_delete_sessions_; }
+  bool can_logout() const { return can_logout_; }
   bool load_session(const SessionInfo& session);
   std::optional<SessionPage> take_session_page();
   bool set_config(std::string_view id, const ConfigValue& value);
@@ -256,6 +259,9 @@ private:
   void session_ready(std::string session_id);
   void clear_session_data();
   void session_setup_failed(std::string error);
+  void restore_idle_state();
+  void report_authentication_required(std::string reason);
+  void authentication_failed(std::string reason);
   void replace_config(const std::vector<rpc::Raw>& options);
   void on_response(const rpc::Incoming& message);
   void on_prompt_response(std::string_view payload);
@@ -306,6 +312,9 @@ private:
   bool session_closed_ = false;
   bool can_close_sessions_ = false;
   bool can_delete_sessions_ = false;
+  bool can_logout_ = false;
+  bool retry_session_setup_ = false;
+  bool authentication_was_required_ = false;
   std::optional<std::string> deleting_session_;
   std::optional<std::string> deleted_session_;
   bool supports_images_ = false;
