@@ -175,6 +175,7 @@ public:
   void cancel();
   void authenticate(std::string_view method);
   bool list_sessions(bool all, const std::optional<std::string>& cursor = {});
+  bool new_session();
   bool close_session();
   bool delete_session(std::string_view session_id);
   std::optional<std::string> take_deleted_session();
@@ -226,7 +227,7 @@ private:
   std::string_view reopen_method() const;
   void session_ready(std::string session_id);
   void clear_session_data();
-  void load_failed(std::string error);
+  void session_setup_failed(std::string error);
   void replace_config(const std::vector<rpc::Raw>& options);
   void on_response(const rpc::Incoming& message);
   void on_request(const rpc::Id& id, std::string_view method, std::string_view params);

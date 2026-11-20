@@ -42,6 +42,7 @@ constexpr std::array LOCAL_COMMANDS{
     CommandSuggestion{"help", "Show keybindings and slash commands"},
     CommandSuggestion{"status", "Show connection and session details"},
     CommandSuggestion{"sessions", "Browse saved sessions"},
+    CommandSuggestion{"new-session", "Start a new conversation in the current directory"},
     CommandSuggestion{"close-session", "Close the current session and keep its history"},
     CommandSuggestion{"config", "Change model, mode and session settings"},
     CommandSuggestion{"tools", "Inspect tool calls, output and diffs"},
@@ -582,6 +583,8 @@ private:
       }
       say("ACP v1 · " + agent_name() + "\n" + std::string(client_.status()) +
           session + "\n" + context_label(true));
+    } else if (command == "new-session") {
+      client_.new_session();
     } else if (command == "close-session") {
       client_.close_session();
     } else if (command == "sessions") {

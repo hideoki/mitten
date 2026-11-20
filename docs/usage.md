@@ -84,7 +84,13 @@ the switch fails, the current conversation and queued attachments stay
 available. A replay exceeding 65,536 updates or 64 MiB of buffered data fails
 with a buffer-limit message.
 
-## Close or delete a session
+## Start, close, or delete a session
+
+Use `M-x new-session` while the agent is idle, including after closing a
+session. The new conversation uses the current session directory and the same
+agent and MCP configuration. After creation succeeds, Mitten switches the
+transcript to the new conversation. The previous session remains available
+through the agent's session list when supported.
 
 Use `M-x close-session` while the agent is idle to close the active session
 and release its resources. The saved conversation can be reopened from

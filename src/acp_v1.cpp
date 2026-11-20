@@ -485,6 +485,15 @@ bool Client::load_session(const SessionInfo& session) {
   return state_ != State::Failed;
 }
 
+bool Client::new_session() {
+  if (state_ != State::Ready && state_ != State::Closed) {
+    report("Wait until the agent is idle to create a session.");
+    return false;
+  }
+  open_session();
+  return state_ == State::CreatingSession;
+}
+
 bool Client::close_session() {
   if (!can_close_sessions_) {
     report("This agent does not support closing sessions.");
@@ -526,15 +535,18 @@ void Client::clear_session_data() {
   context_usage_.reset();
 }
 
-void Client::load_failed(std::string error) {
+void Client::session_setup_failed(std::string error) {
   if (session_id_.empty() && !session_closed_) {
     disconnected(std::move(error));
     return;
   }
   load_target_.reset();
   early_updates_ = {};
+  status_ = session_closed_                   ? "Session closed"
+            : state_ == State::CreatingSession ? "Ready · new session failed"
+            : can_load_sessions_               ? "Ready · load failed"
+                                               : "Ready · resume failed";
   state_ = session_closed_ ? State::Closed : State::Ready;
-  status_ = session_closed_ ? "Session closed" : can_load_sessions_ ? "Ready · load failed" : "Ready · resume failed";
   report(std::move(error));
 }
 
@@ -745,7 +757,8 @@ void Client::on_response(const rpc::Incoming& message) {
       }
     }
 
-    const bool can_authenticate = state_ != State::Starting &&
+    const bool creating_with_active_session = state_ == State::CreatingSession && !session_id_.empty();
+    const bool can_authenticate = state_ != State::Starting && !creating_with_active_session &&
                                   !(session_closed_ && state_ == State::ListingSessions) && error.code == AUTH_REQUIRED;
     if (can_authenticate || state_ == State::Authenticating) {
       state_ = State::AuthenticationRequired;
@@ -753,8 +766,9 @@ void Client::on_response(const rpc::Incoming& message) {
       report("Agent: " + error.message + "\nUse M-x auth to list available sign-in methods.");
     } else {
       auto description = "Agent error " + std::to_string(error.code) + ": " + error.message;
-      if (state_ == State::LoadingSession && (!session_id_.empty() || session_closed_)) {
-        load_failed(std::move(description));
+      if ((state_ == State::LoadingSession || state_ == State::CreatingSession) &&
+          (!session_id_.empty() || session_closed_)) {
+        session_setup_failed(std::move(description));
       } else {
         const bool listing = state_ == State::ListingSessions;
         const bool setting = state_ == State::SettingConfig;
@@ -772,7 +786,7 @@ void Client::on_response(const rpc::Incoming& message) {
   }
 
   if (early_updates_.overflow) {
-    load_failed("Session updates exceeded the buffer limit before the agent confirmed the session.");
+    session_setup_failed("Session updates exceeded the buffer limit before the agent confirmed the session.");
     return;
   }
 
@@ -833,10 +847,13 @@ void Client::on_response(const rpc::Incoming& message) {
       break;
     case State::CreatingSession: {
       auto result = rpc::read<NewSessionResult>(message.result.str);
-      if (!result || result->session_id.empty()) {
-        disconnected("Invalid session/new response");
+      if (!result || result->session_id.empty() || result->session_id == session_id_) {
+        session_setup_failed("Invalid session/new response");
         return;
       }
+      if (!cancel_forms({}, true)) return;
+      if (!session_id_.empty() || session_closed_) events_.clear();
+      clear_session_data();
       session_ready(std::move(result->session_id));
       if (result->config_options) replace_config(*result->config_options);
       break;
@@ -844,7 +861,7 @@ void Client::on_response(const rpc::Incoming& message) {
     case State::LoadingSession: {
       const auto result = rpc::read<SessionConfig>(message.result.str);
       if (!result) {
-        load_failed("Invalid " + std::string(reopen_method()) + " response");
+        session_setup_failed("Invalid " + std::string(reopen_method()) + " response");
         return;
       }
       if (!cancel_forms({}, true)) return;
@@ -997,7 +1014,7 @@ void Client::on_notification(std::string_view method, std::string_view params) {
     report("Invalid session/update notification");
     return;
   }
-  if (state_ == State::CreatingSession ||
+  if ((state_ == State::CreatingSession && update->session_id != session_id_) ||
       (state_ == State::LoadingSession && update->session_id == load_target_->session_id)) {
     early_updates_.add(std::move(*update));
   } else {

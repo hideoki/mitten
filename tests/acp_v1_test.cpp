@@ -554,6 +554,50 @@ TEST_F(AcpV1Resume, RejectsAnInvalidLoadResult) {
   EXPECT_TRUE(client.session_id().empty());
 }
 
+TEST_F(AcpV1, CreatesAnotherSessionAndSwitchesOnlyAfterSuccess) {
+  ready();
+  update(R"({"sessionUpdate":"session_info_update","title":"Old session"})");
+  ASSERT_TRUE(client.new_session());
+  EXPECT_EQ(sent.back(),
+            R"({"jsonrpc":"2.0","id":3,"method":"session/new","params":{"cwd":"/workspace","mcpServers":[]}})");
+  EXPECT_EQ(client.session_id(), "session");
+  EXPECT_FALSE(client.submit("Wait until it opens"));
+  update(R"({"sessionUpdate":"session_info_update","title":"Old session updated"})");
+  update(R"({"sessionUpdate":"session_info_update","title":"Unconfirmed"})", "other");
+  client.receive(R"({"jsonrpc":"2.0","id":3,"error":{"code":-32603,"message":"Creation failed"}})");
+  EXPECT_EQ(client.state(), State::Ready);
+  EXPECT_EQ(client.session_id(), "session");
+  EXPECT_EQ(client.session_metadata().title, "Old session updated");
+
+  ASSERT_TRUE(client.new_session());
+  update(R"({"sessionUpdate":"available_commands_update","availableCommands":[{"name":"ask","description":"Ask"}]})",
+         "other");
+  reply(R"({"sessionId":"other"})");
+  EXPECT_EQ(client.state(), State::Ready);
+  EXPECT_EQ(client.session_id(), "other");
+  EXPECT_FALSE(client.session_metadata().title);
+  ASSERT_EQ(client.commands().size(), 1);
+  EXPECT_EQ(client.commands().front().name, "ask");
+  ASSERT_TRUE(client.submit("First prompt"));
+  EXPECT_TRUE(sent.back().contains(R"("sessionId":"other")"));
+  EXPECT_FALSE(client.new_session());
+}
+
+TEST_F(AcpV1, CanCreateASessionAfterClosingThePreviousOne) {
+  initialize(R"({"protocolVersion":1,"agentCapabilities":{"sessionCapabilities":{"close":{}}}})");
+  reply(R"({"sessionId":"session"})");
+  ASSERT_TRUE(client.close_session());
+  reply("{}");
+  ASSERT_EQ(client.state(), State::Closed);
+  ASSERT_TRUE(client.new_session());
+  reply("null");
+  EXPECT_EQ(client.state(), State::Closed);
+  ASSERT_TRUE(client.new_session());
+  reply(R"({"sessionId":"fresh"})");
+  EXPECT_EQ(client.state(), State::Ready);
+  EXPECT_EQ(client.session_id(), "fresh");
+}
+
 TEST_F(AcpV1, ClosesAnIdleSessionAndCanReopenItFromTheList) {
   initialize(
       R"({"protocolVersion":1,"agentCapabilities":{"loadSession":true,"sessionCapabilities":{"list":{},"close":{}}}})");
