@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <utility>
 
+#include "acp_v1_wire.hpp"
+
 #ifndef MITTEN_VERSION
 #define MITTEN_VERSION "0.1.0"
 #endif
@@ -111,10 +113,6 @@ struct ReopenSessionParams {
 
 struct EmptySessionResult {};
 
-struct SessionConfig {
-  std::optional<std::vector<rpc::Raw>> config_options;
-};
-
 struct NewSessionResult {
   std::string session_id;
   std::optional<std::vector<rpc::Raw>> config_options;
@@ -160,86 +158,8 @@ struct ListSessionsResult {
   std::optional<std::string> next_cursor;
 };
 
-struct SessionId {
-  std::string session_id;
-};
-
-struct PromptParams {
-  std::string_view session_id;
-  std::vector<Content> prompt;
-};
-
-struct PromptResult {
-  std::string stop_reason;
-};
-
 struct AuthenticateParams {
   std::string_view method_id;
-};
-
-struct UpdateKind {
-  std::string session_update;
-};
-
-struct ContentUpdate {
-  Content content;
-  std::optional<std::string> message_id;
-};
-
-struct SessionInfoUpdate {
-  rpc::Raw title;
-  rpc::Raw updated_at;
-};
-
-struct CompactionUpdate {
-  std::string compaction_id;
-  std::string status;
-  rpc::Raw summary;
-  rpc::Raw error;
-};
-
-struct CompactionSummaryChunk {
-  std::string compaction_id;
-  Content content;
-};
-
-struct CommandsUpdate {
-  std::vector<Command> available_commands;
-};
-
-struct PlanUpdate {
-  std::optional<std::vector<PlanEntry>> entries;
-};
-
-struct UsageUpdate {
-  std::optional<std::uint64_t> used;
-  std::optional<std::uint64_t> size;
-};
-
-struct CancelRequest {
-  std::optional<rpc::Id> request_id;
-};
-
-struct PermissionOutcome {
-  std::string_view outcome;
-  std::optional<std::string> option_id;
-};
-
-struct PermissionResult {
-  PermissionOutcome outcome;
-};
-
-struct FormRequest {
-  std::string mode;
-  std::string message;
-  std::optional<std::string> session_id;
-  std::optional<rpc::Id> request_id;
-  std::optional<rpc::Raw> requested_schema;
-};
-
-struct FormAnswer {
-  std::string_view action;
-  std::optional<FormValues> content;
 };
 
 }  // namespace wire
@@ -268,58 +188,16 @@ struct glz::meta<mitten::acp_v1::SessionInfo> : glz::camel_case {};
 template <>
 struct glz::meta<mitten::acp_v1::wire::ListSessionsResult> : glz::camel_case {};
 template <>
-struct glz::meta<mitten::acp_v1::wire::SessionConfig> : glz::camel_case {};
-template <>
 struct glz::meta<mitten::acp_v1::wire::NewSessionResult> : glz::camel_case {};
 template <>
 struct glz::meta<mitten::acp_v1::wire::ConfigEntry> : glz::camel_case {};
 template <class T>
 struct glz::meta<mitten::acp_v1::wire::SetConfigParams<T>> : glz::camel_case {};
 template <>
-struct glz::meta<mitten::acp_v1::wire::SessionId> : glz::camel_case {};
-template <>
-struct glz::meta<mitten::acp_v1::wire::PromptParams> : glz::camel_case {};
-template <>
-struct glz::meta<mitten::acp_v1::wire::PromptResult> : glz::camel_case {};
-template <>
 struct glz::meta<mitten::acp_v1::wire::AuthenticateParams> : glz::camel_case {};
-template <>
-struct glz::meta<mitten::acp_v1::wire::UpdateKind> : glz::camel_case {};
-template <>
-struct glz::meta<mitten::acp_v1::wire::ContentUpdate> : glz::camel_case {};
-template <>
-struct glz::meta<mitten::acp_v1::wire::SessionInfoUpdate> : glz::camel_case {};
-template <>
-struct glz::meta<mitten::acp_v1::wire::CompactionUpdate> : glz::camel_case {};
-template <>
-struct glz::meta<mitten::acp_v1::wire::CompactionSummaryChunk> : glz::camel_case {};
-template <>
-struct glz::meta<mitten::acp_v1::wire::CommandsUpdate> : glz::camel_case {};
-template <>
-struct glz::meta<mitten::acp_v1::wire::CancelRequest> : glz::camel_case {};
-template <>
-struct glz::meta<mitten::acp_v1::wire::PermissionOutcome> : glz::camel_case {};
-template <>
-struct glz::meta<mitten::acp_v1::wire::FormRequest> : glz::camel_case {};
 
 namespace mitten::acp_v1 {
 namespace {
-
-bool is_active(const ToolCall& tool) {
-  return !tool.status || *tool.status == "pending" || *tool.status == "in_progress";
-}
-
-std::string content_text(const Content& content) {
-  if (content.type == "text") return content.text.value_or("");
-  return "[" + content.type + "]" + (content.uri ? " " + *content.uri : "");
-}
-
-std::optional<std::string> text_patch(const rpc::Raw& value) {
-  if (value.str.empty()) return std::nullopt;
-  if (value.str == "null") return std::string{};
-  if (auto text = rpc::read<std::string>(value.str)) return std::move(*text);
-  return std::nullopt;
-}
 
 std::vector<wire::McpVariable> wire_variables(const NamedValues& entries) {
   std::vector<wire::McpVariable> result;
@@ -346,17 +224,6 @@ std::vector<wire::McpServerParams> wire_servers(const std::vector<McpServer>& se
 }  // namespace
 
 using namespace wire;
-
-void Compaction::apply(Compaction update) {
-  if (!update.status.empty()) {
-    status = std::move(update.status);
-    if (update.summary) summary = std::move(update.summary);
-    if (update.error) error = std::move(update.error);
-  } else if (update.summary) {
-    if (!summary) summary.emplace();
-    for (auto& block : *update.summary) summary->push_back(std::move(block));
-  }
-}
 
 Client::Client(std::string cwd, Send send, std::string resume_id, std::vector<McpServer> mcp_servers)
     : send_(std::move(send)), cwd_(std::move(cwd)), mcp_servers_(std::move(mcp_servers)) {
@@ -576,56 +443,6 @@ void Client::session_ready(std::string session_id) {
   status_ = "Ready";
 }
 
-bool Client::submit(std::string prompt, std::span<const Content> attachments) {
-  if (state_ != State::Ready) {
-    report("Agent is not ready for a prompt");
-    return false;
-  }
-  if (!supports_images_ && std::ranges::contains(attachments, "image", &Content::type)) {
-    report("The agent does not accept image prompts.");
-    return false;
-  }
-  PromptParams params{session_id_, {}};
-  if (!prompt.empty() || attachments.empty()) {
-    params.prompt.push_back(Content{"text", prompt, {}});
-  }
-  for (const auto& attachment : attachments) params.prompt.push_back(attachment);
-  if (!request("session/prompt", params)) {
-    report("Could not send prompt. Agent connection is closed or the message exceeds the transport limit.");
-    return false;
-  }
-  turn_tools_.clear();
-  state_ = State::Running;
-  status_ = "Running";
-  for (const auto& attachment : attachments) {
-    if (!prompt.empty()) prompt += '\n';
-    prompt += "[Attached: " + attachment.name.value_or(attachment.mime_type.value_or(attachment.type)) + "]";
-  }
-  events_.emplace_back(Message{Message::Role::User, std::move(prompt)});
-  return true;
-}
-
-void Client::cancel() {
-  if (state_ != State::Running) {
-    return;
-  }
-  if (!send(rpc::Request<SessionId>{.id = {}, .method = "session/cancel", .params = {session_id_}})) {
-    transport_error();
-    return;
-  }
-
-  state_ = State::Cancelling;
-  status_ = "Cancelling";
-  for (auto& [id, tool] : turn_tools_) {
-    if (is_active(tool)) {
-      tool.status = "cancelled";
-      events_.emplace_back(tool);
-    }
-  }
-  cancel_permissions();
-  cancel_forms(pending_, true);
-}
-
 void Client::authenticate(std::string_view method) {
   if (state_ != State::AuthenticationRequired) {
     report("No authentication request is pending");
@@ -640,53 +457,6 @@ void Client::authenticate(std::string_view method) {
   state_ = State::Authenticating;
   status_ = "Authenticating";
   if (!request("authenticate", AuthenticateParams{method})) {
-    transport_error();
-  }
-}
-
-const PermissionRequest* Client::permission() const {
-  return permissions_.empty() ? nullptr : &permissions_.front().request;
-}
-
-const ElicitationForm* Client::form() const { return forms_.empty() ? nullptr : &forms_.front().form; }
-
-std::optional<std::uint64_t> Client::form_sequence() const {
-  return forms_.empty() ? std::nullopt : std::optional{forms_.front().sequence};
-}
-
-std::expected<void, std::string> Client::answer_form(FormAction action, FormValues values) {
-  if (forms_.empty()) {
-    return std::unexpected("The question has closed.");
-  }
-  std::optional<FormValues> content;
-  if (action == FormAction::Accept) {
-    if (auto valid = validate_form(forms_.front().form, values); !valid) {
-      return valid;
-    }
-    content = std::move(values);
-  }
-  if (!send_form_answer(forms_.front().id, action, std::move(content))) {
-    return std::unexpected("Could not send the answer to the agent.");
-  }
-  forms_.pop_front();
-  return {};
-}
-
-std::optional<std::uint64_t> Client::permission_sequence() const {
-  if (permissions_.empty()) {
-    return {};
-  }
-  return permissions_.front().sequence;
-}
-
-void Client::choose_permission(std::size_t index) {
-  if (permissions_.empty() || index >= permissions_.front().request.options.size()) {
-    return;
-  }
-  const auto& pending = permissions_.front();
-  if (answer_permission(pending.id, pending.request.options[index].option_id)) {
-    permissions_.pop_front();
-  } else {
     transport_error();
   }
 }
@@ -903,266 +673,11 @@ void Client::on_response(const rpc::Incoming& message) {
       break;
     }
     case State::Running:
-    case State::Cancelling: {
-      cancel_permissions();
-      if (state_ == State::Failed) {
-        return;
-      }
-      const auto result = rpc::read<PromptResult>(message.result.str);
-      state_ = State::Ready;
-      if (!result || result->stop_reason.empty()) {
-        status_ = "Ready · invalid prompt response";
-        report("Invalid session/prompt response");
-      } else if (result->stop_reason == "end_turn") {
-        status_ = "Ready";
-      } else {
-        status_ = "Ready · " + result->stop_reason;
-      }
+    case State::Cancelling:
+      on_prompt_response(message.result.str);
       break;
-    }
     default:
       break;
-  }
-}
-
-void Client::on_request(const rpc::Id& id, std::string_view method, std::string_view params) {
-  if (method == "elicitation/create") {
-    on_form_request(id, params);
-    return;
-  }
-  if (method != "session/request_permission") {
-    respond_error(id, -32601, "Method not supported");
-    return;
-  }
-
-  auto permission = rpc::read<PermissionRequest>(params);
-  if (!permission || permission->session_id != session_id_ || session_id_.empty() ||
-      permission->tool_call.tool_call_id.empty() || permission->options.empty() ||
-      std::ranges::any_of(permission->options, [](const PermissionOption& option) {
-        return option.option_id.empty() || option.name.empty() || option.kind.empty();
-      })) {
-    respond_error(id, -32602, "Invalid permission request");
-    return;
-  }
-  if (state_ != State::Running) {
-    if (!answer_permission(id, {})) {
-      transport_error();
-    }
-    return;
-  }
-  if (std::ranges::any_of(permissions_, [&](const PendingPermission& entry) { return entry.id == id; })) {
-    return;
-  }
-  update_tool(permission->tool_call);
-  permission->tool_call = turn_tools_.at(permission->tool_call.tool_call_id);
-  permissions_.push_back({id, ++permission_sequence_, std::move(*permission)});
-}
-
-void Client::on_form_request(const rpc::Id& id, std::string_view params) {
-  auto request = rpc::read<FormRequest>(params);
-  if (!request || request->mode != "form" || !request->requested_schema || request->message.empty()) {
-    respond_error(id, -32602, "Expected a form elicitation request");
-    return;
-  }
-  const bool session = request->session_id && !session_id_.empty() && *request->session_id == session_id_;
-  const bool pending = request->request_id && request->request_id == pending_;
-  if (state_ == State::Failed || request->session_id.has_value() == request->request_id.has_value() ||
-      (!session && !pending)) {
-    respond_error(id, -32602, "Invalid elicitation scope");
-    return;
-  }
-  if (std::ranges::contains(forms_, id, &PendingForm::id)) {
-    return;
-  }
-  if (state_ == State::Cancelling) {
-    send_form_answer(id, FormAction::Cancel);
-    return;
-  }
-  auto fields = read_form_schema(request->requested_schema->str);
-  if (!fields) {
-    respond_error(id, -32602, fields.error());
-    return;
-  }
-  forms_.push_back(
-      {id, ++next_form_sequence_, std::move(request->request_id), {std::move(request->message), std::move(*fields)}});
-}
-
-void Client::on_notification(std::string_view method, std::string_view params) {
-  if (method == "$/cancel_request") {
-    const auto cancel = rpc::read<CancelRequest>(params);
-    if (!cancel || !cancel->request_id) {
-      return;
-    }
-    const auto found = std::ranges::find(permissions_, *cancel->request_id, &PendingPermission::id);
-    if (found != permissions_.end()) {
-      if (answer_permission(found->id, {})) {
-        permissions_.erase(found);
-      } else {
-        transport_error();
-      }
-      return;
-    }
-    const auto form = std::ranges::find(forms_, *cancel->request_id, &PendingForm::id);
-    if (form != forms_.end() && send_form_answer(form->id, FormAction::Cancel)) {
-      forms_.erase(form);
-    }
-    return;
-  }
-  if (method != "session/update") {
-    return;
-  }
-
-  auto update = rpc::read<SessionUpdate>(params);
-  if (!update || update->session_id.empty() || update->update.str.empty()) {
-    report("Invalid session/update notification");
-    return;
-  }
-  if ((state_ == State::CreatingSession && update->session_id != session_id_) ||
-      (state_ == State::LoadingSession && update->session_id == load_target_->session_id)) {
-    early_updates_.add(std::move(*update));
-  } else {
-    on_session_update(*update);
-  }
-}
-
-void Client::on_session_update(const SessionUpdate& update, bool replaying) {
-  if (session_id_.empty() || update.session_id != session_id_) {
-    return;
-  }
-
-  const auto kind = rpc::read<UpdateKind>(update.update.str);
-  if (!kind) {
-    return;
-  }
-  if (kind->session_update == "available_commands_update") {
-    if (auto data = rpc::read<CommandsUpdate>(update.update.str)) {
-      commands_ = std::move(data->available_commands);
-    }
-  } else if (kind->session_update == "config_option_update") {
-    if (const auto data = rpc::read<SessionConfig>(update.update.str); data && data->config_options) {
-      replace_config(*data->config_options);
-    }
-  } else if (kind->session_update == "plan") {
-    if (auto data = rpc::read<PlanUpdate>(update.update.str); data && data->entries) {
-      plan_ = std::move(*data->entries);
-    }
-  } else if (kind->session_update == "usage_update") {
-    if (const auto data = rpc::read<UsageUpdate>(update.update.str);
-        data && data->used && data->size && *data->size > 0) {
-      context_usage_ = ContextUsage{*data->used, *data->size};
-    }
-  } else if (kind->session_update == "session_info_update") {
-    if (const auto data = rpc::read<SessionInfoUpdate>(update.update.str)) {
-      if (auto title = text_patch(data->title)) session_metadata_.title = std::move(title);
-      if (auto timestamp = text_patch(data->updated_at)) session_metadata_.updated_at = std::move(timestamp);
-    }
-  } else if (kind->session_update == "notice") {
-    if (auto notice = rpc::read<Notice>(update.update.str);
-        notice && !notice->severity.empty() && !notice->title.empty()) {
-      events_.emplace_back(std::move(*notice));
-    }
-  } else if (kind->session_update == "compaction_update") {
-    if (auto data = rpc::read<CompactionUpdate>(update.update.str);
-        data && !data->compaction_id.empty() && !data->status.empty()) {
-      Compaction event{std::move(data->compaction_id), std::move(data->status), {}, text_patch(data->error)};
-      if (data->summary.str == "null") {
-        event.summary.emplace();
-      } else if (const auto blocks = rpc::read<std::vector<rpc::Raw>>(data->summary.str)) {
-        event.summary.emplace();
-        for (const auto& block : *blocks) {
-          if (const auto content = rpc::read<Content>(block.str); content && !content->type.empty()) {
-            event.summary->push_back(content_text(*content));
-          }
-        }
-      }
-      events_.emplace_back(std::move(event));
-    }
-  } else if (kind->session_update == "compaction_summary_chunk") {
-    if (auto data = rpc::read<CompactionSummaryChunk>(update.update.str);
-        data && !data->compaction_id.empty() && !data->content.type.empty()) {
-      events_.emplace_back(
-          Compaction{std::move(data->compaction_id), {}, std::vector{content_text(data->content)}, {}});
-    }
-  } else if (kind->session_update == "tool_call" || kind->session_update == "tool_call_update") {
-    if (const auto data = rpc::read<ToolCall>(update.update.str); data && !data->tool_call_id.empty()) {
-      update_tool(*data, kind->session_update == "tool_call");
-    }
-  } else if (kind->session_update == "agent_message_chunk" || kind->session_update == "agent_thought_chunk" ||
-             (replaying && kind->session_update == "user_message_chunk")) {
-    if (auto data = rpc::read<ContentUpdate>(update.update.str); data && !data->content.type.empty()) {
-      auto role = Message::Role::Agent;
-      if (kind->session_update == "agent_thought_chunk") {
-        role = Message::Role::Thought;
-      } else if (kind->session_update == "user_message_chunk") {
-        role = Message::Role::User;
-      }
-      auto text = content_text(data->content);
-      if (!text.empty()) {
-        events_.emplace_back(Message{role, std::move(text), true, std::move(data->message_id)});
-      }
-    }
-  }
-}
-
-void Client::update_tool(const ToolCall& update, bool initial) {
-  auto [entry, inserted] = turn_tools_.try_emplace(update.tool_call_id, update);
-  auto& tool = entry->second;
-  if (!inserted) {
-    if (update.title) tool.title = update.title;
-    if (update.kind) tool.kind = update.kind;
-    if (update.status) tool.status = update.status;
-    if (update.locations) tool.locations = update.locations;
-    if (update.content) tool.content = update.content;
-    if (update.raw_input) tool.raw_input = update.raw_input;
-    if (update.raw_output) tool.raw_output = update.raw_output;
-  }
-  if (initial && !tool.status) {
-    tool.status = "pending";
-  }
-  events_.emplace_back(tool);
-}
-
-void Client::cancel_permissions() {
-  while (!permissions_.empty()) {
-    if (!answer_permission(permissions_.front().id, {})) {
-      transport_error();
-      return;
-    }
-    permissions_.pop_front();
-  }
-}
-
-bool Client::cancel_forms(const std::optional<rpc::Id>& request_id, bool include_session) {
-  for (auto form = forms_.begin(); form != forms_.end();) {
-    const bool matches = form->request_scope ? form->request_scope == request_id : include_session;
-    if (!matches) {
-      ++form;
-    } else if (send_form_answer(form->id, FormAction::Cancel)) {
-      form = forms_.erase(form);
-    } else {
-      return false;
-    }
-  }
-  return true;
-}
-
-bool Client::send_form_answer(const rpc::Id& id, FormAction action, std::optional<FormValues> values) {
-  const auto name = action == FormAction::Accept ? "accept" : action == FormAction::Decline ? "decline" : "cancel";
-  if (send(rpc::Response<FormAnswer>{.id = id, .result = {name, std::move(values)}})) {
-    return true;
-  }
-  transport_error();
-  return false;
-}
-
-bool Client::answer_permission(const rpc::Id& id, std::optional<std::string> option) {
-  const auto outcome = option ? "selected" : "cancelled";
-  return send(rpc::Response<PermissionResult>{.id = id, .result = {{outcome, std::move(option)}}});
-}
-
-void Client::respond_error(const rpc::Id& id, int code, std::string message) {
-  if (!send(rpc::ErrorResponse{.id = id, .error = {code, std::move(message)}})) {
-    transport_error();
   }
 }
 

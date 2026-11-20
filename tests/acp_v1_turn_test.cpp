@@ -1,0 +1,307 @@
+#include "acp_v1_fixture.hpp"
+
+namespace mitten {
+namespace {
+
+using acp_v1::Message;
+using acp_v1::ToolCall;
+using test::AcpV1;
+using test::State;
+
+TEST_F(AcpV1, IgnoresAStalePromptResponseWhileTheNextTurnIsPending) {
+  ready();
+  ASSERT_TRUE(client.submit("First prompt"));
+  const auto first = rpc::parse(sent.back());
+  ASSERT_TRUE(first && first->id);
+  reply(R"({"stopReason":"end_turn"})");
+  ASSERT_TRUE(client.submit("Second prompt"));
+  permission(R"("second-turn")");
+  const auto sequence = client.permission_sequence();
+  ASSERT_TRUE(sequence);
+  const auto sent_count = sent.size();
+
+  reply_to(*first->id, R"({"stopReason":"end_turn"})");
+  EXPECT_EQ(client.state(), State::Running);
+  EXPECT_EQ(client.permission_sequence(), sequence);
+  EXPECT_EQ(sent.size(), sent_count);
+
+  reply(R"({"stopReason":"end_turn"})");
+  EXPECT_EQ(client.state(), State::Ready);
+  EXPECT_EQ(client.permission(), nullptr);
+  ASSERT_EQ(sent.size(), sent_count + 1);
+  const auto answer = rpc::parse(sent.back());
+  ASSERT_TRUE(answer && answer->id);
+  EXPECT_EQ(*answer->id, rpc::Id{std::string("second-turn")});
+  EXPECT_TRUE(answer->result.str.contains(R"("outcome":"cancelled")"));
+}
+
+TEST_F(AcpV1, StaysDisconnectedWhenCancellingAFormOnPromptCompletionFails) {
+  ready();
+  ASSERT_TRUE(client.submit("Prompt"));
+  permission("42");
+  client.receive(R"({"jsonrpc":"2.0","id":"form","method":"elicitation/create","params":)"
+                 R"({"mode":"form","message":"Confirm","sessionId":"session","requestedSchema":)"
+                 R"({"type":"object","properties":{"confirm":{"type":"boolean"}}}}})");
+  ASSERT_NE(client.form(), nullptr);
+  ASSERT_NE(client.permission(), nullptr);
+  client.take_events();
+  accepting_sends = false;
+
+  reply(R"({"stopReason":"end_turn"})");
+  EXPECT_EQ(client.state(), State::Failed);
+  EXPECT_EQ(client.form(), nullptr);
+  EXPECT_EQ(client.permission(), nullptr);
+  const auto events = client.take_events();
+  ASSERT_EQ(events.size(), 1);
+  EXPECT_EQ(std::get<Message>(events.front()).text, "Could not send a JSON-RPC message to the agent");
+
+  reply(R"({"stopReason":"end_turn"})");
+  EXPECT_EQ(client.state(), State::Failed);
+  EXPECT_TRUE(client.take_events().empty());
+}
+
+TEST_F(AcpV1, StreamsTextAndMergesToolUpdates) {
+  ready();
+  ASSERT_TRUE(client.submit("Line 1\n日本語"));
+  EXPECT_EQ(sent.back().find('\n'), std::string::npos);
+  EXPECT_NE(sent.back().find(R"(Line 1\n日本語)"), std::string::npos);
+  EXPECT_FALSE(client.submit("Overlapping prompt"));
+  client.take_events();
+
+  update(R"({"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Other"}})", "other");
+  update(R"({"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Hello "}})");
+  update(R"({"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"world"}})");
+  update(R"({"sessionUpdate":"tool_call","toolCallId":"tool","title":"Read a file","kind":"read"})");
+  update(
+      R"({"sessionUpdate":"tool_call_update","toolCallId":"tool","status":"completed","title":null,"rawOutput":"done",
+    "content":[{"type":"diff","path":"/workspace/file","oldText":"old","newText":"new"}]})");
+  const auto events = client.take_events();
+  ASSERT_EQ(events.size(), 4);
+  EXPECT_EQ(std::get<Message>(events[0]).text, "Hello ");
+  EXPECT_EQ(std::get<Message>(events[1]).text, "world");
+  EXPECT_EQ(std::get<ToolCall>(events[2]).status, "pending");
+  EXPECT_EQ(std::get<ToolCall>(events[3]).status, "completed");
+  EXPECT_EQ(std::get<ToolCall>(events[3]).title, "Read a file");
+  const auto& completed = std::get<ToolCall>(events[3]);
+  ASSERT_TRUE(completed.raw_output);
+  EXPECT_EQ(completed.raw_output->str, R"("done")");
+  ASSERT_TRUE(completed.content);
+  ASSERT_EQ(completed.content->size(), 1);
+  EXPECT_EQ(completed.content->front().old_text, "old");
+  EXPECT_EQ(completed.content->front().new_text, "new");
+
+  reply(R"({"stopReason":"end_turn"})");
+  EXPECT_EQ(client.state(), State::Ready);
+}
+
+TEST_F(AcpV1, SendsAttachmentsAsPromptContentBlocks) {
+  initialize(R"({"protocolVersion":1,"agentCapabilities":{"promptCapabilities":{"image":true}}})");
+  reply(R"({"sessionId":"session"})");
+  const std::array attachments{
+      acp_v1::Content{.type = "resource_link", .text = {}, .uri = "file:///workspace/a", .name = "a"},
+      acp_v1::Content{.type = "image", .text = {}, .uri = {}, .mime_type = "image/png", .data = "YQ=="},
+  };
+  ASSERT_TRUE(client.submit("Compare", attachments));
+  const auto request = rpc::parse(sent.back());
+  ASSERT_TRUE(request) << sent.back();
+  EXPECT_EQ(request->params.str, R"({"sessionId":"session","prompt":[{"type":"text","text":"Compare"},)"
+                                 R"({"type":"resource_link","uri":"file:///workspace/a","name":"a"},)"
+                                 R"({"type":"image","mimeType":"image/png","data":"YQ=="}]})");
+}
+
+TEST_F(AcpV1, ValidatesAndAnswersStructuredQuestions) {
+  ready();
+  ASSERT_TRUE(client.submit("Ask me"));
+  client.receive(R"({"jsonrpc":"2.0","id":"question","method":"elicitation/create","params":{
+    "mode":"form","sessionId":"session","message":"Choose a strategy","requestedSchema":{"type":"object","properties":{
+      "copies":{"type":"integer","minimum":1,"maximum":3},
+      "email":{"type":"string","format":"email"},
+      "notify":{"type":"boolean","default":false},
+      "strategy":{"type":"string","oneOf":[{"const":"safe","title":"Safe"},{"const":"fast","title":"Fast"}]},
+      "tags":{"type":"array","minItems":1,"maxItems":2,"items":{"enum":["a","b","c"]}}
+    },"required":["strategy","tags"]}}})");
+  ASSERT_TRUE(client.form());
+  ASSERT_EQ(client.form()->fields.size(), 5);
+  EXPECT_EQ(client.form()->fields[2].initial, acp_v1::FormValue{false});
+  const auto count = sent.size();
+  EXPECT_FALSE(client.answer_form(acp_v1::FormAction::Accept));
+  EXPECT_FALSE(client.answer_form(acp_v1::FormAction::Accept,
+                                  {{"strategy", std::string("unknown")}, {"tags", std::vector<std::string>{"a"}}}));
+  EXPECT_FALSE(client.answer_form(acp_v1::FormAction::Accept,
+                                  {{"strategy", std::string("safe")}, {"tags", std::vector<std::string>{"a", "a"}}}));
+  EXPECT_EQ(sent.size(), count);
+  ASSERT_TRUE(client.answer_form(acp_v1::FormAction::Accept, {{"copies", std::int64_t{2}},
+                                                              {"email", std::string("a@example.test")},
+                                                              {"notify", true},
+                                                              {"strategy", std::string("safe")},
+                                                              {"tags", std::vector<std::string>{"a", "c"}}}));
+  EXPECT_EQ(sent.back(),
+            R"({"jsonrpc":"2.0","id":"question","result":{"action":"accept",)"
+            R"("content":{"copies":2,"email":"a@example.test","notify":true,"strategy":"safe","tags":["a","c"]}}})");
+  EXPECT_EQ(client.form(), nullptr);
+}
+
+TEST(Elicitation, AcceptsSchemaDefaultsAndRejectsUnknownChoiceItemTypes) {
+  const auto empty = acp_v1::read_form_schema(R"({"required":null})");
+  ASSERT_TRUE(empty);
+  EXPECT_TRUE(empty->empty());
+  EXPECT_FALSE(acp_v1::read_form_schema(R"({"required":["missing"]})"));
+  EXPECT_FALSE(acp_v1::read_form_schema(R"({"properties":{"items":{"type":"array",
+    "items":{"type":"_future","enum":["a"]}}}})"));
+}
+
+TEST_F(AcpV1, PreservesIntegerFormDefaultsBoundsAndAnswersExactly) {
+  ready();
+  client.receive(R"({"jsonrpc":"2.0","id":9,"method":"elicitation/create","params":{
+    "mode":"form","sessionId":"session","message":"Choose an ID","requestedSchema":{"type":"object","properties":{
+      "id":{"type":"integer","description":null,"minimum":9007199254740993,"maximum":9223372036854775807,
+            "default":9007199254740993}},"required":["id"]}}})");
+  ASSERT_TRUE(client.form());
+  const auto& field = client.form()->fields.at(0);
+  ASSERT_TRUE(field.initial);
+  EXPECT_EQ(std::get<std::int64_t>(*field.initial), 9007199254740993LL);
+  EXPECT_FALSE(client.answer_form(acp_v1::FormAction::Accept, {{"id", std::int64_t{9007199254740992LL}}}));
+  EXPECT_FALSE(acp_v1::read_form_value(field.type, "9223372036854775808"));
+  EXPECT_FALSE(acp_v1::read_form_value(field.type, "1.25"));
+  const auto value = acp_v1::read_form_value(field.type, "9223372036854775807");
+  ASSERT_TRUE(value);
+  ASSERT_TRUE(client.answer_form(acp_v1::FormAction::Accept, {{"id", *value}}));
+  EXPECT_EQ(sent.back(),
+            R"({"jsonrpc":"2.0","id":9,"result":{"action":"accept","content":{"id":9223372036854775807}}})");
+}
+
+TEST_F(AcpV1, ScopesQuestionsAndClearsThemOnCancellation) {
+  initialize();
+  client.receive(R"({"jsonrpc":"2.0","id":42,"method":"elicitation/create","params":{
+    "mode":"form","requestId":99,"message":"Invalid request","requestedSchema":{"type":"object","properties":{}}}})");
+  ASSERT_TRUE(rpc::parse(sent.back())->error);
+  EXPECT_EQ(rpc::parse(sent.back())->error->code, -32602);
+  EXPECT_EQ(client.form(), nullptr);
+
+  client.receive(R"({"jsonrpc":"2.0","id":43,"method":"elicitation/create","params":{
+    "mode":"form","requestId":2,"message":"During setup","requestedSchema":{"type":"object","properties":{}}}})");
+  ASSERT_TRUE(client.form());
+  client.receive(R"({"jsonrpc":"2.0","method":"$/cancel_request","params":{"requestId":43}})");
+  EXPECT_EQ(sent.back(), R"({"jsonrpc":"2.0","id":43,"result":{"action":"cancel"}})");
+  EXPECT_EQ(client.form(), nullptr);
+
+  client.receive(R"({"jsonrpc":"2.0","id":44,"method":"elicitation/create","params":{
+    "mode":"form","requestId":2,"message":"Try again","requestedSchema":{"type":"object","properties":{}}}})");
+  ASSERT_TRUE(client.form());
+  ASSERT_TRUE(client.answer_form(acp_v1::FormAction::Decline));
+  EXPECT_EQ(sent.back(), R"({"jsonrpc":"2.0","id":44,"result":{"action":"decline"}})");
+  EXPECT_EQ(client.form(), nullptr);
+  client.receive(R"({"jsonrpc":"2.0","id":2,"result":{"sessionId":"session"}})");
+  EXPECT_EQ(client.state(), State::Ready);
+}
+
+TEST_F(AcpV1, CancelsQuestionsArrivingWhileTheTurnIsCancelling) {
+  ready();
+  ASSERT_TRUE(client.submit("Prompt"));
+  client.cancel();
+  for (const auto scope : {R"("sessionId":"session")", R"("requestId":3)"}) {
+    client.receive(R"({"jsonrpc":"2.0","id":9,"method":"elicitation/create","params":{)" + std::string(scope) +
+                   R"(,"mode":"form","message":"Continue?","requestedSchema":{"type":"object","properties":{}}}})");
+    EXPECT_FALSE(client.form());
+    EXPECT_EQ(sent.back(), R"({"jsonrpc":"2.0","id":9,"result":{"action":"cancel"}})");
+  }
+  client.receive(R"({"jsonrpc":"2.0","id":3,"result":{"stopReason":"cancelled"}})");
+  EXPECT_TRUE(client.submit("Next prompt"));
+}
+
+TEST_F(AcpV1, RepliesWithExplicitSelectionAndPreservesPermissionIdType) {
+  ready();
+  ASSERT_TRUE(client.submit("Prompt"));
+  update(
+      R"({"sessionUpdate":"tool_call","toolCallId":"tool","title":"Read a file","kind":"read","rawInput":{"path":"file"}})");
+  permission(R"("first")");
+  permission("12");
+  ASSERT_NE(client.permission(), nullptr);
+  EXPECT_EQ(client.permission()->tool_call.title, "Read a file");
+  ASSERT_TRUE(client.permission()->tool_call.raw_input.has_value());
+  EXPECT_EQ(client.permission()->tool_call.raw_input->str, R"({"path":"file"})");
+  const auto before = sent.size();
+  client.choose_permission(100);
+  EXPECT_EQ(sent.size(), before);
+  client.choose_permission(1);
+  EXPECT_EQ(sent.back(),
+            R"({"jsonrpc":"2.0","id":"first","result":{"outcome":{"outcome":"selected","optionId":"deny"}}})");
+  client.choose_permission(0);
+  EXPECT_EQ(sent.back(), R"({"jsonrpc":"2.0","id":12,"result":{"outcome":{"outcome":"selected","optionId":"allow"}}})");
+  EXPECT_EQ(client.permission(), nullptr);
+}
+
+TEST_F(AcpV1, CancelsAllPendingPermissionsAndStillAcceptsToolUpdates) {
+  ready();
+  ASSERT_TRUE(client.submit("Prompt"));
+  permission(R"("first")");
+  permission("9");
+  client.take_events();
+  const auto before = sent.size();
+  client.cancel();
+  client.cancel();
+  ASSERT_EQ(sent.size(), before + 3);
+  EXPECT_EQ(sent[before], R"({"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":"session"}})");
+  EXPECT_EQ(sent[before + 1], R"({"jsonrpc":"2.0","id":"first","result":{"outcome":{"outcome":"cancelled"}}})");
+  EXPECT_EQ(sent[before + 2], R"({"jsonrpc":"2.0","id":9,"result":{"outcome":{"outcome":"cancelled"}}})");
+  ASSERT_EQ(client.state(), State::Cancelling);
+  ASSERT_EQ(client.permission(), nullptr);
+
+  const auto cancelled = client.take_events();
+  ASSERT_EQ(cancelled.size(), 1);
+  EXPECT_EQ(std::get<ToolCall>(cancelled[0]).status, "cancelled");
+  update(R"({"sessionUpdate":"tool_call_update","toolCallId":"tool","status":"failed"})");
+  const auto updated = client.take_events();
+  ASSERT_EQ(updated.size(), 1);
+  EXPECT_EQ(std::get<ToolCall>(updated[0]).status, "failed");
+
+  permission("10");
+  EXPECT_EQ(sent.back(), R"({"jsonrpc":"2.0","id":10,"result":{"outcome":{"outcome":"cancelled"}}})");
+  client.receive(R"({"jsonrpc":"2.0","id":3,"result":{"stopReason":"cancelled"}})");
+  EXPECT_EQ(client.state(), State::Ready);
+  EXPECT_EQ(client.status(), "Ready · cancelled");
+}
+
+TEST_F(AcpV1, CancelsOnlyThePermissionNamedByAgent) {
+  ready();
+  ASSERT_TRUE(client.submit("Prompt"));
+  permission(R"("first")");
+  permission("9");
+  client.receive(R"({"jsonrpc":"2.0","method":"$/cancel_request","params":{"requestId":"first"}})");
+  EXPECT_EQ(client.state(), State::Running);
+  ASSERT_NE(client.permission(), nullptr);
+  EXPECT_EQ(sent.back(), R"({"jsonrpc":"2.0","id":"first","result":{"outcome":{"outcome":"cancelled"}}})");
+  client.choose_permission(1);
+  EXPECT_EQ(sent.back(), R"({"jsonrpc":"2.0","id":9,"result":{"outcome":{"outcome":"selected","optionId":"deny"}}})");
+}
+
+TEST_F(AcpV1, DistinguishesSuccessivePermissionsWithTheSameId) {
+  ready();
+  ASSERT_TRUE(client.submit("Prompt"));
+  permission("9");
+  const auto sequence = client.permission_sequence();
+  ASSERT_TRUE(sequence.has_value());
+  client.receive(R"({"jsonrpc":"2.0","method":"$/cancel_request","params":{"requestId":9}})");
+  permission("9");
+  ASSERT_TRUE(client.permission_sequence().has_value());
+  EXPECT_NE(client.permission_sequence(), sequence);
+}
+
+TEST_F(AcpV1, RejectsUnsupportedRequestsAndIgnoresTheirNotifications) {
+  ready();
+  const auto before = sent.size();
+  client.receive(R"({"jsonrpc":"2.0","method":"fs/read_text_file","params":{}})");
+  EXPECT_EQ(sent.size(), before);
+  client.receive(R"({"jsonrpc":"2.0","id":"read","method":"fs/read_text_file","params":{}})");
+  ASSERT_EQ(sent.size(), before + 1);
+  const auto error = rpc::parse(sent.back());
+  ASSERT_TRUE(error.has_value());
+  ASSERT_TRUE(error->error.has_value());
+  EXPECT_EQ(error->error->code, -32601);
+  client.receive(R"({"jsonrpc":"2.0","id":22,"method":"session/request_permission","params":{}})");
+  EXPECT_NE(sent.back().find("-32602"), std::string::npos);
+  EXPECT_EQ(client.permission(), nullptr);
+}
+
+}  // namespace
+}  // namespace mitten

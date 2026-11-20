@@ -232,9 +232,11 @@ private:
   void session_setup_failed(std::string error);
   void replace_config(const std::vector<rpc::Raw>& options);
   void on_response(const rpc::Incoming& message);
+  void on_prompt_response(std::string_view payload);
   void on_request(const rpc::Id& id, std::string_view method, std::string_view params);
   void on_form_request(const rpc::Id& id, std::string_view params);
   void on_notification(std::string_view method, std::string_view params);
+  void on_cancel_request(std::string_view params);
   void on_session_update(const SessionUpdate& update, bool replaying = false);
   void update_tool(const ToolCall& tool, bool initial = false);
   void cancel_permissions();

@@ -68,6 +68,8 @@ FetchContent_MakeAvailable(ftxui glaze cli20)
 
 add_library(mitten_core STATIC
     src/acp_v1.cpp
+    src/acp_v1_turn.cpp
+    src/acp_v1_updates.cpp
     src/agent_config.cpp
     src/elicitation.cpp
     src/json_rpc.cpp
