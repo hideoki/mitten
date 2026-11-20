@@ -5,16 +5,46 @@
 Mitten is an Agent Client Protocol (ACP) v1 client for macOS. It communicates
 with agents over stdio.
 
+## Quick start
+
+### Build and install
+
+From the mitten checkout, use CMake 3.31 or later and a C++23 toolchain.
+CMake fetches FTXUI, Glaze, and CLI20 on the first configure.
+
 ```sh
-cmake -S . -B build
+cmake -S . -B build -DBUILD_TESTING=OFF -DCMAKE_INSTALL_BINDIR=bin
 cmake --build build
-ctest --test-dir build --output-on-failure
-./build/mitten -- my-agent-acp arg1 arg2
+cmake --install build --prefix "$HOME/.local"
+export PATH="$HOME/.local/bin:$PATH"
 ```
 
-The build requires CMake 3.31 or later and a C++23 toolchain. CMake fetches FTXUI,
-Glaze, CLI20, and GoogleTest on the first configure. Set `-DBUILD_TESTING=OFF` to
-build only the application.
+The executable is installed at `~/.local/bin/mitten`. Add the `export` line
+to your shell startup file if `~/.local/bin` is missing from your `PATH`.
+
+### Launch an agent
+
+Install the ACP adapter for your agent and make sure it is on your `PATH`.
+If sign-in is required, use the agent's usual sign-in flow first. Run one of
+these commands from the project directory you want the agent to work in.
+
+```sh
+mitten -- claude-agent-acp  # Claude Code
+mitten -- codex-acp         # Codex
+```
+
+Use `mitten -- my-agent-acp arg1 arg2` to launch another stdio ACP agent.
+Arguments after `--` are passed to the agent command.
+
+## Run the tests
+
+```sh
+cmake -S . -B build -DBUILD_TESTING=ON
+cmake --build build
+ctest --test-dir build --output-on-failure
+```
+
+CMake also fetches GoogleTest when tests are enabled.
 
 See [Usage](docs/usage.md) for presets, session browsing, prompt attachments,
 tool diffs, permissions, forms, and keybindings.
