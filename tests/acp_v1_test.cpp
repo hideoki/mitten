@@ -37,7 +37,7 @@ TEST_F(AcpV1, AdvertisesSupportedCapabilitiesAndAppliesEarlyCommands) {
   EXPECT_NE(sent[0].find(R"("protocolVersion":1)"), std::string::npos);
   EXPECT_NE(
       sent[0].find(
-          R"("clientCapabilities":{"session":{"configOptions":{"boolean":{}},"notices":{},"compaction":{}},"elicitation":{"form":{}}})"),
+          R"("clientCapabilities":{"session":{"configOptions":{"boolean":{}},"notices":{},"compaction":{}},"plan":{},"elicitation":{"form":{}}})"),
       std::string::npos);
   EXPECT_NE(sent[0].find(R"("name":"mitten")"), std::string::npos);
   EXPECT_NE(sent[1].find(R"("cwd":"/workspace")"), std::string::npos);
@@ -196,10 +196,13 @@ TEST_F(AcpV1, ReplacesPlanAndKeepsValidContextUsageForTheActiveSession) {
   EXPECT_FALSE(client.context_usage());
   update(
       R"({"sessionUpdate":"plan","entries":[{"content":"First","status":"pending"},{"content":"Second","status":"pending"}]})");
-  ASSERT_EQ(client.plan().size(), 2);
+  ASSERT_EQ(client.plans().size(), 1);
+  EXPECT_EQ(std::get<std::vector<acp_v1::PlanEntry>>(client.plans().front().content).size(), 2);
   update(R"({"sessionUpdate":"plan","entries":[{"content":"Second","status":"in_progress"}]})");
-  ASSERT_EQ(client.plan().size(), 1);
-  EXPECT_EQ(client.plan()[0].status, "in_progress");
+  ASSERT_EQ(client.plans().size(), 1);
+  const auto& entries = std::get<std::vector<acp_v1::PlanEntry>>(client.plans().front().content);
+  ASSERT_EQ(entries.size(), 1);
+  EXPECT_EQ(entries.front().status, "in_progress");
 
   update(R"({"sessionUpdate":"usage_update","used":50,"size":200})");
   update(R"({"sessionUpdate":"usage_update","used":80,"size":100})", "other");
@@ -211,7 +214,35 @@ TEST_F(AcpV1, ReplacesPlanAndKeepsValidContextUsageForTheActiveSession) {
   ASSERT_TRUE(client.load_session({"other", "/workspace", {}, {}}));
   reply("{}");
   EXPECT_FALSE(client.context_usage());
-  EXPECT_TRUE(client.plan().empty());
+  EXPECT_TRUE(client.plans().empty());
+}
+
+TEST_F(AcpV1, ReplacesPlansByIdAndRemovesOnlyTheNamedPlan) {
+  ready();
+  update(R"({"sessionUpdate":"plan_update","plan":{"planId":"one","type":"items","entries":[false,)"
+         R"({"content":"first","status":"pending","priority":"high"}]}})");
+  update(R"({"sessionUpdate":"plan_update","plan":{"planId":"two","type":"markdown","content":"# Keep"}})");
+  ASSERT_EQ(client.plans().size(), 2);
+  const auto& items = std::get<std::vector<acp_v1::PlanEntry>>(client.plans().front().content);
+  ASSERT_EQ(items.size(), 1);
+  EXPECT_EQ(items.front().content, "first");
+
+  update(R"({"sessionUpdate":"plan_update","plan":{"planId":"one","type":"markdown",)"
+         R"("content":"# Replacement","path":"/workspace/plan.md"}})");
+  update(R"({"sessionUpdate":"plan_removed","planId":"missing"})");
+  update(R"({"sessionUpdate":"plan_removed","planId":"one"})", "other-session");
+  ASSERT_EQ(client.plans().size(), 2);
+  EXPECT_EQ(client.plans().front().id, "one");
+  const auto& markdown = std::get<acp_v1::PlanMarkdown>(client.plans().front().content);
+  EXPECT_EQ(markdown.content, "# Replacement");
+  EXPECT_EQ(markdown.path, "/workspace/plan.md");
+
+  update(R"({"sessionUpdate":"plan_removed","planId":"one"})");
+  ASSERT_EQ(client.plans().size(), 1);
+  EXPECT_EQ(client.plans().front().id, "two");
+  update(R"({"sessionUpdate":"plan_update","plan":{"planId":"two","type":"items","entries":[]}})");
+  ASSERT_EQ(client.plans().size(), 1);
+  EXPECT_TRUE(std::get<std::vector<acp_v1::PlanEntry>>(client.plans().front().content).empty());
 }
 
 TEST_F(AcpV1, PreservesTheCurrentSessionUntilASwitchSucceeds) {

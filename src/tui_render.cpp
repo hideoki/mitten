@@ -101,14 +101,27 @@ Element render_menu(const std::vector<Row>& rows, int height, int selected, int 
 }
 
 std::string Tui::plan_summary() const {
-  const auto& plan = client_.plan();
-  if (plan.empty() || (client_.state() != State::Running && client_.state() != State::Cancelling)) {
+  if (client_.state() != State::Running && client_.state() != State::Cancelling) {
     return {};
   }
-  const auto done = std::ranges::count(plan, "completed", &acp_v1::PlanEntry::status);
-  const auto current = std::ranges::find(plan, "in_progress", &acp_v1::PlanEntry::status);
-  return std::format("Plan {}/{}{}", done, plan.size(),
-                     current == plan.end() ? "" : "  " + display_text(current->content, false));
+  std::size_t total = 0;
+  std::size_t done = 0;
+  const acp_v1::PlanEntry* current = nullptr;
+  bool has_markdown = false;
+  for (const auto& plan : client_.plans()) {
+    if (const auto* entries = std::get_if<std::vector<acp_v1::PlanEntry>>(&plan.content)) {
+      total += entries->size();
+      done += std::ranges::count(*entries, "completed", &acp_v1::PlanEntry::status);
+      if (const auto first = std::ranges::find(*entries, "in_progress", &acp_v1::PlanEntry::status);
+          !current && first != entries->end()) {
+        current = &*first;
+      }
+    } else {
+      has_markdown = true;
+    }
+  }
+  if (total == 0) return has_markdown ? "Plan available" : "";
+  return std::format("Plan {}/{}{}", done, total, current ? "  " + display_text(current->content, false) : "");
 }
 
 Element Tui::render_header(int width, bool attention) const {

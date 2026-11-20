@@ -137,12 +137,22 @@ void Tui::run_local_command(std::string_view command, std::string_view argument)
       tool_browser_.emplace();
     }
   } else if (command == "plan") {
-    std::string plan;
-    for (const auto& entry : client_.plan()) {
-      if (!plan.empty()) plan += '\n';
-      plan += "[" + entry.status + "] " + entry.content;
+    std::string summary;
+    for (const auto& plan : client_.plans()) {
+      if (!summary.empty()) summary += '\n';
+      if (!plan.id.empty()) summary += "Plan " + plan.id + '\n';
+      if (const auto* entries = std::get_if<std::vector<acp_v1::PlanEntry>>(&plan.content)) {
+        for (const auto& entry : *entries) {
+          summary += "[" + entry.status + "] " + entry.content + '\n';
+        }
+      } else {
+        const auto& markdown = std::get<acp_v1::PlanMarkdown>(plan.content);
+        if (markdown.path) summary += *markdown.path + '\n';
+        summary += markdown.content + '\n';
+      }
     }
-    say(plan.empty() ? "The agent has not reported a plan." : std::move(plan));
+    if (!summary.empty()) summary.pop_back();
+    say(summary.empty() ? "The agent has not reported a plan." : std::move(summary));
   } else if (command == "attach") {
     if (argument.empty()) {
       say("Use M-x attach PATH to attach a file to the next prompt.");

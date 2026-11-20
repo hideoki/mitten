@@ -143,6 +143,16 @@ struct PlanEntry {
   std::string status;
 };
 
+struct PlanMarkdown {
+  std::string content;
+  std::optional<std::string> path;
+};
+
+struct Plan {
+  std::string id;
+  std::variant<std::vector<PlanEntry>, PlanMarkdown> content;
+};
+
 struct ContextUsage {
   std::uint64_t used;
   std::uint64_t size;
@@ -201,7 +211,7 @@ public:
   const std::vector<Command>& commands() const { return commands_; }
   const std::vector<AuthMethod>& auth_methods() const { return auth_methods_; }
   const std::vector<ConfigOption>& config_options() const { return config_options_; }
-  const std::vector<PlanEntry>& plan() const { return plan_; }
+  const std::vector<Plan>& plans() const { return plans_; }
   const std::optional<ContextUsage>& context_usage() const { return context_usage_; }
   bool supports_images() const { return supports_images_; }
   const PermissionRequest* permission() const;
@@ -294,7 +304,7 @@ private:
   std::vector<AuthMethod> auth_methods_;
   std::vector<Command> commands_;
   std::vector<ConfigOption> config_options_;
-  std::vector<PlanEntry> plan_;
+  std::vector<Plan> plans_;
   std::optional<ContextUsage> context_usage_;
   EarlyUpdates early_updates_;
   std::map<std::string, ToolCall, std::less<>> turn_tools_;

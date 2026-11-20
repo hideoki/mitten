@@ -45,6 +45,8 @@ struct ElicitationCapabilities {
 
 struct ClientCapabilities {
   ClientSessionCapabilities session;
+  struct Plan {
+  } plan;
   ElicitationCapabilities elicitation;
 };
 
@@ -412,7 +414,7 @@ void Client::clear_session_data() {
   commands_.clear();
   turn_tools_.clear();
   config_options_.clear();
-  plan_.clear();
+  plans_.clear();
   context_usage_.reset();
 }
 

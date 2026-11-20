@@ -157,9 +157,9 @@ final line that has no terminating newline.
 
 ## Progress and context
 
-During a turn, the agent's reported plan shows how many steps are complete
-and which step is in progress. Use `M-x plan` for the full plan. The header shows
-`Ctx` and the last reported context-window percentage, or a dash until the
+During a turn, the agent's checklists show how many steps are complete
+and which step is in progress. Use `M-x plan` to read checklists and Markdown plans.
+The header shows `Ctx` and the last reported context-window percentage, or a dash until the
 agent reports usage. `M-x status` shows the token counts when available.
 
 Agent notices appear in the conversation with their severity. When an agent
