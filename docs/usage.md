@@ -37,6 +37,22 @@ of the agent process.
 mitten looks for `config.yaml`, `config.yml`, and `config.json` in that order and
 reads the first file it finds. All three use the same fields.
 
+### System prompt
+
+Add `system_prompt` to append instructions to the agent's system prompt.
+
+```yaml
+agents:
+  codex:
+    command: codex-acp
+    system_prompt: |-
+      Keep answers concise.
+      Explain important trade-offs.
+```
+
+Mitten sends the instructions when creating or reopening a session. The agent
+must advertise `sessionCapabilities.systemPrompt` when this setting is used.
+
 ### MCP servers
 
 Add `mcp_servers` to an agent preset to pass connection details to the agent

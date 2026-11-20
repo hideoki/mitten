@@ -21,8 +21,14 @@ protected:
 class AcpV1Mcp : public AcpV1 {
 protected:
   AcpV1Mcp()
-      : AcpV1({}, {McpServer{"local", "stdio", "/usr/bin/example", {"--stdio"}, {{"FLAG", "one"}}, {}, {}},
-                   McpServer{"remote", "http", {}, {}, {}, "https://example.test/mcp", {{"X-Test", "two"}}}}) {}
+      : AcpV1({}, {.mcp_servers = {
+                       McpServer{"local", "stdio", "/usr/bin/example", {"--stdio"}, {{"FLAG", "one"}}, {}, {}},
+                       McpServer{"remote", "http", {}, {}, {}, "https://example.test/mcp", {{"X-Test", "two"}}}}}) {}
+};
+
+class AcpV1SystemPrompt : public AcpV1 {
+protected:
+  AcpV1SystemPrompt() : AcpV1({}, {.mcp_servers = {}, .system_prompt = "Use short answers.\nShow examples."}) {}
 };
 
 TEST_F(AcpV1, AdvertisesSupportedCapabilitiesAndAppliesEarlyCommands) {
@@ -108,6 +114,32 @@ TEST_F(AcpV1Mcp, RejectsRemoteTransportWithoutAnAgentCapability) {
   const auto events = client.take_events();
   ASSERT_EQ(events.size(), 1);
   EXPECT_NE(std::get<Message>(events[0]).text.find("http transport"), std::string::npos);
+}
+
+TEST_F(AcpV1SystemPrompt, AppendsThePresetPromptToNewAndReopenedSessions) {
+  initialize(R"({"protocolVersion":1,"agentCapabilities":{"sessionCapabilities":{"systemPrompt":{},"resume":{}}}})");
+  const auto request = rpc::parse(sent.back());
+  ASSERT_TRUE(request);
+  ASSERT_EQ(request->method, "session/new");
+  const std::string prompt =
+      R"("systemPrompt":{"mode":"append","content":[{"type":"text","text":"Use short answers.\nShow examples."}]})";
+  EXPECT_EQ(request->params.str, R"({"cwd":"/workspace","mcpServers":[],)" + prompt + "}");
+  reply(R"({"sessionId":"session"})");
+
+  ASSERT_TRUE(client.load_session({"past", "/old", {}, {}}));
+  const auto resumed = rpc::parse(sent.back());
+  ASSERT_TRUE(resumed);
+  EXPECT_EQ(resumed->method, "session/resume");
+  EXPECT_EQ(resumed->params.str, R"({"sessionId":"past","cwd":"/old","mcpServers":[],)" + prompt + "}");
+}
+
+TEST_F(AcpV1SystemPrompt, RefusesAConfiguredPromptWithoutAgentSupport) {
+  initialize(R"({"protocolVersion":1,"agentCapabilities":{"sessionCapabilities":{"systemPrompt":null}}})");
+  EXPECT_EQ(client.state(), State::Failed);
+  EXPECT_EQ(sent.size(), 1);
+  const auto events = client.take_events();
+  ASSERT_EQ(events.size(), 1);
+  EXPECT_TRUE(std::get<Message>(events.front()).text.contains("sessionCapabilities.systemPrompt"));
 }
 
 TEST_F(AcpV1, ListsSessionsWithScopeAndOpaqueCursor) {

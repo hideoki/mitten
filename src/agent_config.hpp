@@ -21,10 +21,15 @@ struct McpServer {
   NamedValues headers;
 };
 
+struct SessionOptions {
+  std::vector<McpServer> mcp_servers;
+  std::string system_prompt{};
+};
+
 struct AgentCommand {
   std::vector<std::string> argv;
   NamedValues env;
-  std::vector<McpServer> mcp_servers{};
+  SessionOptions session{};
 };
 
 std::expected<std::filesystem::path, std::string> agent_config_directory();

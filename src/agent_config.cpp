@@ -16,6 +16,7 @@ struct Preset {
   std::vector<std::string> args;
   NamedValues env;
   std::vector<McpServer> mcp_servers;
+  std::string system_prompt;
 };
 
 struct File {
@@ -128,7 +129,8 @@ std::expected<AgentCommand, std::string> load_agent_preset(const std::filesystem
 
   auto argv = std::move(preset.args);
   argv.insert(argv.begin(), std::move(preset.command));
-  return AgentCommand{std::move(argv), std::move(preset.env), std::move(preset.mcp_servers)};
+  return AgentCommand{
+      std::move(argv), std::move(preset.env), {std::move(preset.mcp_servers), std::move(preset.system_prompt)}};
 }
 
 }  // namespace mitten

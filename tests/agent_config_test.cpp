@@ -91,12 +91,28 @@ agents:
         "config.yaml");
   const auto preset = load_agent_preset(directory, "demo");
   ASSERT_TRUE(preset) << preset.error();
-  ASSERT_EQ(preset->mcp_servers.size(), 2);
-  EXPECT_EQ(preset->mcp_servers[0].type, "stdio");
-  EXPECT_EQ(preset->mcp_servers[0].command, "/some/path with spaces/server");
-  EXPECT_EQ(preset->mcp_servers[0].env.at("FLAG"), "one");
-  EXPECT_EQ(preset->mcp_servers[1].type, "http");
-  EXPECT_EQ(preset->mcp_servers[1].headers.at("X-Test"), "two");
+  const auto& servers = preset->session.mcp_servers;
+  ASSERT_EQ(servers.size(), 2);
+  EXPECT_EQ(servers[0].type, "stdio");
+  EXPECT_EQ(servers[0].command, "/some/path with spaces/server");
+  EXPECT_EQ(servers[0].env.at("FLAG"), "one");
+  EXPECT_EQ(servers[1].type, "http");
+  EXPECT_EQ(servers[1].headers.at("X-Test"), "two");
+}
+
+TEST_F(AgentConfig, ReadsMultilineSystemPromptFromYaml) {
+  write(R"(
+agents:
+  demo:
+    command: example-agent
+    system_prompt: |-
+      Use short answers.
+      Show examples.
+)",
+        "config.yaml");
+  const auto preset = load_agent_preset(directory, "demo");
+  ASSERT_TRUE(preset) << preset.error();
+  EXPECT_EQ(preset->session.system_prompt, "Use short answers.\nShow examples.");
 }
 
 TEST_F(AgentConfig, RejectsInvalidMcpPresetsWithoutPrintingValues) {

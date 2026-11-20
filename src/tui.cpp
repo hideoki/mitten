@@ -14,7 +14,7 @@ Tui::Tui(AgentCommand command, LoadAgentCommand load_command, std::string cwd, s
       command_name_(command.argv.front()),
       transport_(std::in_place, AgentCommand{std::move(command.argv), std::move(command.env)},
                  [this] { screen_.PostEvent(Event::Custom); }),
-      client_(make_client(std::move(cwd), resume_id, std::move(command.mcp_servers))),
+      client_(make_client(std::move(cwd), resume_id, std::move(command.session))),
       restart_session_(resume_id.empty() ? std::nullopt : std::optional{std::move(resume_id)}) {
   screen_.ForceHandleCtrlC(false);
   auto options = InputOption::Default();
@@ -33,9 +33,9 @@ int Tui::run() {
   return client_.state() == State::Failed ? 1 : 0;
 }
 
-acp_v1::Client Tui::make_client(std::string cwd, std::string session_id, std::vector<McpServer> servers) {
+acp_v1::Client Tui::make_client(std::string cwd, std::string session_id, SessionOptions options) {
   return {std::move(cwd), [this](std::string frame) { return transport_->send(std::move(frame)); },
-          std::move(session_id), std::move(servers)};
+          std::move(session_id), std::move(options)};
 }
 
 void Tui::restart_agent(std::string_view argument) {
@@ -68,7 +68,7 @@ void Tui::restart_agent(std::string_view argument) {
   command_name_ = command->argv.front();
   transport_.emplace(AgentCommand{std::move(command->argv), std::move(command->env)},
                      [this] { screen_.PostEvent(Event::Custom); });
-  client_ = make_client(std::move(cwd), *restart_session_, std::move(command->mcp_servers));
+  client_ = make_client(std::move(cwd), *restart_session_, std::move(command->session));
   permission_sequence_.reset();
   permission_choice_.reset();
   permission_top_ = 0;

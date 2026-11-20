@@ -60,6 +60,7 @@ struct SessionCapabilities {
   std::optional<rpc::Raw> delete_;
   struct Resume {};
   std::optional<rpc::Raw> resume;
+  std::optional<rpc::Raw> system_prompt;
 };
 
 struct PromptCapabilities {
@@ -100,15 +101,22 @@ struct McpServerParams {
   std::optional<std::vector<McpVariable>> headers{};
 };
 
+struct SystemPrompt {
+  std::string_view mode = "append";
+  std::vector<Content> content;
+};
+
 struct NewSessionParams {
   std::string_view cwd;
   std::vector<McpServerParams> mcp_servers;
+  std::optional<SystemPrompt> system_prompt;
 };
 
 struct ReopenSessionParams {
   std::string_view session_id;
   std::string_view cwd;
   std::vector<McpServerParams> mcp_servers;
+  std::optional<SystemPrompt> system_prompt;
 };
 
 struct EmptySessionResult {};
@@ -172,8 +180,8 @@ struct glz::meta<mitten::acp_v1::wire::ClientSessionCapabilities> : glz::camel_c
 template <>
 struct glz::meta<mitten::acp_v1::wire::SessionCapabilities> {
   using T = mitten::acp_v1::wire::SessionCapabilities;
-  static constexpr auto value = glz::object("list", &T::list, "close", &T::close, "delete", &T::delete_,
-                                            "resume", &T::resume);
+  static constexpr auto value = glz::object("list", &T::list, "close", &T::close, "delete", &T::delete_, "resume",
+                                            &T::resume, "systemPrompt", &T::system_prompt);
 };
 template <>
 struct glz::meta<mitten::acp_v1::wire::AgentCapabilities> : glz::camel_case {};
@@ -225,8 +233,8 @@ std::vector<wire::McpServerParams> wire_servers(const std::vector<McpServer>& se
 
 using namespace wire;
 
-Client::Client(std::string cwd, Send send, std::string resume_id, std::vector<McpServer> mcp_servers)
-    : send_(std::move(send)), cwd_(std::move(cwd)), mcp_servers_(std::move(mcp_servers)) {
+Client::Client(std::string cwd, Send send, std::string resume_id, SessionOptions options)
+    : send_(std::move(send)), cwd_(std::move(cwd)), options_(std::move(options)) {
   if (!resume_id.empty()) {
     load_target_ = SessionInfo{std::move(resume_id), cwd_, {}, {}};
   }
@@ -239,11 +247,15 @@ void Client::start() {
 }
 
 void Client::open_session() {
-  auto servers = wire_servers(mcp_servers_);
+  auto servers = wire_servers(options_.mcp_servers);
+  std::optional<SystemPrompt> system_prompt;
+  if (!options_.system_prompt.empty()) {
+    system_prompt = SystemPrompt{.content = {Content{"text", options_.system_prompt, {}}}};
+  }
   if (!load_target_) {
     state_ = State::CreatingSession;
     status_ = "Creating session";
-    if (!request("session/new", NewSessionParams{cwd_, std::move(servers)})) {
+    if (!request("session/new", NewSessionParams{cwd_, std::move(servers), std::move(system_prompt)})) {
       transport_error();
     }
     return;
@@ -251,7 +263,8 @@ void Client::open_session() {
 
   state_ = State::LoadingSession;
   status_ = can_load_sessions_ ? "Loading session" : "Resuming session";
-  if (!request(reopen_method(), ReopenSessionParams{load_target_->session_id, load_target_->cwd, std::move(servers)})) {
+  if (!request(reopen_method(), ReopenSessionParams{load_target_->session_id, load_target_->cwd, std::move(servers),
+                                                    std::move(system_prompt)})) {
     transport_error();
   }
 }
@@ -599,7 +612,13 @@ void Client::on_response(const rpc::Incoming& message) {
         return;
       }
       const auto mcp = capabilities.mcp_capabilities.value_or(McpCapabilities{});
-      for (const auto& server : mcp_servers_) {
+      const auto& session = capabilities.session_capabilities;
+      if (!options_.system_prompt.empty() &&
+          (!session || !session->system_prompt || !rpc::read<EmptySessionResult>(session->system_prompt->str))) {
+        session_setup_failed("This agent does not support preset system prompts (sessionCapabilities.systemPrompt).");
+        return;
+      }
+      for (const auto& server : options_.mcp_servers) {
         if ((server.type == "http" && !mcp.http) || (server.type == "sse" && !mcp.sse)) {
           state_ = State::Failed;
           status_ = "Setup failed";

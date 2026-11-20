@@ -81,7 +81,7 @@ private:
     FormEditor form;
   };
 
-  acp_v1::Client make_client(std::string cwd, std::string session_id, std::vector<McpServer> servers);
+  acp_v1::Client make_client(std::string cwd, std::string session_id, SessionOptions options);
   void restart_agent(std::string_view argument);
   void update();
   void say(std::string text);
