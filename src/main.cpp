@@ -14,7 +14,7 @@ namespace {
 struct Args {
   cli::Description description{"Interactive ACP v1 client. Use mitten -- AGENT [ARG ...] or mitten PRESET."};
   cli::Help<> help{{.help = "Show help"}};
-  cli::StringOption<"resume"> resume{{.help = "Load an existing ACP session by ID"}};
+  cli::StringOption<"resume"> resume{{.help = "Reopen an existing ACP session by ID"}};
   cli::Positional<std::string, cli::nargs::one_or_more> agent{
       {.help = "Agent preset or command and arguments", .presence = cli::required}};
 };

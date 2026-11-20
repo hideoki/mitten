@@ -62,7 +62,7 @@ The default transport is `stdio` and requires an absolute command path. Its
 ## Resume a session
 
 Use `M-x sessions` while the agent is idle to browse conversations for the current
-directory. Use Up or Down to select a conversation and Enter to load it. Press
+directory. Use Up or Down to select a conversation and Enter to reopen it. Press
 Tab to switch between the current directory and all directories, `n` to fetch
 the next page when available, or Escape to leave the list.
 
@@ -74,11 +74,15 @@ start mitten from the session's working directory and use the same agent.
 ./build/mitten --resume SESSION_ID -- codex-acp
 ```
 
-Browsing requires the agent's session-list capability. Loading from the browser
-or with `--resume` requires `loadSession`. A successful switch replaces the
-transcript and clears queued attachments. If the switch fails, the current
-conversation and queued attachments stay available. A replay exceeding 65,536
-updates or 64 MiB of buffered data fails with a buffer-limit message.
+Browsing requires the agent's session-list capability. Both ways of reopening
+a session use `session/load` when the agent advertises `loadSession`, so the
+transcript includes earlier messages. If the agent only advertises
+`sessionCapabilities.resume`, mitten uses `session/resume` and the transcript
+starts with new messages while the agent retains the conversation context.
+A successful switch replaces the transcript and clears queued attachments. If
+the switch fails, the current conversation and queued attachments stay
+available. A replay exceeding 65,536 updates or 64 MiB of buffered data fails
+with a buffer-limit message.
 
 ## Session settings
 

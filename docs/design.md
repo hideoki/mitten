@@ -47,14 +47,16 @@ are buffered during `session/new` and applied once the agent returns the
 matching session ID.
 
 The session browser uses `session/list` when the agent supports it. Both the
-browser and `--resume` require the agent's `loadSession` capability to load a
-conversation. During a switch the client continues applying live updates to the
-active session while buffering replay for the target. A successful load replaces
-the displayed transcript, clears queued attachments, and adopts the target's
-working directory. A failed switch preserves the current conversation.
+browser and `--resume` prefer `session/load` for agents that advertise
+`loadSession` and use `session/resume` for agents that only advertise
+`sessionCapabilities.resume`. During a switch the client continues applying
+live updates to the active session while buffering updates for the target.
+A successful switch replaces the displayed transcript, clears queued
+attachments, and adopts the target's working directory. A failed switch
+preserves the current conversation.
 
 The client buffers up to 65,536 updates and 64 MiB of session IDs and update
-payloads while waiting for `session/new` or `session/load` to finish. Exceeding
+payloads while waiting for `session/new`, `session/load`, or `session/resume` to finish. Exceeding
 either limit fails the operation. Replay includes user messages. Live user
 prompts are displayed when submitted.
 

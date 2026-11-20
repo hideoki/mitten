@@ -193,6 +193,7 @@ private:
   }
 
   void open_session();
+  std::string_view reopen_method() const;
   void session_ready(std::string session_id);
   void load_failed(std::string error);
   void replace_config(const std::vector<rpc::Raw>& options);
@@ -237,6 +238,7 @@ private:
   std::optional<SessionInfo> load_target_;
   std::optional<SessionPage> session_page_;
   bool can_load_sessions_ = false;
+  bool can_resume_sessions_ = false;
   bool can_list_sessions_ = false;
   bool supports_images_ = false;
   State state_ = State::Starting;

@@ -386,9 +386,61 @@ TEST_F(AcpV1Resume, RequiresAnAdvertisedLoadSessionCapability) {
 }
 
 TEST_F(AcpV1Resume, RejectsAnExplicitlyDisabledLoadSessionCapability) {
-  initialize(R"({"protocolVersion":1,"agentCapabilities":{"loadSession":false}})");
+  initialize(R"({"protocolVersion":1,"agentCapabilities":{"loadSession":false,"sessionCapabilities":{"resume":null}}})");
   EXPECT_EQ(client.state(), State::Failed);
   EXPECT_EQ(sent.size(), 1);
+}
+
+TEST_F(AcpV1Resume, ResumesWithTheAdvertisedCapabilityAndKeepsTheSessionId) {
+  initialize(R"({"protocolVersion":1,"agentCapabilities":{"sessionCapabilities":{"resume":{}}}})");
+  ASSERT_EQ(client.state(), State::LoadingSession);
+  EXPECT_EQ(
+      sent.back(),
+      R"({"jsonrpc":"2.0","id":2,"method":"session/resume","params":{"sessionId":"session","cwd":"/workspace","mcpServers":[]}})");
+  update(
+      R"({"sessionUpdate":"available_commands_update","availableCommands":[{"name":"ask","description":"Ask"}]})");
+  EXPECT_TRUE(client.commands().empty());
+  reply(R"({"configOptions":[]})");
+  ASSERT_EQ(client.state(), State::Ready);
+  ASSERT_EQ(client.commands().size(), 1);
+  EXPECT_EQ(client.commands().front().name, "ask");
+  ASSERT_TRUE(client.submit("Continue"));
+  EXPECT_EQ(
+      sent.back(),
+      R"({"jsonrpc":"2.0","id":3,"method":"session/prompt","params":{"sessionId":"session","prompt":[{"type":"text","text":"Continue"}]}})");
+}
+
+TEST_F(AcpV1Resume, PrefersHistoryReplayWhenBothCapabilitiesAreAdvertised) {
+  initialize(
+      R"({"protocolVersion":1,"agentCapabilities":{"loadSession":true,"sessionCapabilities":{"resume":{}}}})");
+  ASSERT_EQ(client.state(), State::LoadingSession);
+  EXPECT_TRUE(sent.back().contains(R"("method":"session/load")"));
+}
+
+TEST_F(AcpV1, ReopensAListedSessionThroughResumeAndKeepsTheCurrentSessionOnFailure) {
+  initialize(R"({"protocolVersion":1,"agentCapabilities":{"sessionCapabilities":{"list":{},"resume":{}}}})");
+  reply(R"({"sessionId":"session"})");
+  ASSERT_TRUE(client.list_sessions(true));
+  reply(R"({"sessions":[{"sessionId":"past","cwd":"/previous","title":"Past session"}]})");
+  const auto page = client.take_session_page();
+  ASSERT_TRUE(page);
+  ASSERT_EQ(page->sessions.size(), 1);
+  ASSERT_TRUE(client.load_session(page->sessions.front()));
+  EXPECT_TRUE(sent.back().contains(R"("method":"session/resume")"));
+  EXPECT_TRUE(sent.back().contains(R"("cwd":"/previous")"));
+  update(R"({"sessionUpdate":"usage_update","used":45,"size":100})", "past");
+  client.receive(R"({"jsonrpc":"2.0","id":4,"error":{"code":-32002,"message":"Unknown session"}})");
+  ASSERT_EQ(client.state(), State::Ready);
+  EXPECT_EQ(client.session_id(), "session");
+  EXPECT_EQ(client.cwd(), "/workspace");
+  EXPECT_FALSE(client.context_usage());
+
+  ASSERT_TRUE(client.load_session(page->sessions.front()));
+  reply("{}");
+  ASSERT_EQ(client.state(), State::Ready);
+  EXPECT_EQ(client.session_id(), "past");
+  EXPECT_EQ(client.cwd(), "/previous");
+  EXPECT_FALSE(client.context_usage());
 }
 
 TEST_F(AcpV1Resume, RetriesTheSameLoadAfterAuthentication) {

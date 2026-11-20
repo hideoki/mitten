@@ -51,6 +51,8 @@ struct InitializeParams {
 
 struct SessionCapabilities {
   std::optional<rpc::Raw> list;
+  struct Resume {};
+  std::optional<rpc::Raw> resume;
 };
 
 struct PromptCapabilities {
@@ -96,7 +98,7 @@ struct NewSessionParams {
   std::vector<McpServerParams> mcp_servers;
 };
 
-struct LoadSessionParams {
+struct ReopenSessionParams {
   std::string_view session_id;
   std::string_view cwd;
   std::vector<McpServerParams> mcp_servers;
@@ -230,7 +232,7 @@ struct glz::meta<mitten::acp_v1::wire::InitializeResult> : glz::camel_case {};
 template <>
 struct glz::meta<mitten::acp_v1::wire::NewSessionParams> : glz::camel_case {};
 template <>
-struct glz::meta<mitten::acp_v1::wire::LoadSessionParams> : glz::camel_case {};
+struct glz::meta<mitten::acp_v1::wire::ReopenSessionParams> : glz::camel_case {};
 template <>
 struct glz::meta<mitten::acp_v1::SessionInfo> : glz::camel_case {};
 template <>
@@ -322,11 +324,13 @@ void Client::open_session() {
   }
 
   state_ = State::LoadingSession;
-  status_ = "Loading session";
-  if (!request("session/load", LoadSessionParams{load_target_->session_id, load_target_->cwd, std::move(servers)})) {
+  status_ = can_load_sessions_ ? "Loading session" : "Resuming session";
+  if (!request(reopen_method(), ReopenSessionParams{load_target_->session_id, load_target_->cwd, std::move(servers)})) {
     transport_error();
   }
 }
+
+std::string_view Client::reopen_method() const { return can_load_sessions_ ? "session/load" : "session/resume"; }
 
 bool Client::list_sessions(bool all, const std::optional<std::string>& cursor) {
   if (!can_list_sessions_) {
@@ -408,8 +412,8 @@ void Client::replace_config(const std::vector<rpc::Raw>& options) {
 }
 
 bool Client::load_session(const SessionInfo& session) {
-  if (!can_load_sessions_) {
-    report("This agent does not support loading sessions (loadSession).");
+  if (!can_load_sessions_ && !can_resume_sessions_) {
+    report("This agent does not support reopening sessions (loadSession or sessionCapabilities.resume).");
     return false;
   }
   if (state_ != State::Ready) {
@@ -431,7 +435,7 @@ void Client::load_failed(std::string error) {
   load_target_.reset();
   early_updates_ = {};
   state_ = State::Ready;
-  status_ = "Ready · load failed";
+  status_ = can_load_sessions_ ? "Ready · load failed" : "Ready · resume failed";
   report(std::move(error));
 }
 
@@ -450,7 +454,7 @@ void Client::EarlyUpdates::add(SessionUpdate update) {
 }
 
 void Client::session_ready(std::string session_id) {
-  const bool replaying = state_ == State::LoadingSession;
+  const bool replaying = state_ == State::LoadingSession && can_load_sessions_;
   session_id_ = std::move(session_id);
   for (const auto& update : std::exchange(early_updates_, {}).updates) {
     on_session_update(update, replaying);
@@ -661,12 +665,16 @@ void Client::on_response(const rpc::Incoming& message) {
       auth_methods_ = std::move(result->auth_methods);
       const auto capabilities = result->agent_capabilities.value_or(AgentCapabilities{});
       can_load_sessions_ = capabilities.load_session;
+      if (capabilities.session_capabilities && capabilities.session_capabilities->resume) {
+        can_resume_sessions_ = rpc::read<SessionCapabilities::Resume>(capabilities.session_capabilities->resume->str)
+                                   .has_value();
+      }
       supports_images_ = capabilities.prompt_capabilities.value_or(PromptCapabilities{}).image;
       can_list_sessions_ = capabilities.session_capabilities && capabilities.session_capabilities->list.has_value();
-      if (load_target_ && !can_load_sessions_) {
+      if (load_target_ && !can_load_sessions_ && !can_resume_sessions_) {
         state_ = State::Failed;
         status_ = "Setup failed";
-        report("This agent does not support loading sessions (loadSession).");
+        report("This agent does not support reopening sessions (loadSession or sessionCapabilities.resume).");
         return;
       }
       const auto mcp = capabilities.mcp_capabilities.value_or(McpCapabilities{});
@@ -702,7 +710,7 @@ void Client::on_response(const rpc::Incoming& message) {
     case State::LoadingSession: {
       const auto result = rpc::read<SessionConfig>(message.result.str);
       if (!result) {
-        load_failed("Invalid session/load response");
+        load_failed("Invalid " + std::string(reopen_method()) + " response");
         return;
       }
       if (!cancel_forms({}, true)) return;
