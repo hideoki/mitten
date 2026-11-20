@@ -81,7 +81,23 @@ struct Message {
   std::optional<std::string> id{};
 };
 
-using Event = std::variant<Message, ToolCall>;
+struct Notice {
+  std::string severity;
+  std::string title;
+  std::optional<std::string> description;
+};
+
+struct Compaction {
+  std::string compaction_id;
+  // A chunk has no status and appends to the summary.
+  std::string status;
+  std::optional<std::vector<std::string>> summary;
+  std::optional<std::string> error;
+
+  void apply(Compaction update);
+};
+
+using Event = std::variant<Message, ToolCall, Notice, Compaction>;
 
 struct SessionUpdate {
   std::string session_id;
@@ -91,6 +107,12 @@ struct SessionUpdate {
 struct SessionInfo {
   std::string session_id;
   std::string cwd;
+  std::optional<std::string> title;
+  std::optional<std::string> updated_at;
+};
+
+struct SessionMetadata {
+  // An empty string clears a listed value. An absent value leaves it intact.
   std::optional<std::string> title;
   std::optional<std::string> updated_at;
 };
@@ -165,6 +187,7 @@ public:
   std::string_view agent() const { return agent_; }
   std::string_view cwd() const { return cwd_; }
   std::string_view session_id() const { return session_id_; }
+  const SessionMetadata& session_metadata() const { return session_metadata_; }
   const std::vector<Command>& commands() const { return commands_; }
   const std::vector<AuthMethod>& auth_methods() const { return auth_methods_; }
   const std::vector<ConfigOption>& config_options() const { return config_options_; }
@@ -245,6 +268,7 @@ private:
   std::string status_ = "Initializing ACP v1";
   std::string agent_;
   std::string session_id_;
+  SessionMetadata session_metadata_;
   std::int64_t next_id_ = 0;
   std::uint64_t permission_sequence_ = 0;
   std::uint64_t next_form_sequence_ = 0;

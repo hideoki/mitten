@@ -60,6 +60,12 @@ payloads while waiting for `session/new`, `session/load`, or `session/resume` to
 either limit fails the operation. Replay includes user messages. Live user
 prompts are displayed when submitted.
 
+The client advertises session notices and compaction support. Notices appear
+as live transcript entries. Compaction updates and streamed summary blocks
+patch the entry for their ID at its original position. Session metadata
+updates apply to the active session. Omitted fields retain their values and
+explicit nulls clear them.
+
 mitten allows one prompt at a time. `session/cancel` moves the turn to
 `Cancelling`, marks unfinished tools as cancelled, and answers pending
 permission requests with the `cancelled` outcome. It also answers outstanding

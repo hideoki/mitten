@@ -253,6 +253,15 @@ std::string form_value_label(const FormField& field, const FormValue& value) {
 class Transcript {
 public:
   void add(acp_v1::Event event) {
+    if (auto* update = std::get_if<acp_v1::Compaction>(&event)) {
+      const auto [entry, inserted] = compactions_.try_emplace(update->compaction_id, entries_.size());
+      if (inserted) {
+        entries_.emplace_back(acp_v1::Compaction{update->compaction_id, "in_progress", {}, {}});
+      }
+      std::get<acp_v1::Compaction>(entries_[entry->second]).apply(std::move(*update));
+      invalidate(entry->second);
+      return;
+    }
     if (auto* tool = std::get_if<ToolCall>(&event)) {
       const auto [entry, inserted] = tools_.try_emplace(tool->tool_call_id, entries_.size());
       if (!inserted) {
@@ -260,10 +269,10 @@ public:
         invalidate(entry->second);
         return;
       }
-    } else if (const auto& message = std::get<Message>(event); message.append && !entries_.empty()) {
+    } else if (const auto* message = std::get_if<Message>(&event); message && message->append && !entries_.empty()) {
       auto* previous = std::get_if<Message>(&entries_.back());
-      if (previous && previous->role == message.role && previous->id == message.id) {
-        previous->text += message.text;
+      if (previous && previous->role == message->role && previous->id == message->id) {
+        previous->text += message->text;
         invalidate(entries_.size() - 1);
         return;
       }
@@ -301,10 +310,23 @@ public:
       }
       if (const auto* message = std::get_if<Message>(&entries_[index])) {
         render_message(*message, width);
+      } else if (const auto* tool = std::get_if<ToolCall>(&entries_[index])) {
+        const auto status = tool->status.value_or("pending");
+        wrap(rows_, "Tool · " + status + " · " + tool->title.value_or(tool->tool_call_id), width, ATTENTION, true);
+      } else if (const auto* notice = std::get_if<acp_v1::Notice>(&entries_[index])) {
+        const bool error = notice->severity == "error";
+        const bool warning = notice->severity == "warning";
+        const auto prefix = error ? "Error · " : warning ? "Warning · " : "Notice · ";
+        wrap(rows_, prefix + notice->title, width, error ? Color::RedLight : warning ? ATTENTION : ACCENT, true);
+        if (notice->description) wrap(rows_, *notice->description, width);
       } else {
-        const auto& tool = std::get<ToolCall>(entries_[index]);
-        const auto status = tool.status.value_or("pending");
-        wrap(rows_, "Tool · " + status + " · " + tool.title.value_or(tool.tool_call_id), width, ATTENTION, true);
+        const auto& compaction = std::get<acp_v1::Compaction>(entries_[index]);
+        auto status = compaction.status == "in_progress" ? "in progress" : compaction.status;
+        wrap(rows_, "Context compaction · " + status, width, MUTED, true);
+        if (compaction.summary) {
+          for (const auto& block : *compaction.summary) wrap(rows_, block, width);
+        }
+        if (compaction.error && !compaction.error->empty()) wrap(rows_, *compaction.error, width, ATTENTION);
       }
     }
 
@@ -344,6 +366,7 @@ private:
 
   std::vector<acp_v1::Event> entries_;
   std::map<std::string, std::size_t, std::less<>> tools_;
+  std::map<std::string, std::size_t, std::less<>> compactions_;
   std::vector<Row> rows_;
   std::vector<std::size_t> row_offsets_;
   std::optional<int> top_;
@@ -536,9 +559,15 @@ private:
     } else if (command == "help") {
       show_help();
     } else if (command == "status") {
+      const auto& metadata = client_.session_metadata();
+      std::string session;
+      if (!client_.session_id().empty()) session = "\nSession  " + std::string(client_.session_id());
+      if (metadata.title && !metadata.title->empty()) session += "\nTitle  " + display_text(*metadata.title, false);
+      if (metadata.updated_at && !metadata.updated_at->empty()) {
+        session += "\nUpdated  " + display_text(*metadata.updated_at, false);
+      }
       say("ACP v1 · " + agent_name() + "\n" + std::string(client_.status()) +
-          (client_.session_id().empty() ? "" : "\nSession  " + std::string(client_.session_id())) + "\n" +
-          context_label(true));
+          session + "\n" + context_label(true));
     } else if (command == "sessions") {
       if (client_.list_sessions(false)) {
         session_browser_.emplace();
@@ -1048,10 +1077,14 @@ private:
     if (browser.entries.empty()) {
       rows.push_back({browser.waiting ? "Loading sessions…" : "No sessions found", MUTED});
     }
+    const auto& metadata = client_.session_metadata();
     for (const auto& entry : browser.entries) {
-      rows.push_back({display_text(entry.title.value_or(entry.session_id), false)});
+      const bool active = entry.session_id == client_.session_id();
+      const auto& title = active && metadata.title ? metadata.title : entry.title;
+      const auto& timestamp = active && metadata.updated_at ? metadata.updated_at : entry.updated_at;
+      rows.push_back({display_text(title && !title->empty() ? *title : entry.session_id, false)});
       auto details = display_text(entry.cwd, false);
-      if (entry.updated_at) details += "  " + display_text(*entry.updated_at, false);
+      if (timestamp && !timestamp->empty()) details += "  " + display_text(*timestamp, false);
       rows.push_back({fit_tail(std::move(details), width), MUTED});
     }
     const int selected = browser.entries.empty() ? -1 : 1 + browser.selected * 2;

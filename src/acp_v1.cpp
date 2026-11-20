@@ -31,6 +31,8 @@ struct ConfigCapabilities {
 
 struct ClientSessionCapabilities {
   ConfigCapabilities config_options;
+  struct Notices {} notices;
+  struct Compaction {} compaction;
 };
 
 struct ElicitationCapabilities {
@@ -179,6 +181,23 @@ struct ContentUpdate {
   std::optional<std::string> message_id;
 };
 
+struct SessionInfoUpdate {
+  rpc::Raw title;
+  rpc::Raw updated_at;
+};
+
+struct CompactionUpdate {
+  std::string compaction_id;
+  std::string status;
+  rpc::Raw summary;
+  rpc::Raw error;
+};
+
+struct CompactionSummaryChunk {
+  std::string compaction_id;
+  Content content;
+};
+
 struct CommandsUpdate {
   std::vector<Command> available_commands;
 };
@@ -258,6 +277,12 @@ struct glz::meta<mitten::acp_v1::wire::UpdateKind> : glz::camel_case {};
 template <>
 struct glz::meta<mitten::acp_v1::wire::ContentUpdate> : glz::camel_case {};
 template <>
+struct glz::meta<mitten::acp_v1::wire::SessionInfoUpdate> : glz::camel_case {};
+template <>
+struct glz::meta<mitten::acp_v1::wire::CompactionUpdate> : glz::camel_case {};
+template <>
+struct glz::meta<mitten::acp_v1::wire::CompactionSummaryChunk> : glz::camel_case {};
+template <>
 struct glz::meta<mitten::acp_v1::wire::CommandsUpdate> : glz::camel_case {};
 template <>
 struct glz::meta<mitten::acp_v1::wire::CancelRequest> : glz::camel_case {};
@@ -271,6 +296,18 @@ namespace {
 
 bool is_active(const ToolCall& tool) {
   return !tool.status || *tool.status == "pending" || *tool.status == "in_progress";
+}
+
+std::string content_text(const Content& content) {
+  if (content.type == "text") return content.text.value_or("");
+  return "[" + content.type + "]" + (content.uri ? " " + *content.uri : "");
+}
+
+std::optional<std::string> text_patch(const rpc::Raw& value) {
+  if (value.str.empty()) return std::nullopt;
+  if (value.str == "null") return std::string{};
+  if (auto text = rpc::read<std::string>(value.str)) return std::move(*text);
+  return std::nullopt;
 }
 
 std::vector<wire::McpVariable> wire_variables(const NamedValues& entries) {
@@ -298,6 +335,17 @@ std::vector<wire::McpServerParams> wire_servers(const std::vector<McpServer>& se
 }  // namespace
 
 using namespace wire;
+
+void Compaction::apply(Compaction update) {
+  if (!update.status.empty()) {
+    status = std::move(update.status);
+    if (update.summary) summary = std::move(update.summary);
+    if (update.error) error = std::move(update.error);
+  } else if (update.summary) {
+    if (!summary) summary.emplace();
+    for (auto& block : *update.summary) summary->push_back(std::move(block));
+  }
+}
 
 Client::Client(std::string cwd, Send send, std::string resume_id, std::vector<McpServer> mcp_servers)
     : send_(std::move(send)), cwd_(std::move(cwd)), mcp_servers_(std::move(mcp_servers)) {
@@ -716,6 +764,7 @@ void Client::on_response(const rpc::Incoming& message) {
       if (!cancel_forms({}, true)) return;
       auto target = std::exchange(load_target_, {});
       cwd_ = std::move(target->cwd);
+      session_metadata_ = {std::move(target->title), std::move(target->updated_at)};
       if (!session_id_.empty()) events_.clear();
       commands_.clear();
       turn_tools_.clear();
@@ -900,6 +949,38 @@ void Client::on_session_update(const SessionUpdate& update, bool replaying) {
         data && data->used && data->size && *data->size > 0) {
       context_usage_ = ContextUsage{*data->used, *data->size};
     }
+  } else if (kind->session_update == "session_info_update") {
+    if (const auto data = rpc::read<SessionInfoUpdate>(update.update.str)) {
+      if (auto title = text_patch(data->title)) session_metadata_.title = std::move(title);
+      if (auto timestamp = text_patch(data->updated_at)) session_metadata_.updated_at = std::move(timestamp);
+    }
+  } else if (kind->session_update == "notice") {
+    if (auto notice = rpc::read<Notice>(update.update.str);
+        notice && !notice->severity.empty() && !notice->title.empty()) {
+      events_.emplace_back(std::move(*notice));
+    }
+  } else if (kind->session_update == "compaction_update") {
+    if (auto data = rpc::read<CompactionUpdate>(update.update.str);
+        data && !data->compaction_id.empty() && !data->status.empty()) {
+      Compaction event{std::move(data->compaction_id), std::move(data->status), {}, text_patch(data->error)};
+      if (data->summary.str == "null") {
+        event.summary.emplace();
+      } else if (const auto blocks = rpc::read<std::vector<rpc::Raw>>(data->summary.str)) {
+        event.summary.emplace();
+        for (const auto& block : *blocks) {
+          if (const auto content = rpc::read<Content>(block.str); content && !content->type.empty()) {
+            event.summary->push_back(content_text(*content));
+          }
+        }
+      }
+      events_.emplace_back(std::move(event));
+    }
+  } else if (kind->session_update == "compaction_summary_chunk") {
+    if (auto data = rpc::read<CompactionSummaryChunk>(update.update.str);
+        data && !data->compaction_id.empty() && !data->content.type.empty()) {
+      events_.emplace_back(
+          Compaction{std::move(data->compaction_id), {}, std::vector{content_text(data->content)}, {}});
+    }
   } else if (kind->session_update == "tool_call" || kind->session_update == "tool_call_update") {
     if (const auto data = rpc::read<ToolCall>(update.update.str); data && !data->tool_call_id.empty()) {
       update_tool(*data, kind->session_update == "tool_call");
@@ -913,11 +994,7 @@ void Client::on_session_update(const SessionUpdate& update, bool replaying) {
       } else if (kind->session_update == "user_message_chunk") {
         role = Message::Role::User;
       }
-      const auto& content = data->content;
-      auto text = content.type == "text" ? content.text.value_or("") : "[" + content.type + "]";
-      if (content.type != "text" && content.uri) {
-        text += " " + *content.uri;
-      }
+      auto text = content_text(data->content);
       if (!text.empty()) {
         events_.emplace_back(Message{role, std::move(text), true, std::move(data->message_id)});
       }

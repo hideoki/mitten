@@ -105,6 +105,11 @@ and which step is in progress. Use `M-x plan` for the full plan. The header show
 `Ctx` and the last reported context-window percentage, or a dash until the
 agent reports usage. `M-x status` shows the token counts when available.
 
+Agent notices appear in the conversation with their severity. When an agent
+compacts its context, the transcript shows the compaction's progress, summary,
+or error in a single entry. Earlier messages remain visible. `M-x status`
+also shows the session title and last activity time when the agent supplies them.
+
 ## Attach files
 
 Use `M-x attach PATH` to queue a file for the next prompt. Relative paths are

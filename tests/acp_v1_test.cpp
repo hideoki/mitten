@@ -103,7 +103,8 @@ TEST_F(AcpV1, AdvertisesSupportedCapabilitiesAndAppliesEarlyCommands) {
   ASSERT_EQ(sent.size(), 2);
   EXPECT_NE(sent[0].find(R"("protocolVersion":1)"), std::string::npos);
   EXPECT_NE(
-      sent[0].find(R"("clientCapabilities":{"session":{"configOptions":{"boolean":{}}},"elicitation":{"form":{}}})"),
+      sent[0].find(
+          R"("clientCapabilities":{"session":{"configOptions":{"boolean":{}},"notices":{},"compaction":{}},"elicitation":{"form":{}}})"),
       std::string::npos);
   EXPECT_NE(sent[0].find(R"("name":"mitten")"), std::string::npos);
   EXPECT_NE(sent[1].find(R"("cwd":"/workspace")"), std::string::npos);
@@ -415,6 +416,73 @@ TEST_F(AcpV1Resume, PrefersHistoryReplayWhenBothCapabilitiesAreAdvertised) {
       R"({"protocolVersion":1,"agentCapabilities":{"loadSession":true,"sessionCapabilities":{"resume":{}}}})");
   ASSERT_EQ(client.state(), State::LoadingSession);
   EXPECT_TRUE(sent.back().contains(R"("method":"session/load")"));
+}
+
+TEST_F(AcpV1Resume, AppliesSessionMetadataDuringReplayAndHonorsPartialUpdates) {
+  begin_loading();
+  update(R"({"sessionUpdate":"session_info_update","title":"Original","updatedAt":"2026-11-20T04:00:00Z"})");
+  EXPECT_FALSE(client.session_metadata().title);
+  reply("{}");
+  EXPECT_EQ(client.session_metadata().title, "Original");
+  EXPECT_EQ(client.session_metadata().updated_at, "2026-11-20T04:00:00Z");
+  update(R"({"sessionUpdate":"session_info_update","title":"Unrelated"})", "other");
+  update(R"({"sessionUpdate":"session_info_update","updatedAt":null,"title":42})");
+  EXPECT_EQ(client.session_metadata().title, "Original");
+  ASSERT_TRUE(client.session_metadata().updated_at);
+  EXPECT_TRUE(client.session_metadata().updated_at->empty());
+  update(R"({"sessionUpdate":"session_info_update","title":null})");
+  ASSERT_TRUE(client.session_metadata().title);
+  EXPECT_TRUE(client.session_metadata().title->empty());
+}
+
+TEST_F(AcpV1, ReceivesNoticesForTheActiveSessionWithoutChangingReadiness) {
+  ready();
+  update(R"({"sessionUpdate":"notice","severity":"warning","title":"Service delayed","description":"Try again soon"})");
+  update(R"({"sessionUpdate":"notice","severity":"error","title":"Another session"})", "other");
+  update(R"({"sessionUpdate":"notice","severity":"info","title":""})");
+  const auto events = client.take_events();
+  ASSERT_EQ(events.size(), 1);
+  const auto& notice = std::get<acp_v1::Notice>(events.front());
+  EXPECT_EQ(notice.severity, "warning");
+  EXPECT_EQ(notice.title, "Service delayed");
+  EXPECT_EQ(notice.description, "Try again soon");
+  EXPECT_EQ(client.state(), State::Ready);
+}
+
+TEST_F(AcpV1Resume, AppliesCompactionChunksAndPatchesToTheSameEntity) {
+  begin_loading();
+  update(R"({"sessionUpdate":"compaction_summary_chunk","compactionId":"first","content":{"type":"text","text":"one"}})");
+  update(R"({"sessionUpdate":"compaction_update","compactionId":"second","status":"completed"})");
+  update(R"({"sessionUpdate":"compaction_summary_chunk","compactionId":"first","content":{"type":"text","text":"two"}})");
+  update(R"({"sessionUpdate":"compaction_update","compactionId":"first","status":"failed","error":"failure"})");
+  EXPECT_TRUE(client.take_events().empty());
+  reply("{}");
+  auto events = client.take_events();
+  ASSERT_EQ(events.size(), 4);
+  acp_v1::Compaction first{"first", "in_progress", {}, {}};
+  for (auto& event : events) {
+    auto& patch = std::get<acp_v1::Compaction>(event);
+    if (patch.compaction_id == first.compaction_id) first.apply(std::move(patch));
+  }
+  EXPECT_EQ(first.status, "failed");
+  EXPECT_EQ(first.summary, (std::vector<std::string>{"one", "two"}));
+  EXPECT_EQ(first.error, "failure");
+
+  update(R"({"sessionUpdate":"compaction_update","compactionId":"first","status":"completed","summary":[false,{"type":"text","text":"replacement"}],"error":null})");
+  events = client.take_events();
+  ASSERT_EQ(events.size(), 1);
+  first.apply(std::get<acp_v1::Compaction>(std::move(events.front())));
+  EXPECT_EQ(first.status, "completed");
+  EXPECT_EQ(first.summary, (std::vector<std::string>{"replacement"}));
+  ASSERT_TRUE(first.error);
+  EXPECT_TRUE(first.error->empty());
+
+  update(R"({"sessionUpdate":"compaction_update","compactionId":"first","status":"completed","summary":null})");
+  events = client.take_events();
+  ASSERT_EQ(events.size(), 1);
+  first.apply(std::get<acp_v1::Compaction>(std::move(events.front())));
+  ASSERT_TRUE(first.summary);
+  EXPECT_TRUE(first.summary->empty());
 }
 
 TEST_F(AcpV1, ReopensAListedSessionThroughResumeAndKeepsTheCurrentSessionOnFailure) {
