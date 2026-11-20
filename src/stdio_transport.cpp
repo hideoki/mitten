@@ -172,7 +172,8 @@ StdioTransport::StdioTransport(AgentCommand command, std::function<void()> wake_
         try {
           run(stop, std::move(command));
         } catch (const std::system_error& error) {
-          disconnect(error.what());
+          stop_sending();
+          report_disconnect(error.what());
         }
       }) {}
 
@@ -180,7 +181,7 @@ StdioTransport::~StdioTransport() = default;
 
 bool StdioTransport::send(std::string message) {
   std::lock_guard lock(mutex_);
-  if (!connected_ || message.size() > MAX_MESSAGE || outgoing_.size() >= MAX_FRAMES ||
+  if (!accepting_writes_ || message.size() > MAX_MESSAGE || outgoing_.size() >= MAX_FRAMES ||
       outgoing_bytes_ + message.size() + 1 > MAX_QUEUED) {
     return false;
   }
@@ -227,10 +228,16 @@ bool StdioTransport::receive(std::string_view bytes, std::string& partial) {
   return true;
 }
 
-void StdioTransport::disconnect(std::string reason) {
+void StdioTransport::stop_sending() {
+  std::lock_guard lock(mutex_);
+  accepting_writes_ = false;
+  outgoing_.clear();
+  outgoing_bytes_ = 0;
+}
+
+void StdioTransport::report_disconnect(std::string reason) {
   {
     std::lock_guard lock(mutex_);
-    connected_ = false;
     incoming_.disconnect_reason = std::move(reason);
   }
   wake_ui_();
@@ -311,7 +318,8 @@ void StdioTransport::run(std::stop_token stop, AgentCommand command) {
   std::string failure;
   std::array<char, 8192> buffer;
   auto shutdown_deadline = Clock::time_point::max();
-  for (;;) {
+  auto output_deadline = Clock::time_point::max();
+  while (Clock::now() < output_deadline) {
     if (frame.empty()) {
       std::lock_guard lock(mutex_);
       if (!outgoing_.empty()) {
@@ -374,11 +382,16 @@ void StdioTransport::run(std::stop_token stop, AgentCommand command) {
         }
       } else if (count < 0 && errno != EINTR && errno != EAGAIN) {
         failure = "Write to agent: " + std::string(std::strerror(errno));
-        break;
+        stop_sending();
+        input.write_end.reset();
+        frame.clear();
+        // The agent can still be writing its final frames after closing stdin.
+        output_deadline = Clock::now() + 150ms;
       }
     }
   }
 
+  stop_sending();
   input.write_end.reset();
   output.read_end.reset();
   const auto status = child.finish();
@@ -394,7 +407,7 @@ void StdioTransport::run(std::stop_token stop, AgentCommand command) {
     if (!agent_stderr.tail.empty()) {
       failure += "\nAgent stderr:\n" + agent_stderr.tail;
     }
-    disconnect(std::move(failure));
+    report_disconnect(std::move(failure));
   }
 }
 

@@ -4,6 +4,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <semaphore>
 #include <string_view>
 #include <thread>
 
@@ -70,6 +71,55 @@ TEST(StdioTransport, ReportsClosedAgentInputWithoutTerminatingTheClient) {
   ASSERT_TRUE(transport.send("request"));
   const auto batch = collect(transport, 0, true);
   EXPECT_TRUE(batch.disconnect_reason.contains("Write to agent:"));
+}
+
+TEST(StdioTransport, DrainsFinalOutputAfterTheAgentClosesItsInput) {
+  constexpr std::size_t OUTPUT_SIZE = 128 * 1024;
+  std::atomic<bool> first_wake = true;
+  std::binary_semaphore request_queued{0};
+  StdioTransport transport(
+      {.argv = {"/bin/sh", "-c",
+                R"(exec 0<&-; printf 'ready\n'; head -c "$1" /dev/zero | tr '\000' x; printf '\n')",
+                "sh", std::to_string(OUTPUT_SIZE)}},
+      [&] {
+        // Queue a write while the worker is still publishing the first frame.
+        if (first_wake.exchange(false)) {
+          request_queued.try_acquire_for(3s);
+        }
+      });
+  const auto ready = collect(transport, 1);
+  const bool queued = transport.send("request");
+  request_queued.release();
+  ASSERT_EQ(ready.messages, std::deque<std::string>{"ready"});
+  ASSERT_TRUE(queued);
+
+  const auto result = collect(transport, 0, true);
+  ASSERT_EQ(result.messages.size(), 1);
+  EXPECT_EQ(result.messages.front(), std::string(OUTPUT_SIZE, 'x'));
+  EXPECT_TRUE(result.disconnect_reason.contains("Write to agent:"));
+  EXPECT_FALSE(transport.send("after disconnect"));
+}
+
+TEST(StdioTransport, PreservesFrameOrderAcrossPartialReadsAndWrites) {
+  StdioTransport transport({.argv = {"/bin/cat"}}, [] {});
+  const std::string large(128 * 1024, 'x');
+  ASSERT_TRUE(transport.send(large));
+  ASSERT_TRUE(transport.send(""));
+  ASSERT_TRUE(transport.send("next"));
+
+  const auto batch = collect(transport, 2);
+  const std::deque<std::string> expected{large, "next"};
+  EXPECT_EQ(batch.messages, expected);
+  EXPECT_TRUE(batch.disconnect_reason.empty());
+}
+
+TEST(StdioTransport, KeepsCompleteFramesBeforeAnOversizedMessage) {
+  StdioTransport transport(
+      {.argv = {"/bin/sh", "-c", "printf 'valid\\n'; head -c 8388609 /dev/zero"}}, [] {});
+  const auto result = collect(transport, 0, true);
+  EXPECT_EQ(result.messages, std::deque<std::string>{"valid"});
+  EXPECT_TRUE(result.disconnect_reason.contains("exceeded its size limit"));
+  EXPECT_FALSE(transport.send("after overflow"));
 }
 
 TEST(StdioTransport, CapturesTheFinalStderrTailAfterStdoutCloses) {
