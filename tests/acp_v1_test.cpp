@@ -554,6 +554,73 @@ TEST_F(AcpV1Resume, RejectsAnInvalidLoadResult) {
   EXPECT_TRUE(client.session_id().empty());
 }
 
+TEST_F(AcpV1, ClosesAnIdleSessionAndCanReopenItFromTheList) {
+  initialize(
+      R"({"protocolVersion":1,"agentCapabilities":{"loadSession":true,"sessionCapabilities":{"list":{},"close":{}}}})");
+  reply(R"({"sessionId":"session"})");
+  ASSERT_TRUE(client.close_session());
+  EXPECT_EQ(sent.back(),
+            R"({"jsonrpc":"2.0","id":3,"method":"session/close","params":{"sessionId":"session"}})");
+  EXPECT_FALSE(client.submit("Too early"));
+  EXPECT_EQ(client.session_id(), "session");
+  client.receive(R"({"jsonrpc":"2.0","id":3,"error":{"code":-32603,"message":"Close failed"}})");
+  EXPECT_EQ(client.state(), State::Ready);
+  EXPECT_EQ(client.session_id(), "session");
+
+  ASSERT_TRUE(client.close_session());
+  reply("{}");
+  EXPECT_EQ(client.state(), State::Closed);
+  EXPECT_TRUE(client.session_id().empty());
+  EXPECT_FALSE(client.submit("No open session"));
+  ASSERT_TRUE(client.list_sessions(false));
+  reply(R"({"sessions":[{"sessionId":"session","cwd":"/workspace"}]})");
+  EXPECT_EQ(client.state(), State::Closed);
+  const auto page = client.take_session_page();
+  ASSERT_TRUE(page);
+  ASSERT_EQ(page->sessions.size(), 1);
+  ASSERT_TRUE(client.load_session(page->sessions.front()));
+  client.receive(R"({"jsonrpc":"2.0","id":6,"error":{"code":-32002,"message":"Unknown session"}})");
+  EXPECT_EQ(client.state(), State::Closed);
+  ASSERT_TRUE(client.load_session(page->sessions.front()));
+  reply("{}");
+  EXPECT_EQ(client.state(), State::Ready);
+  EXPECT_EQ(client.session_id(), "session");
+}
+
+TEST_F(AcpV1, DeletesOnlyTheRequestedSessionAndWaitsForAcknowledgment) {
+  initialize(R"({"protocolVersion":1,"agentCapabilities":{"sessionCapabilities":{"delete":{}}}})");
+  reply(R"({"sessionId":"session"})");
+  ASSERT_TRUE(client.can_delete_sessions());
+  ASSERT_TRUE(client.delete_session("past"));
+  EXPECT_EQ(sent.back(),
+            R"({"jsonrpc":"2.0","id":3,"method":"session/delete","params":{"sessionId":"past"}})");
+  EXPECT_FALSE(client.take_deleted_session());
+  EXPECT_FALSE(client.delete_session("another"));
+  reply("{}");
+  EXPECT_EQ(client.take_deleted_session(), "past");
+  EXPECT_EQ(client.state(), State::Ready);
+  EXPECT_EQ(client.session_id(), "session");
+
+  ASSERT_TRUE(client.delete_session("session"));
+  reply("null");
+  EXPECT_FALSE(client.take_deleted_session());
+  EXPECT_EQ(client.session_id(), "session");
+  ASSERT_TRUE(client.delete_session("session"));
+  reply("{}");
+  EXPECT_EQ(client.take_deleted_session(), "session");
+  EXPECT_EQ(client.state(), State::Closed);
+  EXPECT_TRUE(client.session_id().empty());
+}
+
+TEST_F(AcpV1, SkipsUnsupportedSessionMutations) {
+  initialize(R"({"protocolVersion":1,"agentCapabilities":{"sessionCapabilities":{"close":null,"delete":null}}})");
+  reply(R"({"sessionId":"session"})");
+  EXPECT_FALSE(client.can_delete_sessions());
+  EXPECT_FALSE(client.delete_session("past"));
+  EXPECT_FALSE(client.close_session());
+  EXPECT_EQ(sent.size(), 2);
+}
+
 TEST_F(AcpV1, StreamsTextAndMergesToolUpdates) {
   ready();
   ASSERT_TRUE(client.submit("Line 1\n日本語"));

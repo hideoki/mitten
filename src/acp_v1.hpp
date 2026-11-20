@@ -155,6 +155,9 @@ public:
     CreatingSession,
     LoadingSession,
     ListingSessions,
+    ClosingSession,
+    DeletingSession,
+    Closed,
     SettingConfig,
     AuthenticationRequired,
     Authenticating,
@@ -172,6 +175,10 @@ public:
   void cancel();
   void authenticate(std::string_view method);
   bool list_sessions(bool all, const std::optional<std::string>& cursor = {});
+  bool close_session();
+  bool delete_session(std::string_view session_id);
+  std::optional<std::string> take_deleted_session();
+  bool can_delete_sessions() const { return can_delete_sessions_; }
   bool load_session(const SessionInfo& session);
   std::optional<SessionPage> take_session_page();
   bool set_config(std::string_view id, const ConfigValue& value);
@@ -218,6 +225,7 @@ private:
   void open_session();
   std::string_view reopen_method() const;
   void session_ready(std::string session_id);
+  void clear_session_data();
   void load_failed(std::string error);
   void replace_config(const std::vector<rpc::Raw>& options);
   void on_response(const rpc::Incoming& message);
@@ -263,6 +271,11 @@ private:
   bool can_load_sessions_ = false;
   bool can_resume_sessions_ = false;
   bool can_list_sessions_ = false;
+  bool session_closed_ = false;
+  bool can_close_sessions_ = false;
+  bool can_delete_sessions_ = false;
+  std::optional<std::string> deleting_session_;
+  std::optional<std::string> deleted_session_;
   bool supports_images_ = false;
   State state_ = State::Starting;
   std::string status_ = "Initializing ACP v1";

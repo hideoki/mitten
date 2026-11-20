@@ -53,6 +53,8 @@ struct InitializeParams {
 
 struct SessionCapabilities {
   std::optional<rpc::Raw> list;
+  std::optional<rpc::Raw> close;
+  std::optional<rpc::Raw> delete_;
   struct Resume {};
   std::optional<rpc::Raw> resume;
 };
@@ -105,6 +107,8 @@ struct ReopenSessionParams {
   std::string_view cwd;
   std::vector<McpServerParams> mcp_servers;
 };
+
+struct EmptySessionResult {};
 
 struct SessionConfig {
   std::optional<std::vector<rpc::Raw>> config_options;
@@ -244,6 +248,12 @@ template <>
 struct glz::meta<mitten::acp_v1::wire::InitializeParams> : glz::camel_case {};
 template <>
 struct glz::meta<mitten::acp_v1::wire::ClientSessionCapabilities> : glz::camel_case {};
+template <>
+struct glz::meta<mitten::acp_v1::wire::SessionCapabilities> {
+  using T = mitten::acp_v1::wire::SessionCapabilities;
+  static constexpr auto value = glz::object("list", &T::list, "close", &T::close, "delete", &T::delete_,
+                                            "resume", &T::resume);
+};
 template <>
 struct glz::meta<mitten::acp_v1::wire::AgentCapabilities> : glz::camel_case {};
 template <>
@@ -385,7 +395,7 @@ bool Client::list_sessions(bool all, const std::optional<std::string>& cursor) {
     report("This agent does not support listing sessions.");
     return false;
   }
-  if (state_ != State::Ready) {
+  if (state_ != State::Ready && state_ != State::Closed) {
     report("Wait until the agent is ready to list sessions.");
     return false;
   }
@@ -464,7 +474,7 @@ bool Client::load_session(const SessionInfo& session) {
     report("This agent does not support reopening sessions (loadSession or sessionCapabilities.resume).");
     return false;
   }
-  if (state_ != State::Ready) {
+  if (state_ != State::Ready && state_ != State::Closed) {
     report("Wait until the agent is ready to switch sessions.");
     return false;
   }
@@ -475,15 +485,56 @@ bool Client::load_session(const SessionInfo& session) {
   return state_ != State::Failed;
 }
 
+bool Client::close_session() {
+  if (!can_close_sessions_) {
+    report("This agent does not support closing sessions.");
+    return false;
+  }
+  if (state_ != State::Ready) {
+    report(state_ == State::Closed ? "There is no open session." : "Wait until the agent is idle to close the session.");
+    return false;
+  }
+  if (!request("session/close", SessionId{session_id_})) {
+    transport_error();
+    return false;
+  }
+  state_ = State::ClosingSession;
+  status_ = "Closing session";
+  return true;
+}
+
+bool Client::delete_session(std::string_view session_id) {
+  if (!can_delete_sessions_ || session_id.empty() || (state_ != State::Ready && state_ != State::Closed)) return false;
+  if (!request("session/delete", SessionId{std::string(session_id)})) {
+    transport_error();
+    return false;
+  }
+  deleting_session_ = session_id;
+  state_ = State::DeletingSession;
+  status_ = "Deleting session";
+  return true;
+}
+
+std::optional<std::string> Client::take_deleted_session() { return std::exchange(deleted_session_, {}); }
+
+void Client::clear_session_data() {
+  session_metadata_ = {};
+  commands_.clear();
+  turn_tools_.clear();
+  config_options_.clear();
+  plan_.clear();
+  context_usage_.reset();
+}
+
 void Client::load_failed(std::string error) {
-  if (session_id_.empty()) {
+  if (session_id_.empty() && !session_closed_) {
     disconnected(std::move(error));
     return;
   }
   load_target_.reset();
   early_updates_ = {};
-  state_ = State::Ready;
-  status_ = can_load_sessions_ ? "Ready · load failed" : "Ready · resume failed";
+  state_ = session_closed_ ? State::Closed : State::Ready;
+  status_ = session_closed_ ? "Session closed" : can_load_sessions_ ? "Ready · load failed" : "Ready · resume failed";
   report(std::move(error));
 }
 
@@ -503,6 +554,7 @@ void Client::EarlyUpdates::add(SessionUpdate update) {
 
 void Client::session_ready(std::string session_id) {
   const bool replaying = state_ == State::LoadingSession && can_load_sessions_;
+  session_closed_ = false;
   session_id_ = std::move(session_id);
   for (const auto& update : std::exchange(early_updates_, {}).updates) {
     on_session_update(update, replaying);
@@ -650,6 +702,33 @@ void Client::on_response(const rpc::Incoming& message) {
   }
   pending_.reset();
 
+  if (state_ == State::ClosingSession || state_ == State::DeletingSession) {
+    const bool closing = state_ == State::ClosingSession;
+    const auto method = closing ? "session/close" : "session/delete";
+    auto target = std::exchange(deleting_session_, {});
+    if (message.error) {
+      report("Agent error " + std::to_string(message.error->code) + ": " + message.error->message);
+    } else if (!rpc::read<EmptySessionResult>(message.result.str)) {
+      report("Invalid " + std::string(method) + " response");
+    } else {
+      if (closing || *target == session_id_) {
+        if (!cancel_forms({}, true)) return;
+        session_id_.clear();
+        session_closed_ = true;
+        events_.clear();
+        clear_session_data();
+      }
+      if (closing) {
+        report("Session closed. Use M-x sessions to reopen it.");
+      } else {
+        deleted_session_ = std::move(target);
+      }
+    }
+    state_ = session_closed_ ? State::Closed : State::Ready;
+    status_ = session_closed_ ? "Session closed" : "Ready";
+    return;
+  }
+
   if (message.error) {
     const auto& error = *message.error;
     if (state_ == State::Cancelling && error.code == REQUEST_CANCELLED) {
@@ -666,19 +745,21 @@ void Client::on_response(const rpc::Incoming& message) {
       }
     }
 
-    const bool can_authenticate = state_ != State::Starting && error.code == AUTH_REQUIRED;
+    const bool can_authenticate = state_ != State::Starting &&
+                                  !(session_closed_ && state_ == State::ListingSessions) && error.code == AUTH_REQUIRED;
     if (can_authenticate || state_ == State::Authenticating) {
       state_ = State::AuthenticationRequired;
       status_ = "Authentication required";
       report("Agent: " + error.message + "\nUse M-x auth to list available sign-in methods.");
     } else {
       auto description = "Agent error " + std::to_string(error.code) + ": " + error.message;
-      if (state_ == State::LoadingSession && !session_id_.empty()) {
+      if (state_ == State::LoadingSession && (!session_id_.empty() || session_closed_)) {
         load_failed(std::move(description));
       } else {
         const bool listing = state_ == State::ListingSessions;
         const bool setting = state_ == State::SettingConfig;
-        state_ = in_turn || listing || setting ? State::Ready : State::Failed;
+        state_ = listing && session_closed_ ? State::Closed
+                 : in_turn || listing || setting ? State::Ready : State::Failed;
         status_ = in_turn   ? "Ready · prompt failed"
                   : listing ? "Ready · list failed"
                   : setting ? "Ready · setting failed"
@@ -718,6 +799,11 @@ void Client::on_response(const rpc::Incoming& message) {
                                    .has_value();
       }
       supports_images_ = capabilities.prompt_capabilities.value_or(PromptCapabilities{}).image;
+      if (capabilities.session_capabilities) {
+        const auto& session = *capabilities.session_capabilities;
+        can_close_sessions_ = session.close && rpc::read<EmptySessionResult>(session.close->str).has_value();
+        can_delete_sessions_ = session.delete_ && rpc::read<EmptySessionResult>(session.delete_->str).has_value();
+      }
       can_list_sessions_ = capabilities.session_capabilities && capabilities.session_capabilities->list.has_value();
       if (load_target_ && !can_load_sessions_ && !can_resume_sessions_) {
         state_ = State::Failed;
@@ -764,21 +850,17 @@ void Client::on_response(const rpc::Incoming& message) {
       if (!cancel_forms({}, true)) return;
       auto target = std::exchange(load_target_, {});
       cwd_ = std::move(target->cwd);
+      if (!session_id_.empty() || session_closed_) events_.clear();
+      clear_session_data();
       session_metadata_ = {std::move(target->title), std::move(target->updated_at)};
-      if (!session_id_.empty()) events_.clear();
-      commands_.clear();
-      turn_tools_.clear();
-      config_options_.clear();
-      plan_.clear();
-      context_usage_.reset();
       session_ready(std::move(target->session_id));
       if (result->config_options) replace_config(*result->config_options);
       break;
     }
     case State::ListingSessions: {
       auto result = rpc::read<ListSessionsResult>(message.result.str);
-      state_ = State::Ready;
-      status_ = "Ready";
+      state_ = session_closed_ ? State::Closed : State::Ready;
+      status_ = session_closed_ ? "Session closed" : "Ready";
       if (!result || !result->sessions) {
         report("Invalid session/list response");
         break;

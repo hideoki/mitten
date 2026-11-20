@@ -41,7 +41,8 @@ struct CommandSuggestion {
 constexpr std::array LOCAL_COMMANDS{
     CommandSuggestion{"help", "Show keybindings and slash commands"},
     CommandSuggestion{"status", "Show connection and session details"},
-    CommandSuggestion{"sessions", "List and reopen sessions"},
+    CommandSuggestion{"sessions", "Browse saved sessions"},
+    CommandSuggestion{"close-session", "Close the current session and keep its history"},
     CommandSuggestion{"config", "Change model, mode and session settings"},
     CommandSuggestion{"tools", "Inspect tool calls, output and diffs"},
     CommandSuggestion{"plan", "Show the agent's execution plan"},
@@ -406,6 +407,8 @@ private:
   struct SessionBrowser {
     bool all = false;
     bool waiting = true;
+    bool confirm_delete = false;
+    bool deleting = false;
     std::vector<acp_v1::SessionInfo> entries;
     std::optional<std::string> next_cursor;
     int selected = 0;
@@ -447,6 +450,17 @@ private:
       transcript_ = Transcript{};
       tool_browser_.reset();
       attachments_.clear();
+    }
+    const auto deleted = client_.take_deleted_session();
+    if (session_browser_ && session_browser_->deleting && client_.state() != State::DeletingSession) {
+      if (deleted) {
+        auto& browser = *session_browser_;
+        std::erase_if(browser.entries, [&](const auto& entry) { return entry.session_id == *deleted; });
+        browser.selected = std::clamp(browser.selected, 0, std::max(0, static_cast<int>(browser.entries.size()) - 1));
+        browser.deleting = false;
+      } else {
+        session_browser_.reset();
+      }
     }
     auto page = client_.take_session_page();
     if (session_browser_ && session_browser_->waiting && client_.state() != State::ListingSessions) {
@@ -568,6 +582,8 @@ private:
       }
       say("ACP v1 · " + agent_name() + "\n" + std::string(client_.status()) +
           session + "\n" + context_label(true));
+    } else if (command == "close-session") {
+      client_.close_session();
     } else if (command == "sessions") {
       if (client_.list_sessions(false)) {
         session_browser_.emplace();
@@ -692,11 +708,21 @@ private:
 
   void handle_sessions(const Event& event) {
     auto& browser = *session_browser_;
+    if (browser.confirm_delete) {
+      if (event == Event::Character('y')) {
+        browser.confirm_delete = false;
+        browser.deleting = client_.delete_session(browser.entries[browser.selected].session_id);
+      } else if (event == Event::Escape || event == Event::CtrlG || event == Event::CtrlC ||
+                 event == Event::Character('n')) {
+        browser.confirm_delete = false;
+      }
+      return;
+    }
     if (event == Event::Escape || event == Event::CtrlG || event == Event::CtrlC) {
       session_browser_.reset();
       return;
     }
-    if (browser.waiting) {
+    if (browser.waiting || browser.deleting) {
       return;
     }
     if (event == Event::Tab) {
@@ -719,6 +745,8 @@ private:
     if (event == Event::Return) {
       client_.load_session(browser.entries[browser.selected]);
       session_browser_.reset();
+    } else if (client_.can_delete_sessions() && (event == Event::Character('d') || event == Event::Delete)) {
+      browser.confirm_delete = true;
     }
   }
 
@@ -1073,6 +1101,14 @@ private:
   Element render_sessions(int width) const {
     const auto& browser = *session_browser_;
     std::vector<Row> rows;
+    if (browser.confirm_delete) {
+      const auto& target = browser.entries[browser.selected];
+      wrap(rows, "Permanently delete this session?", width, ATTENTION, true);
+      if (target.title) wrap(rows, *target.title, width);
+      wrap(rows, "Session  " + target.session_id, width);
+      wrap(rows, target.cwd, width, MUTED);
+      return render_menu(rows, pane_height_, -1);
+    }
     rows.push_back({browser.all ? "Sessions · all directories" : "Sessions · current directory", ACCENT, true});
     if (browser.entries.empty()) {
       rows.push_back({browser.waiting ? "Loading sessions…" : "No sessions found", MUTED});
@@ -1240,8 +1276,14 @@ private:
           break;
       }
     } else if (session_browser_) {
-      footer = session_browser_->next_cursor ? "↑/↓ select · Enter open · Tab scope · n more · Esc close"
-                                             : "↑/↓ select · Enter open · Tab scope · Esc close";
+      if (session_browser_->confirm_delete) {
+        footer = "y delete permanently · n/Esc keep";
+      } else if (session_browser_->deleting) {
+        footer = "Deleting session…";
+      } else {
+        footer = session_browser_->next_cursor ? "↑/↓ select · Enter open · Tab scope · n more · Esc close"
+                                               : "↑/↓ select · Enter open · Tab scope · Esc close";
+      }
     } else if (config_browser_) {
       footer = "↑/↓ select · Enter confirm · Esc back · C-g close";
     } else if (tool_browser_) {
@@ -1255,7 +1297,10 @@ private:
       footer = "C-x · press C-c to exit";
     }
     const auto queued = !modal && !attachments_.empty() ? std::format("{} attached · ", attachments_.size()) : "";
-    layout.push_back(text(queued + footer) | color(MUTED));
+    const bool show_delete = session_browser_ && !session_browser_->confirm_delete && !session_browser_->deleting &&
+                             !session_browser_->waiting && !session_browser_->entries.empty() &&
+                             !permission && !form_editor_ && client_.can_delete_sessions() && !ctrl_x_;
+    layout.push_back(text(queued + (show_delete ? "d delete · " : "") + footer) | color(MUTED));
     return hbox({text("  "), vbox(std::move(layout)) | flex, text("  ")});
   }
 

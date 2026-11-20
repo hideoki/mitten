@@ -84,6 +84,18 @@ the switch fails, the current conversation and queued attachments stay
 available. A replay exceeding 65,536 updates or 64 MiB of buffered data fails
 with a buffer-limit message.
 
+## Close or delete a session
+
+Use `M-x close-session` while the agent is idle to close the active session
+and release its resources. The saved conversation can be reopened from
+`M-x sessions` or with `--resume`.
+
+To permanently delete a saved session, highlight it in `M-x sessions` and
+press `d`. Check the title, session ID, and directory, then press `y` to
+confirm or `n` or Escape to keep it. Mitten removes the entry after the
+agent confirms deletion. Deleting the active session also closes it.
+These actions require the agent's corresponding ACP capability.
+
 ## Session settings
 
 Use `M-x config` while the agent is idle to see the settings it provides, such
