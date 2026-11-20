@@ -61,10 +61,11 @@ The default transport is `stdio` and requires an absolute command path. Its
 
 ## Restart the agent
 
-Use `M-x restart-agent` while the agent is idle or disconnected. Mitten
-reloads the preset, restarts the agent, and reopens the session with the
-updated MCP configuration. If mitten cannot load the preset, it keeps the
-current agent running. If you launched with an explicit command, mitten
+Use `M-x restart-agent` while the agent is idle, disconnected, or waiting
+for authentication. The command is also available after you close a session.
+Mitten reloads the preset, restarts the agent, and reopens the session with
+the updated MCP configuration. If mitten cannot load the preset, it keeps
+the current agent running. If you launched with an explicit command, mitten
 starts that command again with the same arguments.
 
 Reopening requires `session/load` or `session/resume`. With `session/load`,
@@ -100,8 +101,9 @@ transcript includes earlier messages. If the agent only advertises
 starts with new messages while the agent retains the conversation context.
 A successful switch replaces the transcript and clears queued attachments. If
 the switch fails, the current conversation and queued attachments stay
-available. A replay exceeding 65,536 updates or 64 MiB of buffered data fails
-with a buffer-limit message.
+available. While creating or reopening a session, mitten buffers up to
+65,536 updates and 64 MiB of session IDs and update payloads.
+Exceeding either limit fails the operation.
 
 ## Start, close, or remove a session
 
@@ -173,7 +175,9 @@ A snippet can contain placeholders such as `Review {{file}} for {{concern}}.`
 Mitten opens a text field per distinct name. Fill the fields and choose
 **Insert into prompt** to place the result at the cursor. Repeated names use
 the same value. Names starting with `_`, such as `{{_model}}`, are reserved
-and remain in the inserted text. Press Enter in the prompt editor to send.
+and remain in the inserted text. A snippet without placeholders goes straight
+into the draft. Both the snippet file and the expanded text are limited to
+8 MiB. Press Enter in the prompt editor to send.
 
 ## Answer agent questions
 
@@ -216,6 +220,10 @@ For a command that takes an argument, such as `attach`, press Tab and then
 type the argument before pressing Enter. Escape or C-g closes the palette
 and returns to your draft. Use `M-x help` to list the local commands,
 agent commands, and keybindings.
+
+C-g and C-c act on the active view. In the prompt editor or permission
+view they cancel the turn. In the command palette, session browser, settings
+browser, or form they close the view or cancel the form.
 
 Use the command palette for mitten commands. For example, use `M-x quit`
 in place of the former `/quit` command. Mitten sends slash commands to the

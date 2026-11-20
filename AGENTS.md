@@ -10,11 +10,16 @@
 ## Repository layout
 
 - `src/` contains the application and its private headers. Keep each component's header beside its implementation.
-  - `main.cpp` handles command-line parsing and selects the agent command. `tui.cpp` handles FTXUI rendering and input.
+  - `main.cpp` parses the command line and selects the agent command.
+    `tui.cpp` coordinates the application, transport, and ACP client.
+  - `tui_input.cpp`, `tui_commands.cpp`, and `tui_form.cpp` handle input.
+    `tui_render.cpp` and `tui_transcript.*` handle terminal views and conversation history.
   - `agent_config.*` reads and validates agent presets.
   - `stdio_transport.*` manages the agent subprocess, message framing, and I/O on a worker thread.
-  - `json_rpc.*` handles JSON-RPC envelopes. `acp_v1.*` handles ACP v1 messages and session state.
-  - `prompt_attachment.*` prepares prompt content blocks. `elicitation.*` parses forms and validates answers.
+  - `json_rpc.*` handles JSON-RPC envelopes. `acp_v1.*` manages ACP v1 sessions,
+    `acp_v1_turn.cpp` handles prompts and questions, and `acp_v1_updates.cpp` applies session updates.
+  - `prompt_attachment.*` prepares prompt content blocks. `prompt_snippet.*` finds and expands saved prompts.
+    `elicitation.*` parses forms and validates answers.
   - `line_diff.*` compares tool edits for the permission and tool detail views.
 - `tests/` contains GoogleTest sources. Register new test source files in `tests/CMakeLists.txt`.
 - `docs/` contains the [design](docs/design.md) and [usage](docs/usage.md) guides. `README.md` gives the build and launch commands.

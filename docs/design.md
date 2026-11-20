@@ -12,25 +12,37 @@ queued attachments, permission requests, and form answers are held in memory.
 | `agent_config` | Read YAML or JSON presets and validate the agent command, arguments, environment, and MCP server definitions. |
 | `stdio_transport` | Start the subprocess, frame messages by newline, and exchange queued input and output on a worker thread. |
 | `json_rpc` | Decode and validate JSON-RPC envelopes. Encode requests, notifications, and responses with typed parameters and results. |
-| `acp_v1` | Negotiate capabilities, manage session and request state, and apply agent updates including tool calls, plans, context usage, and settings. |
+| `acp_v1` | Negotiate capabilities, route JSON-RPC messages, and manage session and request state. |
+| `acp_v1_turn` | Submit and cancel prompts, handle permission and form requests, and complete turns. |
+| `acp_v1_updates` | Route session updates and apply message, tool, plan, context, settings, and metadata changes. |
 | `prompt_attachment` | Resolve local files against the active working directory and prepare resource links or base64 image blocks. |
+| `prompt_snippet` | Find saved prompts, collect placeholder definitions, and expand answers into draft text. |
 | `elicitation` | Decode form schemas and validate answers before submission. |
 | `line_diff` | Compare the lines in a tool's proposed edit, preserving final newlines. |
-| `tui` | Edit prompts, browse sessions and settings, display transcripts and tool diffs, and collect permission decisions and form answers. |
+| `tui` | Own the FTXUI app and connect it to the transport and ACP client. Drain incoming frames, handle restart, and update view state. |
+| `tui_input`, `tui_commands`, `tui_form` | Route keyboard input in the active view and handle local commands, prompt editing, and form answers. |
+| `tui_render`, `tui_transcript` | Lay out the terminal views, merge transcript events, and display tool details and diffs. |
 
 The transport starts the agent directly with `posix_spawnp`. Each command-line
 argument reaches the agent as a separate argument. Preset environment values
-are applied to the child. The worker uses nonblocking
-pipes for stdin, stdout, and stderr. When stdout produces complete messages,
-the worker posts an FTXUI event. The UI thread drains the queue, processes the
-ACP messages, and updates the view. When the agent disconnects, the transcript
-shows the exit status and up to the last 4 KiB of stderr, including diagnostics
-written during shutdown.
+are applied to the child. The worker uses nonblocking pipes for stdin,
+stdout, and stderr. It queues complete stdout frames and invokes a callback
+that posts an FTXUI event. The UI thread drains the queue, passes the frames
+to the ACP client, and applies the resulting events to the view. The UI
+processes any complete frames in a batch before handling its disconnect.
+The transcript shows the exit status and up to the last 4 KiB of stderr for
+a started process, including diagnostics written during shutdown.
 
 On exit, mitten gives queued messages a short interval to reach the agent and
 closes stdin. It then signals the agent's process group and reaps the child.
-The transport limits each JSON-RPC message to 8 MiB and bounds its pending
-queues.
+When a write fails, the transport rejects further sends and gives stdout a
+short interval to finish delivering frames. It limits each JSON-RPC message
+to 8 MiB and bounds its pending queues.
+
+The transport handles raw frame payloads at the newline boundary. This is
+where incoming messages can be observed before parsing and outgoing messages
+after writing. The JSON-RPC envelope and transport code are independent of
+ACP session methods.
 
 ## Protocol and session state
 
@@ -42,9 +54,10 @@ Glaze maps the C++ member names to the case used by the ACP v1 wire format.
 The client requests protocol version 1 and advertises the capabilities it
 implements. It requires the agent to select version 1 before it opens a
 session. The client includes the preset's MCP servers in `session/new`,
-`session/load`, and `session/resume` requests. Updates for other session IDs
-are ignored. The client buffers early updates during `session/new` and
-applies them once the agent returns the matching session ID.
+`session/load`, and `session/resume` requests. During `session/new` the client
+applies updates for the current session and buffers updates for other IDs
+until the agent identifies the new session. It discards buffered updates for
+unrelated sessions.
 
 The session browser uses `session/list` when the agent supports it. Both the
 browser and `--resume` prefer `session/load` for agents that advertise
@@ -73,10 +86,10 @@ forms and forms received during cancellation with the `cancel` action. The UI re
 prompts when the agent finishes the cancelled turn. Permission requests retain
 the agent's JSON-RPC ID and the options it supplied.
 
-The UI calls the v1 client directly. The transcript consumes message and tool
-events. Permission and form views use the original JSON-RPC request ID when
-returning the user's selection. The transport and JSON-RPC envelope code are
-independent of ACP session methods.
+`Tui::make_client` binds the v1 client to the transport. The transcript
+consumes message, tool, notice, and compaction events. The UI submits permission
+selections and form values to the client, which replies with the original
+JSON-RPC request ID.
 
 Form validation checks required fields, choices, lengths, numeric bounds, and
 supported string formats. Integer fields use signed 64-bit values throughout
