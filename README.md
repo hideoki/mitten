@@ -9,8 +9,9 @@ with agents over stdio.
 
 ### Build and install
 
-From the mitten checkout, use CMake 3.31 or later and a C++23 toolchain.
-CMake fetches FTXUI, Glaze, and CLI20 on the first configure.
+Install Git, CMake 3.31 or later, and a C++23 toolchain. CMake uses Git to
+fetch FTXUI, Glaze, and CLI20 on the first configure. Run these commands
+from the root of the mitten checkout.
 
 ```sh
 cmake -S . -B build -DBUILD_TESTING=OFF -DCMAKE_INSTALL_BINDIR=bin
