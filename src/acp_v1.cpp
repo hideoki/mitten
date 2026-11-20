@@ -50,6 +50,10 @@ struct ClientCapabilities {
   struct Plan {
   } plan;
   ElicitationCapabilities elicitation;
+  struct Auth {
+    bool terminal = true;
+  };
+  std::optional<Auth> auth;
 };
 
 struct InitializeParams {
@@ -85,13 +89,13 @@ struct AgentCapabilities {
   struct Auth {
     std::optional<rpc::Raw> logout;
   };
-  std::optional<Auth> auth;
+  std::optional<rpc::Raw> auth;
 };
 
 struct InitializeResult {
   int protocol_version{};
   std::optional<Implementation> agent_info;
-  std::vector<AuthMethod> auth_methods;
+  std::optional<rpc::Raw> auth_methods;
   std::optional<AgentCapabilities> agent_capabilities;
 };
 
@@ -241,6 +245,24 @@ std::vector<wire::McpServerParams> wire_servers(const std::vector<McpServer>& se
   return result;
 }
 
+std::vector<AuthMethod> read_auth_methods(const std::optional<rpc::Raw>& raw, bool terminal_auth) {
+  std::vector<AuthMethod> methods;
+  if (!raw) return methods;
+  const auto entries = rpc::read<std::vector<rpc::Raw>>(raw->str);
+  if (!entries) return methods;
+  for (const auto& entry : *entries) {
+    auto method = rpc::read<AuthMethod>(entry.str);
+    if (!method || method->id.empty() || method->name.empty() ||
+        std::ranges::contains(methods, method->id, &AuthMethod::id)) {
+      continue;
+    }
+    if (!method->type || *method->type == "agent" || (*method->type == "terminal" && terminal_auth)) {
+      methods.push_back(std::move(*method));
+    }
+  }
+  return methods;
+}
+
 }  // namespace
 
 using namespace wire;
@@ -252,10 +274,34 @@ Client::Client(std::string cwd, Send send, std::string resume_id, SessionOptions
   }
 }
 
-void Client::start() {
-  if (!request("initialize", InitializeParams{})) {
+void Client::start(bool terminal_auth) {
+  terminal_auth_ = terminal_auth;
+  InitializeParams params;
+  if (terminal_auth_) params.client_capabilities.auth.emplace();
+  if (!request("initialize", params)) {
     transport_error();
   }
+}
+
+std::optional<std::string> Client::reconnect_after_terminal_authentication() {
+  if (!retry_session_setup_ && !session_id_.empty() && can_reopen_sessions()) {
+    load_target_ = SessionInfo{session_id_, cwd_, session_metadata_.title, session_metadata_.updated_at};
+  }
+  if (retry_session_setup_) session_closed_ = false;
+  retry_session_setup_ = false;
+  session_id_.clear();
+  clear_session_data();
+  permissions_.clear();
+  elicitations_.clear();
+  accepted_urls_.clear();
+  early_updates_ = {};
+  auth_methods_.clear();
+  agent_.clear();
+  state_ = State::Starting;
+  status_ = "Initializing ACP v1";
+  start(terminal_auth_);
+  if (session_closed_) return std::nullopt;
+  return load_target_ ? load_target_->session_id : std::string{};
 }
 
 void Client::open_session() {
@@ -472,8 +518,12 @@ void Client::session_ready(std::string session_id) {
   status_ = "Ready";
 }
 
+bool Client::can_authenticate() const {
+  return state_ == State::AuthenticationRequired || state_ == State::Ready || state_ == State::Closed;
+}
+
 void Client::authenticate(std::string_view method) {
-  if (state_ != State::AuthenticationRequired && state_ != State::Ready && state_ != State::Closed) {
+  if (!can_authenticate()) {
     report("Wait until the agent is idle to sign in.");
     return;
   }
@@ -659,22 +709,22 @@ void Client::on_response(const rpc::Incoming& message) {
         const auto& info = *result->agent_info;
         agent_ = info.title.value_or(info.name);
       }
-      auth_methods_ = std::move(result->auth_methods);
+      auth_methods_ = read_auth_methods(result->auth_methods, terminal_auth_);
       const auto capabilities = result->agent_capabilities.value_or(AgentCapabilities{});
-      can_logout_ = capabilities.auth && capabilities.auth->logout &&
-                    rpc::read<EmptySessionResult>(capabilities.auth->logout->str).has_value();
+      can_logout_ = false;
+      if (capabilities.auth) {
+        const auto auth = rpc::read<AgentCapabilities::Auth>(capabilities.auth->str);
+        can_logout_ = auth && auth->logout && rpc::read<EmptySessionResult>(auth->logout->str).has_value();
+      }
       can_load_sessions_ = capabilities.load_session;
-      if (capabilities.session_capabilities && capabilities.session_capabilities->resume) {
-        can_resume_sessions_ = rpc::read<SessionCapabilities::Resume>(capabilities.session_capabilities->resume->str)
-                                   .has_value();
-      }
       supports_images_ = capabilities.prompt_capabilities.value_or(PromptCapabilities{}).image;
-      if (capabilities.session_capabilities) {
-        const auto& session = *capabilities.session_capabilities;
-        can_close_sessions_ = session.close && rpc::read<EmptySessionResult>(session.close->str).has_value();
-        can_delete_sessions_ = session.delete_ && rpc::read<EmptySessionResult>(session.delete_->str).has_value();
-      }
-      can_list_sessions_ = capabilities.session_capabilities && capabilities.session_capabilities->list.has_value();
+      const auto& session = capabilities.session_capabilities;
+      can_resume_sessions_ =
+          session && session->resume && rpc::read<SessionCapabilities::Resume>(session->resume->str).has_value();
+      can_close_sessions_ = session && session->close && rpc::read<EmptySessionResult>(session->close->str).has_value();
+      can_delete_sessions_ =
+          session && session->delete_ && rpc::read<EmptySessionResult>(session->delete_->str).has_value();
+      can_list_sessions_ = session && session->list.has_value();
       if (load_target_ && !can_reopen_sessions()) {
         state_ = State::Failed;
         status_ = "Setup failed";
@@ -682,7 +732,6 @@ void Client::on_response(const rpc::Incoming& message) {
         return;
       }
       const auto mcp = capabilities.mcp_capabilities.value_or(McpCapabilities{});
-      const auto& session = capabilities.session_capabilities;
       if (!options_.system_prompt.empty() &&
           (!session || !session->system_prompt || !rpc::read<EmptySessionResult>(session->system_prompt->str))) {
         session_setup_failed("This agent does not support preset system prompts (sessionCapabilities.systemPrompt).");
@@ -703,7 +752,11 @@ void Client::on_response(const rpc::Incoming& message) {
           return;
         }
       }
-      open_session();
+      if (session_closed_) {
+        restore_idle_state();
+      } else {
+        open_session();
+      }
       break;
     }
     case State::Authenticating:

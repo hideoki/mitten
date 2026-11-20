@@ -13,9 +13,17 @@ If the Codex ACP adapter is on your `PATH`, start it with the following command.
 ./build/mitten -- codex-acp
 ```
 
-If the agent requires sign-in, use its usual sign-in flow before starting
-mitten. In the TUI, `M-x auth` lists any methods that the agent handles through ACP.
-Use `M-x auth ID` to start one of those methods.
+Use `M-x auth` to list the agent's sign-in methods and `M-x auth ID` to select
+one. If the agent offers no method, sign in with the agent directly and use
+`M-x restart-agent`.
+
+For terminal sign-in, review the extra arguments and environment overrides and
+press `y` to start or Escape to cancel. The sign-in program runs in your
+terminal. Mitten reconnects after a successful exit and retries any pending
+session creation or reopen. If a session was already open, mitten reopens it
+when the agent supports reopening, or starts a new session otherwise.
+Use an executable agent or script to enable terminal sign-in. Common shell and
+remote-command wrappers disable the capability.
 
 Use `M-x logout` while the agent is idle if it supports ACP sign-out. The
 agent decides whether its open sessions remain usable after signing out.

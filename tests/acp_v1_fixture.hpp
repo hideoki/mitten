@@ -21,8 +21,9 @@ protected:
             },
             std::move(resume_id), std::move(options)) {}
 
-  void initialize(std::string_view result = R"({"protocolVersion":1,"agentInfo":{"name":"fixture","version":"2"}})") {
-    client.start();
+  void initialize(std::string_view result = R"({"protocolVersion":1,"agentInfo":{"name":"fixture","version":"2"}})",
+                  bool terminal_auth = false) {
+    client.start(terminal_auth);
     reply(result);
   }
 

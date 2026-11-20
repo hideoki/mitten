@@ -11,10 +11,10 @@ using namespace ftxui;
 
 Tui::Tui(AgentCommand command, LoadAgentCommand load_command, std::string cwd, std::string resume_id)
     : load_command_(std::move(load_command)),
-      command_name_(command.argv.front()),
-      transport_(std::in_place, AgentCommand{std::move(command.argv), std::move(command.env)},
+      command_(std::move(command)),
+      transport_(std::in_place, AgentCommand{command_.argv, command_.env},
                  [this] { screen_.PostEvent(Event::Custom); }),
-      client_(make_client(std::move(cwd), resume_id, std::move(command.session))),
+      client_(make_client(std::move(cwd), resume_id, command_.session)),
       restart_session_(resume_id.empty() ? std::nullopt : std::optional{std::move(resume_id)}) {
   screen_.ForceHandleCtrlC(false);
   auto options = InputOption::Default();
@@ -26,7 +26,7 @@ Tui::Tui(AgentCommand command, LoadAgentCommand load_command, std::string cwd, s
 }
 
 int Tui::run() {
-  client_.start();
+  client_.start(terminal_auth_available());
   auto component = Renderer(input_, [this] { return render(); });
   screen_.Loop(CatchEvent(component, [this](Event event) { return handle(std::move(event)); }));
   client_.cancel();
@@ -36,6 +36,10 @@ int Tui::run() {
 acp_v1::Client Tui::make_client(std::string cwd, std::string session_id, SessionOptions options) {
   return {std::move(cwd), [this](std::string frame) { return transport_->send(std::move(frame)); },
           std::move(session_id), std::move(options)};
+}
+
+void Tui::start_transport() {
+  transport_.emplace(AgentCommand{command_.argv, command_.env}, [this] { screen_.PostEvent(Event::Custom); });
 }
 
 void Tui::restart_agent(std::string_view argument) {
@@ -65,10 +69,9 @@ void Tui::restart_agent(std::string_view argument) {
   } else if (!restart_session_) {
     restart_session_.emplace(client_.session_id());
   }
-  command_name_ = command->argv.front();
-  transport_.emplace(AgentCommand{std::move(command->argv), std::move(command->env)},
-                     [this] { screen_.PostEvent(Event::Custom); });
-  client_ = make_client(std::move(cwd), *restart_session_, std::move(command->session));
+  command_ = std::move(*command);
+  start_transport();
+  client_ = make_client(std::move(cwd), *restart_session_, command_.session);
   permission_sequence_.reset();
   permission_choice_.reset();
   permission_top_ = 0;
@@ -76,7 +79,7 @@ void Tui::restart_agent(std::string_view argument) {
   elicitation_sequence_.reset();
   form_editor_.reset();
   url_review_ = {};
-  client_.start();
+  client_.start(terminal_auth_available());
 }
 
 void Tui::update() {
@@ -87,6 +90,7 @@ void Tui::update() {
   if (!batch.disconnect_reason.empty()) {
     client_.disconnected(std::move(batch.disconnect_reason));
   }
+  if (auth_review_ && !client_.can_authenticate()) auth_review_.reset();
   const auto session_id = client_.session_id();
   const bool restarted = restart_session_ && !session_id.empty();
   const bool started_fresh = restarted && restart_session_->empty();

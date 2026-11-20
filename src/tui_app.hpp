@@ -88,7 +88,15 @@ private:
     std::string error;
   };
 
+  struct AuthReview {
+    acp_v1::AuthMethod method;
+    int top = 0;
+    int bottom = 0;
+    bool reviewed = false;
+  };
+
   acp_v1::Client make_client(std::string cwd, std::string session_id, SessionOptions options);
+  void start_transport();
   void restart_agent(std::string_view argument);
   void update();
   void say(std::string text);
@@ -104,6 +112,10 @@ private:
   void open_snippet(const std::filesystem::path& path);
   std::optional<std::string_view> snippet_prefix() const;
   void handle_palette(ftxui::Event event);
+  bool terminal_auth_available() const;
+  void authenticate(std::string_view method);
+  void handle_auth_review(const ftxui::Event& event);
+  ftxui::Element render_auth_review(int width);
 
   void submit();
   void insert_draft(std::string_view text);
@@ -133,7 +145,7 @@ private:
 
   ftxui::App screen_ = ftxui::App::Fullscreen();
   LoadAgentCommand load_command_;
-  std::string command_name_;
+  AgentCommand command_;
   std::optional<StdioTransport> transport_;
   acp_v1::Client client_;
   std::optional<std::string> restart_session_;
@@ -146,6 +158,7 @@ private:
   std::optional<std::uint64_t> elicitation_sequence_;
   std::optional<FormEditor> form_editor_;
   UrlReview url_review_;
+  std::optional<AuthReview> auth_review_;
   std::optional<SnippetEditor> snippet_editor_;
   std::optional<std::expected<PromptSnippetFiles, std::string>> snippet_files_;
   bool palette_open_ = false;

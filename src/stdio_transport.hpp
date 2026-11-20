@@ -10,6 +10,8 @@
 
 namespace mitten {
 
+std::expected<void, std::string> run_interactive_agent(AgentCommand command);
+
 class StdioTransport {
 public:
   struct Batch {

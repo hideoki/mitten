@@ -60,6 +60,9 @@ struct AuthMethod {
   std::string id;
   std::string name;
   std::optional<std::string> type;
+  std::optional<std::string> description;
+  std::optional<std::vector<std::string>> args;
+  std::optional<NamedValues> env;
 };
 
 struct PermissionOption {
@@ -194,7 +197,8 @@ public:
   using Send = std::function<bool(std::string)>;
 
   Client(std::string cwd, Send send, std::string resume_id = {}, SessionOptions options = {});
-  void start();
+  void start(bool terminal_auth = false);
+  std::optional<std::string> reconnect_after_terminal_authentication();
   bool submit(std::string prompt, std::span<const Content> attachments = {});
   void cancel();
   void authenticate(std::string_view method);
@@ -208,6 +212,7 @@ public:
   bool replays_session_history() const { return can_load_sessions_; }
   bool can_delete_sessions() const { return can_delete_sessions_; }
   bool can_logout() const { return can_logout_; }
+  bool can_authenticate() const;
   bool load_session(const SessionInfo& session);
   std::optional<SessionPage> take_session_page();
   bool set_config(std::string_view id, const ConfigValue& value);
@@ -315,6 +320,7 @@ private:
   bool can_logout_ = false;
   bool retry_session_setup_ = false;
   bool authentication_was_required_ = false;
+  bool terminal_auth_ = false;
   std::optional<std::string> deleting_session_;
   std::optional<std::string> deleted_session_;
   bool supports_images_ = false;

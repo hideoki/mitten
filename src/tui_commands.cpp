@@ -171,17 +171,7 @@ void Tui::run_local_command(std::string_view command, std::string_view argument)
   } else if (command == "logout") {
     client_.logout();
   } else if (command == "auth") {
-    if (!argument.empty()) {
-      client_.authenticate(argument.substr(0, argument.find_last_not_of(" \t") + 1));
-      return;
-    }
-    std::string text = "Sign in with the agent before starting mitten.";
-    for (const auto& method : client_.auth_methods()) {
-      if (!method.type || *method.type == "agent") {
-        text += "\nM-x auth " + method.id + "  " + method.name;
-      }
-    }
-    say(std::move(text));
+    authenticate(argument.substr(0, argument.find_last_not_of(" \t") + 1));
   }
 }
 
@@ -278,7 +268,7 @@ void Tui::handle_palette(Event event) {
   if (palette_query_ != previous) palette_selected_ = 0;
 }
 
-std::string Tui::agent_name() const { return client_.agent().empty() ? command_name_ : std::string(client_.agent()); }
+std::string Tui::agent_name() const { return client_.agent().empty() ? command_.argv.front() : std::string(client_.agent()); }
 
 std::string Tui::context_label(bool detailed) const {
   const auto& usage = client_.context_usage();

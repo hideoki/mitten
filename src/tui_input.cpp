@@ -154,6 +154,10 @@ bool Tui::handle(Event event) {
     handle_form(event, *editor);
     return true;
   }
+  if (auth_review_ && !client_.permission()) {
+    handle_auth_review(event);
+    return true;
+  }
   if (session_browser_) {
     handle_sessions(event);
     return true;

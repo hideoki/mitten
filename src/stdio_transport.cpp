@@ -9,6 +9,7 @@
 #include <unistd.h>
 
 #include <array>
+#include <atomic>
 #include <cerrno>
 #include <chrono>
 #include <cstring>
@@ -95,6 +96,64 @@ struct SpawnOptions {
     posix_spawn_file_actions_destroy(&files);
     posix_spawnattr_destroy(&attributes);
   }
+
+  void set_flags(short flags) {
+#if defined(__APPLE__)
+    flags |= POSIX_SPAWN_CLOEXEC_DEFAULT;
+#elif defined(__linux__)
+    check_error(posix_spawn_file_actions_addclosefrom_np(&files, STDERR_FILENO + 1),
+                "Close inherited agent file descriptors");
+#endif
+    check_error(posix_spawnattr_setflags(&attributes, flags), "Set agent spawn flags");
+  }
+
+  pid_t spawn(AgentCommand& command) {
+    std::vector<char*> argv;
+    for (auto& arg : command.argv) argv.push_back(arg.data());
+    argv.push_back(nullptr);
+
+    std::vector<char*> env;
+    std::vector<std::string> overrides;
+    if (!command.env.empty()) {
+      for (auto entry = environ; *entry; ++entry) {
+        const std::string_view variable(*entry);
+        if (!command.env.contains(variable.substr(0, variable.find('=')))) env.push_back(*entry);
+      }
+      overrides.reserve(command.env.size());
+      for (const auto& [key, value] : command.env) {
+        overrides.push_back(key + "=" + value);
+        env.push_back(overrides.back().data());
+      }
+      env.push_back(nullptr);
+    }
+
+    pid_t pid = -1;
+    check_error(posix_spawnp(&pid, argv.front(), &files, &attributes, argv.data(), env.empty() ? environ : env.data()),
+                "Start " + command.argv.front());
+    return pid;
+  }
+};
+
+static_assert(std::atomic<bool>::is_always_lock_free);
+std::atomic<bool> interactive_interrupted = false;
+
+void remember_interrupt(int) { interactive_interrupted.store(true, std::memory_order_relaxed); }
+
+class InteractiveSignal {
+public:
+  explicit InteractiveSignal(int signum) : signum_(signum) {
+    struct sigaction action {};
+    action.sa_handler = remember_interrupt;
+    sigemptyset(&action.sa_mask);
+    check_syscall(sigaction(signum, &action, &previous_), "Handle terminal sign-in interruption");
+  }
+  ~InteractiveSignal() { sigaction(signum_, &previous_, nullptr); }
+  InteractiveSignal(const InteractiveSignal&) = delete;
+  InteractiveSignal& operator=(const InteractiveSignal&) = delete;
+
+private:
+  int signum_;
+  struct sigaction previous_ {};
 };
 
 void make_nonblocking(const FileDescriptor& fd) {
@@ -166,6 +225,38 @@ std::string process_status(int status) {
 }
 
 }  // namespace
+
+std::expected<void, std::string> run_interactive_agent(AgentCommand command) {
+  try {
+    SpawnOptions options;
+    for (const int fd : {STDIN_FILENO, STDOUT_FILENO, STDERR_FILENO}) {
+      check_error(posix_spawn_file_actions_adddup2(&options.files, fd, fd), "Inherit terminal descriptor");
+    }
+    sigset_t signals;
+    sigemptyset(&signals);
+    sigaddset(&signals, SIGINT);
+    sigaddset(&signals, SIGQUIT);
+    check_error(posix_spawnattr_setsigdefault(&options.attributes, &signals), "Set terminal agent signals");
+    options.set_flags(POSIX_SPAWN_SETSIGDEF);
+
+    interactive_interrupted.store(false, std::memory_order_relaxed);
+    const InteractiveSignal interrupt(SIGINT);
+    const InteractiveSignal quit(SIGQUIT);
+    // The child shares Mitten's foreground process group, so terminal signals reach both.
+    const auto pid = options.spawn(command);
+    int status = 0;
+    while (waitpid(pid, &status, 0) == -1) {
+      if (errno != EINTR) check_error(errno, "Wait for terminal sign-in");
+    }
+    if (interactive_interrupted.load(std::memory_order_relaxed)) return std::unexpected("Terminal sign-in cancelled.");
+    if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
+      return std::unexpected("Terminal sign-in failed (" + process_status(status) + ").");
+    }
+    return {};
+  } catch (const std::system_error& error) {
+    return std::unexpected(error.what());
+  }
+}
 
 StdioTransport::StdioTransport(AgentCommand command, std::function<void()> wake_ui)
     : wake_ui_(std::move(wake_ui)), worker_([this, command = std::move(command)](std::stop_token stop) mutable {
@@ -261,42 +352,8 @@ void StdioTransport::run(std::stop_token stop, AgentCommand command) {
   check_error(posix_spawn_file_actions_adddup2(&options.files, errors.write_end.get(), STDERR_FILENO),
               "Redirect stderr");
   check_error(posix_spawnattr_setpgroup(&options.attributes, 0), "Set agent process group");
-  short flags = POSIX_SPAWN_SETPGROUP;
-#if defined(__APPLE__)
-  flags |= POSIX_SPAWN_CLOEXEC_DEFAULT;
-#elif defined(__linux__)
-  check_error(posix_spawn_file_actions_addclosefrom_np(&options.files, STDERR_FILENO + 1),
-              "Close inherited agent file descriptors");
-#endif
-  check_error(posix_spawnattr_setflags(&options.attributes, flags), "Set agent spawn flags");
-
-  std::vector<char*> argv;
-  for (auto& arg : command.argv) {
-    argv.push_back(arg.data());
-  }
-  argv.push_back(nullptr);
-
-  std::vector<char*> env;
-  std::vector<std::string> overrides;
-  if (!command.env.empty()) {
-    for (auto entry = environ; *entry; ++entry) {
-      const std::string_view variable(*entry);
-      if (!command.env.contains(variable.substr(0, variable.find('=')))) {
-        env.push_back(*entry);
-      }
-    }
-    overrides.reserve(command.env.size());
-    for (const auto& [key, value] : command.env) {
-      overrides.push_back(key + "=" + value);
-      env.push_back(overrides.back().data());
-    }
-    env.push_back(nullptr);
-  }
-
-  pid_t pid = -1;
-  check_error(posix_spawnp(&pid, argv.front(), &options.files, &options.attributes, argv.data(),
-                           env.empty() ? environ : env.data()),
-              "Start " + command.argv.front());
+  options.set_flags(POSIX_SPAWN_SETPGROUP);
+  const auto pid = options.spawn(command);
   AgentStderr agent_stderr{errors.read_end, {}};
   Child child{pid, agent_stderr};
   input.read_end.reset();

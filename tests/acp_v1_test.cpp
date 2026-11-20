@@ -371,6 +371,7 @@ TEST_F(AcpV1, AuthenticatesOnlyAdvertisedAgentMethods) {
       R"({"protocolVersion":1,"authMethods":[{"id":"shell","name":"Terminal","type":"terminal"},{"id":"agent","name":"Agent"}]})");
   client.receive(R"({"jsonrpc":"2.0","id":2,"error":{"code":-32000,"message":"Sign in"}})");
   ASSERT_EQ(client.state(), State::AuthenticationRequired);
+  ASSERT_EQ(client.auth_methods().size(), 1);
   const auto events = client.take_events();
   ASSERT_FALSE(events.empty());
   const auto* guidance = std::get_if<Message>(&events.back());
@@ -387,6 +388,82 @@ TEST_F(AcpV1, AuthenticatesOnlyAdvertisedAgentMethods) {
   client.authenticate("agent");
   reply("{}");
   EXPECT_EQ(client.state(), State::CreatingSession);
+  reply(R"({"sessionId":"session"})");
+  EXPECT_EQ(client.state(), State::Ready);
+}
+
+TEST_F(AcpV1, NegotiatesTerminalSignInWithoutSendingAuthenticate) {
+  initialize(R"({"protocolVersion":1,"authMethods":[
+    {"id":"unsupported","name":"Other","type":"other"},
+    {"id":"invalid","name":"Invalid","type":"terminal","args":42},
+    {"id":"login","name":"Terminal","type":"terminal","description":"Interactive sign-in",
+     "args":["--login","two words"],"env":{"AUTH_MODE":"interactive"}},
+    {"id":"default","name":"Defaults","type":"terminal","args":null,"env":null}]})", true);
+  EXPECT_TRUE(sent[0].contains(R"("auth":{"terminal":true})"));
+  ASSERT_EQ(client.auth_methods().size(), 2);
+  const auto& terminal = client.auth_methods().front();
+  EXPECT_EQ(terminal.description, "Interactive sign-in");
+  ASSERT_TRUE(terminal.args);
+  EXPECT_EQ(*terminal.args, (std::vector<std::string>{"--login", "two words"}));
+  ASSERT_TRUE(terminal.env);
+  EXPECT_EQ(*terminal.env, (NamedValues{{"AUTH_MODE", "interactive"}}));
+  EXPECT_FALSE(client.auth_methods().back().args);
+  EXPECT_FALSE(client.auth_methods().back().env);
+
+  client.receive(R"({"jsonrpc":"2.0","id":2,"error":{"code":-32000,"message":"Sign in"}})");
+  ASSERT_EQ(client.state(), State::AuthenticationRequired);
+  client.authenticate("login");
+  EXPECT_EQ(sent.size(), 2);
+  EXPECT_EQ(client.reconnect_after_terminal_authentication(), "");
+  ASSERT_EQ(client.state(), State::Starting);
+  ASSERT_EQ(sent.size(), 3);
+  EXPECT_TRUE(sent.back().contains(R"("method":"initialize")"));
+  EXPECT_TRUE(sent.back().contains(R"("auth":{"terminal":true})"));
+  reply(R"({"protocolVersion":1})");
+  EXPECT_TRUE(sent.back().contains(R"("method":"session/new")"));
+  reply(R"({"sessionId":"next"})");
+  EXPECT_EQ(client.state(), State::Ready);
+  EXPECT_TRUE(client.auth_methods().empty());
+}
+
+TEST_F(AcpV1, RetriesTheSelectedSessionAfterTerminalSignIn) {
+  initialize(R"({"protocolVersion":1,"agentCapabilities":{"loadSession":true}})", true);
+  reply(R"({"sessionId":"first"})");
+  const acp_v1::SessionInfo target{"second", "/other", "Selected", {}};
+  ASSERT_TRUE(client.load_session(target));
+  client.receive(R"({"jsonrpc":"2.0","id":3,"error":{"code":-32000,"message":"Sign in"}})");
+  ASSERT_EQ(client.state(), State::AuthenticationRequired);
+  EXPECT_EQ(client.reconnect_after_terminal_authentication(), "second");
+  reply(R"({"protocolVersion":1,"agentCapabilities":{"sessionCapabilities":{"resume":{}}}})");
+  EXPECT_EQ(sent.back(),
+            R"({"jsonrpc":"2.0","id":5,"method":"session/resume","params":{"sessionId":"second","cwd":"/other","mcpServers":[]}})");
+  reply("{}");
+  EXPECT_EQ(client.state(), State::Ready);
+  EXPECT_EQ(client.session_id(), "second");
+  EXPECT_EQ(client.cwd(), "/other");
+  EXPECT_EQ(client.session_metadata().title, "Selected");
+}
+
+TEST_F(AcpV1, ReconnectsAfterTerminalSignInWithoutReopeningAClosedSession) {
+  initialize(R"({"protocolVersion":1,"agentCapabilities":{"sessionCapabilities":{"close":{}}}})", true);
+  reply(R"({"sessionId":"first"})");
+  ASSERT_TRUE(client.close_session());
+  reply("{}");
+  ASSERT_EQ(client.state(), State::Closed);
+
+  EXPECT_FALSE(client.reconnect_after_terminal_authentication());
+  reply(R"({"protocolVersion":1})");
+  EXPECT_EQ(client.state(), State::Closed);
+  EXPECT_EQ(sent.size(), 4);
+  ASSERT_TRUE(client.new_session());
+  EXPECT_TRUE(sent.back().contains(R"("method":"session/new")"));
+}
+
+TEST_F(AcpV1, IgnoresMalformedAuthenticationMetadata) {
+  initialize(R"({"protocolVersion":1,"agentCapabilities":{"auth":true},"authMethods":{}})", true);
+  ASSERT_EQ(client.state(), State::CreatingSession);
+  EXPECT_TRUE(client.auth_methods().empty());
+  EXPECT_FALSE(client.can_logout());
   reply(R"({"sessionId":"session"})");
   EXPECT_EQ(client.state(), State::Ready);
 }

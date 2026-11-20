@@ -251,7 +251,7 @@ Element Tui::render() {
   const auto* permission = client_.permission();
   const auto* url = client_.url_elicitation();
   const auto* editor = active_form_editor();
-  const bool modal = permission || url || editor || session_browser_ || config_browser_ || tool_browser_;
+  const bool modal = permission || url || editor || auth_review_ || session_browser_ || config_browser_ || tool_browser_;
   const bool palette = palette_open_ && !modal;
   const auto matches = modal ? std::vector<CommandSuggestion>{} : palette ? local_suggestions() : agent_suggestions();
   const int draft_height =
@@ -267,6 +267,7 @@ Element Tui::render() {
   layout.push_back(permission         ? render_permission(*permission, width)
                    : url              ? render_url(width, *url)
                    : editor           ? render_form(width, *editor)
+                   : auth_review_     ? render_auth_review(width)
                    : session_browser_ ? render_sessions(width)
                    : config_browser_  ? render_config()
                    : tool_browser_    ? render_tools(width)
@@ -321,6 +322,9 @@ Element Tui::render() {
         footer = "↑/↓ select · Space toggle multiple · Enter keep · Esc back";
         break;
     }
+  } else if (auth_review_) {
+    footer = auth_review_->reviewed ? "y run sign-in · Esc cancel · PgUp/PgDn scroll"
+                                    : "PgDn review sign-in · Esc cancel";
   } else if (session_browser_) {
     if (session_browser_->confirm_delete) {
       footer = "y remove · n/Esc keep";

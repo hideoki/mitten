@@ -20,6 +20,7 @@ queued attachments, permission requests, and form answers are held in memory.
 | `elicitation` | Decode form schemas and validate answers before submission. |
 | `line_diff` | Compare the lines in a tool's proposed edit, preserving final newlines. |
 | `tui` | Own the FTXUI app and connect it to the transport and ACP client. Drain incoming frames, handle restart, and update view state. |
+| `tui_auth` | List sign-in methods, review terminal launch details, and reconnect after interactive sign-in. |
 | `tui_input`, `tui_commands`, `tui_form` | Route keyboard input in the active view and handle local commands, prompt editing, and form answers. |
 | `tui_render`, `tui_transcript` | Lay out the terminal views, merge transcript events, and display tool details and diffs. |
 
@@ -58,6 +59,12 @@ session. The client includes the preset's MCP servers in `session/new`,
 applies updates for the current session and buffers updates for other IDs
 until the agent identifies the new session. It discards buffered updates for
 unrelated sessions.
+
+Agent-driven sign-in and sign-out use `authenticate` and `logout` on the
+ACP connection. Terminal sign-in restores the terminal and starts a separate
+process with the current agent invocation followed by the approved arguments
+and environment overrides. A successful exit triggers initialization on a new
+ACP connection.
 
 The session browser uses `session/list` when the agent supports it. Both the
 browser and `--resume` prefer `session/load` for agents that advertise
