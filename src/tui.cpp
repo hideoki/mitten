@@ -455,6 +455,10 @@ private:
       say("Wait until the agent is idle to restart it.");
       return;
     }
+    if (state == State::Ready && argument.empty() && !client_.can_reopen_sessions()) {
+      say("This agent does not support reopening sessions. Use M-x restart-agent new to start a new conversation.");
+      return;
+    }
     auto command = load_command_();
     if (!command) {
       say("Could not reload the agent preset: " + command.error());
@@ -488,17 +492,17 @@ private:
     if (!batch.disconnect_reason.empty()) {
       client_.disconnected(std::move(batch.disconnect_reason));
     }
-    if (restart_session_ && !client_.session_id().empty()) {
-      if (active_session_ == client_.session_id() && client_.replays_session_history()) {
-        transcript_ = Transcript{};
-      }
-      restart_session_.reset();
-    }
-    if (!restart_session_ && active_session_ != client_.session_id()) {
-      active_session_ = client_.session_id();
+    const auto session_id = client_.session_id();
+    const bool restarted = restart_session_ && !session_id.empty();
+    const bool started_fresh = restarted && restart_session_->empty();
+    if (restarted) restart_session_.reset();
+    if (!restart_session_ && (started_fresh || active_session_ != session_id)) {
+      active_session_ = session_id;
       transcript_ = Transcript{};
       tool_browser_.reset();
       attachments_.clear();
+    } else if (restarted && client_.replays_session_history()) {
+      transcript_ = Transcript{};
     }
     const auto deleted = client_.take_deleted_session();
     if (session_browser_ && session_browser_->deleting && client_.state() != State::DeletingSession) {
@@ -1156,7 +1160,7 @@ private:
     std::vector<Row> rows;
     if (browser.confirm_delete) {
       const auto& target = browser.entries[browser.selected];
-      wrap(rows, "Permanently delete this session?", width, ATTENTION, true);
+      wrap(rows, "Remove this session from the session list?", width, ATTENTION, true);
       if (target.title) wrap(rows, *target.title, width);
       wrap(rows, "Session  " + target.session_id, width);
       wrap(rows, target.cwd, width, MUTED);
@@ -1330,9 +1334,9 @@ private:
       }
     } else if (session_browser_) {
       if (session_browser_->confirm_delete) {
-        footer = "y delete permanently · n/Esc keep";
+        footer = "y remove · n/Esc keep";
       } else if (session_browser_->deleting) {
-        footer = "Deleting session…";
+        footer = "Removing session…";
       } else {
         footer = session_browser_->next_cursor ? "↑/↓ select · Enter open · Tab scope · n more · Esc close"
                                                : "↑/↓ select · Enter open · Tab scope · Esc close";
@@ -1353,7 +1357,7 @@ private:
     const bool show_delete = session_browser_ && !session_browser_->confirm_delete && !session_browser_->deleting &&
                              !session_browser_->waiting && !session_browser_->entries.empty() &&
                              !permission && !form_editor_ && client_.can_delete_sessions() && !ctrl_x_;
-    layout.push_back(text(queued + (show_delete ? "d delete · " : "") + footer) | color(MUTED));
+    layout.push_back(text(queued + (show_delete ? "d remove · " : "") + footer) | color(MUTED));
     return hbox({text("  "), vbox(std::move(layout)) | flex, text("  ")});
   }
 

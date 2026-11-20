@@ -12,6 +12,7 @@ namespace {
 
 constexpr int PROTOCOL_VERSION = 1;
 constexpr int AUTH_REQUIRED = -32000;
+constexpr int SESSION_NOT_FOUND = -32002;
 constexpr int REQUEST_CANCELLED = -32800;
 
 }  // namespace
@@ -470,7 +471,7 @@ void Client::replace_config(const std::vector<rpc::Raw>& options) {
 }
 
 bool Client::load_session(const SessionInfo& session) {
-  if (!can_load_sessions_ && !can_resume_sessions_) {
+  if (!can_reopen_sessions()) {
     report("This agent does not support reopening sessions (loadSession or sessionCapabilities.resume).");
     return false;
   }
@@ -718,9 +719,10 @@ void Client::on_response(const rpc::Incoming& message) {
     const bool closing = state_ == State::ClosingSession;
     const auto method = closing ? "session/close" : "session/delete";
     auto target = std::exchange(deleting_session_, {});
-    if (message.error) {
+    const bool already_absent = message.error && message.error->code == SESSION_NOT_FOUND;
+    if (message.error && !already_absent) {
       report("Agent error " + std::to_string(message.error->code) + ": " + message.error->message);
-    } else if (!rpc::read<EmptySessionResult>(message.result.str)) {
+    } else if (!already_absent && !rpc::read<EmptySessionResult>(message.result.str)) {
       report("Invalid " + std::string(method) + " response");
     } else {
       if (closing || *target == session_id_) {
@@ -731,7 +733,8 @@ void Client::on_response(const rpc::Incoming& message) {
         clear_session_data();
       }
       if (closing) {
-        report("Session closed. Use M-x sessions to reopen it.");
+        report(can_list_sessions_ && can_reopen_sessions() ? "Session closed. Use M-x sessions to reopen it."
+                                                           : "Session closed.");
       } else {
         deleted_session_ = std::move(target);
       }
@@ -819,7 +822,7 @@ void Client::on_response(const rpc::Incoming& message) {
         can_delete_sessions_ = session.delete_ && rpc::read<EmptySessionResult>(session.delete_->str).has_value();
       }
       can_list_sessions_ = capabilities.session_capabilities && capabilities.session_capabilities->list.has_value();
-      if (load_target_ && !can_load_sessions_ && !can_resume_sessions_) {
+      if (load_target_ && !can_reopen_sessions()) {
         state_ = State::Failed;
         status_ = "Setup failed";
         report("This agent does not support reopening sessions (loadSession or sessionCapabilities.resume).");

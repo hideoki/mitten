@@ -40,7 +40,7 @@ reads the first file it finds. All three use the same fields.
 ### MCP servers
 
 Add `mcp_servers` to an agent preset to pass connection details to the agent
-when it creates or loads a session.
+when it creates or reopens a session.
 
 ```yaml
 agents:
@@ -62,16 +62,21 @@ The default transport is `stdio` and requires an absolute command path. Its
 ## Restart the agent
 
 Use `M-x restart-agent` while the agent is idle or disconnected. Mitten
-reloads the preset, restarts the agent, and reopens the current session with
-the updated MCP configuration. A preset that cannot be loaded leaves the
-current agent running. If you launched with an explicit command, Mitten
+reloads the preset, restarts the agent, and reopens the session with the
+updated MCP configuration. If mitten cannot load the preset, it keeps the
+current agent running. If you launched with an explicit command, mitten
 starts that command again with the same arguments.
 
-The agent must support reopening sessions. Agents that support `session/load`
-replay the transcript. When the agent uses `session/resume`, Mitten keeps the
-transcript already on screen. If reopening fails, fix the configuration and
-retry `M-x restart-agent`, or use `M-x restart-agent new` to start a fresh
-conversation. With no open session, restarting starts a fresh conversation.
+Reopening requires `session/load` or `session/resume`. With `session/load`,
+the agent replays the transcript. With `session/resume`, mitten keeps the
+transcript already on screen. If the current agent is idle and does not
+support either method, mitten keeps it running.
+
+If reopening fails, use the error message to diagnose the failure and retry
+`M-x restart-agent`. Use `M-x restart-agent new` to restart the agent and start
+a new conversation. Mitten clears the previous transcript and queued
+attachments when the new session opens. If there is no session to reopen,
+`M-x restart-agent` also starts a new conversation.
 
 ## Resume a session
 
@@ -98,7 +103,7 @@ the switch fails, the current conversation and queued attachments stay
 available. A replay exceeding 65,536 updates or 64 MiB of buffered data fails
 with a buffer-limit message.
 
-## Start, close, or delete a session
+## Start, close, or remove a session
 
 Use `M-x new-session` while the agent is idle, including after closing a
 session. The new conversation uses the current session directory and the same
@@ -106,15 +111,17 @@ agent and MCP configuration. After creation succeeds, Mitten switches the
 transcript to the new conversation. The previous session remains available
 through the agent's session list when supported.
 
-Use `M-x close-session` while the agent is idle to close the active session
-and release its resources. The saved conversation can be reopened from
-`M-x sessions` or with `--resume`.
+If the agent supports `session/close`, use `M-x close-session` while the
+agent is idle to close the active session and release its resources. If the
+agent supports reopening, use `--resume` to reopen the saved conversation.
+If it also supports listing, you can select the session in `M-x sessions`.
 
-To permanently delete a saved session, highlight it in `M-x sessions` and
-press `d`. Check the title, session ID, and directory, then press `y` to
-confirm or `n` or Escape to keep it. Mitten removes the entry after the
-agent confirms deletion. Deleting the active session also closes it.
-These actions require the agent's corresponding ACP capability.
+If the agent supports `session/delete`, highlight a saved session in
+`M-x sessions` and press `d`. Check the title, session ID, and directory.
+Press `y` to remove the session from the list, or press `n` or Escape to keep
+it. The agent may keep the conversation data after removing the session
+from the list. If you remove the active session, mitten clears the
+conversation view.
 
 ## Session settings
 
@@ -195,8 +202,10 @@ type the argument before pressing Enter. Escape or C-g closes the palette
 and returns to your draft. Use `M-x help` to list the local commands,
 agent commands, and keybindings.
 
-Type `/` in the prompt to see commands advertised by the agent. Tab completes
-the first matching suggestion. Enter sends the slash command to the agent.
+Use the command palette for mitten commands. For example, use `M-x quit`
+in place of the former `/quit` command. Mitten sends slash commands to the
+agent. Type `/` in the prompt to see the agent's advertised commands and
+press Tab to complete the first match.
 
 When a permission request opens, read the tool details and the agent's options.
 Use Up or Down to choose an option, then press Enter. Page Up and Page Down

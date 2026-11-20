@@ -395,6 +395,7 @@ TEST_F(AcpV1Resume, RejectsAnExplicitlyDisabledLoadSessionCapability) {
 TEST_F(AcpV1Resume, ResumesWithTheAdvertisedCapabilityAndKeepsTheSessionId) {
   initialize(R"({"protocolVersion":1,"agentCapabilities":{"sessionCapabilities":{"resume":{}}}})");
   ASSERT_EQ(client.state(), State::LoadingSession);
+  EXPECT_TRUE(client.can_reopen_sessions());
   EXPECT_FALSE(client.replays_session_history());
   EXPECT_EQ(
       sent.back(),
@@ -604,6 +605,7 @@ TEST_F(AcpV1, ClosesAnIdleSessionAndCanReopenItFromTheList) {
   initialize(
       R"({"protocolVersion":1,"agentCapabilities":{"loadSession":true,"sessionCapabilities":{"list":{},"close":{}}}})");
   reply(R"({"sessionId":"session"})");
+  EXPECT_TRUE(client.can_reopen_sessions());
   ASSERT_TRUE(client.close_session());
   EXPECT_EQ(sent.back(),
             R"({"jsonrpc":"2.0","id":3,"method":"session/close","params":{"sessionId":"session"}})");
@@ -633,6 +635,16 @@ TEST_F(AcpV1, ClosesAnIdleSessionAndCanReopenItFromTheList) {
   EXPECT_EQ(client.session_id(), "session");
 }
 
+TEST_F(AcpV1, TreatsAnUnknownSessionAsAlreadyClosed) {
+  initialize(R"({"protocolVersion":1,"agentCapabilities":{"sessionCapabilities":{"close":{}}}})");
+  reply(R"({"sessionId":"session"})");
+  ASSERT_TRUE(client.close_session());
+  client.receive(R"({"jsonrpc":"2.0","id":3,"error":{"code":-32002,"message":"Unknown session"}})");
+  EXPECT_EQ(client.state(), State::Closed);
+  EXPECT_TRUE(client.session_id().empty());
+  EXPECT_FALSE(client.submit("No open session"));
+}
+
 TEST_F(AcpV1, DeletesOnlyTheRequestedSessionAndWaitsForAcknowledgment) {
   initialize(R"({"protocolVersion":1,"agentCapabilities":{"sessionCapabilities":{"delete":{}}}})");
   reply(R"({"sessionId":"session"})");
@@ -658,9 +670,26 @@ TEST_F(AcpV1, DeletesOnlyTheRequestedSessionAndWaitsForAcknowledgment) {
   EXPECT_TRUE(client.session_id().empty());
 }
 
+TEST_F(AcpV1, TreatsAnUnknownSessionAsAlreadyDeleted) {
+  initialize(R"({"protocolVersion":1,"agentCapabilities":{"sessionCapabilities":{"delete":{}}}})");
+  reply(R"({"sessionId":"session"})");
+  ASSERT_TRUE(client.delete_session("past"));
+  client.receive(R"({"jsonrpc":"2.0","id":3,"error":{"code":-32002,"message":"Unknown session"}})");
+  EXPECT_EQ(client.take_deleted_session(), "past");
+  EXPECT_EQ(client.state(), State::Ready);
+  EXPECT_EQ(client.session_id(), "session");
+
+  ASSERT_TRUE(client.delete_session("session"));
+  client.receive(R"({"jsonrpc":"2.0","id":4,"error":{"code":-32002,"message":"Unknown session"}})");
+  EXPECT_EQ(client.take_deleted_session(), "session");
+  EXPECT_EQ(client.state(), State::Closed);
+  EXPECT_TRUE(client.session_id().empty());
+}
+
 TEST_F(AcpV1, SkipsUnsupportedSessionMutations) {
   initialize(R"({"protocolVersion":1,"agentCapabilities":{"sessionCapabilities":{"close":null,"delete":null}}})");
   reply(R"({"sessionId":"session"})");
+  EXPECT_FALSE(client.can_reopen_sessions());
   EXPECT_FALSE(client.can_delete_sessions());
   EXPECT_FALSE(client.delete_session("past"));
   EXPECT_FALSE(client.close_session());

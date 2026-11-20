@@ -41,10 +41,10 @@ Glaze maps the C++ member names to the case used by the ACP v1 wire format.
 
 The client requests protocol version 1 and advertises the capabilities it
 implements. It requires the agent to select version 1 before it opens a
-session. Both `session/new` and `session/load` include the preset's configured
-MCP servers. Updates for other session IDs are ignored. Early updates
-are buffered during `session/new` and applied once the agent returns the
-matching session ID.
+session. The client includes the preset's MCP servers in `session/new`,
+`session/load`, and `session/resume` requests. Updates for other session IDs
+are ignored. The client buffers early updates during `session/new` and
+applies them once the agent returns the matching session ID.
 
 The session browser uses `session/list` when the agent supports it. Both the
 browser and `--resume` prefer `session/load` for agents that advertise
@@ -55,10 +55,10 @@ A successful switch replaces the displayed transcript, clears queued
 attachments, and adopts the target's working directory. A failed switch
 preserves the current conversation.
 
-The client buffers up to 65,536 updates and 64 MiB of session IDs and update
-payloads while waiting for `session/new`, `session/load`, or `session/resume` to finish. Exceeding
-either limit fails the operation. Replay includes user messages. Live user
-prompts are displayed when submitted.
+While waiting for `session/new`, `session/load`, or `session/resume`, the client
+buffers up to 65,536 updates and 64 MiB of session IDs and update payloads.
+Exceeding either limit fails the operation. Replay includes user messages.
+The client displays live user prompts when you submit them.
 
 The client advertises session notices and compaction support. Notices appear
 as live transcript entries. Compaction updates and streamed summary blocks
