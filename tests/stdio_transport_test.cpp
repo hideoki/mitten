@@ -63,6 +63,15 @@ TEST(StdioTransport, ReportsAnIncompleteMessageAtEof) {
   EXPECT_NE(batch.disconnect_reason.find("during a JSON-RPC message"), std::string::npos);
 }
 
+TEST(StdioTransport, ReportsClosedAgentInputWithoutTerminatingTheClient) {
+  StdioTransport transport(
+      {.argv = {"/bin/sh", "-c", "exec 0<&-; printf 'ready\\n'; exec sleep 30"}}, [] {});
+  ASSERT_EQ(collect(transport, 1).messages.size(), 1);
+  ASSERT_TRUE(transport.send("request"));
+  const auto batch = collect(transport, 0, true);
+  EXPECT_TRUE(batch.disconnect_reason.contains("Write to agent:"));
+}
+
 TEST(StdioTransport, CapturesTheFinalStderrTailAfterStdoutCloses) {
   StdioTransport transport(
       {.argv = {"/bin/sh", "-c",

@@ -2,6 +2,7 @@
 
 #include <fcntl.h>
 #include <poll.h>
+#include <pthread.h>
 #include <signal.h>
 #include <spawn.h>
 #include <sys/wait.h>
@@ -63,11 +64,17 @@ struct Pipe {
 
   Pipe() {
     int pair[2];
+#if defined(__linux__)
+    check_syscall(pipe2(pair, O_CLOEXEC), "Create agent pipe");
+#else
     check_syscall(pipe(pair), "Create agent pipe");
+#endif
     read_end.reset(pair[0]);
     write_end.reset(pair[1]);
+#if !defined(__linux__)
     check_syscall(fcntl(pair[0], F_SETFD, FD_CLOEXEC), "Set close-on-exec");
     check_syscall(fcntl(pair[1], F_SETFD, FD_CLOEXEC), "Set close-on-exec");
+#endif
   }
 };
 
@@ -236,7 +243,9 @@ void StdioTransport::run(std::stop_token stop, AgentCommand command) {
   make_nonblocking(input.write_end);
   make_nonblocking(output.read_end);
   make_nonblocking(errors.read_end);
+#if defined(__APPLE__)
   check_syscall(fcntl(input.write_end.get(), F_SETNOSIGPIPE, 1), "Disable SIGPIPE on agent input");
+#endif
 
   SpawnOptions options;
   check_error(posix_spawn_file_actions_adddup2(&options.files, input.read_end.get(), STDIN_FILENO), "Redirect stdin");
@@ -245,8 +254,14 @@ void StdioTransport::run(std::stop_token stop, AgentCommand command) {
   check_error(posix_spawn_file_actions_adddup2(&options.files, errors.write_end.get(), STDERR_FILENO),
               "Redirect stderr");
   check_error(posix_spawnattr_setpgroup(&options.attributes, 0), "Set agent process group");
-  check_error(posix_spawnattr_setflags(&options.attributes, POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_CLOEXEC_DEFAULT),
-              "Set agent spawn flags");
+  short flags = POSIX_SPAWN_SETPGROUP;
+#if defined(__APPLE__)
+  flags |= POSIX_SPAWN_CLOEXEC_DEFAULT;
+#elif defined(__linux__)
+  check_error(posix_spawn_file_actions_addclosefrom_np(&options.files, STDERR_FILENO + 1),
+              "Close inherited agent file descriptors");
+#endif
+  check_error(posix_spawnattr_setflags(&options.attributes, flags), "Set agent spawn flags");
 
   std::vector<char*> argv;
   for (auto& arg : command.argv) {
@@ -280,6 +295,15 @@ void StdioTransport::run(std::stop_token stop, AgentCommand command) {
   input.read_end.reset();
   output.write_end.reset();
   errors.write_end.reset();
+
+#if defined(__linux__)
+  // Keep SIGPIPE blocked until this worker exits so writes report EPIPE.
+  // Block it after spawning so the agent inherits the original signal mask.
+  sigset_t blocked;
+  sigemptyset(&blocked);
+  sigaddset(&blocked, SIGPIPE);
+  check_error(pthread_sigmask(SIG_BLOCK, &blocked, nullptr), "Block SIGPIPE in agent I/O worker");
+#endif
 
   std::string frame;
   std::size_t written = 0;
