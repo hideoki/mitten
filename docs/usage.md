@@ -14,8 +14,8 @@ If the Codex ACP adapter is on your `PATH`, start it with the following command.
 ```
 
 If the agent requires sign-in, use its usual sign-in flow before starting
-mitten. In the TUI, `/auth` lists any methods that the agent handles through ACP.
-Use `/auth ID` to start one of those methods.
+mitten. In the TUI, `M-x auth` lists any methods that the agent handles through ACP.
+Use `M-x auth ID` to start one of those methods.
 
 ## Agent presets
 
@@ -61,12 +61,12 @@ The default transport is `stdio` and requires an absolute command path. Its
 
 ## Resume a session
 
-Use `/sessions` while the agent is idle to browse conversations for the current
+Use `M-x sessions` while the agent is idle to browse conversations for the current
 directory. Use Up or Down to select a conversation and Enter to load it. Press
 Tab to switch between the current directory and all directories, `n` to fetch
 the next page when available, or Escape to leave the list.
 
-Run `/status` in an open conversation to see its session ID. To resume it,
+Run `M-x status` in an open conversation to see its session ID. To resume it,
 start mitten from the session's working directory and use the same agent.
 
 ```sh
@@ -82,13 +82,13 @@ updates or 64 MiB of buffered data fails with a buffer-limit message.
 
 ## Session settings
 
-Use `/config` while the agent is idle to see the settings it provides, such
+Use `M-x config` while the agent is idle to see the settings it provides, such
 as the model, reasoning level, or operating mode. Press Enter to open a
 setting and Enter again to apply the selected value. Escape goes back.
 
 ## Tool details
 
-Use `/tools` to browse tool calls in the current conversation. Press Enter to
+Use `M-x tools` to browse tool calls in the current conversation. Press Enter to
 inspect a call's reported output, file locations, and diffs. Use Page Up and
 Page Down to scroll and Escape to return. The permission prompt also shows
 any diff the agent supplies for the requested call. A marker identifies a
@@ -97,15 +97,15 @@ final line that has no terminating newline.
 ## Progress and context
 
 During a turn, the agent's reported plan shows how many steps are complete
-and which step is in progress. Use `/plan` for the full plan. The header shows
+and which step is in progress. Use `M-x plan` for the full plan. The header shows
 `Ctx` and the last reported context-window percentage, or a dash until the
-agent reports usage. `/status` shows the token counts when available.
+agent reports usage. `M-x status` shows the token counts when available.
 
 ## Attach files
 
-Use `/attach PATH` to queue a file for the next prompt. Relative paths are
+Use `M-x attach PATH` to queue a file for the next prompt. Relative paths are
 resolved from the active session's working directory. Enter the path as it
-appears, including spaces. Use `/detach` to clear the queue.
+appears, including spaces. Use `M-x detach` to clear the queue.
 
 Files are sent as resource links. When an agent supports image prompts, PNG,
 JPEG, GIF, and WebP files are embedded as images. Embedded images may be up
@@ -141,14 +141,21 @@ C-g from anywhere in the form to cancel it.
 | Cut to the end of a line or paste the last cut | C-k, C-y |
 | Scroll the conversation | M-v, C-v, Page Up, Page Down, or mouse wheel |
 | Follow new output | M-> or scroll to the end |
-| Complete the first slash command suggestion | Tab |
+| Open the local command palette | M-x |
+| Complete the selected local command or first agent slash command | Tab |
 | Cancel the current turn | C-g or C-c |
-| Exit and stop the agent | C-x C-c or `/quit` |
+| Exit and stop the agent | C-x C-c or `M-x quit` |
 
-Type `/` to see command suggestions. `/help` lists the local commands and commands
-advertised by the agent. Use `/status` to see the connection state and session ID.
-If a local command and an agent command have the same name, type two slashes.
-For example, `//status` sends `/status` to the agent.
+Press M-x (typically Alt+x or Option+x) to open the local command palette.
+Type a command name to filter its suggestions. Use Up and Down or C-p and C-n
+to select a suggestion, Tab to complete its name, and Enter to run it.
+For a command that takes an argument, such as `attach`, press Tab and then
+type the argument before pressing Enter. Escape or C-g closes the palette
+and returns to your draft. Use `M-x help` to list the local commands,
+agent commands, and keybindings.
+
+Type `/` in the prompt to see commands advertised by the agent. Tab completes
+the first matching suggestion. Enter sends the slash command to the agent.
 
 When a permission request opens, read the tool details and the agent's options.
 Use Up or Down to choose an option, then press Enter. Page Up and Page Down

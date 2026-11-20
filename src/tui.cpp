@@ -32,24 +32,24 @@ const Color ACCENT = Color::CyanLight;
 const Color MUTED = Color::GrayLight;
 const Color ATTENTION = Color::YellowLight;
 
-struct SlashCommand {
+struct CommandSuggestion {
   std::string_view name;
   std::string_view description;
   bool accepts_argument = false;
 };
 
 constexpr std::array LOCAL_COMMANDS{
-    SlashCommand{"help", "Show keybindings and slash commands"},
-    SlashCommand{"status", "Show connection and session details"},
-    SlashCommand{"sessions", "List and reopen sessions"},
-    SlashCommand{"config", "Change model, mode and session settings"},
-    SlashCommand{"tools", "Inspect tool calls, output and diffs"},
-    SlashCommand{"plan", "Show the agent's execution plan"},
-    SlashCommand{"attach", "Attach a file to the next prompt", true},
-    SlashCommand{"detach", "Clear attachments from the next prompt"},
-    SlashCommand{"cancel", "Cancel the current turn"},
-    SlashCommand{"auth", "List sign-in methods or authenticate with /auth ID", true},
-    SlashCommand{"quit", "Exit mitten and stop the agent"},
+    CommandSuggestion{"help", "Show keybindings and slash commands"},
+    CommandSuggestion{"status", "Show connection and session details"},
+    CommandSuggestion{"sessions", "List and reopen sessions"},
+    CommandSuggestion{"config", "Change model, mode and session settings"},
+    CommandSuggestion{"tools", "Inspect tool calls, output and diffs"},
+    CommandSuggestion{"plan", "Show the agent's execution plan"},
+    CommandSuggestion{"attach", "Attach a file to the next prompt", true},
+    CommandSuggestion{"detach", "Clear attachments from the next prompt"},
+    CommandSuggestion{"cancel", "Cancel the current turn"},
+    CommandSuggestion{"auth", "List sign-in methods or authenticate with auth ID", true},
+    CommandSuggestion{"quit", "Exit mitten and stop the agent"},
 };
 
 constexpr std::string_view KEY_HELP =
@@ -57,7 +57,7 @@ constexpr std::string_view KEY_HELP =
     "C-a/C-e move to line ends · C-b/C-f move the cursor · M-b/M-f move by word\n"
     "C-p/C-n move by line · C-d/C-h delete · C-k cuts to the end of the line · C-y pastes\n"
     "M-v and C-v scroll by page · mouse wheel scrolls by line · M-> follows new output\n"
-    "Tab completes a slash command · C-g or C-c cancels · C-x C-c exits";
+    "M-x opens local commands · Tab completes a command · C-g or C-c cancels · C-x C-c exits";
 
 std::string display_text(std::string_view input, bool multiline = true) {
   std::string output;
@@ -363,9 +363,12 @@ public:
     screen_.ForceHandleCtrlC(false);
     auto options = InputOption::Default();
     options.cursor_position = &cursor_;
-    input_ = Input(&draft_, "Type a prompt or /help", options);
+    input_ = Input(&draft_, "Type a prompt", options);
     options.cursor_position = &form_cursor_;
     form_input_ = Input(&form_text_, "Enter a value", options);
+    options.cursor_position = &palette_cursor_;
+    options.multiline = false;
+    palette_input_ = Input(&palette_query_, "Local command", options);
   }
 
   int run() {
@@ -468,24 +471,14 @@ private:
     transcript_.follow();
   }
 
-  std::vector<SlashCommand> suggestions() const {
-    std::vector<SlashCommand> matches;
+  std::vector<CommandSuggestion> agent_suggestions() const {
+    std::vector<CommandSuggestion> matches;
     if (!draft_.starts_with('/') || draft_.find_first_of(" \t\n") != std::string::npos) {
       return matches;
     }
-    const bool agent_only = draft_.starts_with("//");
-    const auto prefix = std::string_view(draft_).substr(agent_only ? 2 : 1);
-    if (!agent_only) {
-      for (auto entry : LOCAL_COMMANDS) {
-        if (entry.name.starts_with(prefix)) {
-          matches.push_back(entry);
-        }
-      }
-    }
+    const auto prefix = std::string_view(draft_).substr(1);
     for (const auto& command : client_.commands()) {
-      if (!command.name.empty() && command.name.starts_with(prefix) &&
-          (agent_only ||
-           std::ranges::find(LOCAL_COMMANDS, command.name, &SlashCommand::name) == LOCAL_COMMANDS.end())) {
+      if (!command.name.empty() && command.name.starts_with(prefix)) {
         matches.push_back({command.name, command.description, command.input.has_value()});
       }
     }
@@ -494,9 +487,9 @@ private:
 
   void show_help() {
     std::string help{KEY_HELP};
-    help += "\n\nLocal commands";
+    help += "\n\nLocal commands (M-x)";
     for (const auto& command : LOCAL_COMMANDS) {
-      help += "\n/" + std::string(command.name) + "  " + std::string(command.description);
+      help += "\n" + std::string(command.name) + "  " + std::string(command.description);
     }
     if (!client_.commands().empty()) {
       help += "\n\nAgent commands";
@@ -507,7 +500,6 @@ private:
         }
         help += "  " + command.description;
       }
-      help += "\nUse //command to send a slash command directly to the agent.";
     }
     say(std::move(help));
   }
@@ -538,26 +530,20 @@ private:
     say("Queued " + path.filename().string());
   }
 
-  void submit() {
-    const bool empty_prompt = draft_.find_first_not_of(" \r\n\t") == std::string::npos;
-    if (empty_prompt && attachments_.empty()) {
-      return;
-    }
-    const auto last = draft_.find_last_not_of(" \t");
-    const auto command = std::string_view(draft_).substr(0, last + 1);
-    if (command == "/quit") {
+  void run_local_command(std::string_view command, std::string_view argument) {
+    if (command == "quit") {
       screen_.Exit();
-    } else if (command == "/help") {
+    } else if (command == "help") {
       show_help();
-    } else if (command == "/status") {
+    } else if (command == "status") {
       say("ACP v1 · " + agent_name() + "\n" + std::string(client_.status()) +
           (client_.session_id().empty() ? "" : "\nSession  " + std::string(client_.session_id())) + "\n" +
           context_label(true));
-    } else if (command == "/sessions") {
+    } else if (command == "sessions") {
       if (client_.list_sessions(false)) {
         session_browser_.emplace();
       }
-    } else if (command == "/config") {
+    } else if (command == "config") {
       if (client_.state() != State::Ready) {
         say("Wait until the agent is ready to change settings.");
       } else if (client_.config_options().empty()) {
@@ -565,47 +551,104 @@ private:
       } else {
         config_browser_ = ConfigBrowser{client_.config_options(), {}};
       }
-    } else if (command == "/tools") {
+    } else if (command == "tools") {
       if (transcript_.tools().empty()) {
         say("No tool calls in this conversation.");
       } else {
         tool_browser_.emplace();
       }
-    } else if (command == "/plan") {
+    } else if (command == "plan") {
       std::string plan;
       for (const auto& entry : client_.plan()) {
         if (!plan.empty()) plan += '\n';
         plan += "[" + entry.status + "] " + entry.content;
       }
       say(plan.empty() ? "The agent has not reported a plan." : std::move(plan));
-    } else if (command == "/attach") {
-      say("Use /attach PATH to attach a file to the next prompt.");
-    } else if (command.starts_with("/attach ")) {
-      attach(std::string_view(draft_).substr(8));
-    } else if (command == "/detach") {
+    } else if (command == "attach") {
+      if (argument.empty()) {
+        say("Use M-x attach PATH to attach a file to the next prompt.");
+      } else {
+        attach(argument);
+      }
+    } else if (command == "detach") {
       attachments_.clear();
-    } else if (command == "/cancel") {
+    } else if (command == "cancel") {
       client_.cancel();
-    } else if (command == "/auth") {
+    } else if (command == "auth") {
+      if (!argument.empty()) {
+        client_.authenticate(argument.substr(0, argument.find_last_not_of(" \t") + 1));
+        return;
+      }
       std::string text = "Sign in with the agent before starting mitten.";
       for (const auto& method : client_.auth_methods()) {
         if (!method.type || *method.type == "agent") {
-          text += "\n/auth " + method.id + "  " + method.name;
+          text += "\nM-x auth " + method.id + "  " + method.name;
         }
       }
       say(std::move(text));
-    } else if (command.starts_with("/auth ")) {
-      auto id = command.substr(6);
-      id.remove_prefix(std::min(id.find_first_not_of(' '), id.size()));
-      client_.authenticate(id);
-    } else if (client_.submit(empty_prompt ? "" : draft_.starts_with("//") ? draft_.substr(1) : draft_, attachments_)) {
-      attachments_.clear();
-      transcript_.follow();
-    } else {
+    }
+  }
+
+  void submit() {
+    const bool empty_prompt = draft_.find_first_not_of(" \r\n\t") == std::string::npos;
+    if ((empty_prompt && attachments_.empty()) || !client_.submit(empty_prompt ? "" : draft_, attachments_)) {
       return;
     }
+    attachments_.clear();
+    transcript_.follow();
     draft_.clear();
     cursor_ = 0;
+  }
+
+  std::vector<CommandSuggestion> local_suggestions() const {
+    const auto separator = palette_query_.find_first_of(" \t");
+    const auto name = std::string_view(palette_query_).substr(0, separator);
+    const bool has_argument = palette_query_.find_first_not_of(" \t", separator) != std::string::npos;
+    std::vector<CommandSuggestion> matches;
+    for (const auto& entry : LOCAL_COMMANDS) {
+      if (separator == std::string::npos ? entry.name.starts_with(name)
+                                        : entry.name == name && (!has_argument || entry.accepts_argument)) {
+        matches.push_back(entry);
+      }
+    }
+    return matches;
+  }
+
+  void handle_palette(Event event) {
+    if (event == Event::Escape || event == Event::CtrlG || event == Event::CtrlC || event == Event::AltX) {
+      palette_open_ = false;
+      return;
+    }
+    const bool selecting =
+        event == Event::ArrowUp || event == Event::CtrlP || event == Event::ArrowDown || event == Event::CtrlN;
+    if (selecting || event == Event::Tab || event == Event::Return) {
+      const auto matches = local_suggestions();
+      if (matches.empty()) return;
+      if (selecting) {
+        palette_selected_ = move_selection(event, palette_selected_, static_cast<int>(matches.size()), 1);
+      } else {
+        const auto& match = matches[palette_selected_];
+        const auto separator = palette_query_.find_first_of(" \t");
+        if (event == Event::Tab && separator == std::string::npos) {
+          palette_query_ = match.name;
+          if (match.accepts_argument) palette_query_ += ' ';
+          palette_cursor_ = static_cast<int>(palette_query_.size());
+          palette_selected_ = 0;
+        } else if (event == Event::Return) {
+          const auto start = palette_query_.find_first_not_of(" \t", separator);
+          const auto argument = std::string_view(palette_query_).substr(std::min(start, palette_query_.size()));
+          palette_open_ = false;
+          run_local_command(match.name, argument);
+        }
+      }
+      return;
+    }
+
+    const auto previous = palette_query_;
+    if (event == Event::CtrlH) event = Event::Backspace;
+    if (event == Event::CtrlD) event = Event::Delete;
+    palette_input_->OnEvent(event);
+    if (palette_query_ != previous) palette_selected_ = 0;
   }
 
   void move_choice(int step) {
@@ -821,6 +864,19 @@ private:
       handle_config(event);
       return true;
     }
+    if (!client_.permission() && !tool_browser_) {
+      if (palette_open_) {
+        handle_palette(event);
+        return true;
+      }
+      if (event == Event::AltX) {
+        palette_query_.clear();
+        palette_cursor_ = 0;
+        palette_selected_ = 0;
+        palette_open_ = true;
+        return true;
+      }
+    }
     if (event == Event::CtrlG || event == Event::CtrlC) {
       client_.cancel();
       return true;
@@ -866,10 +922,10 @@ private:
       return true;
     }
     if (event == Event::Tab) {
-      const auto matches = suggestions();
+      const auto matches = agent_suggestions();
       if (!matches.empty()) {
         const auto& first = matches.front();
-        draft_ = (draft_.starts_with("//") ? "//" : "/") + std::string(first.name);
+        draft_ = "/" + std::string(first.name);
         if (first.accepts_argument) {
           draft_ += ' ';
         }
@@ -1094,10 +1150,14 @@ private:
     const int width = std::max(2, columns - 4);
     const auto* permission = client_.permission();
     const bool modal = permission || form_editor_ || session_browser_ || config_browser_ || tool_browser_;
-    const auto matches = modal ? std::vector<SlashCommand>{} : suggestions();
-    const int input_height =
-        modal ? 0 : std::clamp(static_cast<int>(std::ranges::count(draft_, '\n')) + 1, 1, std::clamp(lines / 4, 1, 5));
-    const int matches_height = std::min(static_cast<int>(matches.size()), std::clamp(lines / 6, 0, 5));
+    const bool palette = palette_open_ && !modal;
+    const auto matches = modal ? std::vector<CommandSuggestion>{}
+                               : palette ? local_suggestions() : agent_suggestions();
+    const int draft_height =
+        std::clamp(static_cast<int>(std::ranges::count(draft_, '\n')) + 1, 1, std::clamp(lines / 4, 1, 5));
+    const int input_height = modal ? 0 : palette ? 1 : draft_height;
+    const int matches_height =
+        std::min(palette && matches.empty() ? 1 : static_cast<int>(matches.size()), std::clamp(lines / 6, 0, 5));
     const auto summary = modal ? std::string{} : plan_summary();
     pane_height_ = std::max(1, lines - 4 - input_height - matches_height - !summary.empty());
     Elements layout{render_header(width, permission || form_editor_ || client_.state() == State::Failed)};
@@ -1110,18 +1170,28 @@ private:
                      : tool_browser_    ? render_tools(width)
                                         : transcript_.render(width, pane_height_));
     layout.push_back(separator());
-    for (int index = 0; index < matches_height; ++index) {
-      const auto& match = matches[index];
-      const std::string name = (draft_.starts_with("//") ? "//" : "/") + std::string(match.name);
-      layout.push_back(hbox({text(display_text(name, false)) | color(ACCENT) | bold,
-                             text("  " + display_text(match.description, false)) | color(MUTED) | flex}));
-    }
-    if (!modal) {
+    if (palette) {
+      std::vector<Row> rows;
+      for (const auto& match : matches) {
+        rows.push_back({std::string(match.name) + "  " + std::string(match.description), MUTED});
+      }
+      if (rows.empty()) rows.push_back({"No matching local commands", MUTED});
+      if (matches_height > 0) {
+        layout.push_back(render_menu(rows, matches_height, matches.empty() ? -1 : palette_selected_));
+      }
+      layout.push_back(hbox({text("M-x ") | color(ACCENT) | bold, palette_input_->Render() | flex}));
+    } else if (!modal) {
+      for (int index = 0; index < matches_height; ++index) {
+        const auto& match = matches[index];
+        const std::string name = "/" + std::string(match.name);
+        layout.push_back(hbox({text(display_text(name, false)) | color(ACCENT) | bold,
+                               text("  " + display_text(match.description, false)) | color(MUTED) | flex}));
+      }
       layout.push_back(hbox({text("› ") | color(ACCENT) | bold, input_->Render() | flex}) |
                        size(HEIGHT, EQUAL, input_height));
     }
 
-    const char* footer = "Enter send · C-g cancel · M-v/C-v scroll · /help";
+    const char* footer = "Enter send · C-g cancel · M-v/C-v scroll · M-x local commands";
     if (permission) {
       footer = "↑/↓ select · Enter confirm · PgUp/PgDn scroll · C-g cancel";
     } else if (form_editor_) {
@@ -1143,8 +1213,10 @@ private:
       footer = "↑/↓ select · Enter confirm · Esc back · C-g close";
     } else if (tool_browser_) {
       footer = tool_browser_->details ? "PgUp/PgDn scroll · Esc back" : "↑/↓ select · Enter inspect · Esc close";
+    } else if (palette) {
+      footer = "↑/↓ select · Tab complete · Enter run · Esc close";
     } else if (!transcript_.following()) {
-      footer = "M-v/C-v scroll · M-> follow · /help";
+      footer = "M-v/C-v scroll · M-> follow · M-x local commands";
     }
     if (ctrl_x_) {
       footer = "C-x · press C-c to exit";
@@ -1169,6 +1241,11 @@ private:
   std::string form_text_;
   int form_cursor_ = 0;
   Component form_input_;
+  bool palette_open_ = false;
+  std::string palette_query_;
+  int palette_cursor_ = 0;
+  int palette_selected_ = 0;
+  Component palette_input_;
   std::string draft_;
   std::string kill_buffer_;
   int cursor_ = 0;

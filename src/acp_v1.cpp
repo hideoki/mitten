@@ -618,7 +618,7 @@ void Client::on_response(const rpc::Incoming& message) {
     if (can_authenticate || state_ == State::Authenticating) {
       state_ = State::AuthenticationRequired;
       status_ = "Authentication required";
-      report("Agent: " + error.message + "\nUse /auth to list available sign-in methods.");
+      report("Agent: " + error.message + "\nUse M-x auth to list available sign-in methods.");
     } else {
       auto description = "Agent error " + std::to_string(error.code) + ": " + error.message;
       if (state_ == State::LoadingSession && !session_id_.empty()) {

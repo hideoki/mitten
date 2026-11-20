@@ -317,6 +317,11 @@ TEST_F(AcpV1, AuthenticatesOnlyAdvertisedAgentMethods) {
       R"({"protocolVersion":1,"authMethods":[{"id":"shell","name":"Terminal","type":"terminal"},{"id":"agent","name":"Agent"}]})");
   client.receive(R"({"jsonrpc":"2.0","id":2,"error":{"code":-32000,"message":"Sign in"}})");
   ASSERT_EQ(client.state(), State::AuthenticationRequired);
+  const auto events = client.take_events();
+  ASSERT_FALSE(events.empty());
+  const auto* guidance = std::get_if<Message>(&events.back());
+  ASSERT_NE(guidance, nullptr);
+  EXPECT_TRUE(guidance->text.contains("M-x auth"));
   client.authenticate("shell");
   EXPECT_EQ(sent.size(), 2);
   client.authenticate("agent");
