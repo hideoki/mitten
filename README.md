@@ -1,5 +1,7 @@
 # mitten
 
+[![Tests](https://github.com/hideoki/mitten/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/hideoki/mitten/actions/workflows/tests.yml)
+
 **Mitten — A lightweight terminal frontend for AI agents.**
 
 Mitten is an Agent Client Protocol (ACP) v1 client for macOS and Debian 13.
@@ -54,3 +56,7 @@ CMake also fetches GoogleTest when tests are enabled.
 See [Usage](docs/usage.md) for presets, session browsing, prompt attachments,
 tool diffs, permissions, forms, and keybindings.
 See [Design](docs/design.md) for the message flow and implementation boundaries.
+
+## Development
+
+AI agents write the code for this project.

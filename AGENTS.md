@@ -44,6 +44,10 @@ Define dependencies and application targets in the root `CMakeLists.txt`.
 - Build and run relevant tests before completing implementation work. Verify actual application behavior when practical.
 - Report checks actually performed, failures and remaining limitations. Do not claim unverified behavior works.
 
+GitHub Actions runs the [Tests workflow](.github/workflows/tests.yml) on pushes to `main`,
+pull requests, and manual dispatches.
+Its two jobs build with CMake and run CTest on Debian 13 and macOS 26.
+
 ## Git
 
 - Check the current branch and `git status` before making changes. Preserve unrelated work and its staged state.
@@ -51,9 +55,3 @@ Define dependencies and application targets in the root `CMakeLists.txt`.
 - Do not add AI attribution, co-author trailers or generated-by signatures unless requested.
 - Do not push, merge or create release tags unless explicitly requested.
 - Keep build artifacts and temporary files out of commits.
-
-## Tools and communication
-
-- Use `pwd` when unsure of the working directory. Avoid changing to the current directory. Never use `git -C`.
-- Use `jq` for command-line JSON processing. Double-quote shell paths containing spaces.
-- Be concise, professional and factual. State relevant uncertainties and limitations.
