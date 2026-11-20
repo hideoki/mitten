@@ -3,6 +3,7 @@ add_executable(mitten_tests
     agent_config_test.cpp
     line_diff_test.cpp
     prompt_attachment_test.cpp
+    prompt_snippet_test.cpp
     stdio_transport_test.cpp
 )
 target_link_libraries(mitten_tests PRIVATE mitten_core GTest::gtest_main)

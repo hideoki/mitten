@@ -15,12 +15,14 @@
 #include "acp_v1.hpp"
 #include "line_diff.hpp"
 #include "prompt_attachment.hpp"
+#include "prompt_snippet.hpp"
 #include "stdio_transport.hpp"
 
 namespace mitten {
 namespace {
 
 using namespace ftxui;
+using acp_v1::ElicitationForm;
 using acp_v1::FormAction;
 using acp_v1::FormField;
 using acp_v1::FormValue;
@@ -48,6 +50,7 @@ constexpr std::array LOCAL_COMMANDS{
     CommandSuggestion{"config", "Change model, mode and session settings"},
     CommandSuggestion{"tools", "Inspect tool calls, output and diffs"},
     CommandSuggestion{"plan", "Show the agent's execution plan"},
+    CommandSuggestion{"snippet", "Insert a saved prompt snippet", true},
     CommandSuggestion{"attach", "Attach a file to the next prompt", true},
     CommandSuggestion{"detach", "Clear attachments from the next prompt"},
     CommandSuggestion{"cancel", "Cancel the current turn"},
@@ -390,8 +393,6 @@ public:
     auto options = InputOption::Default();
     options.cursor_position = &cursor_;
     input_ = Input(&draft_, "Type a prompt", options);
-    options.cursor_position = &form_cursor_;
-    form_input_ = Input(&form_text_, "Enter a value", options);
     options.cursor_position = &palette_cursor_;
     options.multiline = false;
     palette_input_ = Input(&palette_query_, "Local command", options);
@@ -430,6 +431,17 @@ private:
   };
 
   struct FormEditor {
+    explicit FormEditor(const ElicitationForm& form) {
+      auto options = InputOption::Default();
+      options.cursor_position = &cursor;
+      input = Input(&text, "Enter a value", options);
+      for (const auto& field : form.fields) {
+        if (field.initial) values.emplace(field.name, *field.initial);
+      }
+    }
+
+    FormEditor(FormEditor&&) = delete;
+
     enum class Mode { Review, Text, Choices };
     Mode mode = Mode::Review;
     acp_v1::FormValues values;
@@ -437,6 +449,16 @@ private:
     int choice = 0;
     std::vector<std::string> checked;
     std::string error;
+    std::string text;
+    int cursor = 0;
+    Component input;
+  };
+
+  struct SnippetEditor {
+    explicit SnippetEditor(PromptSnippet prompt) : snippet(std::move(prompt)), form(snippet.form) {}
+
+    PromptSnippet snippet;
+    FormEditor form;
   };
 
   acp_v1::Client make_client(std::string cwd, std::string session_id, std::vector<McpServer> servers) {
@@ -544,14 +566,10 @@ private:
     const auto form_sequence = client_.form_sequence();
     if (form_sequence != form_sequence_) {
       form_sequence_ = form_sequence;
-      form_editor_.reset();
-      form_text_.clear();
-      form_cursor_ = 0;
       if (const auto* form = client_.form()) {
-        form_editor_.emplace();
-        for (const auto& field : form->fields) {
-          if (field.initial) form_editor_->values.emplace(field.name, *field.initial);
-        }
+        form_editor_.emplace(*form);
+      } else {
+        form_editor_.reset();
       }
     }
   }
@@ -702,7 +720,45 @@ private:
     cursor_ = 0;
   }
 
-  std::vector<CommandSuggestion> local_suggestions() const {
+  void insert_draft(std::string_view text) {
+    draft_.insert(static_cast<std::size_t>(cursor_), text);
+    cursor_ += static_cast<int>(text.size());
+  }
+
+  void open_snippet(const std::filesystem::path& path) {
+    auto snippet = load_prompt_snippet(path);
+    if (!snippet) {
+      say(snippet.error());
+    } else if (snippet->form.fields.empty()) {
+      insert_draft(snippet->text);
+    } else {
+      snippet_editor_.emplace(std::move(*snippet));
+    }
+  }
+
+  std::optional<std::string_view> snippet_prefix() const {
+    const auto separator = palette_query_.find_first_of(" \t");
+    const std::string_view query(palette_query_);
+    if (separator == std::string::npos || query.substr(0, separator) != "snippet") return std::nullopt;
+    return query.substr(separator + 1);
+  }
+
+  std::vector<CommandSuggestion> local_suggestions() {
+    if (const auto prefix = snippet_prefix()) {
+      if (!snippet_files_) {
+        snippet_files_ = agent_config_directory().and_then(
+            [](const auto& directory) { return list_prompt_snippets(directory / "prompts"); });
+      }
+      std::vector<CommandSuggestion> matches;
+      if (*snippet_files_) {
+        const auto& files = snippet_files_->value();
+        for (auto it = files.lower_bound(*prefix); it != files.end() && it->first.starts_with(*prefix); ++it) {
+          matches.push_back({it->first, {}});
+        }
+      }
+      return matches;
+    }
+
     const auto separator = palette_query_.find_first_of(" \t");
     const auto name = std::string_view(palette_query_).substr(0, separator);
     const bool has_argument = palette_query_.find_first_not_of(" \t", separator) != std::string::npos;
@@ -731,7 +787,16 @@ private:
       } else {
         const auto& match = matches[palette_selected_];
         const auto separator = palette_query_.find_first_of(" \t");
-        if (event == Event::Tab && separator == std::string::npos) {
+        if (snippet_prefix()) {
+          if (event == Event::Tab) {
+            palette_query_ = "snippet " + std::string(match.name);
+            palette_cursor_ = static_cast<int>(palette_query_.size());
+            palette_selected_ = 0;
+          } else {
+            palette_open_ = false;
+            open_snippet(snippet_files_->value().find(match.name)->second);
+          }
+        } else if (separator == std::string::npos && (event == Event::Tab || match.name == "snippet")) {
           palette_query_ = match.name;
           if (match.accepts_argument) palette_query_ += ' ';
           palette_cursor_ = static_cast<int>(palette_query_.size());
@@ -855,8 +920,7 @@ private:
     }
   }
 
-  void store_form_value(const FormField& field, FormValue value) {
-    auto& editor = *form_editor_;
+  void store_form_value(FormEditor& editor, const FormField& field, FormValue value) {
     if (!acp_v1::valid_form_value(field, value)) {
       editor.error = "Check the value for " + field.title;
       return;
@@ -866,15 +930,14 @@ private:
     editor.error.clear();
   }
 
-  void handle_form_edit(const Event& event, const FormField& field) {
-    auto& editor = *form_editor_;
+  void handle_form_edit(const Event& event, FormEditor& editor, const FormField& field) {
     if (editor.mode == FormEditor::Mode::Text) {
       if (event != Event::Return) {
-        form_input_->OnEvent(event);
+        editor.input->OnEvent(event);
       } else if (field.type == FormField::Type::Text) {
-        store_form_value(field, form_text_);
-      } else if (const auto number = acp_v1::read_form_value(field.type, form_text_)) {
-        store_form_value(field, *number);
+        store_form_value(editor, field, editor.text);
+      } else if (const auto number = acp_v1::read_form_value(field.type, editor.text)) {
+        store_form_value(editor, field, *number);
       } else {
         editor.error = field.type == FormField::Type::Integer ? "Enter a 64-bit integer" : "Enter a number";
       }
@@ -885,22 +948,46 @@ private:
         move_selection(event, editor.choice, static_cast<int>(field.choices.size()), std::max(1, pane_height_ - 3));
     const auto& choice = field.choices[editor.choice];
     if (field.type == FormField::Type::Select && event == Event::Return) {
-      store_form_value(field, choice.value);
+      store_form_value(editor, field, choice.value);
     } else if (field.type == FormField::Type::MultiSelect) {
       if (event == Event::Character(' ')) {
         if (std::erase(editor.checked, choice.value) == 0) editor.checked.push_back(choice.value);
       } else if (event == Event::Return) {
-        store_form_value(field, editor.checked);
+        store_form_value(editor, field, editor.checked);
       }
     }
   }
 
-  void handle_form(const Event& event) {
-    auto& editor = *form_editor_;
-    const auto& fields = client_.form()->fields;
+  FormEditor* active_form_editor() {
+    if (form_editor_) return &*form_editor_;
+    return snippet_editor_ ? &snippet_editor_->form : nullptr;
+  }
+
+  const ElicitationForm& active_form() const {
+    return form_editor_ ? *client_.form() : snippet_editor_->snippet.form;
+  }
+
+  void finish_form(FormEditor& editor, FormAction action) {
+    if (form_editor_) {
+      if (const auto result = client_.answer_form(action, editor.values); !result) editor.error = result.error();
+      return;
+    }
+    if (action == FormAction::Accept) {
+      const auto expanded = expand_prompt_snippet(snippet_editor_->snippet, editor.values);
+      if (!expanded) {
+        editor.error = expanded.error();
+        return;
+      }
+      insert_draft(*expanded);
+    }
+    snippet_editor_.reset();
+  }
+
+  void handle_form(const Event& event, FormEditor& editor) {
+    const auto& fields = active_form().fields;
     if (event == Event::CtrlG || event == Event::CtrlC ||
         (event == Event::Escape && editor.mode == FormEditor::Mode::Review)) {
-      client_.answer_form(FormAction::Cancel);
+      finish_form(editor, FormAction::Cancel);
       return;
     }
     if (event == Event::Escape) {
@@ -909,7 +996,7 @@ private:
       return;
     }
     if (editor.mode != FormEditor::Mode::Review) {
-      handle_form_edit(event, fields[editor.selected]);
+      handle_form_edit(event, editor, fields[editor.selected]);
       return;
     }
     const auto field_count = static_cast<int>(fields.size());
@@ -917,7 +1004,7 @@ private:
     if (editor.selected >= field_count) {
       if (event == Event::Return) {
         const auto action = editor.selected == field_count ? FormAction::Accept : FormAction::Decline;
-        if (const auto result = client_.answer_form(action, editor.values); !result) editor.error = result.error();
+        finish_form(editor, action);
       }
       return;
     }
@@ -933,7 +1020,7 @@ private:
     editor.error.clear();
     const auto current = editor.values.find(field.name);
     if (field.type == FormField::Type::Boolean) {
-      store_form_value(field, current == editor.values.end() || !std::get<bool>(current->second));
+      store_form_value(editor, field, current == editor.values.end() || !std::get<bool>(current->second));
     } else if (!field.choices.empty()) {
       editor.mode = FormEditor::Mode::Choices;
       editor.choice = 0;
@@ -948,8 +1035,8 @@ private:
       }
     } else {
       editor.mode = FormEditor::Mode::Text;
-      form_text_ = current == editor.values.end() ? "" : form_value_label(field, current->second);
-      form_cursor_ = static_cast<int>(form_text_.size());
+      editor.text = current == editor.values.end() ? "" : form_value_label(field, current->second);
+      editor.cursor = static_cast<int>(editor.text.size());
     }
   }
 
@@ -966,8 +1053,8 @@ private:
       screen_.Exit();
       return true;
     }
-    if (form_editor_ && !client_.permission()) {
-      handle_form(event);
+    if (auto* editor = active_form_editor(); editor && !client_.permission()) {
+      handle_form(event, *editor);
       return true;
     }
     if (session_browser_) {
@@ -987,6 +1074,7 @@ private:
         palette_query_.clear();
         palette_cursor_ = 0;
         palette_selected_ = 0;
+        snippet_files_.reset();
         palette_open_ = true;
         return true;
       }
@@ -1069,8 +1157,7 @@ private:
       return true;
     }
     if (event == Event::CtrlY) {
-      draft_.insert(static_cast<std::size_t>(cursor_), kill_buffer_);
-      cursor_ += static_cast<int>(kill_buffer_.size());
+      insert_draft(kill_buffer_);
       return true;
     }
     if (event == Event::CtrlB) return input_->OnEvent(Event::ArrowLeft);
@@ -1229,11 +1316,11 @@ private:
     return render_rows(rows, browser.top, pane_height_);
   }
 
-  Element render_form(int width) {
-    const auto& editor = *form_editor_;
-    const auto& form = *client_.form();
+  Element render_form(int width, const FormEditor& editor) {
+    const auto& form = active_form();
+    const bool snippet = !form_editor_;
     std::vector<Row> rows;
-    wrap(rows, "Question from " + agent_name(), width, ACCENT, true);
+    wrap(rows, snippet ? "Prompt snippet" : "Question from " + agent_name(), width, ACCENT, true);
     wrap(rows, form.message, width);
     int selection = static_cast<int>(rows.size());
     const bool editing_text = editor.mode == FormEditor::Mode::Text;
@@ -1245,8 +1332,8 @@ private:
         const auto response = value == editor.values.end() ? "—" : form_value_label(field, value->second);
         rows.push_back({label + "  " + display_text(response, false)});
       }
-      rows.push_back({"Submit answer", ACCENT});
-      rows.push_back({"Decline", ATTENTION});
+      rows.push_back({snippet ? "Insert into prompt" : "Submit answer", ACCENT});
+      rows.push_back({snippet ? "Cancel" : "Decline", ATTENTION});
     } else {
       const auto& field = form.fields[editor.selected];
       wrap(rows, field.title, width, ACCENT, true);
@@ -1264,7 +1351,7 @@ private:
     const auto height = std::max(1, pane_height_ - editing_text - error);
     Elements layout{render_menu(rows, height, selection)};
     if (editing_text) {
-      layout.push_back(hbox({text("› ") | color(ACCENT), form_input_->Render() | flex}));
+      layout.push_back(hbox({text("› ") | color(ACCENT), editor.input->Render() | flex}));
     }
     if (error) layout.push_back(text(display_text(editor.error, false)) | color(ATTENTION));
     return vbox(std::move(layout));
@@ -1275,7 +1362,8 @@ private:
     const auto [columns, lines] = Terminal::Size();
     const int width = std::max(2, columns - 4);
     const auto* permission = client_.permission();
-    const bool modal = permission || form_editor_ || session_browser_ || config_browser_ || tool_browser_;
+    const auto* editor = active_form_editor();
+    const bool modal = permission || editor || session_browser_ || config_browser_ || tool_browser_;
     const bool palette = palette_open_ && !modal;
     const auto matches = modal ? std::vector<CommandSuggestion>{}
                                : palette ? local_suggestions() : agent_suggestions();
@@ -1286,11 +1374,11 @@ private:
         std::min(palette && matches.empty() ? 1 : static_cast<int>(matches.size()), std::clamp(lines / 6, 0, 5));
     const auto summary = modal ? std::string{} : plan_summary();
     pane_height_ = std::max(1, lines - 4 - input_height - matches_height - !summary.empty());
-    Elements layout{render_header(width, permission || form_editor_ || client_.state() == State::Failed)};
+    Elements layout{render_header(width, permission || editor || client_.state() == State::Failed)};
     if (!summary.empty()) layout.push_back(text(summary) | color(MUTED));
     layout.push_back(separator());
     layout.push_back(permission         ? render_permission(*permission, width)
-                     : form_editor_     ? render_form(width)
+                     : editor           ? render_form(width, *editor)
                      : session_browser_ ? render_sessions(width)
                      : config_browser_  ? render_config()
                      : tool_browser_    ? render_tools(width)
@@ -1299,9 +1387,18 @@ private:
     if (palette) {
       std::vector<Row> rows;
       for (const auto& match : matches) {
-        rows.push_back({std::string(match.name) + "  " + std::string(match.description), MUTED});
+        auto label = std::string(match.name);
+        if (!match.description.empty()) label += "  " + std::string(match.description);
+        rows.push_back({display_text(label, false), MUTED});
       }
-      if (rows.empty()) rows.push_back({"No matching local commands", MUTED});
+      if (rows.empty()) {
+        if (snippet_prefix()) {
+          const auto message = *snippet_files_ ? "No matching prompt snippets" : snippet_files_->error();
+          rows.push_back({display_text(message, false), MUTED});
+        } else {
+          rows.push_back({"No matching local commands", MUTED});
+        }
+      }
       if (matches_height > 0) {
         layout.push_back(render_menu(rows, matches_height, matches.empty() ? -1 : palette_selected_));
       }
@@ -1320,10 +1417,11 @@ private:
     const char* footer = "Enter send · C-g cancel · M-v/C-v scroll · M-x local commands";
     if (permission) {
       footer = "↑/↓ select · Enter confirm · PgUp/PgDn scroll · C-g cancel";
-    } else if (form_editor_) {
-      switch (form_editor_->mode) {
+    } else if (editor) {
+      switch (editor->mode) {
         case FormEditor::Mode::Review:
-          footer = "↑/↓ select · Enter edit or submit · Del clear · Esc cancel";
+          footer = form_editor_ ? "↑/↓ select · Enter edit or submit · Del clear · Esc cancel"
+                                : "↑/↓ select · Enter edit or insert · Del clear · Esc cancel";
           break;
         case FormEditor::Mode::Text:
           footer = "Enter keep value · Esc back · C-g cancel";
@@ -1356,7 +1454,7 @@ private:
     const auto queued = !modal && !attachments_.empty() ? std::format("{} attached · ", attachments_.size()) : "";
     const bool show_delete = session_browser_ && !session_browser_->confirm_delete && !session_browser_->deleting &&
                              !session_browser_->waiting && !session_browser_->entries.empty() &&
-                             !permission && !form_editor_ && client_.can_delete_sessions() && !ctrl_x_;
+                             !permission && !editor && client_.can_delete_sessions() && !ctrl_x_;
     layout.push_back(text(queued + (show_delete ? "d remove · " : "") + footer) | color(MUTED));
     return hbox({text("  "), vbox(std::move(layout)) | flex, text("  ")});
   }
@@ -1375,9 +1473,8 @@ private:
   std::vector<acp_v1::Content> attachments_;
   std::optional<std::uint64_t> form_sequence_;
   std::optional<FormEditor> form_editor_;
-  std::string form_text_;
-  int form_cursor_ = 0;
-  Component form_input_;
+  std::optional<SnippetEditor> snippet_editor_;
+  std::optional<std::expected<PromptSnippetFiles, std::string>> snippet_files_;
   bool palette_open_ = false;
   std::string palette_query_;
   int palette_cursor_ = 0;

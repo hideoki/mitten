@@ -160,6 +160,21 @@ JPEG, GIF, and WebP files are embedded as images. Embedded images may be up
 to 4 MiB each. The queue accepts up to 6 MiB of base64 image data in total.
 The complete JSON-RPC message, including prompt text, must fit within 8 MiB.
 
+## Insert prompt snippets
+
+Save reusable prompts as `.md` or `.txt` files in `~/.config/mitten/prompts/`.
+Mitten uses `$XDG_CONFIG_HOME/mitten/prompts/` when `XDG_CONFIG_HOME` is an
+absolute path. The filename without its extension is the snippet name.
+A Markdown file takes precedence over a text file with the same name.
+
+Open `M-x snippet` to browse the available snippets, or type a name such as
+`M-x snippet review` to find `review.md` or `review.txt`.
+A snippet can contain placeholders such as `Review {{file}} for {{concern}}.`
+Mitten opens a text field per distinct name. Fill the fields and choose
+**Insert into prompt** to place the result at the cursor. Repeated names use
+the same value. Names starting with `_`, such as `{{_model}}`, are reserved
+and remain in the inserted text. Press Enter in the prompt editor to send.
+
 ## Answer agent questions
 
 When the agent opens a form, use Up or Down to choose a field and Enter to

@@ -89,7 +89,7 @@ std::expected<std::filesystem::path, std::string> agent_config_directory() {
   if (const auto* home = std::getenv("HOME"); home && *home) {
     return std::filesystem::path(home) / ".config" / "mitten";
   }
-  return std::unexpected("Set HOME or an absolute XDG_CONFIG_HOME to use agent presets.");
+  return std::unexpected("Set HOME or an absolute XDG_CONFIG_HOME to find the mitten configuration directory.");
 }
 
 std::expected<AgentCommand, std::string> load_agent_preset(const std::filesystem::path& directory,
