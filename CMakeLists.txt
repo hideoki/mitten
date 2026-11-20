@@ -84,6 +84,11 @@ target_compile_definitions(mitten_core PRIVATE MITTEN_VERSION="${PROJECT_VERSION
 add_executable(${PROJECT_NAME}
     src/main.cpp
     src/tui.cpp
+    src/tui_commands.cpp
+    src/tui_form.cpp
+    src/tui_input.cpp
+    src/tui_render.cpp
+    src/tui_transcript.cpp
 )
 
 target_link_libraries(${PROJECT_NAME}

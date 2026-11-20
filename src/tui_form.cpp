@@ -1,0 +1,204 @@
+#include <algorithm>
+#include <format>
+#include <ftxui/component/component.hpp>
+#include <ranges>
+#include <utility>
+
+#include "tui_app.hpp"
+
+namespace mitten::tui {
+
+using namespace ftxui;
+
+namespace {
+
+std::string form_value_label(const FormField& field, const FormValue& value) {
+  const auto choice_label = [&](const std::string& item) {
+    const auto found = std::ranges::find(field.choices, item, &acp_v1::FormChoice::value);
+    return found == field.choices.end() ? item : found->title;
+  };
+  if (const auto* text = std::get_if<std::string>(&value)) return choice_label(*text);
+  if (const auto* integer = std::get_if<std::int64_t>(&value)) return std::to_string(*integer);
+  if (const auto* number = std::get_if<double>(&value)) return std::format("{}", *number);
+  if (const auto* boolean = std::get_if<bool>(&value)) return *boolean ? "Yes" : "No";
+  std::string result;
+  for (const auto& choice : std::get<std::vector<std::string>>(value)) {
+    if (!result.empty()) result += ", ";
+    result += choice_label(choice);
+  }
+  return result.empty() ? "None" : result;
+}
+
+}  // namespace
+
+Tui::FormEditor::FormEditor(const ElicitationForm& form) {
+  auto options = InputOption::Default();
+  options.cursor_position = &cursor;
+  input = Input(&text, "Enter a value", options);
+  for (const auto& field : form.fields) {
+    if (field.initial) values.emplace(field.name, *field.initial);
+  }
+}
+
+void Tui::store_form_value(FormEditor& editor, const FormField& field, FormValue value) {
+  if (!acp_v1::valid_form_value(field, value)) {
+    editor.error = "Check the value for " + field.title;
+    return;
+  }
+  editor.values.insert_or_assign(field.name, std::move(value));
+  editor.mode = FormEditor::Mode::Review;
+  editor.error.clear();
+}
+
+void Tui::handle_form_edit(const Event& event, FormEditor& editor, const FormField& field) {
+  if (editor.mode == FormEditor::Mode::Text) {
+    if (event != Event::Return) {
+      editor.input->OnEvent(event);
+    } else if (field.type == FormField::Type::Text) {
+      store_form_value(editor, field, editor.text);
+    } else if (const auto number = acp_v1::read_form_value(field.type, editor.text)) {
+      store_form_value(editor, field, *number);
+    } else {
+      editor.error = field.type == FormField::Type::Integer ? "Enter a 64-bit integer" : "Enter a number";
+    }
+    return;
+  }
+
+  editor.choice =
+      move_selection(event, editor.choice, static_cast<int>(field.choices.size()), std::max(1, pane_height_ - 3));
+  const auto& choice = field.choices[editor.choice];
+  if (field.type == FormField::Type::Select && event == Event::Return) {
+    store_form_value(editor, field, choice.value);
+  } else if (field.type == FormField::Type::MultiSelect) {
+    if (event == Event::Character(' ')) {
+      if (std::erase(editor.checked, choice.value) == 0) editor.checked.push_back(choice.value);
+    } else if (event == Event::Return) {
+      store_form_value(editor, field, editor.checked);
+    }
+  }
+}
+
+Tui::FormEditor* Tui::active_form_editor() {
+  if (form_editor_) return &*form_editor_;
+  return snippet_editor_ ? &snippet_editor_->form : nullptr;
+}
+
+const ElicitationForm& Tui::active_form() const {
+  return form_editor_ ? *client_.form() : snippet_editor_->snippet.form;
+}
+
+void Tui::finish_form(FormEditor& editor, FormAction action) {
+  if (form_editor_) {
+    if (const auto result = client_.answer_form(action, editor.values); !result) editor.error = result.error();
+    return;
+  }
+  if (action == FormAction::Accept) {
+    const auto expanded = expand_prompt_snippet(snippet_editor_->snippet, editor.values);
+    if (!expanded) {
+      editor.error = expanded.error();
+      return;
+    }
+    insert_draft(*expanded);
+  }
+  snippet_editor_.reset();
+}
+
+void Tui::handle_form(const Event& event, FormEditor& editor) {
+  const auto& fields = active_form().fields;
+  if (event == Event::CtrlG || event == Event::CtrlC ||
+      (event == Event::Escape && editor.mode == FormEditor::Mode::Review)) {
+    finish_form(editor, FormAction::Cancel);
+    return;
+  }
+  if (event == Event::Escape) {
+    editor.mode = FormEditor::Mode::Review;
+    editor.error.clear();
+    return;
+  }
+  if (editor.mode != FormEditor::Mode::Review) {
+    handle_form_edit(event, editor, fields[editor.selected]);
+    return;
+  }
+  const auto field_count = static_cast<int>(fields.size());
+  editor.selected = move_selection(event, editor.selected, field_count + 2, std::max(1, pane_height_ - 3));
+  if (editor.selected >= field_count) {
+    if (event == Event::Return) {
+      const auto action = editor.selected == field_count ? FormAction::Accept : FormAction::Decline;
+      finish_form(editor, action);
+    }
+    return;
+  }
+  const auto& field = fields[editor.selected];
+  if (event == Event::Backspace || event == Event::Delete) {
+    editor.values.erase(field.name);
+    editor.error.clear();
+    return;
+  }
+  if (event != Event::Return) {
+    return;
+  }
+  editor.error.clear();
+  const auto current = editor.values.find(field.name);
+  if (field.type == FormField::Type::Boolean) {
+    store_form_value(editor, field, current == editor.values.end() || !std::get<bool>(current->second));
+  } else if (!field.choices.empty()) {
+    editor.mode = FormEditor::Mode::Choices;
+    editor.choice = 0;
+    editor.checked.clear();
+    if (current != editor.values.end()) {
+      if (const auto* selected = std::get_if<std::string>(&current->second)) {
+        const auto choice = std::ranges::find(field.choices, *selected, &acp_v1::FormChoice::value);
+        if (choice != field.choices.end()) editor.choice = static_cast<int>(choice - field.choices.begin());
+      } else {
+        editor.checked = std::get<std::vector<std::string>>(current->second);
+      }
+    }
+  } else {
+    editor.mode = FormEditor::Mode::Text;
+    editor.text = current == editor.values.end() ? "" : form_value_label(field, current->second);
+    editor.cursor = static_cast<int>(editor.text.size());
+  }
+}
+
+Element Tui::render_form(int width, const FormEditor& editor) {
+  const auto& form = active_form();
+  const bool snippet = !form_editor_;
+  std::vector<Row> rows;
+  wrap(rows, snippet ? "Prompt snippet" : "Question from " + agent_name(), width, ACCENT, true);
+  wrap(rows, form.message, width);
+  int selection = static_cast<int>(rows.size());
+  const bool editing_text = editor.mode == FormEditor::Mode::Text;
+  if (editor.mode == FormEditor::Mode::Review) {
+    selection += editor.selected;
+    for (const auto& field : form.fields) {
+      const auto value = editor.values.find(field.name);
+      const auto label = display_text(field.title, false) + (field.required ? " (required)" : "");
+      const auto response = value == editor.values.end() ? "—" : form_value_label(field, value->second);
+      rows.push_back({label + "  " + display_text(response, false)});
+    }
+    rows.push_back({snippet ? "Insert into prompt" : "Submit answer", ACCENT});
+    rows.push_back({snippet ? "Cancel" : "Decline", ATTENTION});
+  } else {
+    const auto& field = form.fields[editor.selected];
+    wrap(rows, field.title, width, ACCENT, true);
+    if (!field.description.empty()) wrap(rows, field.description, width, MUTED);
+    if (field.format) wrap(rows, "Format  " + *field.format, width, MUTED);
+    selection = static_cast<int>(rows.size()) + editor.choice;
+    for (const auto& choice : field.choices) {
+      const auto prefix = field.type == FormField::Type::MultiSelect
+                              ? (std::ranges::contains(editor.checked, choice.value) ? "[x] " : "[ ] ")
+                              : "";
+      rows.push_back({prefix + display_text(choice.title, false)});
+    }
+  }
+  const bool error = !editor.error.empty();
+  const auto height = std::max(1, pane_height_ - editing_text - error);
+  Elements layout{render_menu(rows, height, selection)};
+  if (editing_text) {
+    layout.push_back(hbox({text("› ") | color(ACCENT), editor.input->Render() | flex}));
+  }
+  if (error) layout.push_back(text(display_text(editor.error, false)) | color(ATTENTION));
+  return vbox(std::move(layout));
+}
+
+}  // namespace mitten::tui

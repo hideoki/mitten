@@ -1,0 +1,29 @@
+#pragma once
+
+#include <ftxui/dom/elements.hpp>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace mitten::tui {
+
+inline const ftxui::Color ACCENT = ftxui::Color::CyanLight;
+inline const ftxui::Color MUTED = ftxui::Color::GrayLight;
+inline const ftxui::Color ATTENTION = ftxui::Color::YellowLight;
+
+struct Row {
+  std::string text;
+  ftxui::Color color = ftxui::Color::Default;
+  bool bold = false;
+};
+
+std::string display_text(std::string_view input, bool multiline = true);
+std::string fit_tail(std::string text, int width);
+void wrap(std::vector<Row>& rows, std::string_view value, int width, ftxui::Color color = ftxui::Color::Default,
+          bool bold = false, std::string_view prefix = {});
+int last_page(std::size_t rows, int height);
+ftxui::Element render_rows(const std::vector<Row>& rows, int top, int height, int highlight_start = -1,
+                           int highlight_end = -1);
+ftxui::Element render_menu(const std::vector<Row>& rows, int height, int selected, int selection_height = 1);
+
+}  // namespace mitten::tui

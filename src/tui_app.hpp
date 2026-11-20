@@ -1,0 +1,159 @@
+#pragma once
+
+#include <filesystem>
+#include <ftxui/component/app.hpp>
+#include <ftxui/component/component_base.hpp>
+#include <ftxui/component/event.hpp>
+#include <ftxui/dom/elements.hpp>
+#include <utility>
+
+#include "acp_v1.hpp"
+#include "prompt_snippet.hpp"
+#include "stdio_transport.hpp"
+#include "tui.hpp"
+#include "tui_transcript.hpp"
+
+namespace mitten::tui {
+
+using acp_v1::ElicitationForm;
+using acp_v1::FormAction;
+using acp_v1::FormField;
+using acp_v1::FormValue;
+using acp_v1::Message;
+using State = acp_v1::Client::State;
+
+struct CommandSuggestion {
+  std::string_view name;
+  std::string_view description;
+  bool accepts_argument = false;
+};
+
+class Tui {
+public:
+  Tui(AgentCommand command, LoadAgentCommand load_command, std::string cwd, std::string resume_id);
+  int run();
+
+private:
+  struct SessionBrowser {
+    bool all = false;
+    bool waiting = true;
+    bool confirm_delete = false;
+    bool deleting = false;
+    std::vector<acp_v1::SessionInfo> entries;
+    std::optional<std::string> next_cursor;
+    int selected = 0;
+  };
+
+  struct ConfigBrowser {
+    std::vector<acp_v1::ConfigOption> options;
+    std::optional<int> option;
+    int selected = 0;
+  };
+
+  struct ToolBrowser {
+    int selected = 0;
+    bool details = false;
+    int top = 0;
+    int bottom = 0;
+  };
+
+  struct FormEditor {
+    explicit FormEditor(const ElicitationForm& form);
+
+    FormEditor(FormEditor&&) = delete;
+
+    enum class Mode { Review, Text, Choices };
+    Mode mode = Mode::Review;
+    acp_v1::FormValues values;
+    int selected = 0;
+    int choice = 0;
+    std::vector<std::string> checked;
+    std::string error;
+    std::string text;
+    int cursor = 0;
+    ftxui::Component input;
+  };
+
+  struct SnippetEditor {
+    explicit SnippetEditor(PromptSnippet prompt) : snippet(std::move(prompt)), form(snippet.form) {}
+
+    PromptSnippet snippet;
+    FormEditor form;
+  };
+
+  acp_v1::Client make_client(std::string cwd, std::string session_id, std::vector<McpServer> servers);
+  void restart_agent(std::string_view argument);
+  void update();
+  void say(std::string text);
+  std::string agent_name() const;
+  std::string context_label(bool detailed = false) const;
+  std::string plan_summary() const;
+
+  std::vector<CommandSuggestion> agent_suggestions() const;
+  std::vector<CommandSuggestion> local_suggestions();
+  void show_help();
+  void attach(std::string_view file);
+  void run_local_command(std::string_view command, std::string_view argument);
+  void open_snippet(const std::filesystem::path& path);
+  std::optional<std::string_view> snippet_prefix() const;
+  void handle_palette(ftxui::Event event);
+
+  void submit();
+  void insert_draft(std::string_view text);
+  bool handle(ftxui::Event event);
+  static int move_selection(const ftxui::Event& event, int selected, int count, int page_size);
+  void move_choice(int step);
+  void handle_sessions(const ftxui::Event& event);
+  void handle_config(const ftxui::Event& event);
+  void handle_tools(const ftxui::Event& event, int scroll);
+
+  FormEditor* active_form_editor();
+  const ElicitationForm& active_form() const;
+  void store_form_value(FormEditor& editor, const FormField& field, FormValue value);
+  void handle_form_edit(const ftxui::Event& event, FormEditor& editor, const FormField& field);
+  void finish_form(FormEditor& editor, FormAction action);
+  void handle_form(const ftxui::Event& event, FormEditor& editor);
+
+  ftxui::Element render();
+  ftxui::Element render_header(int width, bool attention) const;
+  ftxui::Element render_permission(const acp_v1::PermissionRequest& request, int width);
+  ftxui::Element render_sessions(int width) const;
+  ftxui::Element render_config() const;
+  ftxui::Element render_tools(int width);
+  ftxui::Element render_form(int width, const FormEditor& editor);
+
+  ftxui::App screen_ = ftxui::App::Fullscreen();
+  LoadAgentCommand load_command_;
+  std::string command_name_;
+  std::optional<StdioTransport> transport_;
+  acp_v1::Client client_;
+  std::optional<std::string> restart_session_;
+  Transcript transcript_;
+  std::string active_session_;
+  std::optional<SessionBrowser> session_browser_;
+  std::optional<ConfigBrowser> config_browser_;
+  std::optional<ToolBrowser> tool_browser_;
+  std::vector<acp_v1::Content> attachments_;
+  std::optional<std::uint64_t> form_sequence_;
+  std::optional<FormEditor> form_editor_;
+  std::optional<SnippetEditor> snippet_editor_;
+  std::optional<std::expected<PromptSnippetFiles, std::string>> snippet_files_;
+  bool palette_open_ = false;
+  std::string palette_query_;
+  int palette_cursor_ = 0;
+  int palette_selected_ = 0;
+  ftxui::Component palette_input_;
+  std::string draft_;
+  std::string kill_buffer_;
+  int cursor_ = 0;
+  ftxui::Component input_;
+  int pane_height_ = 1;
+  int permission_top_ = 0;
+  int permission_bottom_ = 0;
+  std::optional<std::uint64_t> permission_sequence_;
+  std::optional<int> permission_choice_;
+  bool reveal_choice_ = false;
+  bool ctrl_x_ = false;
+};
+
+}  // namespace mitten::tui
