@@ -63,6 +63,7 @@ struct SessionCapabilities {
   struct Resume {};
   std::optional<rpc::Raw> resume;
   std::optional<rpc::Raw> system_prompt;
+  std::optional<rpc::Raw> additional_directories;
 };
 
 struct PromptCapabilities {
@@ -112,6 +113,7 @@ struct NewSessionParams {
   std::string_view cwd;
   std::vector<McpServerParams> mcp_servers;
   std::optional<SystemPrompt> system_prompt;
+  std::optional<std::vector<std::string>> additional_directories;
 };
 
 struct ReopenSessionParams {
@@ -119,6 +121,7 @@ struct ReopenSessionParams {
   std::string_view cwd;
   std::vector<McpServerParams> mcp_servers;
   std::optional<SystemPrompt> system_prompt;
+  std::optional<std::vector<std::string>> additional_directories;
 };
 
 struct EmptySessionResult {};
@@ -183,7 +186,8 @@ template <>
 struct glz::meta<mitten::acp_v1::wire::SessionCapabilities> {
   using T = mitten::acp_v1::wire::SessionCapabilities;
   static constexpr auto value = glz::object("list", &T::list, "close", &T::close, "delete", &T::delete_, "resume",
-                                            &T::resume, "systemPrompt", &T::system_prompt);
+                                            &T::resume, "systemPrompt", &T::system_prompt, "additionalDirectories",
+                                            &T::additional_directories);
 };
 template <>
 struct glz::meta<mitten::acp_v1::wire::AgentCapabilities> : glz::camel_case {};
@@ -254,10 +258,13 @@ void Client::open_session() {
   if (!options_.system_prompt.empty()) {
     system_prompt = SystemPrompt{.content = {Content{"text", options_.system_prompt, {}}}};
   }
+  std::optional<std::vector<std::string>> directories;
+  if (!options_.additional_directories.empty()) directories = options_.additional_directories;
   if (!load_target_) {
     state_ = State::CreatingSession;
     status_ = "Creating session";
-    if (!request("session/new", NewSessionParams{cwd_, std::move(servers), std::move(system_prompt)})) {
+    if (!request("session/new",
+                 NewSessionParams{cwd_, std::move(servers), std::move(system_prompt), std::move(directories)})) {
       transport_error();
     }
     return;
@@ -266,7 +273,7 @@ void Client::open_session() {
   state_ = State::LoadingSession;
   status_ = can_load_sessions_ ? "Loading session" : "Resuming session";
   if (!request(reopen_method(), ReopenSessionParams{load_target_->session_id, load_target_->cwd, std::move(servers),
-                                                    std::move(system_prompt)})) {
+                                                    std::move(system_prompt), std::move(directories)})) {
     transport_error();
   }
 }
@@ -618,6 +625,13 @@ void Client::on_response(const rpc::Incoming& message) {
       if (!options_.system_prompt.empty() &&
           (!session || !session->system_prompt || !rpc::read<EmptySessionResult>(session->system_prompt->str))) {
         session_setup_failed("This agent does not support preset system prompts (sessionCapabilities.systemPrompt).");
+        return;
+      }
+      if (!options_.additional_directories.empty() &&
+          (!session || !session->additional_directories ||
+           !rpc::read<EmptySessionResult>(session->additional_directories->str))) {
+        session_setup_failed("This agent does not support additional workspace roots "
+                             "(sessionCapabilities.additionalDirectories).");
         return;
       }
       for (const auto& server : options_.mcp_servers) {

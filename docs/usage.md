@@ -53,6 +53,23 @@ agents:
 Mitten sends the instructions when creating or reopening a session. The agent
 must advertise `sessionCapabilities.systemPrompt` when this setting is used.
 
+### Additional workspace roots
+
+Set `additional_directories` to a list of absolute directory paths.
+
+```yaml
+agents:
+  codex:
+    command: codex-acp
+    additional_directories:
+      - /absolute/path/to/shared-code
+      - /absolute/path/to/docs
+```
+
+Mitten sends the preset's complete list when creating or reopening a session.
+Relative paths still resolve from the session's working directory. The agent
+must advertise `sessionCapabilities.additionalDirectories` for a nonempty list.
+
 ### MCP servers
 
 Add `mcp_servers` to an agent preset to pass connection details to the agent

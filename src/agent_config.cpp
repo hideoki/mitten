@@ -17,6 +17,7 @@ struct Preset {
   NamedValues env;
   std::vector<McpServer> mcp_servers;
   std::string system_prompt;
+  std::vector<std::string> additional_directories;
 };
 
 struct File {
@@ -120,6 +121,11 @@ std::expected<AgentCommand, std::string> load_agent_preset(const std::filesystem
   if (!valid_environment(preset.env)) {
     return std::unexpected("Agent preset '" + std::string(name) + "' has an invalid environment entry");
   }
+  if (std::ranges::any_of(preset.additional_directories, [](const auto& path) {
+        return has_nul(path) || !std::filesystem::path(path).is_absolute();
+      })) {
+    return std::unexpected("Agent preset '" + std::string(name) + "' requires absolute additional_directories");
+  }
   std::set<std::string_view> server_names;
   for (const auto& server : preset.mcp_servers) {
     if (!valid_mcp_server(server) || !server_names.insert(server.name).second) {
@@ -130,7 +136,9 @@ std::expected<AgentCommand, std::string> load_agent_preset(const std::filesystem
   auto argv = std::move(preset.args);
   argv.insert(argv.begin(), std::move(preset.command));
   return AgentCommand{
-      std::move(argv), std::move(preset.env), {std::move(preset.mcp_servers), std::move(preset.system_prompt)}};
+      std::move(argv),
+      std::move(preset.env),
+      {std::move(preset.mcp_servers), std::move(preset.system_prompt), std::move(preset.additional_directories)}};
 }
 
 }  // namespace mitten

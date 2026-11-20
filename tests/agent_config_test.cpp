@@ -130,6 +130,19 @@ TEST_F(AgentConfig, RejectsInvalidMcpPresetsWithoutPrintingValues) {
   }
 }
 
+TEST_F(AgentConfig, RequiresAbsoluteAdditionalDirectories) {
+  write(R"({"agents":{"demo":{"command":"example","additional_directories":["/shared","/with spaces"]}}})");
+  const auto preset = load_agent_preset(directory, "demo");
+  ASSERT_TRUE(preset) << preset.error();
+  EXPECT_EQ(preset->session.additional_directories, (std::vector<std::string>{"/shared", "/with spaces"}));
+  for (const auto path : {R"("relative")", R"("/nul\u0000path")"}) {
+    write(R"({"agents":{"demo":{"command":"example","additional_directories":[)" + std::string(path) + "]}}}");
+    const auto invalid = load_agent_preset(directory, "demo");
+    ASSERT_FALSE(invalid);
+    EXPECT_TRUE(invalid.error().contains("absolute additional_directories"));
+  }
+}
+
 TEST_F(AgentConfig, ReportsInvalidYamlEvenWhenLegacyJsonExists) {
   write(R"({"agents":{"demo":{"command":"json-agent"}}})");
   for (const auto invalid : {

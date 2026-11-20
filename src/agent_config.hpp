@@ -24,6 +24,7 @@ struct McpServer {
 struct SessionOptions {
   std::vector<McpServer> mcp_servers;
   std::string system_prompt{};
+  std::vector<std::string> additional_directories{};
 };
 
 struct AgentCommand {

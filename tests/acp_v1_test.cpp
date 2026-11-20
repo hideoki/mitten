@@ -31,6 +31,12 @@ protected:
   AcpV1SystemPrompt() : AcpV1({}, {.mcp_servers = {}, .system_prompt = "Use short answers.\nShow examples."}) {}
 };
 
+class AcpV1AdditionalDirectories : public AcpV1 {
+protected:
+  AcpV1AdditionalDirectories()
+      : AcpV1({}, {.mcp_servers = {}, .additional_directories = {"/shared", "/with spaces"}}) {}
+};
+
 TEST_F(AcpV1, AdvertisesSupportedCapabilitiesAndAppliesEarlyCommands) {
   initialize();
   ASSERT_EQ(sent.size(), 2);
@@ -140,6 +146,32 @@ TEST_F(AcpV1SystemPrompt, RefusesAConfiguredPromptWithoutAgentSupport) {
   const auto events = client.take_events();
   ASSERT_EQ(events.size(), 1);
   EXPECT_TRUE(std::get<Message>(events.front()).text.contains("sessionCapabilities.systemPrompt"));
+}
+
+TEST_F(AcpV1AdditionalDirectories, SendsAllConfiguredRootsWhenCreatingOrLoading) {
+  initialize(R"({"protocolVersion":1,"agentCapabilities":{"loadSession":true,"sessionCapabilities":)"
+             R"({"additionalDirectories":{}}}})");
+  const auto request = rpc::parse(sent.back());
+  ASSERT_TRUE(request);
+  EXPECT_EQ(request->method, "session/new");
+  EXPECT_EQ(request->params.str,
+            R"({"cwd":"/workspace","mcpServers":[],"additionalDirectories":["/shared","/with spaces"]})");
+  reply(R"({"sessionId":"session"})");
+  ASSERT_TRUE(client.load_session({"past", "/old", {}, {}}));
+  const auto loaded = rpc::parse(sent.back());
+  ASSERT_TRUE(loaded);
+  EXPECT_EQ(loaded->method, "session/load");
+  EXPECT_EQ(loaded->params.str,
+            R"({"sessionId":"past","cwd":"/old","mcpServers":[],"additionalDirectories":["/shared","/with spaces"]})");
+}
+
+TEST_F(AcpV1AdditionalDirectories, RequiresAgentSupportBeforeSendingRoots) {
+  initialize();
+  EXPECT_EQ(sent.size(), 1);
+  EXPECT_EQ(client.state(), State::Failed);
+  const auto events = client.take_events();
+  ASSERT_EQ(events.size(), 1);
+  EXPECT_TRUE(std::get<Message>(events.front()).text.contains("sessionCapabilities.additionalDirectories"));
 }
 
 TEST_F(AcpV1, ListsSessionsWithScopeAndOpaqueCursor) {
