@@ -179,6 +179,7 @@ public:
   bool close_session();
   bool delete_session(std::string_view session_id);
   std::optional<std::string> take_deleted_session();
+  bool replays_session_history() const { return can_load_sessions_; }
   bool can_delete_sessions() const { return can_delete_sessions_; }
   bool load_session(const SessionInfo& session);
   std::optional<SessionPage> take_session_page();

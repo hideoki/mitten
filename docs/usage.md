@@ -59,6 +59,20 @@ The default transport is `stdio` and requires an absolute command path. Its
 `env` is an optional map. HTTP and SSE require a URL and support an optional
 `headers` map. The agent must advertise support for each remote transport used.
 
+## Restart the agent
+
+Use `M-x restart-agent` while the agent is idle or disconnected. Mitten
+reloads the preset, restarts the agent, and reopens the current session with
+the updated MCP configuration. A preset that cannot be loaded leaves the
+current agent running. If you launched with an explicit command, Mitten
+starts that command again with the same arguments.
+
+The agent must support reopening sessions. Agents that support `session/load`
+replay the transcript. When the agent uses `session/resume`, Mitten keeps the
+transcript already on screen. If reopening fails, fix the configuration and
+retry `M-x restart-agent`, or use `M-x restart-agent new` to start a fresh
+conversation. With no open session, restarting starts a fresh conversation.
+
 ## Resume a session
 
 Use `M-x sessions` while the agent is idle to browse conversations for the current

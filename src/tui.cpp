@@ -42,6 +42,7 @@ constexpr std::array LOCAL_COMMANDS{
     CommandSuggestion{"help", "Show keybindings and slash commands"},
     CommandSuggestion{"status", "Show connection and session details"},
     CommandSuggestion{"sessions", "Browse saved sessions"},
+    CommandSuggestion{"restart-agent", "Restart the agent and reopen the session", true},
     CommandSuggestion{"new-session", "Start a new conversation in the current directory"},
     CommandSuggestion{"close-session", "Close the current session and keep its history"},
     CommandSuggestion{"config", "Change model, mode and session settings"},
@@ -378,13 +379,13 @@ private:
 
 class Tui {
 public:
-  Tui(AgentCommand command, std::string cwd, std::string resume_id)
-      : command_name_(command.argv.front()),
-        transport_(AgentCommand{std::move(command.argv), std::move(command.env)},
+  Tui(AgentCommand command, LoadAgentCommand load_command, std::string cwd, std::string resume_id)
+      : load_command_(std::move(load_command)),
+        command_name_(command.argv.front()),
+        transport_(std::in_place, AgentCommand{std::move(command.argv), std::move(command.env)},
                    [this] { screen_.PostEvent(Event::Custom); }),
-        client_(
-            std::move(cwd), [this](std::string frame) { return transport_.send(std::move(frame)); },
-            std::move(resume_id), std::move(command.mcp_servers)) {
+        client_(make_client(std::move(cwd), resume_id, std::move(command.mcp_servers))),
+        restart_session_(resume_id.empty() ? std::nullopt : std::optional{std::move(resume_id)}) {
     screen_.ForceHandleCtrlC(false);
     auto options = InputOption::Default();
     options.cursor_position = &cursor_;
@@ -438,15 +439,62 @@ private:
     std::string error;
   };
 
+  acp_v1::Client make_client(std::string cwd, std::string session_id, std::vector<McpServer> servers) {
+    return {std::move(cwd), [this](std::string frame) { return transport_->send(std::move(frame)); },
+            std::move(session_id), std::move(servers)};
+  }
+
+  void restart_agent(std::string_view argument) {
+    if (!argument.empty() && argument != "new") {
+      say("Use M-x restart-agent to reopen the session, or M-x restart-agent new to start a new one.");
+      return;
+    }
+    const auto state = client_.state();
+    if (state != State::Ready && state != State::Closed && state != State::Failed &&
+        state != State::AuthenticationRequired) {
+      say("Wait until the agent is idle to restart it.");
+      return;
+    }
+    auto command = load_command_();
+    if (!command) {
+      say("Could not reload the agent preset: " + command.error());
+      return;
+    }
+
+    auto cwd = std::string(client_.cwd());
+    if (argument == "new") {
+      restart_session_.emplace();
+    } else if (!restart_session_) {
+      restart_session_.emplace(client_.session_id());
+    }
+    command_name_ = command->argv.front();
+    transport_.emplace(AgentCommand{std::move(command->argv), std::move(command->env)},
+                       [this] { screen_.PostEvent(Event::Custom); });
+    client_ = make_client(std::move(cwd), *restart_session_, std::move(command->mcp_servers));
+    permission_sequence_.reset();
+    permission_choice_.reset();
+    permission_top_ = 0;
+    reveal_choice_ = false;
+    form_sequence_.reset();
+    form_editor_.reset();
+    client_.start();
+  }
+
   void update() {
-    auto batch = transport_.drain();
+    auto batch = transport_->drain();
     for (const auto& message : batch.messages) {
       client_.receive(message);
     }
     if (!batch.disconnect_reason.empty()) {
       client_.disconnected(std::move(batch.disconnect_reason));
     }
-    if (active_session_ != client_.session_id()) {
+    if (restart_session_ && !client_.session_id().empty()) {
+      if (active_session_ == client_.session_id() && client_.replays_session_history()) {
+        transcript_ = Transcript{};
+      }
+      restart_session_.reset();
+    }
+    if (!restart_session_ && active_session_ != client_.session_id()) {
       active_session_ = client_.session_id();
       transcript_ = Transcript{};
       tool_browser_.reset();
@@ -583,6 +631,8 @@ private:
       }
       say("ACP v1 · " + agent_name() + "\n" + std::string(client_.status()) +
           session + "\n" + context_label(true));
+    } else if (command == "restart-agent") {
+      restart_agent(argument.substr(0, argument.find_last_not_of(" \t") + 1));
     } else if (command == "new-session") {
       client_.new_session();
     } else if (command == "close-session") {
@@ -1308,9 +1358,11 @@ private:
   }
 
   App screen_ = App::Fullscreen();
+  LoadAgentCommand load_command_;
   std::string command_name_;
-  StdioTransport transport_;
+  std::optional<StdioTransport> transport_;
   acp_v1::Client client_;
+  std::optional<std::string> restart_session_;
   Transcript transcript_;
   std::string active_session_;
   std::optional<SessionBrowser> session_browser_;
@@ -1342,8 +1394,8 @@ private:
 
 }  // namespace
 
-int run_tui(AgentCommand command, std::string cwd, std::string resume_id) {
-  return Tui(std::move(command), std::move(cwd), std::move(resume_id)).run();
+int run_tui(AgentCommand command, LoadAgentCommand load_command, std::string cwd, std::string resume_id) {
+  return Tui(std::move(command), std::move(load_command), std::move(cwd), std::move(resume_id)).run();
 }
 
 }  // namespace mitten

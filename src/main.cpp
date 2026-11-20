@@ -19,12 +19,12 @@ struct Args {
       {.help = "Agent preset or command and arguments", .presence = cli::required}};
 };
 
-std::expected<mitten::AgentCommand, std::string> resolve_command(bool explicit_command, std::vector<std::string> args) {
+std::expected<mitten::AgentCommand, std::string> resolve_command(bool explicit_command, const std::vector<std::string>& args) {
   if (explicit_command) {
     if (args.front().empty()) {
       return std::unexpected("The agent command is empty.");
     }
-    return mitten::AgentCommand{std::move(args), {}};
+    return mitten::AgentCommand{args, {}};
   }
   if (args.size() != 1) {
     return std::unexpected("Use mitten PRESET or mitten -- AGENT [ARG ...].");
@@ -45,7 +45,10 @@ int main(int argc, char** argv) {
   const auto end = argv + argc;
   const auto separator = std::find_if(argv + 1, end, [](std::string_view argument) { return argument == "--"; });
   const bool explicit_command = separator != end && end - separator - 1 == std::ssize(args.agent.value());
-  auto command = resolve_command(explicit_command, std::move(args.agent.value()));
+  auto load_command = [explicit_command, agent = std::move(args.agent.value())] {
+    return resolve_command(explicit_command, agent);
+  };
+  auto command = load_command();
   if (!command) {
     std::cerr << command.error() << '\n';
     return 1;
@@ -63,5 +66,5 @@ int main(int argc, char** argv) {
     return 1;
   }
 
-  return mitten::run_tui(std::move(*command), cwd.string(), std::move(args.resume.value()));
+  return mitten::run_tui(std::move(*command), std::move(load_command), cwd.string(), std::move(args.resume.value()));
 }

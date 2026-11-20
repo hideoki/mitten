@@ -395,6 +395,7 @@ TEST_F(AcpV1Resume, RejectsAnExplicitlyDisabledLoadSessionCapability) {
 TEST_F(AcpV1Resume, ResumesWithTheAdvertisedCapabilityAndKeepsTheSessionId) {
   initialize(R"({"protocolVersion":1,"agentCapabilities":{"sessionCapabilities":{"resume":{}}}})");
   ASSERT_EQ(client.state(), State::LoadingSession);
+  EXPECT_FALSE(client.replays_session_history());
   EXPECT_EQ(
       sent.back(),
       R"({"jsonrpc":"2.0","id":2,"method":"session/resume","params":{"sessionId":"session","cwd":"/workspace","mcpServers":[]}})");
@@ -415,6 +416,7 @@ TEST_F(AcpV1Resume, PrefersHistoryReplayWhenBothCapabilitiesAreAdvertised) {
   initialize(
       R"({"protocolVersion":1,"agentCapabilities":{"loadSession":true,"sessionCapabilities":{"resume":{}}}})");
   ASSERT_EQ(client.state(), State::LoadingSession);
+  EXPECT_TRUE(client.replays_session_history());
   EXPECT_TRUE(sent.back().contains(R"("method":"session/load")"));
 }
 
