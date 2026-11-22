@@ -8,7 +8,8 @@ namespace mitten::tui {
 namespace {
 
 std::expected<void, std::string> open_in_pager(std::string_view cwd, const MarkdownFileLink& link,
-                                               std::span<const std::string> pager_args) {
+                                             std::span<const std::string> pager_args,
+                                             const std::function<void()>& on_wait) {
   std::error_code error;
   const auto file = std::filesystem::canonical(std::filesystem::path(cwd) / link.path, error);
   if (error || !std::filesystem::is_regular_file(file, error)) {
@@ -32,7 +33,7 @@ std::expected<void, std::string> open_in_pager(std::string_view cwd, const Markd
     command.argv.push_back("+" + std::to_string(*link.line));
   }
   command.argv.push_back(file.string());
-  return run_interactive_command(std::move(command), "Pager");
+  return run_interactive_command(std::move(command), "Pager", on_wait);
 }
 
 }  // namespace
@@ -65,8 +66,8 @@ void Tui::handle_links(const ftxui::Event& event) {
     const auto& link = links[browser.selected];
     std::expected<void, std::string> opened;
     const auto cwd = client_.cwd();
-    screen_.WithRestoredIO([&] { opened = open_in_pager(cwd, link, settings_.pager); })();
-    browser.error = opened ? std::string{} : std::move(opened.error());
+    with_external_terminal([&] { opened = open_in_pager(cwd, link, settings_.pager, [this] { update(); }); });
+    if (link_browser_) link_browser_->error = opened ? std::string{} : std::move(opened.error());
   }
 }
 

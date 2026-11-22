@@ -25,6 +25,14 @@ add_test(NAME Mitten.BuildInfo
 
 find_package(Python3 QUIET COMPONENTS Interpreter)
 if(Python3_Interpreter_FOUND)
+    foreach(mode IN ITEMS editor pager)
+        add_test(NAME Mitten.ExternalTerminal.${mode}
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_external_terminal_test.py"
+                "$<TARGET_FILE:mitten>" "${mode}"
+        )
+        set_tests_properties(Mitten.ExternalTerminal.${mode} PROPERTIES TIMEOUT 20)
+    endforeach()
+
     foreach(spinner IN ITEMS braille line circle)
         add_test(NAME Mitten.Spinner.${spinner}
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_spinner_test.py"

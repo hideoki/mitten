@@ -196,6 +196,17 @@ TEST(StdioTransport, KeepsCompleteFramesBeforeAnOversizedMessage) {
   EXPECT_FALSE(transport.send("after overflow"));
 }
 
+TEST(StdioTransport, ResumesReadingWhenTheConsumerDrainsABurst) {
+  constexpr std::size_t COUNT = 24'000;
+  StdioTransport transport(
+      {.argv = {"/usr/bin/awk", "BEGIN {for (i = 0; i < 24000; ++i) print i}"}}, [] {});
+  std::this_thread::sleep_for(200ms);
+  const auto batch = collect(transport, COUNT, true);
+  ASSERT_EQ(batch.messages.size(), COUNT);
+  for (std::size_t i = 0; i < COUNT; ++i) ASSERT_EQ(batch.messages[i], std::to_string(i));
+  EXPECT_TRUE(batch.disconnect_reason.contains("exit 0"));
+}
+
 TEST(StdioTransport, CapturesTheFinalStderrTailAfterStdoutCloses) {
   StdioTransport transport(
       {.argv = {"/bin/sh", "-c",

@@ -35,7 +35,8 @@ std::string_view preferred_editor() {
 }  // namespace
 
 std::expected<std::string, std::string> edit_prompt_in_editor(std::string_view draft,
-                                                              std::span<const std::string> editor) {
+                                                             std::span<const std::string> editor,
+                                                             const std::function<void()>& on_wait) {
   if (draft.size() > MAX_PROMPT_SIZE) return std::unexpected("The prompt draft exceeds 8 MiB.");
   std::error_code error;
   const auto temporary = std::filesystem::temp_directory_path(error);
@@ -61,7 +62,7 @@ std::expected<std::string, std::string> edit_prompt_in_editor(std::string_view d
     command.argv.assign(editor.begin(), editor.end());
   }
   command.argv.push_back(file.string());
-  if (auto result = run_interactive_command(std::move(command), "Prompt editor"); !result) {
+  if (auto result = run_interactive_command(std::move(command), "Prompt editor", on_wait); !result) {
     return std::unexpected(std::move(result.error()));
   }
 

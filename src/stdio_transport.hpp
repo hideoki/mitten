@@ -10,7 +10,8 @@
 
 namespace mitten {
 
-std::expected<void, std::string> run_interactive_command(AgentCommand command, std::string_view action);
+std::expected<void, std::string> run_interactive_command(AgentCommand command, std::string_view action,
+                                                        const std::function<void()>& on_wait = {});
 
 class StdioTransport {
 public:
@@ -28,6 +29,7 @@ public:
 private:
   void run(std::stop_token stop, AgentCommand command, const std::string& protocol_log_path);
   bool receive(std::string_view bytes, std::string& partial, int protocol_log);
+  bool receive_queue_full();
   void stop_sending();
   void report_disconnect(std::string reason);
 

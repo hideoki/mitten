@@ -75,8 +75,19 @@ acp_v1::Client Tui::make_client(std::string cwd, std::string session_id, Session
 }
 
 void Tui::start_transport() {
-  transport_.emplace(
-      AgentCommand{command_.argv, command_.env}, [this] { screen_.PostEvent(Event::Custom); }, protocol_log_path_);
+  transport_.emplace(AgentCommand{command_.argv, command_.env},
+                     [this] {
+                       if (!external_terminal_) screen_.PostEvent(Event::Custom);
+                     },
+                     protocol_log_path_);
+}
+
+void Tui::with_external_terminal(const Closure& command) {
+  animate_status_ = false;
+  external_terminal_ = true;
+  screen_.WithRestoredIO(command)();
+  external_terminal_ = false;
+  update();
 }
 
 void Tui::restart_agent(std::string_view argument) {

@@ -243,7 +243,8 @@ std::string process_status(int status) {
 
 }  // namespace
 
-std::expected<void, std::string> run_interactive_command(AgentCommand command, std::string_view action) {
+std::expected<void, std::string> run_interactive_command(AgentCommand command, std::string_view action,
+                                                        const std::function<void()>& on_wait) {
   try {
     SpawnOptions options;
     for (const int fd : {STDIN_FILENO, STDOUT_FILENO, STDERR_FILENO}) {
@@ -262,8 +263,15 @@ std::expected<void, std::string> run_interactive_command(AgentCommand command, s
     // The child shares Mitten's foreground process group, so terminal signals reach both.
     const auto pid = options.spawn(command);
     int status = 0;
-    while (waitpid(pid, &status, 0) == -1) {
-      if (errno != EINTR) check_error(errno, "Wait for interactive command");
+    for (;;) {
+      const auto result = waitpid(pid, &status, on_wait ? WNOHANG : 0);
+      if (result == pid) break;
+      if (result == 0) {
+        on_wait();
+        std::this_thread::sleep_for(20ms);
+      } else if (errno != EINTR) {
+        check_error(errno, "Wait for interactive command");
+      }
     }
     if (interactive_interrupted.load(std::memory_order_relaxed)) {
       return std::unexpected(std::string(action) + " cancelled.");
@@ -323,9 +331,6 @@ bool StdioTransport::receive(std::string_view bytes, std::string& partial, int p
     bytes.remove_prefix(newline + 1);
 
     std::lock_guard lock(mutex_);
-    if (incoming_.messages.size() >= MAX_FRAMES || incoming_bytes_ + partial.size() > MAX_QUEUED) {
-      return false;
-    }
     if (!partial.empty()) {
       wake = wake || incoming_.messages.empty();
       incoming_bytes_ += partial.size();
@@ -336,6 +341,11 @@ bool StdioTransport::receive(std::string_view bytes, std::string& partial, int p
     wake_ui_();
   }
   return true;
+}
+
+bool StdioTransport::receive_queue_full() {
+  std::lock_guard lock(mutex_);
+  return incoming_.messages.size() >= MAX_FRAMES || incoming_bytes_ >= MAX_QUEUED;
 }
 
 void StdioTransport::stop_sending() {
@@ -427,8 +437,11 @@ void StdioTransport::run(std::stop_token stop, AgentCommand command, const std::
       }
     }
 
+    // Apply backpressure between reads. One completed frame and the rest of this read can exceed the threshold.
+    const bool read_paused = receive_queue_full();
+    if (read_paused && input.write_end.get() == -1) output_deadline = Clock::now() + FINAL_OUTPUT_IDLE_TIMEOUT;
     std::array<pollfd, 3> fds{{
-        {output.read_end.get(), POLLIN, 0},
+        {read_paused ? -1 : output.read_end.get(), POLLIN, 0},
         {errors.read_end.get(), POLLIN, 0},
         {frame.empty() ? -1 : input.write_end.get(), POLLOUT, 0},
     }};
@@ -449,7 +462,7 @@ void StdioTransport::run(std::stop_token stop, AgentCommand command, const std::
       if (count > 0) {
         if (input.write_end.get() == -1) output_deadline = Clock::now() + FINAL_OUTPUT_IDLE_TIMEOUT;
         if (!receive({buffer.data(), static_cast<std::size_t>(count)}, partial, protocol_log.get())) {
-          failure = "Agent message or receive queue exceeded its size limit";
+          failure = "Agent message exceeded its size limit";
           break;
         }
       } else if (count == 0) {
@@ -458,7 +471,7 @@ void StdioTransport::run(std::stop_token stop, AgentCommand command, const std::
         failure = "Read agent output: " + std::string(std::strerror(errno));
         break;
       }
-    } else if (exited(pid) && poll(fds.data(), 1, 0) == 0) {
+    } else if (!read_paused && exited(pid) && poll(fds.data(), 1, 0) == 0) {
       break;
     }
 
