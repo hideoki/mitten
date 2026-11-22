@@ -28,8 +28,13 @@ struct Version {
   int protocol_version{};
 };
 
+struct PromptCapabilities {
+  std::optional<Empty> image;
+};
+
 struct SessionCapabilities {
   std::optional<rpc::Raw> delete_;
+  std::optional<rpc::Raw> prompt;
 };
 
 struct InitializeResult {
@@ -56,15 +61,6 @@ struct SessionSetupResult {
   std::string session_id;
   rpc::Raw config_options;
   rpc::Raw available_commands;
-};
-
-struct PromptParams {
-  std::string_view session_id;
-  struct Text {
-    std::string_view type = "text";
-    std::string_view text;
-  };
-  std::vector<Text> prompt;
 };
 
 struct PromptResult {
@@ -110,14 +106,12 @@ struct glz::meta<mitten::acp_v2::wire::Version> : glz::camel_case {};
 template <>
 struct glz::meta<mitten::acp_v2::wire::SessionCapabilities> {
   using T = mitten::acp_v2::wire::SessionCapabilities;
-  static constexpr auto value = glz::object("delete", &T::delete_);
+  static constexpr auto value = glz::object("delete", &T::delete_, "prompt", &T::prompt);
 };
 template <>
 struct glz::meta<mitten::acp_v2::wire::ResumeSessionParams> : glz::camel_case {};
 template <>
 struct glz::meta<mitten::acp_v2::wire::SessionSetupResult> : glz::camel_case {};
-template <>
-struct glz::meta<mitten::acp_v2::wire::PromptParams> : glz::camel_case {};
 template <>
 struct glz::meta<mitten::acp_v2::wire::PromptResult> : glz::camel_case {};
 template <>
@@ -145,7 +139,7 @@ std::optional<Message::Role> message_role(std::string_view kind) {
 
 std::string text_block(const Content& block) {
   if (block.type == "text") return block.text.value_or("");
-  return "[" + block.type + "]";
+  return "[" + block.type + "]" + (block.name ? " " + *block.name : "");
 }
 
 std::optional<std::size_t> replay_boundary(const std::vector<SessionUpdate>& updates, std::string_view session_id) {
@@ -284,8 +278,13 @@ void Client::on_v2_response(const rpc::Incoming& message) {
     can_list_sessions_ = true;
     can_resume_sessions_ = true;
     can_close_sessions_ = true;
-    const auto& delete_capability = result->capabilities->session->delete_;
+    const auto& session = *result->capabilities->session;
+    const auto& delete_capability = session.delete_;
     can_delete_sessions_ = delete_capability && rpc::read<v2::Empty>(delete_capability->str).has_value();
+    if (session.prompt) {
+      const auto prompt = rpc::read<v2::PromptCapabilities>(session.prompt->str);
+      supports_images_ = prompt && prompt->image.has_value();
+    }
     open_v2_session();
     return;
   }
@@ -380,18 +379,12 @@ void Client::on_v2_session_setup(const rpc::Incoming& message) {
   replace_commands(rpc::read<std::vector<rpc::Raw>>(result->available_commands.str).value_or(std::vector<rpc::Raw>{}));
 }
 
-bool Client::submit_v2(std::string prompt) {
-  if (prompt.empty()) return false;
-  if (!request("session/prompt", v2::PromptParams{session_id_, {{.text = prompt}}})) {
-    report("Could not send prompt. Agent connection is closed or the message exceeds the transport limit.");
-    return false;
-  }
+void Client::track_v2_prompt(std::string prompt) {
   v2_pending_prompt_ = std::move(prompt);
   v2_stop_reason_.clear();
   // The acceptance response can arrive before the first foreground state update.
   v2_waiting_for_work_ = true;
   refresh_v2_turn_state();
-  return true;
 }
 
 void Client::cancel_v2() {

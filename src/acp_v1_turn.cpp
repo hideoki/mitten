@@ -115,13 +115,7 @@ bool Client::submit(std::string prompt, std::span<const Content> attachments) {
     report("Agent is not ready for a prompt");
     return false;
   }
-  if (use_v2_) {
-    if (!attachments.empty()) {
-      report("ACP v2 preview currently accepts text prompts only.");
-      return false;
-    }
-    return submit_v2(std::move(prompt));
-  }
+  if (use_v2_ && prompt.empty() && attachments.empty()) return false;
   if (!supports_images_ && std::ranges::contains(attachments, "image", &Content::type)) {
     report("The agent does not accept image prompts.");
     return false;
@@ -135,13 +129,17 @@ bool Client::submit(std::string prompt, std::span<const Content> attachments) {
     report("Could not send prompt. Agent connection is closed or the message exceeds the transport limit.");
     return false;
   }
-  turn_tools_.clear();
-  state_ = State::Running;
-  status_ = "Running";
   for (const auto& attachment : attachments) {
     if (!prompt.empty()) prompt += '\n';
     prompt += "[Attached: " + attachment.name.value_or(attachment.mime_type.value_or(attachment.type)) + "]";
   }
+  if (use_v2_) {
+    track_v2_prompt(std::move(prompt));
+    return true;
+  }
+  turn_tools_.clear();
+  state_ = State::Running;
+  status_ = "Running";
   events_.emplace_back(Message{Message::Role::User, std::move(prompt)});
   return true;
 }

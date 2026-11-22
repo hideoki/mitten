@@ -90,13 +90,17 @@ show a generic busy state for unrecognized foreground state values.
    display can be evaluated after that workflow.
    [v2 migration guide](https://agentclientprotocol.com/protocol/v2/migration).
 
-## Initial verification
+## Verification
 
-The current Mitten build passed all 94 CTest tests. Direct stdio probes of
-the installed `codex-acp` 2.8.0 used a separate process per version. Each
-process received a single `initialize` request with the matching client-info
-fields and empty capabilities. The v1 probe returned version 1 with
-`agentInfo` and `agentCapabilities`. The v2 probe returned version 2 with
-`info` and `capabilities`. The app-server needed to run outside the execution
-sandbox for these probes. Session setup, prompt traffic, and v2 integration
-with Mitten remain to be exercised.
+Direct stdio probes negotiated ACP v1 and v2 with `codex-acp` 2.8.0 in
+separate processes. The v2 probe exercised text prompts and observed
+`replay_complete` followed by the foreground snapshot before the
+`session/resume` response.
+
+Terminal tests with the same adapter exercised creating, listing, closing,
+and reopening a conversation, including replay after an agent restart.
+They also exercised reasoning effort changes, context usage display, slash
+command discovery, prompts with text file and image attachments, and
+foreground cancellation.
+Deterministic tests cover pagination, session deletion, failed and
+incomplete replay, and capability-dependent image support.

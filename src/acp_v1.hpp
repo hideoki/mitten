@@ -285,7 +285,7 @@ private:
   void on_v2_response(const rpc::Incoming& message);
   void on_v2_session_setup(const rpc::Incoming& message);
   void on_v2_update(const SessionUpdate& update, bool replaying = false);
-  bool submit_v2(std::string prompt);
+  void track_v2_prompt(std::string prompt);
   void cancel_v2();
   void refresh_v2_turn_state();
   void on_prompt_response(std::string_view payload);

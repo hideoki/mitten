@@ -314,6 +314,44 @@ TEST_F(AcpV2, KeepsWaitingWhenAcceptancePrecedesForegroundWork) {
   EXPECT_EQ(client.state(), State::Ready);
 }
 
+TEST_F(AcpV2, SupportsResourceLinksWithoutImageCapability) {
+  ready_v2();
+  const std::vector attachments{acp_v1::Content{"resource_link", {}, "file:///workspace/notes.txt", "notes.txt"}};
+  EXPECT_FALSE(client.supports_images());
+  EXPECT_FALSE(client.submit(""));
+  ASSERT_TRUE(client.submit("", attachments));
+  const auto request = rpc::parse(sent.back());
+  ASSERT_TRUE(request);
+  EXPECT_EQ(
+      request->params.str,
+      R"({"sessionId":"session","prompt":[{"type":"resource_link","uri":"file:///workspace/notes.txt","name":"notes.txt"}]})");
+  error_reply(-32602, "Resource unavailable");
+  const auto events = client.take_events();
+  ASSERT_EQ(events.size(), 1);
+  EXPECT_TRUE(std::get<Message>(events[0]).text.ends_with("[Attached: notes.txt]"));
+}
+
+TEST_F(AcpV2, SendsImagesOnlyWhenAdvertised) {
+  const std::vector attachments{acp_v1::Content{"image", {}, {}, {}, "image/png", "AAAA"}};
+  ready_v2();
+  EXPECT_FALSE(client.submit("image", attachments));
+  EXPECT_EQ(sent.size(), 2);
+}
+
+TEST_F(AcpV2, UsesV2ImageCapabilityObject) {
+  initialize(R"({"protocolVersion":2,"info":{"name":"fixture","version":"2"},)"
+             R"("capabilities":{"session":{"prompt":{"image":{}}}}})");
+  reply(R"({"sessionId":"session"})");
+  ASSERT_TRUE(client.supports_images());
+  const std::vector attachments{acp_v1::Content{"image", {}, {}, {}, "image/png", "AAAA"}};
+  ASSERT_TRUE(client.submit("image", attachments));
+  const auto request = rpc::parse(sent.back());
+  ASSERT_TRUE(request);
+  EXPECT_EQ(
+      request->params.str,
+      R"({"sessionId":"session","prompt":[{"type":"text","text":"image"},{"type":"image","mimeType":"image/png","data":"AAAA"}]})");
+}
+
 TEST_F(AcpV2, UsesAgentEchoAndKeepsAnOutstandingSubmissionAfterWorkEnds) {
   ready_v2();
   EXPECT_TRUE(client.submit("Original input"));
