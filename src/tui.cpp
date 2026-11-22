@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <ftxui/component/component.hpp>
+#include <ftxui/component/loop.hpp>
 #include <ranges>
 #include <thread>
 #include <utility>
@@ -46,14 +47,23 @@ Tui::Tui(AgentCommand command, LoadAgentCommand load_command, std::string cwd, s
 int Tui::run() {
   client_.start(terminal_auth_available());
   auto component = Renderer(input_, [this] { return render(); });
-  std::jthread status_timer([this](std::stop_token stop) {
-    while (!stop.stop_requested()) {
-      std::this_thread::sleep_for(SPINNER_INTERVAL);
-      if (animate_status_) screen_.PostEvent(Event::Custom);
+  {
+    Loop loop(&screen_, CatchEvent(component, [this](Event event) { return handle(std::move(event)); }));
+    std::atomic_bool spinner_tick_pending = false;
+    std::jthread status_timer([this, &spinner_tick_pending](std::stop_token stop) {
+      while (!stop.stop_requested()) {
+        std::this_thread::sleep_for(SPINNER_INTERVAL);
+        if (!stop.stop_requested() && animate_status_ && !spinner_tick_pending.exchange(true)) {
+          // Wake the loop without invalidating FTXUI's frame.
+          screen_.Post([] {});
+        }
+      }
+    });
+    while (!loop.HasQuitted()) {
+      loop.RunOnceBlocking();
+      if (!loop.HasQuitted() && spinner_tick_pending.exchange(false)) draw_spinner();
     }
-  });
-  screen_.Loop(CatchEvent(component, [this](Event event) { return handle(std::move(event)); }));
-  status_timer.request_stop();
+  }
   client_.cancel();
   return client_.state() == State::Failed ? 1 : 0;
 }

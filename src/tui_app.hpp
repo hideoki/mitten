@@ -7,7 +7,9 @@
 #include <ftxui/component/component_base.hpp>
 #include <ftxui/component/event.hpp>
 #include <ftxui/dom/elements.hpp>
+#include <ftxui/screen/box.hpp>
 #include <span>
+#include <string_view>
 #include <utility>
 
 #include "acp_v1.hpp"
@@ -175,6 +177,7 @@ private:
   ftxui::Element render();
   ftxui::Element render_welcome(int width) const;
   ftxui::Element render_status_line(int width, int margin, bool attention);
+  void draw_spinner();
   std::string view_hint(bool palette);
   ftxui::Element render_permission(const acp_v1::PermissionRequest& request, int width);
   ftxui::Element render_sessions(int width) const;
@@ -227,6 +230,8 @@ private:
   NamedValues keybindings_ = default_keybindings();
   std::string pending_key_;
   std::string binding_notice_;
+  ftxui::Box spinner_box_;
+  std::string_view drawn_spinner_;
   std::atomic_bool animate_status_ = false;
 };
 

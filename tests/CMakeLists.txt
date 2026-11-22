@@ -22,3 +22,14 @@ add_test(NAME Mitten.BuildInfo
         "-DMITTEN_EXPECTED_COMPILER=${MITTEN_COMPILER_NAME} ${CMAKE_CXX_COMPILER_VERSION}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/build_info_test.cmake"
 )
+
+find_package(Python3 QUIET COMPONENTS Interpreter)
+if(Python3_Interpreter_FOUND)
+    foreach(spinner IN ITEMS braille line circle)
+        add_test(NAME Mitten.Spinner.${spinner}
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_spinner_test.py"
+                "$<TARGET_FILE:mitten>" "${spinner}"
+        )
+        set_tests_properties(Mitten.Spinner.${spinner} PROPERTIES TIMEOUT 20)
+    endforeach()
+endif()

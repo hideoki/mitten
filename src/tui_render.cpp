@@ -5,6 +5,7 @@
 #include <format>
 #include <ftxui/screen/string.hpp>
 #include <ftxui/screen/terminal.hpp>
+#include <iostream>
 #include <ranges>
 #include <span>
 #include <utility>
@@ -189,21 +190,43 @@ std::span<const std::string_view> spinner_frames(SpinnerType type) {
   return BRAILLE;
 }
 
+std::string_view spinner_frame(SpinnerType type) {
+  const auto frames = spinner_frames(type);
+  const auto tick = std::chrono::steady_clock::now().time_since_epoch() / SPINNER_INTERVAL;
+  return frames[tick % frames.size()];
+}
+
+Element style_status_line(Element line, bool use_colors) {
+  if (!use_colors) return line | inverted;
+  return line | color(Color::RGB(28, 28, 28)) | bgcolor(Color::RGB(238, 238, 238));
+}
+
 }  // namespace
+
+void Tui::draw_spinner() {
+  if (!animate_status_) return;
+  const auto frame = spinner_frame(settings_.spinner_type);
+  if (frame == drawn_spinner_ || spinner_box_.IsEmpty()) return;
+  const auto [columns, lines] = Terminal::Size();
+  if (columns != screen_.dimx() || lines != screen_.dimy() || !screen_.GetSelection().empty()) return;
+
+  Screen glyph(string_width(frame), 1);
+  Render(glyph, style_status_line(text(std::string(frame)), Terminal::ColorSupport() >= Terminal::Palette256));
+  // Save and restore the terminal cursor around the single-cell update.
+  std::cout << std::format("\0337\033[{};{}H{}\0338", spinner_box_.y_min + 1, spinner_box_.x_min + 1, glyph.ToString())
+            << std::flush;
+  drawn_spinner_ = frame;
+}
 
 Element Tui::render_status_line(int width, int margin, bool attention) {
   const bool use_colors = Terminal::ColorSupport() >= Terminal::Palette256;
   const auto state = client_.state();
   const bool waiting_for_user = client_.permission() || client_.url_elicitation() || client_.form();
-  const bool animated = !waiting_for_user && (state == State::Running || state == State::Cancelling);
+  const bool animated = width >= 3 && !waiting_for_user && (state == State::Running || state == State::Cancelling);
   animate_status_ = animated;
   auto status = waiting_for_user ? "Action required" : display_text(client_.status(), false);
-  std::string spinner;
-  if (animated && width >= 3) {
-    const auto frames = spinner_frames(settings_.spinner_type);
-    const auto tick = std::chrono::steady_clock::now().time_since_epoch() / SPINNER_INTERVAL;
-    spinner = std::string(frames[tick % frames.size()]) + ' ';
-  }
+  drawn_spinner_ = animated ? spinner_frame(settings_.spinner_type) : std::string_view{};
+  const std::string spinner = animated ? std::string(drawn_spinner_) + ' ' : std::string{};
 
   const auto context = context_label();
   const int status_space = width - string_width(spinner);
@@ -212,7 +235,7 @@ Element Tui::render_status_line(int width, int margin, bool attention) {
   const int available = status_space - (show_context ? context_width : 0);
   status = fit_head(std::move(status), std::min(28, available));
 
-  Elements bar{text(spinner)};
+  Elements bar{text(spinner) | reflect(spinner_box_)};
   if (const int details_space = available - string_width(status) - 2; details_space >= 4) {
     const auto& options = client_.config_options();
     auto model = config_label(options, "model");
@@ -247,9 +270,7 @@ Element Tui::render_status_line(int width, int margin, bool attention) {
   if (show_context) bar.push_back(text("  " + context));
 
   const std::string padding(margin, ' ');
-  auto line = hbox({text(padding), hbox(std::move(bar)) | xflex, text(padding)});
-  if (!use_colors) return line | inverted;
-  return line | color(Color::RGB(28, 28, 28)) | bgcolor(Color::RGB(238, 238, 238));
+  return style_status_line(hbox({text(padding), hbox(std::move(bar)) | xflex, text(padding)}), use_colors);
 }
 
 Element Tui::render_permission(const acp_v1::PermissionRequest& request, int width) {
