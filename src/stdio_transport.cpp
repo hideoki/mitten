@@ -28,6 +28,7 @@ constexpr std::size_t MAX_MESSAGE = 8 * 1024 * 1024;
 constexpr std::size_t MAX_QUEUED = 2 * MAX_MESSAGE;
 constexpr std::size_t MAX_FRAMES = 8192;
 constexpr std::size_t MAX_STDERR = 4096;
+constexpr auto FINAL_OUTPUT_IDLE_TIMEOUT = 1s;
 
 class FileDescriptor {
 public:
@@ -446,6 +447,7 @@ void StdioTransport::run(std::stop_token stop, AgentCommand command, const std::
     if (fds[0].revents) {
       const auto count = read(output.read_end.get(), buffer.data(), buffer.size());
       if (count > 0) {
+        if (input.write_end.get() == -1) output_deadline = Clock::now() + FINAL_OUTPUT_IDLE_TIMEOUT;
         if (!receive({buffer.data(), static_cast<std::size_t>(count)}, partial, protocol_log.get())) {
           failure = "Agent message or receive queue exceeded its size limit";
           break;
@@ -473,8 +475,8 @@ void StdioTransport::run(std::stop_token stop, AgentCommand command, const std::
         stop_sending();
         input.write_end.reset();
         frame.clear();
-        // The agent can still be writing its final frames after closing stdin.
-        output_deadline = Clock::now() + 150ms;
+        // Let the agent finish writing, with an idle timeout for agents that keep stdout open.
+        output_deadline = Clock::now() + FINAL_OUTPUT_IDLE_TIMEOUT;
       }
     }
   }

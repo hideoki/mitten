@@ -118,6 +118,20 @@ TEST(StdioTransport, PreservesFrameOrderAcrossPartialReadsAndWrites) {
   EXPECT_TRUE(batch.disconnect_reason.empty());
 }
 
+TEST(StdioTransport, DrainsDelayedOutputAfterTheAgentClosesItsInput) {
+  StdioTransport transport(
+      {.argv = {"/bin/sh", "-c",
+                "exec 0<&-; printf 'ready\\n'; sleep 0.4; printf 'first'; sleep 0.4; printf ' final';"
+                " sleep 0.4; printf ' response\\n'; exit 7"}},
+      [] {});
+  ASSERT_EQ(collect(transport, 1).messages, std::deque<std::string>{"ready"});
+  ASSERT_TRUE(transport.send("request"));
+  const auto result = collect(transport, 0, true);
+  EXPECT_EQ(result.messages, std::deque<std::string>{"first final response"});
+  EXPECT_TRUE(result.disconnect_reason.contains("Write to agent:"));
+  EXPECT_TRUE(result.disconnect_reason.contains("exit 7"));
+}
+
 class ProtocolLog : public testing::Test {
 protected:
   void SetUp() override {
