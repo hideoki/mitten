@@ -27,6 +27,7 @@ struct Preset {
 struct File {
   std::optional<std::map<std::string, Preset, std::less<>>> agents;
   std::optional<std::string> spinner_type;
+  std::optional<int> acp_version;
 };
 
 }  // namespace config
@@ -35,7 +36,8 @@ struct File {
 template <>
 struct glz::meta<mitten::config::File> {
   using T = mitten::config::File;
-  static constexpr auto value = glz::object("agents", &T::agents, "spinner-type", &T::spinner_type);
+  static constexpr auto value =
+      glz::object("agents", &T::agents, "spinner-type", &T::spinner_type, "acp-version", &T::acp_version);
 };
 
 namespace mitten {
@@ -187,11 +189,19 @@ std::expected<AppSettings, std::string> load_app_settings(const std::filesystem:
   }
   const auto config = read_config_file(path);
   if (!config) return std::unexpected(config.error());
-  if (!config->spinner_type) return AppSettings{};
-  if (*config->spinner_type == "braille") return AppSettings{SpinnerType::Braille};
-  if (*config->spinner_type == "line") return AppSettings{SpinnerType::Line};
-  if (*config->spinner_type == "circle") return AppSettings{SpinnerType::Circle};
-  return std::unexpected("Invalid spinner-type in " + path.string() + ". Use braille, line, or circle.");
+  AppSettings settings;
+  settings.acp_version = config->acp_version.value_or(settings.acp_version);
+  if (settings.acp_version != 1 && settings.acp_version != 2) {
+    return std::unexpected("Invalid acp-version in " + path.string() + ". Use 1 or 2.");
+  }
+  if (const auto& spinner = config->spinner_type; spinner == "line") {
+    settings.spinner_type = SpinnerType::Line;
+  } else if (spinner == "circle") {
+    settings.spinner_type = SpinnerType::Circle;
+  } else if (spinner && spinner != "braille") {
+    return std::unexpected("Invalid spinner-type in " + path.string() + ". Use braille, line, or circle.");
+  }
+  return settings;
 }
 
 std::expected<AgentCommand, std::string> load_agent_preset(const std::filesystem::path& directory,
@@ -204,7 +214,7 @@ std::expected<AgentCommand, std::string> load_agent_preset(const std::filesystem
 
     auto config = read_config_file(path);
     if (!config) return std::unexpected(config.error());
-    if (filename == CONFIG_YML && !config->agents && config->spinner_type) continue;
+    if (filename == CONFIG_YML && !config->agents && (config->spinner_type || config->acp_version)) continue;
     if (config->agents) {
       const auto found = config->agents->find(name);
       if (found != config->agents->end()) return make_agent_command(std::move(found->second), name);

@@ -36,11 +36,25 @@ TEST_F(AgentConfig, CreatesAConfigWithOnlyTheDefaultSpinner) {
   const auto settings = load_app_settings(config_dir);
   ASSERT_TRUE(settings) << settings.error();
   EXPECT_EQ(settings->spinner_type, SpinnerType::Braille);
+  EXPECT_EQ(settings->acp_version, 1);
 
   std::ifstream file(config_dir / "config.yml");
   ASSERT_TRUE(file);
   const std::string contents{std::istreambuf_iterator<char>(file), {}};
   EXPECT_EQ(contents, "spinner-type: braille\n");
+}
+
+TEST_F(AgentConfig, ReadsTheAcpVersionAlongsideOtherSettings) {
+  write("acp-version: 2\nspinner-type: line\n", "config.yml");
+  const auto settings = load_app_settings(directory);
+  ASSERT_TRUE(settings) << settings.error();
+  EXPECT_EQ(settings->acp_version, 2);
+  EXPECT_EQ(settings->spinner_type, SpinnerType::Line);
+
+  write("acp-version: 3\n", "config.yml");
+  const auto invalid = load_app_settings(directory);
+  ASSERT_FALSE(invalid);
+  EXPECT_TRUE(invalid.error().contains("Invalid acp-version"));
 }
 
 TEST_F(AgentConfig, ReadsSpinnerTypesAlongsideAgentPresets) {
@@ -171,6 +185,11 @@ TEST_F(AgentConfig, KeepsLegacyPresetsAfterCreatingTheConfigYml) {
   const auto json_preset = load_agent_preset(directory, "demo");
   ASSERT_TRUE(json_preset) << json_preset.error();
   EXPECT_EQ(json_preset->argv, (std::vector<std::string>{"json-agent"}));
+
+  write("acp-version: 2\n", "config.yml");
+  const auto version_only = load_agent_preset(directory, "demo");
+  ASSERT_TRUE(version_only) << version_only.error();
+  EXPECT_EQ(version_only->argv, (std::vector<std::string>{"json-agent"}));
 
   write("agents: {demo: {command: yaml-agent}}\n", "config.yaml");
   const auto yaml_preset = load_agent_preset(directory, "demo");

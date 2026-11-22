@@ -32,7 +32,7 @@ inline constexpr auto SPINNER_INTERVAL = std::chrono::milliseconds(120);
 
 class Tui {
 public:
-  Tui(AgentCommand command, LoadAgentCommand load_command, std::string cwd, std::string resume_id, bool prefer_v2,
+  Tui(AgentCommand command, LoadAgentCommand load_command, std::string cwd, std::string resume_id,
       std::string protocol_log_path, AppSettings settings);
   int run();
 
@@ -188,7 +188,6 @@ private:
   ftxui::App screen_ = ftxui::App::Fullscreen();
   LoadAgentCommand load_command_;
   AgentCommand command_;
-  bool prefer_v2_;
   const std::string protocol_log_path_;
   const AppSettings settings_;
   std::optional<StdioTransport> transport_;

@@ -10,11 +10,10 @@ namespace mitten::tui {
 
 using namespace ftxui;
 
-Tui::Tui(AgentCommand command, LoadAgentCommand load_command, std::string cwd, std::string resume_id, bool prefer_v2,
+Tui::Tui(AgentCommand command, LoadAgentCommand load_command, std::string cwd, std::string resume_id,
          std::string protocol_log_path, AppSettings settings)
     : load_command_(std::move(load_command)),
       command_(std::move(command)),
-      prefer_v2_(prefer_v2),
       protocol_log_path_(std::move(protocol_log_path)),
       settings_(settings),
       client_(make_client(std::move(cwd), resume_id, command_.session)),
@@ -62,7 +61,7 @@ int Tui::run() {
 acp_v1::Client Tui::make_client(std::string cwd, std::string session_id, SessionOptions options,
                                std::vector<acp_v1::UnansweredPrompt> unanswered) {
   return {std::move(cwd), [this](std::string frame) { return transport_->send(std::move(frame)); },
-          std::move(session_id), std::move(options), prefer_v2_, std::move(unanswered)};
+          std::move(session_id), std::move(options), settings_.acp_version == 2, std::move(unanswered)};
 }
 
 void Tui::start_transport() {
@@ -198,9 +197,9 @@ void Tui::say(std::string text) {
 
 namespace mitten {
 
-int run_tui(AgentCommand command, LoadAgentCommand load_command, std::string cwd, std::string resume_id, bool prefer_v2,
+int run_tui(AgentCommand command, LoadAgentCommand load_command, std::string cwd, std::string resume_id,
             std::string protocol_log_path, AppSettings settings) {
-  return tui::Tui(std::move(command), std::move(load_command), std::move(cwd), std::move(resume_id), prefer_v2,
+  return tui::Tui(std::move(command), std::move(load_command), std::move(cwd), std::move(resume_id),
                   std::move(protocol_log_path), settings)
       .run();
 }

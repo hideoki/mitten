@@ -37,7 +37,9 @@ supports v2 with this option.
 ./build/mitten --acp-v2 -- codex-acp
 ```
 
-Mitten uses ACP v1 by default. If the agent selects v1 during negotiation,
+Mitten uses ACP v1 by default. Set `acp-version` in `config.yml` to choose a
+startup version. `--acp-version 1` or `--acp-version 2` overrides the file.
+`--acp-v2` is a shortcut for `--acp-version 2`. If the agent selects v1 during negotiation,
 Mitten restarts it with the full v1 initialization. The v2 preview supports
 text streaming, foreground cancellation, browsing and reopening saved
 sessions, editing session settings, and attaching files. It also displays
@@ -97,6 +99,9 @@ Choose `braille` for the default animation, `line` for an ASCII spinner
 Restart Mitten to apply changes. Mitten reports invalid spinner names and uses
 the default animation.
 
+Add `acp-version: 2` to try ACP v2 on startup. The default is `1`. For a
+single launch, use `mitten --acp-version 1 PRESET` or `mitten --acp-version 2 PRESET`.
+
 ## Agent presets
 
 Add presets to the `agents` section of `config.yml`.
@@ -114,8 +119,8 @@ item in `args` becomes one argument. Values in `env` override the environment
 of the agent process.
 
 For presets, Mitten checks `config.yaml`, `config.yml`, and `config.json` in
-that order. A `config.yml` with `spinner-type` and no `agents` entry lets
-Mitten continue to `config.json` for presets.
+that order. A `config.yml` containing only Mitten settings lets Mitten
+continue to `config.json` for presets.
 
 ### System prompt
 

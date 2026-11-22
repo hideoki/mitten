@@ -23,6 +23,7 @@ struct Args {
   cli::Arg<"build-info", PRINT_BUILD_INFO | cli::action::exit_success, cli::nargs::none> build_info{
       {.help = "Show build information"}};
   cli::Flag<"acp-v2"> acp_v2{{.help = "Try the ACP v2 preview for text conversations"}};
+  cli::IntOption<"acp-version"> acp_version{{.help = "Override the configured ACP version (1 or 2)"}};
   cli::StringOption<"protocol-log"> protocol_log{{.help = "Append raw ACP messages to a debug log file"}};
   cli::StringOption<"resume"> resume{{.help = "Reopen an existing ACP session by ID"}};
   cli::Positional<std::string, cli::nargs::one_or_more> agent{
@@ -55,6 +56,16 @@ int main(int argc, char** argv) {
     std::cerr << "--protocol-log requires a non-empty filename.\n";
     return 1;
   }
+  if (args.acp_version.provided()) {
+    if (args.acp_version.value() != 1 && args.acp_version.value() != 2) {
+      std::cerr << "--acp-version requires 1 or 2.\n";
+      return 1;
+    }
+    if (args.acp_v2.value() && args.acp_version.value() == 1) {
+      std::cerr << "--acp-v2 conflicts with --acp-version 1.\n";
+      return 1;
+    }
+  }
 
   mitten::AppSettings settings;
   if (const auto directory = mitten::agent_config_directory()) {
@@ -63,6 +74,11 @@ int main(int argc, char** argv) {
     } else {
       std::cerr << "mitten: " << loaded.error() << '\n';
     }
+  }
+  if (args.acp_version.provided()) {
+    settings.acp_version = args.acp_version.value();
+  } else if (args.acp_v2.value()) {
+    settings.acp_version = 2;
   }
 
   const auto end = argv + argc;
@@ -90,5 +106,5 @@ int main(int argc, char** argv) {
   }
 
   return mitten::run_tui(std::move(*command), std::move(load_command), cwd.string(), std::move(args.resume.value()),
-                         args.acp_v2.value(), std::move(args.protocol_log.value()), settings);
+                         std::move(args.protocol_log.value()), settings);
 }
