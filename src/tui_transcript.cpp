@@ -193,6 +193,7 @@ void Transcript::invalidate(std::size_t index) {
 
 void Transcript::render_message(const Message& message, int width) {
   std::string_view prefix;
+  Color color = Color::Default;
   switch (message.role) {
     case Message::Role::User:
       prefix = "> ";
@@ -202,12 +203,14 @@ void Transcript::render_message(const Message& message, int width) {
       break;
     case Message::Role::Thought:
       wrap(rows_, "Thinking", width, MUTED, true);
+      color = MUTED;
       break;
     case Message::Role::System:
-      wrap(rows_, "mitten", width, ATTENTION, true);
+      prefix = "! ";
+      color = ATTENTION;
       break;
   }
-  wrap(rows_, message.text, width, message.role == Message::Role::Thought ? MUTED : Color::Default, false, prefix);
+  wrap(rows_, message.text, width, color, false, prefix);
 }
 
 }  // namespace mitten::tui
