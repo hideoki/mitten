@@ -153,6 +153,11 @@ TEST_F(AcpV2, SeparatesPromptErrorsFromForegroundCompletion) {
   EXPECT_TRUE(client.submit("Reject this"));
   error_reply(-32602, "Rejected");
   EXPECT_EQ(client.state(), State::Ready);
+  const auto events = client.take_events();
+  ASSERT_EQ(events.size(), 1);
+  const auto& rejection = std::get<Message>(events.front());
+  EXPECT_EQ(rejection.role, Message::Role::System);
+  EXPECT_EQ(rejection.text, "Agent error -32602: Rejected\nRejected prompt:\nReject this");
   EXPECT_TRUE(client.submit("Start a hook"));
   state_update("requires_action");
   error_reply(-32602, "Rejected after the hook");

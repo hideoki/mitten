@@ -249,7 +249,9 @@ void Client::on_v2_response(const rpc::Incoming& message) {
     if (message.error->code == -32800 && (v2_cancelling_ || v2_stop_reason_ == "cancelled")) {
       if (foreground_ == Foreground::Idle && v2_stop_reason_.empty()) v2_stop_reason_ = "cancelled";
     } else {
-      report(error_text(*message.error));
+      auto error = error_text(*message.error);
+      if (v2_pending_prompt_) error += "\nRejected prompt:\n" + *v2_pending_prompt_;
+      report(std::move(error));
     }
     if (foreground_ == Foreground::Idle) v2_cancelling_ = false;
   } else if (const auto result = rpc::read<v2::PromptResult>(message.result.str);
