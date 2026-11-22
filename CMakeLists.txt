@@ -77,6 +77,7 @@ add_library(mitten_core STATIC
     src/keybindings.cpp
     src/line_diff.cpp
     src/prompt_attachment.cpp
+    src/prompt_editor.cpp
     src/prompt_snippet.cpp
     src/stdio_transport.cpp
 )

@@ -80,7 +80,7 @@ void Tui::handle_auth_review(const ftxui::Event& event) {
   auth_review_.reset();
 
   std::expected<void, std::string> result;
-  screen_.WithRestoredIO([&] { result = run_interactive_agent(std::move(command)); })();
+  screen_.WithRestoredIO([&] { result = run_interactive_command(std::move(command), "Terminal sign-in"); })();
   if (!result) {
     say(result.error());
     return;

@@ -145,7 +145,7 @@ public:
     struct sigaction action {};
     action.sa_handler = remember_interrupt;
     sigemptyset(&action.sa_mask);
-    check_syscall(sigaction(signum, &action, &previous_), "Handle terminal sign-in interruption");
+    check_syscall(sigaction(signum, &action, &previous_), "Handle interactive command interruption");
   }
   ~InteractiveSignal() { sigaction(signum_, &previous_, nullptr); }
   InteractiveSignal(const InteractiveSignal&) = delete;
@@ -226,7 +226,7 @@ std::string process_status(int status) {
 
 }  // namespace
 
-std::expected<void, std::string> run_interactive_agent(AgentCommand command) {
+std::expected<void, std::string> run_interactive_command(AgentCommand command, std::string_view action) {
   try {
     SpawnOptions options;
     for (const int fd : {STDIN_FILENO, STDOUT_FILENO, STDERR_FILENO}) {
@@ -236,7 +236,7 @@ std::expected<void, std::string> run_interactive_agent(AgentCommand command) {
     sigemptyset(&signals);
     sigaddset(&signals, SIGINT);
     sigaddset(&signals, SIGQUIT);
-    check_error(posix_spawnattr_setsigdefault(&options.attributes, &signals), "Set terminal agent signals");
+    check_error(posix_spawnattr_setsigdefault(&options.attributes, &signals), "Set interactive command signals");
     options.set_flags(POSIX_SPAWN_SETSIGDEF);
 
     interactive_interrupted.store(false, std::memory_order_relaxed);
@@ -246,11 +246,13 @@ std::expected<void, std::string> run_interactive_agent(AgentCommand command) {
     const auto pid = options.spawn(command);
     int status = 0;
     while (waitpid(pid, &status, 0) == -1) {
-      if (errno != EINTR) check_error(errno, "Wait for terminal sign-in");
+      if (errno != EINTR) check_error(errno, "Wait for interactive command");
     }
-    if (interactive_interrupted.load(std::memory_order_relaxed)) return std::unexpected("Terminal sign-in cancelled.");
+    if (interactive_interrupted.load(std::memory_order_relaxed)) {
+      return std::unexpected(std::string(action) + " cancelled.");
+    }
     if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
-      return std::unexpected("Terminal sign-in failed (" + process_status(status) + ").");
+      return std::unexpected(std::string(action) + " failed (" + process_status(status) + ").");
     }
     return {};
   } catch (const std::system_error& error) {

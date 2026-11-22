@@ -124,6 +124,7 @@ private:
   ftxui::Element render_auth_review(int width);
 
   void submit();
+  void edit_prompt();
   void insert_draft(std::string_view text);
   bool handle(ftxui::Event event);
   bool handle_keybinding(const ftxui::Event& event, bool local_allowed);

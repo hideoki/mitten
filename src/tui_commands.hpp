@@ -22,6 +22,7 @@ inline constexpr std::array LOCAL_COMMANDS{
     CommandSuggestion{"config", "Change model, mode and session settings"},
     CommandSuggestion{"tools", "Inspect tool calls, output and diffs"},
     CommandSuggestion{"plan", "Show the agent's execution plan"},
+    CommandSuggestion{"edit-prompt", "Edit the draft in an external editor"},
     CommandSuggestion{"snippet", "Insert a saved prompt snippet", true},
     CommandSuggestion{"attach", "Attach a file to the next prompt", true},
     CommandSuggestion{"detach", "Clear attachments from the next prompt"},

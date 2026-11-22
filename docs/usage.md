@@ -260,6 +260,17 @@ the URL in your default browser, `d` to decline, or Escape to cancel. The
 agent may report completion after you finish the interaction in the browser.
 On Debian, opening a URL requires `xdg-open` and a graphical browser session.
 
+## Edit a prompt in an external editor
+
+Press C-x C-e or use `M-x edit-prompt` to open the current draft in your
+editor. Paste or edit multiple lines there, then save and exit to return
+the text to mitten. Press Enter to send it. If the editor exits with an
+error or the file cannot be read, mitten keeps the original draft.
+
+Mitten uses `VISUAL`, then `EDITOR`, then `vi`. The editor command can
+include arguments. Use an editor command that waits for editing to finish
+before it exits.
+
 ## Keybindings
 
 `C-` means Control. `M-` means Meta, typically Option configured to send Escape.
@@ -268,6 +279,7 @@ On Debian, opening a URL requires `xdg-open` and a graphical browser session.
 | --- | --- |
 | Send the prompt | Enter |
 | Insert a newline | C-o |
+| Edit the draft in an external editor | C-x C-e |
 | Move the cursor | C-b, C-f, or Left and Right |
 | Move by word | M-b, M-f |
 | Move by line | C-p, C-n, or Up and Down |

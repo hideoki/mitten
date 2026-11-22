@@ -5,6 +5,7 @@
 #include <utility>
 
 #include "prompt_attachment.hpp"
+#include "prompt_editor.hpp"
 #include "tui_app.hpp"
 
 namespace mitten::tui {
@@ -181,6 +182,8 @@ void Tui::run_local_command(std::string_view command, std::string_view argument)
     }
     if (!summary.empty()) summary.pop_back();
     say(summary.empty() ? "The agent has not reported a plan." : std::move(summary));
+  } else if (command == "edit-prompt") {
+    edit_prompt();
   } else if (command == "attach") {
     if (argument.empty()) {
       say("Use M-x attach PATH to attach a file to the next prompt.");
@@ -206,6 +209,20 @@ void Tui::open_snippet(const std::filesystem::path& path) {
     insert_draft(snippet->text);
   } else {
     snippet_editor_.emplace(std::move(*snippet));
+  }
+}
+
+void Tui::edit_prompt() {
+  std::expected<std::string, std::string> edited;
+  animate_status_ = false;
+  screen_.WithRestoredIO([&] { edited = edit_prompt_in_editor(draft_); })();
+  if (!edited) {
+    say(std::move(edited.error()));
+    return;
+  }
+  if (*edited != draft_) {
+    draft_ = std::move(*edited);
+    cursor_ = static_cast<int>(draft_.size());
   }
 }
 

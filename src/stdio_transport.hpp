@@ -10,7 +10,7 @@
 
 namespace mitten {
 
-std::expected<void, std::string> run_interactive_agent(AgentCommand command);
+std::expected<void, std::string> run_interactive_command(AgentCommand command, std::string_view action);
 
 class StdioTransport {
 public:
