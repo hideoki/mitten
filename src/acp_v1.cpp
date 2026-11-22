@@ -156,7 +156,7 @@ struct SelectEntry {
 
 struct ConfigEntry {
   std::string id;
-  std::string config_id;
+  rpc::Raw config_id;
   std::string name;
   std::optional<std::string> description;
   std::optional<std::string> category;
@@ -178,8 +178,9 @@ struct ListSessionsParams {
   std::optional<std::string> cursor;
 };
 
+template <class Entry>
 struct ListSessionsResult {
-  std::optional<std::vector<rpc::Raw>> sessions;
+  std::optional<std::vector<Entry>> sessions;
   std::optional<std::string> next_cursor;
 };
 
@@ -211,8 +212,8 @@ template <>
 struct glz::meta<mitten::acp_v1::wire::ReopenSessionParams> : glz::camel_case {};
 template <>
 struct glz::meta<mitten::acp_v1::SessionInfo> : glz::camel_case {};
-template <>
-struct glz::meta<mitten::acp_v1::wire::ListSessionsResult> : glz::camel_case {};
+template <class Entry>
+struct glz::meta<mitten::acp_v1::wire::ListSessionsResult<Entry>> : glz::camel_case {};
 template <>
 struct glz::meta<mitten::acp_v1::wire::NewSessionResult> : glz::camel_case {};
 template <>
@@ -405,7 +406,7 @@ void Client::replace_config(const std::vector<rpc::Raw>& options) {
   for (const auto& raw : options) {
     auto entry = rpc::read<ConfigEntry>(raw.str);
     if (!entry || entry->name.empty() || !entry->current_value) continue;
-    auto& id = use_v2_ ? entry->config_id : entry->id;
+    auto id = use_v2_ ? rpc::read<std::string>(entry->config_id.str).value_or(std::string{}) : std::move(entry->id);
     if (id.empty()) continue;
     std::vector<ConfigChoice> choices;
     if (entry->type == "boolean" && std::holds_alternative<bool>(*entry->current_value)) {
@@ -625,18 +626,24 @@ void Client::on_session_list_response(const rpc::Incoming& message) {
     report("Agent error " + std::to_string(message.error->code) + ": " + message.error->message);
     return;
   }
-  auto result = rpc::read<ListSessionsResult>(message.result.str);
-  if (!result || !result->sessions) {
+  std::optional<SessionPage> page;
+  if (use_v2_) {
+    if (auto result = rpc::read<ListSessionsResult<rpc::Raw>>(message.result.str); result && result->sessions) {
+      page.emplace(SessionPage{{}, std::move(result->next_cursor)});
+      for (const auto& item : *result->sessions) {
+        if (auto entry = rpc::read<SessionInfo>(item.str)) page->sessions.push_back(std::move(*entry));
+      }
+    }
+  } else if (auto result = rpc::read<ListSessionsResult<SessionInfo>>(message.result.str); result && result->sessions) {
+    page = SessionPage{std::move(*result->sessions), std::move(result->next_cursor)};
+  }
+  if (!page) {
     report("Invalid session/list response");
     return;
   }
-  SessionPage page{{}, std::move(result->next_cursor)};
-  for (const auto& item : *result->sessions) {
-    auto entry = rpc::read<SessionInfo>(item.str);
-    if (entry && !entry->session_id.empty() && entry->cwd.starts_with('/') && !entry->cwd.contains('\0')) {
-      page.sessions.push_back(std::move(*entry));
-    }
-  }
+  std::erase_if(page->sessions, [](const SessionInfo& entry) {
+    return entry.session_id.empty() || !entry.cwd.starts_with('/') || entry.cwd.contains('\0');
+  });
   session_page_ = std::move(page);
 }
 

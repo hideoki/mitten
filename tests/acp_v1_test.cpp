@@ -50,7 +50,7 @@ TEST_F(AcpV1, AdvertisesSupportedCapabilitiesAndAppliesEarlyCommands) {
   EXPECT_NE(sent[1].find(R"("mcpServers":[])"), std::string::npos);
 
   update(
-      R"({"sessionUpdate":"available_commands_update","availableCommands":[{"name":"ask","description":"Ask","input":{"hint":"question"}}]})");
+      R"({"sessionUpdate":"available_commands_update","availableCommands":[{"name":"ask","description":"Ask","input":{"hint":"question"},"type":{"extension":true}}]})");
   update(R"({"sessionUpdate":"available_commands_update","availableCommands":[]})", "unrelated");
   reply(R"({"sessionId":"session","futureField":true})");
   EXPECT_EQ(client.state(), State::Ready);
@@ -59,6 +59,14 @@ TEST_F(AcpV1, AdvertisesSupportedCapabilitiesAndAppliesEarlyCommands) {
   EXPECT_EQ(client.commands()[0].name, "ask");
   ASSERT_TRUE(client.commands()[0].input.has_value());
   EXPECT_EQ(client.commands()[0].input->hint, "question");
+}
+
+TEST_F(AcpV1, KeepsPreviousCommandsWhenAnUpdateContainsAMalformedCommand) {
+  ready();
+  update(R"({"sessionUpdate":"available_commands_update","availableCommands":[{"name":"ask","description":"Ask"}]})");
+  update(R"({"sessionUpdate":"available_commands_update","availableCommands":[{"name":"new","description":"New"},false]})");
+  ASSERT_EQ(client.commands().size(), 1);
+  EXPECT_EQ(client.commands().front().name, "ask");
 }
 
 TEST_F(AcpV1, RefusesUnnegotiatedProtocolVersion) {
@@ -193,10 +201,22 @@ TEST_F(AcpV1, ListsSessionsWithScopeAndOpaqueCursor) {
   EXPECT_FALSE(client.take_session_page()->next_cursor);
 }
 
+TEST_F(AcpV1, RejectsASessionPageWithAMalformedEntry) {
+  initialize(R"({"protocolVersion":1,"agentCapabilities":{"sessionCapabilities":{"list":{}}}})");
+  reply(R"({"sessionId":"session"})");
+  ASSERT_TRUE(client.list_sessions(false));
+  reply(R"({"sessions":[{"sessionId":"past","cwd":"/workspace"},false]})");
+  EXPECT_EQ(client.state(), State::Ready);
+  EXPECT_FALSE(client.take_session_page());
+  const auto events = client.take_events();
+  ASSERT_EQ(events.size(), 1);
+  EXPECT_EQ(std::get<Message>(events.front()).text, "Invalid session/list response");
+}
+
 TEST_F(AcpV1, PresentsAndChangesAgentSuppliedConfigOptions) {
   initialize();
   reply(R"({"sessionId":"session","configOptions":[
-    {"id":"model","name":"Model","category":"model","type":"select","currentValue":"fast","options":[
+    {"id":"model","configId":{"extension":true},"name":"Model","category":"model","type":"select","currentValue":"fast","options":[
       {"group":"recommended","name":"Recommended","options":[{"value":"fast","name":"Fast"},{"value":"deep","name":"Deep"}]}]},
     {"id":"verbose","name":"Verbose","type":"boolean","currentValue":false},
     {"id":"future","name":"Future","type":"future","currentValue":{"some":1}}

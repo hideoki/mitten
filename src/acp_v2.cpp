@@ -63,6 +63,17 @@ struct SessionSetupResult {
   rpc::Raw available_commands;
 };
 
+struct CommandsUpdate {
+  std::vector<rpc::Raw> available_commands;
+};
+
+struct CommandEntry {
+  std::string type;
+  std::string name;
+  std::string description;
+  std::optional<acp_v1::CommandInput> input;
+};
+
 struct PromptResult {
   std::string message_id;
 };
@@ -112,6 +123,8 @@ template <>
 struct glz::meta<mitten::acp_v2::wire::ResumeSessionParams> : glz::camel_case {};
 template <>
 struct glz::meta<mitten::acp_v2::wire::SessionSetupResult> : glz::camel_case {};
+template <>
+struct glz::meta<mitten::acp_v2::wire::CommandsUpdate> : glz::camel_case {};
 template <>
 struct glz::meta<mitten::acp_v2::wire::PromptResult> : glz::camel_case {};
 template <>
@@ -376,7 +389,18 @@ void Client::on_v2_session_setup(const rpc::Incoming& message) {
     on_v2_update(updates.updates[index], index < boundary);
   }
   replace_config(rpc::read<std::vector<rpc::Raw>>(result->config_options.str).value_or(std::vector<rpc::Raw>{}));
-  replace_commands(rpc::read<std::vector<rpc::Raw>>(result->available_commands.str).value_or(std::vector<rpc::Raw>{}));
+  replace_v2_commands(
+      rpc::read<std::vector<rpc::Raw>>(result->available_commands.str).value_or(std::vector<rpc::Raw>{}));
+}
+
+void Client::replace_v2_commands(const std::vector<rpc::Raw>& commands) {
+  commands_.clear();
+  for (const auto& item : commands) {
+    auto command = rpc::read<v2::CommandEntry>(item.str);
+    if (command && command->type == "command" && !command->name.empty()) {
+      commands_.push_back({std::move(command->name), std::move(command->description), std::move(command->input)});
+    }
+  }
 }
 
 void Client::track_v2_prompt(std::string prompt) {
@@ -428,15 +452,15 @@ void Client::on_v2_update(const SessionUpdate& update, bool replaying) {
   const auto kind = rpc::read<v2::UpdateKind>(update.update.str);
   if (!kind) return;
 
-  constexpr std::string_view shared_updates[] = {"available_commands_update",
-                                                 "config_option_update",
-                                                 "session_info_update",
-                                                 "usage_update",
-                                                 "notice",
-                                                 "plan_update",
-                                                 "plan_removed",
-                                                 "compaction_update",
-                                                 "compaction_summary_chunk"};
+  if (kind->session_update == "available_commands_update") {
+    if (const auto commands = rpc::read<v2::CommandsUpdate>(update.update.str)) {
+      replace_v2_commands(commands->available_commands);
+    }
+    return;
+  }
+  constexpr std::string_view shared_updates[] = {
+      "config_option_update", "session_info_update", "usage_update",      "notice",
+      "plan_update",          "plan_removed",        "compaction_update", "compaction_summary_chunk"};
   if (std::ranges::contains(shared_updates, kind->session_update)) {
     on_session_update(update);
     return;
