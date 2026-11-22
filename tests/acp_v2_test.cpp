@@ -101,6 +101,19 @@ TEST_F(AcpV2, RequiresTheSessionCapability) {
   EXPECT_EQ(sent.size(), 1);
 }
 
+TEST_F(AcpV2, ExplainsTheSessionBrowserRequiresV1) {
+  ready_v2();
+  const auto requests = sent.size();
+  EXPECT_FALSE(client.list_sessions(false));
+  EXPECT_EQ(sent.size(), requests);
+  EXPECT_EQ(client.state(), State::Ready);
+  const auto events = client.take_events();
+  ASSERT_EQ(events.size(), 1);
+  const auto& message = std::get<Message>(events.front());
+  EXPECT_EQ(message.role, Message::Role::System);
+  EXPECT_EQ(message.text, "The mitten session browser requires ACP v1. Omit --acp-v2 to browse saved sessions.");
+}
+
 class AcpV2Resume : public AcpV2 {
 protected:
   AcpV2Resume() : AcpV2("existing") {}

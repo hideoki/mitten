@@ -345,6 +345,10 @@ void Client::open_session() {
 std::string_view Client::reopen_method() const { return can_load_sessions_ ? "session/load" : "session/resume"; }
 
 bool Client::list_sessions(bool all, const std::optional<std::string>& cursor) {
+  if (use_v2_) {
+    report("The mitten session browser requires ACP v1. Omit --acp-v2 to browse saved sessions.");
+    return false;
+  }
   if (!can_list_sessions_) {
     report("This agent does not support listing sessions.");
     return false;

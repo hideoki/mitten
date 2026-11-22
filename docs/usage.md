@@ -22,8 +22,9 @@ supports v2 with this option.
 
 Mitten uses ACP v1 by default. If the agent selects v1 during negotiation,
 Mitten restarts it with the full v1 initialization. The v2 preview supports
-new sessions, text streaming and foreground cancellation. Use v1 for session
-reopening, attachments, preset session options, sign-in and tool interactions.
+new sessions, text streaming and foreground cancellation. Use v1 to browse
+and reopen sessions, attach files, use preset session options, sign in, and
+interact with tools.
 
 Use `M-x auth` to list the agent's sign-in methods and `M-x auth ID` to select
 one. If the agent offers no method, sign in with the agent directly and use
