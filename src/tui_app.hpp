@@ -124,7 +124,8 @@ private:
     bool reviewed = false;
   };
 
-  acp_v1::Client make_client(std::string cwd, std::string session_id, SessionOptions options);
+  acp_v1::Client make_client(std::string cwd, std::string session_id, SessionOptions options,
+                             std::vector<acp_v1::UnansweredPrompt> unanswered = {});
   void start_transport();
   void restart_agent(std::string_view argument);
   void update();
@@ -137,6 +138,7 @@ private:
   std::vector<CommandSuggestion> agent_suggestions() const;
   std::vector<CommandSuggestion> local_suggestions();
   void attach(std::string_view file);
+  void retry_prompt(std::string_view argument);
   void run_local_command(std::string_view command, std::string_view argument);
   void open_snippet(const std::filesystem::path& path);
   void open_palette(std::string query = {});

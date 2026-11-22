@@ -58,9 +58,10 @@ int Tui::run() {
   return client_.state() == State::Failed ? 1 : 0;
 }
 
-acp_v1::Client Tui::make_client(std::string cwd, std::string session_id, SessionOptions options) {
+acp_v1::Client Tui::make_client(std::string cwd, std::string session_id, SessionOptions options,
+                               std::vector<acp_v1::UnansweredPrompt> unanswered) {
   return {std::move(cwd), [this](std::string frame) { return transport_->send(std::move(frame)); },
-          std::move(session_id), std::move(options), prefer_v2_};
+          std::move(session_id), std::move(options), prefer_v2_, std::move(unanswered)};
 }
 
 void Tui::start_transport() {
@@ -97,7 +98,7 @@ void Tui::restart_agent(std::string_view argument) {
   }
   command_ = std::move(*command);
   start_transport();
-  client_ = make_client(std::move(cwd), *restart_session_, command_.session);
+  client_ = make_client(std::move(cwd), *restart_session_, command_.session, client_.take_unanswered_prompts());
   permission_sequence_.reset();
   permission_choice_.reset();
   permission_top_ = 0;

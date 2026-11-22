@@ -1,4 +1,7 @@
 #include <algorithm>
+#include <atomic>
+#include <format>
+#include <random>
 #include <utility>
 
 #include "acp_v1.hpp"
@@ -78,6 +81,12 @@ struct PromptResult {
   std::string message_id;
 };
 
+struct PromptParams {
+  std::string_view session_id;
+  std::span<const acp_v1::Content> prompt;
+  std::string_view idempotency_key;
+};
+
 struct UpdateKind {
   std::string session_update;
 };
@@ -129,6 +138,8 @@ struct glz::meta<mitten::acp_v2::wire::CommandsUpdate> : glz::camel_case {};
 template <>
 struct glz::meta<mitten::acp_v2::wire::PromptResult> : glz::camel_case {};
 template <>
+struct glz::meta<mitten::acp_v2::wire::PromptParams> : glz::camel_case {};
+template <>
 struct glz::meta<mitten::acp_v2::wire::UpdateKind> : glz::camel_case {};
 template <>
 struct glz::meta<mitten::acp_v2::wire::StateUpdate> : glz::camel_case {};
@@ -142,6 +153,14 @@ namespace v2 = acp_v2::wire;
 
 std::string error_text(const rpc::Error& error) {
   return "Agent error " + std::to_string(error.code) + ": " + error.message;
+}
+
+std::string prompt_key(std::uint64_t number) {
+  static const auto process_prefix = [] {
+    std::random_device random;
+    return std::format("mitten-{:08x}{:08x}{:08x}{:08x}", random(), random(), random(), random());
+  }();
+  return process_prefix + "-" + std::to_string(number);
 }
 
 std::optional<Message::Role> message_role(std::string_view kind) {
@@ -284,6 +303,7 @@ void Client::on_v2_response(const rpc::Incoming& message) {
       return;
     }
     agent_ = result->info.title.value_or(result->info.name);
+    v2_agent_name_ = result->info.name;
     if (!result->capabilities || !result->capabilities->session) {
       disconnected("The agent did not advertise ACP v2 sessions.");
       return;
@@ -333,7 +353,7 @@ bool Client::on_v2_prompt_response(const rpc::Incoming& message) {
     if (message.error->code == -32800 && prompt.cancel_requested) {
       if (foreground_ == Foreground::Idle && v2_stop_reason_.empty()) v2_stop_reason_ = "cancelled";
     } else {
-      report(error_text(*message.error) + "\nRejected prompt:\n" + prompt.text);
+      report(error_text(*message.error) + "\nRejected prompt:\n" + prompt.submission.text);
     }
   } else if (const auto result = rpc::read<v2::PromptResult>(message.result.str);
              !result || result->message_id.empty()) {
@@ -414,10 +434,59 @@ void Client::replace_v2_commands(const std::vector<rpc::Raw>& commands) {
   }
 }
 
-void Client::track_v2_prompt(rpc::Id id, std::string prompt) {
+std::optional<rpc::Id> Client::send_v2_prompt(const UnansweredPrompt& prompt) {
+  std::optional<rpc::Id> pending;
+  if (!request("session/prompt", v2::PromptParams{session_id_, prompt.content, prompt.key}, pending)) {
+    report("Could not send prompt. Agent connection is closed or the message exceeds the transport limit.");
+  }
+  return pending;
+}
+
+bool Client::submit_v2(std::vector<Content> content, std::string text) {
+  static std::atomic<std::uint64_t> sequence{0};
+  const auto number = ++sequence;
+  UnansweredPrompt submission{number, session_id_, cwd_, v2_agent_name_, prompt_key(number), std::move(text),
+                              std::move(content)};
+  auto pending = send_v2_prompt(submission);
+  if (!pending) return false;
+  track_v2_prompt(std::move(*pending), std::move(submission), false);
+  return true;
+}
+
+std::vector<UnansweredPrompt> Client::take_unanswered_prompts() {
+  return std::exchange(unanswered_prompts_, {});
+}
+
+bool Client::retry_prompt(std::uint64_t number) {
+  if (!use_v2_ || !can_submit()) {
+    report("Reopen the original ACP v2 session before retrying the prompt.");
+    return false;
+  }
+  const auto submission = std::ranges::find(unanswered_prompts_, number, &UnansweredPrompt::number);
+  if (submission == unanswered_prompts_.end()) {
+    report("No unanswered prompt has that number. Use M-x retry-prompt to review the list.");
+    return false;
+  }
+  if (submission->agent_name != v2_agent_name_ || submission->session_id != session_id_ || submission->cwd != cwd_) {
+    report("Reopen the original ACP v2 session before retrying the prompt.");
+    return false;
+  }
+  if (!supports_images_ && std::ranges::contains(submission->content, "image", &Content::type)) {
+    report("The reconnected agent does not accept the original image attachment.");
+    return false;
+  }
+  auto pending = send_v2_prompt(*submission);
+  if (!pending) return false;
+  track_v2_prompt(std::move(*pending), std::move(*submission), true);
+  unanswered_prompts_.erase(submission);
+  return true;
+}
+
+void Client::track_v2_prompt(rpc::Id id, UnansweredPrompt prompt, bool retrying) {
   const bool idle = foreground_ == Foreground::Idle;
   // An accepted prompt sent while idle can precede the first foreground update.
-  v2_prompts_.emplace(std::move(id), PendingPrompt{std::move(prompt), idle});
+  // An acknowledged retry can refer to a previous insertion and start no work.
+  v2_prompts_.emplace(std::move(id), PendingPrompt{std::move(prompt), idle && !retrying});
   if (idle && !v2_cancelling_) v2_stop_reason_.clear();
   refresh_v2_turn_state();
 }

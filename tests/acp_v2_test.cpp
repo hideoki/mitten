@@ -444,7 +444,8 @@ TEST_F(AcpV2, KeepsWaitingWhenAcceptancePrecedesForegroundWork) {
   const auto send_prompt = rpc::parse(sent.back());
   ASSERT_TRUE(send_prompt);
   EXPECT_EQ(send_prompt->method, "session/prompt");
-  EXPECT_EQ(send_prompt->params.str, R"({"sessionId":"session","prompt":[{"type":"text","text":"Hello"}]})");
+  EXPECT_TRUE(send_prompt->params.str.starts_with(
+      R"({"sessionId":"session","prompt":[{"type":"text","text":"Hello"}],"idempotencyKey":")"));
   reply(R"({"messageId":"user-1"})");
   state_update("idle");
   EXPECT_EQ(client.state(), State::Running);
@@ -463,9 +464,8 @@ TEST_F(AcpV2, SupportsResourceLinksWithoutImageCapability) {
   ASSERT_TRUE(client.submit("", attachments));
   const auto request = rpc::parse(sent.back());
   ASSERT_TRUE(request);
-  EXPECT_EQ(
-      request->params.str,
-      R"({"sessionId":"session","prompt":[{"type":"resource_link","uri":"file:///workspace/notes.txt","name":"notes.txt"}]})");
+  EXPECT_TRUE(request->params.str.starts_with(
+      R"({"sessionId":"session","prompt":[{"type":"resource_link","uri":"file:///workspace/notes.txt","name":"notes.txt"}],"idempotencyKey":")"));
   error_reply(-32602, "Resource unavailable");
   const auto events = client.take_events();
   ASSERT_EQ(events.size(), 1);
@@ -488,9 +488,8 @@ TEST_F(AcpV2, UsesV2ImageCapabilityObject) {
   ASSERT_TRUE(client.submit("image", attachments));
   const auto request = rpc::parse(sent.back());
   ASSERT_TRUE(request);
-  EXPECT_EQ(
-      request->params.str,
-      R"({"sessionId":"session","prompt":[{"type":"text","text":"image"},{"type":"image","mimeType":"image/png","data":"AAAA"}]})");
+  EXPECT_TRUE(request->params.str.starts_with(
+      R"({"sessionId":"session","prompt":[{"type":"text","text":"image"},{"type":"image","mimeType":"image/png","data":"AAAA"}],"idempotencyKey":")"));
 }
 
 TEST_F(AcpV2, UsesAgentEchoAndKeepsAnOutstandingSubmissionAfterWorkEnds) {
@@ -714,6 +713,76 @@ TEST_F(AcpV2, ShowsUnansweredPromptAfterDisconnectionWithoutResending) {
   ASSERT_EQ(events.size(), 3);
   EXPECT_NE(std::get<Message>(events.front()).text.find("Unanswered input"), std::string::npos);
   EXPECT_NE(std::get<Message>(events[1]).text.find("Another unanswered input"), std::string::npos);
+}
+
+TEST_F(AcpV2, ResendsTheOriginalPromptAndKeyOnlyOnRequestAfterReconnecting) {
+  ready_v2();
+  const std::vector attachments{acp_v1::Content{"resource_link", {}, "file:///workspace/test.txt", "test.txt"}};
+  ASSERT_TRUE(client.submit("run", attachments));
+  const auto original = rpc::parse(sent.back());
+  ASSERT_TRUE(original && original->id);
+  ASSERT_TRUE(client.submit("run", attachments));
+  const auto other = rpc::parse(sent.back());
+  ASSERT_TRUE(other && other->id);
+  EXPECT_NE(original->params.str, other->params.str);
+  reply_to(*other->id, R"({"messageId":"other"})");
+  client.disconnected("Lost acknowledgement");
+  ASSERT_EQ(client.unanswered_prompts().size(), 1);
+  const auto number = client.unanswered_prompts().front().number;
+  ASSERT_FALSE(client.retry_prompt(number));
+  auto unanswered = client.take_unanswered_prompts();
+
+  const auto before_reconnect = sent.size();
+  client = Client("/workspace", [this](std::string frame) {
+    if (!accepting_sends) return false;
+    sent.push_back(std::move(frame));
+    return true;
+  }, "session", {}, true, std::move(unanswered));
+  initialize(V2_INITIALIZE);
+  update(R"({"sessionUpdate":"user_message","messageId":"original","content":[{"type":"text","text":"run"}]})");
+  update(R"({"sessionUpdate":"replay_complete"})");
+  state_update("idle");
+  reply("{}");
+  EXPECT_EQ(client.state(), State::Ready);
+  EXPECT_EQ(sent.size(), before_reconnect + 2);
+
+  accepting_sends = false;
+  EXPECT_FALSE(client.retry_prompt(number));
+  ASSERT_EQ(client.unanswered_prompts().size(), 1);
+  accepting_sends = true;
+  ASSERT_TRUE(client.retry_prompt(number));
+  const auto retry = rpc::parse(sent.back());
+  ASSERT_TRUE(retry && retry->id);
+  EXPECT_EQ(retry->method, "session/prompt");
+  EXPECT_EQ(retry->params.str, original->params.str);
+  EXPECT_EQ(client.pending_prompt_count(), 1u);
+  EXPECT_TRUE(client.unanswered_prompts().empty());
+  EXPECT_FALSE(client.retry_prompt(number));
+  reply_to(*retry->id, R"({"messageId":"original"})");
+  EXPECT_EQ(client.pending_prompt_count(), 0u);
+  EXPECT_EQ(client.state(), State::Ready);
+}
+
+TEST_F(AcpV2, KeepsUnansweredPromptsScopedToTheirOriginalSession) {
+  ready_v2();
+  ASSERT_TRUE(client.submit("original input"));
+  client.disconnected("Lost acknowledgement");
+  auto unanswered = client.take_unanswered_prompts();
+  ASSERT_EQ(unanswered.size(), 1);
+  const auto number = unanswered.front().number;
+  client = Client("/workspace", [this](std::string frame) {
+    sent.push_back(std::move(frame));
+    return true;
+  }, "different", {}, true, std::move(unanswered));
+  initialize(V2_INITIALIZE);
+  update(R"({"sessionUpdate":"replay_complete"})", "different");
+  update(R"({"sessionUpdate":"state_update","state":"idle"})", "different");
+  reply("{}");
+  ASSERT_EQ(client.state(), State::Ready);
+  const auto sent_before_retry = sent.size();
+  EXPECT_FALSE(client.retry_prompt(number));
+  EXPECT_EQ(sent.size(), sent_before_retry);
+  ASSERT_EQ(client.unanswered_prompts().size(), 1);
 }
 
 TEST_F(AcpV2, PreservesUncertaintyWhenThePromptResponseIsMalformed) {

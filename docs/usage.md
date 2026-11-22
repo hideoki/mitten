@@ -58,8 +58,12 @@ in arrival order. The indicator next to the prompt counts submissions still
 awaiting an acceptance response. A prompt appears in the conversation when
 the agent reports its insertion. Press C-g to cancel foreground work and
 withdraw prompts that the agent received before cancellation and has yet to
-insert. If the connection drops, Mitten displays unanswered prompts so you
-can check the session before trying again.
+insert. If the connection drops, use `M-x restart-agent` to reopen the
+session, then `M-x retry-prompt` to review unanswered prompts. To resend one,
+use `M-x retry-prompt NUMBER` in its original session. Mitten resends the
+original prompt blocks and idempotency key. If the agent has forgotten the
+key, it may run the prompt again. Unanswered prompts are kept for the
+current Mitten process.
 
 Use `M-x auth` to list the agent's sign-in methods and `M-x auth ID` to select
 one. If the agent offers no method, sign in with the agent directly and use

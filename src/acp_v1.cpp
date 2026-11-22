@@ -270,8 +270,13 @@ std::vector<AuthMethod> read_auth_methods(const std::optional<rpc::Raw>& raw, bo
 
 using namespace wire;
 
-Client::Client(std::string cwd, Send send, std::string resume_id, SessionOptions options, bool prefer_v2)
-    : send_(std::move(send)), cwd_(std::move(cwd)), options_(std::move(options)), use_v2_(prefer_v2) {
+Client::Client(std::string cwd, Send send, std::string resume_id, SessionOptions options, bool prefer_v2,
+               std::vector<UnansweredPrompt> unanswered)
+    : send_(std::move(send)),
+      cwd_(std::move(cwd)),
+      options_(std::move(options)),
+      use_v2_(prefer_v2),
+      unanswered_prompts_(std::move(unanswered)) {
   if (!resume_id.empty()) {
     load_target_ = SessionInfo{std::move(resume_id), cwd_, {}, {}};
   }
@@ -914,8 +919,11 @@ void Client::on_response(const rpc::Incoming& message) {
 void Client::transport_error() { disconnected("Could not send a JSON-RPC message to the agent"); }
 
 void Client::disconnected(std::string reason) {
-  for (const auto& [id, prompt] : v2_prompts_) {
-    report("The agent may have received this prompt. Check its session before retrying:\n" + prompt.text);
+  for (auto& [id, prompt] : v2_prompts_) {
+    auto& submission = prompt.submission;
+    report("The agent may have received this prompt. Reopen the session and use M-x retry-prompt to review it:\n" +
+           submission.text);
+    unanswered_prompts_.push_back(std::move(submission));
   }
   v2_prompts_.clear();
   background_.reset();

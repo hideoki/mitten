@@ -18,6 +18,7 @@ inline constexpr std::array LOCAL_COMMANDS{
     CommandSuggestion{"build-info", "Show build information"},
     CommandSuggestion{"sessions", "Browse saved sessions"},
     CommandSuggestion{"restart-agent", "Restart the agent and reopen the session", true},
+    CommandSuggestion{"retry-prompt", "Review or resend an unanswered ACP v2 prompt by number", true},
     CommandSuggestion{"new-session", "Start a new conversation in the current directory"},
     CommandSuggestion{"close-session", "Close the current session and keep its history"},
     CommandSuggestion{"config", "Change model, mode and session settings"},

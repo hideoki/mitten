@@ -215,6 +215,16 @@ struct UrlElicitation {
   std::string host;
 };
 
+struct UnansweredPrompt {
+  std::uint64_t number;
+  std::string session_id;
+  std::string cwd;
+  std::string agent_name;
+  std::string key;
+  std::string text;
+  std::vector<Content> content;
+};
+
 class Client {
 public:
   enum class State {
@@ -237,7 +247,8 @@ public:
 
   using Send = std::function<bool(std::string)>;
 
-  Client(std::string cwd, Send send, std::string resume_id = {}, SessionOptions options = {}, bool prefer_v2 = false);
+  Client(std::string cwd, Send send, std::string resume_id = {}, SessionOptions options = {}, bool prefer_v2 = false,
+         std::vector<UnansweredPrompt> unanswered = {});
   void start(bool terminal_auth = false);
   bool needs_v1_fallback() const { return v1_fallback_requested_; }
   void start_v1_fallback();
@@ -245,6 +256,9 @@ public:
   std::optional<std::string> reconnect_after_terminal_authentication();
   bool can_submit() const;
   bool submit(std::string prompt, std::span<const Content> attachments = {});
+  const std::vector<UnansweredPrompt>& unanswered_prompts() const { return unanswered_prompts_; }
+  std::vector<UnansweredPrompt> take_unanswered_prompts();
+  bool retry_prompt(std::uint64_t number);
   std::size_t pending_prompt_count() const { return v2_prompts_.size(); }
   void cancel();
   const std::optional<std::vector<ActivityId>>& background() const { return background_; }
@@ -343,7 +357,9 @@ private:
   void on_v2_subagent_state(std::string_view session_id, std::string_view state);
   void on_v2_background(const rpc::Raw& background);
   bool on_v2_activity_response(const rpc::Incoming& message);
-  void track_v2_prompt(rpc::Id id, std::string prompt);
+  bool submit_v2(std::vector<Content> content, std::string text);
+  std::optional<rpc::Id> send_v2_prompt(const UnansweredPrompt& prompt);
+  void track_v2_prompt(rpc::Id id, UnansweredPrompt prompt, bool retrying);
   void cancel_v2();
   void refresh_v2_turn_state();
   void on_prompt_response(std::string_view payload);
@@ -404,11 +420,13 @@ private:
   enum class Foreground { Idle, Running, RequiresAction, Unknown };
   Foreground foreground_ = Foreground::Idle;
   struct PendingPrompt {
-    std::string text;
+    UnansweredPrompt submission;
     bool awaiting_activity;
     bool cancel_requested = false;
   };
   std::map<rpc::Id, PendingPrompt> v2_prompts_;
+  std::vector<UnansweredPrompt> unanswered_prompts_;
+  std::string v2_agent_name_;
   bool v2_waiting_for_work_ = false;
   bool v2_cancelling_ = false;
   std::string v2_stop_reason_;

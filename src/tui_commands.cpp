@@ -1,4 +1,5 @@
 #include <array>
+#include <charconv>
 #include <format>
 #include <ftxui/screen/string.hpp>
 #include <ranges>
@@ -124,6 +125,33 @@ void Tui::attach(std::string_view file) {
   say("Queued " + path.filename().string());
 }
 
+void Tui::retry_prompt(std::string_view argument) {
+  argument = argument.substr(0, argument.find_last_not_of(" \t") + 1);
+  if (!argument.empty()) {
+    std::uint64_t number{};
+    const auto [end, error] = std::from_chars(argument.data(), argument.data() + argument.size(), number);
+    if (error != std::errc{} || end != argument.data() + argument.size() || !number) {
+      say("Use M-x retry-prompt to review the list, or M-x retry-prompt NUMBER to resend one prompt.");
+    } else if (client_.retry_prompt(number)) {
+      say("Retrying prompt " + std::to_string(number) + ".");
+    }
+    return;
+  }
+  const auto& prompts = client_.unanswered_prompts();
+  if (prompts.empty()) {
+    say("No unanswered ACP v2 prompts.");
+    return;
+  }
+  std::string text = "Unanswered ACP v2 prompts";
+  for (const auto& prompt : prompts) {
+    text += std::format("\n\n{}  Session {}\n{}", prompt.number, prompt.session_id, prompt.text);
+  }
+  if (client_.state() == State::Failed) text += "\n\nUse M-x restart-agent to reconnect.";
+  text += "\n\nUse M-x retry-prompt NUMBER in its original session. "
+          "If the agent forgot the original key, it may run the prompt again.";
+  say(std::move(text));
+}
+
 void Tui::run_local_command(std::string_view command, std::string_view argument) {
   if (command == "quit") {
     screen_.Exit();
@@ -147,6 +175,8 @@ void Tui::run_local_command(std::string_view command, std::string_view argument)
     say(std::move(details));
   } else if (command == "restart-agent") {
     restart_agent(argument.substr(0, argument.find_last_not_of(" \t") + 1));
+  } else if (command == "retry-prompt") {
+    retry_prompt(argument);
   } else if (command == "new-session") {
     client_.new_session();
   } else if (command == "close-session") {
