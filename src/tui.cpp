@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <ftxui/component/component.hpp>
 #include <ranges>
+#include <thread>
 #include <utility>
 
 #include "tui_app.hpp"
@@ -29,7 +30,14 @@ Tui::Tui(AgentCommand command, LoadAgentCommand load_command, std::string cwd, s
 int Tui::run() {
   client_.start(terminal_auth_available());
   auto component = Renderer(input_, [this] { return render(); });
+  std::jthread status_timer([this](std::stop_token stop) {
+    while (!stop.stop_requested()) {
+      std::this_thread::sleep_for(SPINNER_INTERVAL);
+      if (animate_status_) screen_.PostEvent(Event::Custom);
+    }
+  });
   screen_.Loop(CatchEvent(component, [this](Event event) { return handle(std::move(event)); }));
+  status_timer.request_stop();
   client_.cancel();
   return client_.state() == State::Failed ? 1 : 0;
 }
@@ -166,7 +174,8 @@ void Tui::say(std::string text) {
 
 namespace mitten {
 
-int run_tui(AgentCommand command, LoadAgentCommand load_command, std::string cwd, std::string resume_id, bool prefer_v2) {
+int run_tui(AgentCommand command, LoadAgentCommand load_command, std::string cwd, std::string resume_id,
+            bool prefer_v2) {
   return tui::Tui(std::move(command), std::move(load_command), std::move(cwd), std::move(resume_id), prefer_v2).run();
 }
 

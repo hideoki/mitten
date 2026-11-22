@@ -139,6 +139,7 @@ struct ConfigOption {
   std::string id;
   std::string name;
   std::optional<std::string> description;
+  std::optional<std::string> category;
   ConfigValue current;
   std::vector<ConfigChoice> choices;
 };

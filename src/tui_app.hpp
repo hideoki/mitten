@@ -1,5 +1,7 @@
 #pragma once
 
+#include <atomic>
+#include <chrono>
 #include <filesystem>
 #include <ftxui/component/app.hpp>
 #include <ftxui/component/component_base.hpp>
@@ -21,6 +23,8 @@ using acp_v1::FormField;
 using acp_v1::FormValue;
 using acp_v1::Message;
 using State = acp_v1::Client::State;
+
+inline constexpr auto SPINNER_INTERVAL = std::chrono::milliseconds(120);
 
 struct CommandSuggestion {
   std::string_view name;
@@ -135,7 +139,8 @@ private:
   void handle_url(const ftxui::Event& event, const acp_v1::UrlElicitation& request);
 
   ftxui::Element render();
-  ftxui::Element render_header(int width, bool attention) const;
+  ftxui::Element render_status_line(int width, bool attention);
+  std::string view_hint(bool palette);
   ftxui::Element render_permission(const acp_v1::PermissionRequest& request, int width);
   ftxui::Element render_sessions(int width) const;
   ftxui::Element render_config() const;
@@ -178,6 +183,7 @@ private:
   std::optional<int> permission_choice_;
   bool reveal_choice_ = false;
   bool ctrl_x_ = false;
+  std::atomic_bool animate_status_ = false;
 };
 
 }  // namespace mitten::tui

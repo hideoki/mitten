@@ -201,7 +201,10 @@ final line that has no terminating newline.
 
 During a turn, the agent's checklists show how many steps are complete
 and which step is in progress. Use `M-x plan` to read checklists and Markdown plans.
-The header shows `Ctx` and the last reported context-window percentage, or a dash until the
+The status line below the prompt shows the working directory, agent state,
+and the current model and reasoning effort when the agent reports them
+as session settings. A spinner indicates an active turn. The status
+line also shows `Ctx` and the last reported context-window percentage, or a dash until the
 agent reports usage. `M-x status` shows the token counts and the last reported
 cumulative cost for the current session, when available.
 

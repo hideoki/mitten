@@ -158,6 +158,7 @@ struct ConfigEntry {
   std::string id;
   std::string name;
   std::optional<std::string> description;
+  std::optional<std::string> category;
   std::string type;
   std::optional<ConfigValue> current_value;
   std::vector<SelectEntry> options;
@@ -417,7 +418,7 @@ void Client::replace_config(const std::vector<rpc::Raw>& options) {
     }
     if (!choices.empty()) {
       config_options_.push_back({std::move(entry->id), std::move(entry->name), std::move(entry->description),
-                                 std::move(*entry->current_value), std::move(choices)});
+                                 std::move(entry->category), std::move(*entry->current_value), std::move(choices)});
     }
   }
 }

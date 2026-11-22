@@ -196,12 +196,14 @@ TEST_F(AcpV1, ListsSessionsWithScopeAndOpaqueCursor) {
 TEST_F(AcpV1, PresentsAndChangesAgentSuppliedConfigOptions) {
   initialize();
   reply(R"({"sessionId":"session","configOptions":[
-    {"id":"model","name":"Model","type":"select","currentValue":"fast","options":[
+    {"id":"model","name":"Model","category":"model","type":"select","currentValue":"fast","options":[
       {"group":"recommended","name":"Recommended","options":[{"value":"fast","name":"Fast"},{"value":"deep","name":"Deep"}]}]},
     {"id":"verbose","name":"Verbose","type":"boolean","currentValue":false},
     {"id":"future","name":"Future","type":"future","currentValue":{"some":1}}
   ]})");
   ASSERT_EQ(client.config_options().size(), 2);
+  EXPECT_EQ(client.config_options()[0].category, "model");
+  EXPECT_FALSE(client.config_options()[1].category);
   EXPECT_EQ(client.config_options()[0].choices[1].name, "Recommended / Deep");
   EXPECT_FALSE(client.set_config("model", std::string("unknown")));
   ASSERT_TRUE(client.set_config("model", std::string("deep")));

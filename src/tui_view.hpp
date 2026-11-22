@@ -18,6 +18,7 @@ struct Row {
 };
 
 std::string display_text(std::string_view input, bool multiline = true);
+std::string fit_head(std::string text, int width);
 std::string fit_tail(std::string text, int width);
 void wrap(std::vector<Row>& rows, std::string_view value, int width, ftxui::Color color = ftxui::Color::Default,
           bool bold = false, std::string_view prefix = {});
