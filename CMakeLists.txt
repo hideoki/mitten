@@ -81,6 +81,7 @@ add_library(mitten_core STATIC
     src/prompt_editor.cpp
     src/prompt_snippet.cpp
     src/stdio_transport.cpp
+    src/working_directory.cpp
 )
 
 target_include_directories(mitten_core PUBLIC ${PROJECT_SOURCE_DIR}/src)

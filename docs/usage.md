@@ -211,12 +211,13 @@ final line that has no terminating newline.
 
 During a turn, the agent's checklists show how many steps are complete
 and which step is in progress. Use `M-x plan` to read checklists and Markdown plans.
-The status line below the prompt shows the working directory, agent state,
-and the current model and reasoning effort when the agent reports them
-as session settings. A spinner indicates an active turn. The status
-line also shows `Ctx` and the last reported context-window percentage, or a dash until the
-agent reports usage. `M-x status` shows the token counts and the last reported
-cumulative cost for the current session, when available.
+The left side of the status line shows a spinner during an active turn, followed
+by the model and reasoning effort when available. A separate color marks the
+working directory. The path uses `~` for the home directory and includes the Git
+branch in brackets when the worktree is on a branch. On the right, the agent
+state precedes `Ctx` and the last reported context-window percentage, or a dash
+until the agent reports usage. `M-x status` shows the token counts and the last
+reported cumulative cost for the current session, when available.
 
 Agent notices appear in the conversation with their severity. When an agent
 compacts its context, the transcript shows the compaction's progress, summary,

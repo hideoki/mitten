@@ -1,12 +1,14 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cstdlib>
 #include <format>
 #include <ftxui/screen/string.hpp>
 #include <ranges>
 #include <utility>
 
 #include "tui_app.hpp"
+#include "working_directory.hpp"
 
 namespace mitten::tui {
 
@@ -157,6 +159,19 @@ std::string config_label(const std::vector<acp_v1::ConfigOption>& options, std::
   return display_text(choice != option->choices.end() && !choice->name.empty() ? choice->name : *value, false);
 }
 
+std::string fit_directory(std::string directory, const std::string& branch, int width) {
+  std::string suffix;
+  if (!branch.empty() && width >= 8) {
+    const int directory_space = std::min(string_width(directory), width / 2);
+    suffix = " [" + fit_head(branch, width - directory_space - 3) + "]";
+    width -= string_width(suffix);
+  }
+  if (directory.starts_with("~/") && width >= 5 && string_width(directory) > width) {
+    return "~/" + fit_tail(directory.substr(2), width - 2) + suffix;
+  }
+  return fit_tail(std::move(directory), width) + suffix;
+}
+
 }  // namespace
 
 Element Tui::render_status_line(int width, bool attention) {
@@ -164,45 +179,51 @@ Element Tui::render_status_line(int width, bool attention) {
   const bool waiting_for_user = client_.permission() || client_.url_elicitation() || client_.form();
   const bool animated = !waiting_for_user && (state == State::Running || state == State::Cancelling);
   animate_status_ = animated;
-  auto status = display_text(client_.status(), false);
-  if (waiting_for_user) {
-    status = "Action required";
-  } else if (animated) {
+  auto status = waiting_for_user ? "Action required" : display_text(client_.status(), false);
+  std::string spinner;
+  if (animated && width >= 3) {
     constexpr std::array frames = {"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"};
     const auto tick = std::chrono::steady_clock::now().time_since_epoch() / SPINNER_INTERVAL;
-    status = frames[tick % frames.size()] + (" " + status);
+    spinner = std::string(frames[tick % frames.size()]) + ' ';
   }
 
   const auto context = context_label();
-  const int available = width - string_width(context) - 2;
-  if (available <= 2) {
-    return text(fit_head(status, width)) | bold;
-  }
-  status = fit_head(std::move(status), std::clamp(available / 3, 16, 28));
-  const int status_width = std::min(available, string_width(status) + 2);
-  status = fit_head(" " + status + " ", status_width);
+  const int status_space = width - string_width(spinner);
+  const int context_width = string_width(context) + 2;
+  const bool show_context = status_space >= context_width + std::min(8, string_width(status));
+  const int available = status_space - (show_context ? context_width : 0);
+  status = fit_head(std::move(status), std::min(28, available));
 
-  const auto& options = client_.config_options();
-  auto model = config_label(options, "model");
-  const auto effort = config_label(options, "thought_level", "reasoning_effort");
-  if (model.empty()) model = display_text(agent_name(), false);
-  const auto cwd = display_text(client_.cwd(), false);
-  const int details_space = available - status_width;
-  const int cwd_reserve = std::min(string_width(cwd), details_space / 3);
-  const int effort_space = effort.empty() ? 0 : std::min(string_width(effort) + 3, details_space / 3);
-  auto details = fit_head(std::move(model), details_space - cwd_reserve - effort_space - 2);
-  if (effort_space > 3) {
-    if (!details.empty()) details += " · ";
-    details += fit_head(effort, effort_space - 3);
-  }
-  const auto cwd_label = fit_tail(cwd, details_space - string_width(details) - (details.empty() ? 1 : 4));
-  if (!cwd_label.empty()) {
-    if (!details.empty()) details += " · ";
-    details += cwd_label;
+  Elements bar{text(spinner)};
+  if (const int details_space = available - string_width(status) - 2; details_space >= 4) {
+    const auto& options = client_.config_options();
+    auto model = config_label(options, "model");
+    const auto effort = config_label(options, "thought_level", "reasoning_effort");
+    if (model.empty()) model = display_text(agent_name(), false);
+
+    const auto* home = std::getenv("HOME");
+    auto cwd = display_text(abbreviate_home(client_.cwd(), home ? home : ""), false);
+    const auto branch = display_text(git_branch(client_.cwd()), false);
+    const int directory_width = string_width(cwd) + (branch.empty() ? 0 : string_width(branch) + 3);
+    const int directory_reserve = details_space >= 9 ? std::min(directory_width, (details_space - 3) / 2) : 0;
+    const int settings_space = details_space - directory_reserve - (directory_reserve > 0 ? 3 : 0);
+    const int effort_space = settings_space >= 8 ? std::min(string_width(effort), settings_space / 3) : 0;
+    auto settings = fit_head(std::move(model), settings_space - (effort_space > 0 ? effort_space + 3 : 0));
+    if (effort_space > 0) settings += " · " + fit_head(effort, effort_space);
+    const int separator_width = settings.empty() ? 0 : 3;
+    const auto directory =
+        fit_directory(std::move(cwd), branch, details_space - string_width(settings) - separator_width);
+    if (!settings.empty()) bar.push_back(text(settings) | color(ACCENT));
+    if (!directory.empty()) {
+      if (separator_width > 0) bar.push_back(text(" · "));
+      bar.push_back(text(directory) | color(Color::GreenLight));
+    }
   }
 
-  return hbox({text(status) | bold | color(attention ? ATTENTION : Color::Default),
-               text(details.empty() ? "" : " " + details), filler(), text("  " + context)});
+  bar.push_back(filler());
+  bar.push_back(text(status) | bold | color(attention ? ATTENTION : Color::Default));
+  if (show_context) bar.push_back(text("  " + context));
+  return hbox(std::move(bar));
 }
 
 Element Tui::render_permission(const acp_v1::PermissionRequest& request, int width) {

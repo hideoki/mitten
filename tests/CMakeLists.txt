@@ -9,6 +9,7 @@ add_executable(mitten_tests
     prompt_editor_test.cpp
     prompt_snippet_test.cpp
     stdio_transport_test.cpp
+    working_directory_test.cpp
 )
 target_link_libraries(mitten_tests PRIVATE mitten_core GTest::gtest_main)
 gtest_discover_tests(mitten_tests)
