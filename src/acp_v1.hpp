@@ -54,6 +54,7 @@ struct Command {
   std::string name;
   std::string description;
   std::optional<CommandInput> input;
+  std::optional<std::string> type{};
 };
 
 struct AuthMethod {
@@ -273,9 +274,11 @@ private:
   void report_authentication_required(std::string reason);
   void authentication_failed(std::string reason);
   void replace_config(const std::vector<rpc::Raw>& options);
+  void replace_commands(const std::vector<rpc::Raw>& commands);
   void on_response(const rpc::Incoming& message);
   void on_session_list_response(const rpc::Incoming& message);
   void on_session_end_response(const rpc::Incoming& message);
+  void on_config_response(const rpc::Incoming& message);
   void start_v2();
   void open_v2_session();
   void receive_v2(std::string_view line);

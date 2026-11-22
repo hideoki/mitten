@@ -209,6 +209,73 @@ TEST_F(AcpV2, ClosesStartsAndDeletesSessionsWithNegotiatedCapabilities) {
   EXPECT_EQ(client.session_id(), "next");
 }
 
+TEST_F(AcpV2, ReadsInitialSettingsAndSendsTypedConfigValues) {
+  initialize(V2_INITIALIZE);
+  reply(R"({"sessionId":"session","configOptions":[
+    {"type":"select","configId":"reasoning_effort","name":"Effort","category":"thought_level","currentValue":"low",
+     "options":[{"value":"low","name":"Low"},{"value":"high","name":"High"}]},
+    {"type":"boolean","configId":"verbose","name":"Verbose","currentValue":true}
+  ],"availableCommands":[
+    {"type":"command","name":"compact","description":"Compact the history"},
+    {"type":"future","name":"ignored","description":"Unknown command variant"}
+  ]})");
+  ASSERT_EQ(client.config_options().size(), 2);
+  EXPECT_EQ(client.config_options()[0].category, "thought_level");
+  ASSERT_EQ(client.commands().size(), 1);
+  EXPECT_EQ(client.commands()[0].name, "compact");
+  ASSERT_TRUE(client.set_config("reasoning_effort", std::string("high")));
+  auto request = rpc::parse(sent.back());
+  ASSERT_TRUE(request);
+  EXPECT_EQ(request->method, "session/set_config_option");
+  EXPECT_EQ(request->params.str, R"({"sessionId":"session","configId":"reasoning_effort","value":"high","type":"id"})");
+  reply(R"({"configOptions":[{"type":"boolean","configId":"verbose","name":"Verbose","currentValue":true}]})");
+  ASSERT_EQ(client.config_options().size(), 1);
+  ASSERT_TRUE(client.set_config("verbose", false));
+  request = rpc::parse(sent.back());
+  ASSERT_TRUE(request);
+  EXPECT_EQ(request->params.str, R"({"sessionId":"session","configId":"verbose","value":false,"type":"boolean"})");
+  state_update("running");
+  EXPECT_EQ(client.state(), State::SettingConfig);
+  reply(R"({"configOptions":[{"type":"boolean","configId":"verbose","name":"Verbose","currentValue":false}]})");
+  EXPECT_EQ(client.state(), State::Running);
+  ASSERT_EQ(client.config_options().size(), 1);
+  EXPECT_EQ(client.config_options()[0].current, acp_v1::ConfigValue{false});
+}
+
+TEST_F(AcpV2, TracksSharedSessionUpdatesAndResumedSettings) {
+  ready_v2();
+  update(R"({"sessionUpdate":"session_info_update","title":"Current title","updatedAt":"2026-11-22T00:00:00Z"})");
+  update(R"({"sessionUpdate":"usage_update","used":55,"size":200,"cost":{"amount":1.25,"currency":"USD"}})");
+  update(R"({"sessionUpdate":"available_commands_update","availableCommands":[
+    {"type":"command","name":"review","description":"Review","input":{"hint":"Path"}}
+  ]})");
+  update(R"({"sessionUpdate":"config_option_update","configOptions":[
+    {"type":"boolean","configId":"verbose","name":"Verbose","currentValue":true}
+  ]})");
+  EXPECT_EQ(client.session_metadata().title, "Current title");
+  ASSERT_TRUE(client.context_usage());
+  EXPECT_EQ(client.context_usage()->used, 55u);
+  ASSERT_TRUE(client.session_cost());
+  EXPECT_EQ(client.session_cost()->amount, 1.25);
+  ASSERT_EQ(client.commands().size(), 1);
+  ASSERT_TRUE(client.commands()[0].input);
+  EXPECT_EQ(client.commands()[0].input->hint, "Path");
+  ASSERT_EQ(client.config_options().size(), 1);
+
+  ASSERT_TRUE(client.load_session({"past", "/old", {}, {}}));
+  update(R"({"sessionUpdate":"replay_complete"})", "past");
+  update(R"({"sessionUpdate":"state_update","state":"idle"})", "past");
+  update(R"({"sessionUpdate":"usage_update","used":10,"size":300})", "past");
+  reply(R"({"configOptions":[{"type":"boolean","configId":"verbose","name":"Verbose","currentValue":false}]})");
+  EXPECT_TRUE(client.commands().empty());
+  EXPECT_FALSE(client.session_metadata().title);
+  EXPECT_FALSE(client.session_cost());
+  ASSERT_TRUE(client.context_usage());
+  EXPECT_EQ(client.context_usage()->size, 300u);
+  ASSERT_EQ(client.config_options().size(), 1);
+  EXPECT_EQ(client.config_options()[0].current, acp_v1::ConfigValue{false});
+}
+
 class AcpV2Resume : public AcpV2 {
 protected:
   AcpV2Resume() : AcpV2("existing") {}

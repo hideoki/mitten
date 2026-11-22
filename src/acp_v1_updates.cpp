@@ -34,7 +34,7 @@ struct CompactionSummaryChunk {
 };
 
 struct CommandsUpdate {
-  std::vector<Command> available_commands;
+  std::vector<rpc::Raw> available_commands;
 };
 
 struct PlanItems {
@@ -173,7 +173,7 @@ void Client::on_session_update(const SessionUpdate& update, bool replaying) {
   }
   if (kind->session_update == "available_commands_update") {
     if (auto data = rpc::read<CommandsUpdate>(update.update.str)) {
-      commands_ = std::move(data->available_commands);
+      replace_commands(data->available_commands);
     }
   } else if (kind->session_update == "config_option_update") {
     if (const auto data = rpc::read<SessionConfig>(update.update.str); data && data->config_options) {
@@ -263,6 +263,16 @@ void Client::on_session_update(const SessionUpdate& update, bool replaying) {
       if (!text.empty()) {
         events_.emplace_back(Message{role, std::move(text), true, std::move(data->message_id)});
       }
+    }
+  }
+}
+
+void Client::replace_commands(const std::vector<rpc::Raw>& commands) {
+  commands_.clear();
+  for (const auto& item : commands) {
+    auto command = rpc::read<Command>(item.str);
+    if (command && !command->name.empty() && (!use_v2_ || command->type == "command")) {
+      commands_.push_back(std::move(*command));
     }
   }
 }

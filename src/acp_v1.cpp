@@ -156,6 +156,7 @@ struct SelectEntry {
 
 struct ConfigEntry {
   std::string id;
+  std::string config_id;
   std::string name;
   std::optional<std::string> description;
   std::optional<std::string> category;
@@ -383,7 +384,8 @@ bool Client::set_config(std::string_view id, const ConfigValue& value) {
   if (option->current == value) {
     return true;
   }
-  const auto type = std::holds_alternative<bool>(value) ? std::optional<std::string_view>{"boolean"} : std::nullopt;
+  auto type = use_v2_ ? std::optional<std::string_view>{"id"} : std::nullopt;
+  if (std::holds_alternative<bool>(value)) type = "boolean";
   const bool sent = std::visit(
       [&](const auto& choice) {
         return request("session/set_config_option", SetConfigParams{session_id_, id, choice, type});
@@ -402,9 +404,9 @@ void Client::replace_config(const std::vector<rpc::Raw>& options) {
   config_options_.clear();
   for (const auto& raw : options) {
     auto entry = rpc::read<ConfigEntry>(raw.str);
-    if (!entry || entry->id.empty() || entry->name.empty() || !entry->current_value) {
-      continue;
-    }
+    if (!entry || entry->name.empty() || !entry->current_value) continue;
+    auto& id = use_v2_ ? entry->config_id : entry->id;
+    if (id.empty()) continue;
     std::vector<ConfigChoice> choices;
     if (entry->type == "boolean" && std::holds_alternative<bool>(*entry->current_value)) {
       choices = {{true, "On", {}}, {false, "Off", {}}};
@@ -421,7 +423,7 @@ void Client::replace_config(const std::vector<rpc::Raw>& options) {
       }
     }
     if (!choices.empty()) {
-      config_options_.push_back({std::move(entry->id), std::move(entry->name), std::move(entry->description),
+      config_options_.push_back({std::move(id), std::move(entry->name), std::move(entry->description),
                                  std::move(entry->category), std::move(*entry->current_value), std::move(choices)});
     }
   }
@@ -665,6 +667,18 @@ void Client::on_session_end_response(const rpc::Incoming& message) {
   restore_idle_state();
 }
 
+void Client::on_config_response(const rpc::Incoming& message) {
+  restore_idle_state();
+  if (message.error) {
+    if (state_ == State::Ready) status_ = "Ready · setting failed";
+    report("Agent error " + std::to_string(message.error->code) + ": " + message.error->message);
+  } else if (const auto result = rpc::read<SessionConfig>(message.result.str); result && result->config_options) {
+    replace_config(*result->config_options);
+  } else {
+    report("Invalid session/set_config_option response");
+  }
+}
+
 void Client::on_response(const rpc::Incoming& message) {
   if (!pending_ || message.id != pending_) {
     return;
@@ -707,6 +721,10 @@ void Client::on_response(const rpc::Incoming& message) {
     on_session_list_response(message);
     return;
   }
+  if (state_ == State::SettingConfig) {
+    on_config_response(message);
+    return;
+  }
 
   if (message.error) {
     const auto& error = *message.error;
@@ -731,11 +749,8 @@ void Client::on_response(const rpc::Incoming& message) {
           (!session_id_.empty() || session_closed_)) {
         session_setup_failed(std::move(description));
       } else {
-        const bool setting = state_ == State::SettingConfig;
-        state_ = in_turn || setting ? State::Ready : State::Failed;
-        status_ = in_turn   ? "Ready · prompt failed"
-                  : setting ? "Ready · setting failed"
-                            : "Setup failed";
+        state_ = in_turn ? State::Ready : State::Failed;
+        status_ = in_turn ? "Ready · prompt failed" : "Setup failed";
         report(std::move(description));
       }
     }
@@ -850,17 +865,6 @@ void Client::on_response(const rpc::Incoming& message) {
       session_metadata_ = {std::move(target->title), std::move(target->updated_at)};
       session_ready(std::move(target->session_id));
       if (result->config_options) replace_config(*result->config_options);
-      break;
-    }
-    case State::SettingConfig: {
-      const auto result = rpc::read<SessionConfig>(message.result.str);
-      state_ = State::Ready;
-      status_ = "Ready";
-      if (result && result->config_options) {
-        replace_config(*result->config_options);
-      } else {
-        report("Invalid session/set_config_option response");
-      }
       break;
     }
     case State::Running:

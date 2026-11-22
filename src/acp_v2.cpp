@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <utility>
 
 #include "acp_v1.hpp"
@@ -49,6 +50,12 @@ struct ResumeSessionParams {
   struct ReplayFrom {
     std::string_view type = "start";
   } replay_from{};
+};
+
+struct SessionSetupResult {
+  std::string session_id;
+  rpc::Raw config_options;
+  rpc::Raw available_commands;
 };
 
 struct PromptParams {
@@ -107,6 +114,8 @@ struct glz::meta<mitten::acp_v2::wire::SessionCapabilities> {
 };
 template <>
 struct glz::meta<mitten::acp_v2::wire::ResumeSessionParams> : glz::camel_case {};
+template <>
+struct glz::meta<mitten::acp_v2::wire::SessionSetupResult> : glz::camel_case {};
 template <>
 struct glz::meta<mitten::acp_v2::wire::PromptParams> : glz::camel_case {};
 template <>
@@ -293,6 +302,10 @@ void Client::on_v2_response(const rpc::Incoming& message) {
     on_session_end_response(message);
     return;
   }
+  if (state_ == State::SettingConfig) {
+    on_config_response(message);
+    return;
+  }
 
   if (message.error) {
     v2_waiting_for_work_ = false;
@@ -329,11 +342,12 @@ void Client::on_v2_session_setup(const rpc::Incoming& message) {
 
   std::string session_id;
   std::size_t boundary = 0;
+  const auto result = rpc::read<v2::SessionSetupResult>(message.result.str);
+  if (!result) {
+    session_setup_failed(load_target_ ? "Invalid session/resume response" : "Invalid session/new response");
+    return;
+  }
   if (load_target_) {
-    if (!rpc::read<v2::Empty>(message.result.str)) {
-      session_setup_failed("Invalid session/resume response");
-      return;
-    }
     const auto replay = replay_boundary(early_updates_.updates, load_target_->session_id);
     if (!replay) {
       session_setup_failed("Incomplete session/resume replay or state snapshot.");
@@ -342,12 +356,11 @@ void Client::on_v2_session_setup(const rpc::Incoming& message) {
     boundary = *replay;
     session_id = load_target_->session_id;
   } else {
-    auto result = rpc::read<wire::SessionId>(message.result.str);
-    if (!result || result->session_id.empty() || result->session_id == session_id_) {
+    if (result->session_id.empty() || result->session_id == session_id_) {
       session_setup_failed("Invalid session/new response");
       return;
     }
-    session_id = std::move(result->session_id);
+    session_id = result->session_id;
   }
 
   if (!session_id_.empty() || session_closed_) events_.clear();
@@ -363,6 +376,8 @@ void Client::on_v2_session_setup(const rpc::Incoming& message) {
   for (std::size_t index = 0; index < updates.updates.size(); ++index) {
     on_v2_update(updates.updates[index], index < boundary);
   }
+  replace_config(rpc::read<std::vector<rpc::Raw>>(result->config_options.str).value_or(std::vector<rpc::Raw>{}));
+  replace_commands(rpc::read<std::vector<rpc::Raw>>(result->available_commands.str).value_or(std::vector<rpc::Raw>{}));
 }
 
 bool Client::submit_v2(std::string prompt) {
@@ -419,6 +434,20 @@ void Client::on_v2_update(const SessionUpdate& update, bool replaying) {
   if (session_id_.empty() || update.session_id != session_id_) return;
   const auto kind = rpc::read<v2::UpdateKind>(update.update.str);
   if (!kind) return;
+
+  constexpr std::string_view shared_updates[] = {"available_commands_update",
+                                                 "config_option_update",
+                                                 "session_info_update",
+                                                 "usage_update",
+                                                 "notice",
+                                                 "plan_update",
+                                                 "plan_removed",
+                                                 "compaction_update",
+                                                 "compaction_summary_chunk"};
+  if (std::ranges::contains(shared_updates, kind->session_update)) {
+    on_session_update(update);
+    return;
+  }
 
   if (kind->session_update == "state_update") {
     if (replaying) return;
