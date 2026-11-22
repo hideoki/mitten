@@ -72,13 +72,12 @@ void Tui::handle_sessions(const Event& event) {
     if (event == Event::Character('y')) {
       browser.confirm_delete = false;
       browser.deleting = client_.delete_session(browser.entries[browser.selected].session_id);
-    } else if (event == Event::Escape || event == Event::CtrlG || event == Event::CtrlC ||
-               event == Event::Character('n')) {
+    } else if (event == Event::Escape || event == Event::CtrlC || event == Event::Character('n')) {
       browser.confirm_delete = false;
     }
     return;
   }
-  if (event == Event::Escape || event == Event::CtrlG || event == Event::CtrlC) {
+  if (event == Event::Escape || event == Event::CtrlC) {
     session_browser_.reset();
     return;
   }
@@ -112,7 +111,7 @@ void Tui::handle_sessions(const Event& event) {
 
 void Tui::handle_config(const Event& event) {
   auto& browser = *config_browser_;
-  if (event == Event::CtrlG || event == Event::CtrlC || (event == Event::Escape && !browser.option)) {
+  if (event == Event::CtrlC || (event == Event::Escape && !browser.option)) {
     config_browser_.reset();
     return;
   }
@@ -179,7 +178,7 @@ void Tui::handle_tools(const Event& event, int scroll) {
 
 void Tui::handle_help(const Event& event, int scroll) {
   auto& view = *help_view_;
-  if (event == Event::Escape || event == Event::CtrlG || event == Event::CtrlC) {
+  if (event == Event::Escape || event == Event::CtrlC) {
     help_view_.reset();
   } else if (event == Event::Tab) {
     view = HelpView{.agent_commands = !view.agent_commands};
@@ -194,14 +193,20 @@ void Tui::handle_help(const Event& event, int scroll) {
   }
 }
 
-bool Tui::handle_keybinding(const Event& event, bool local_allowed) {
+bool Tui::handle_keybinding(Event& event, bool local_allowed, bool escape_allowed) {
   if (event.is_mouse() || event.is_cursor_position() || event.is_cursor_shape()) return false;
   const auto stroke = keybinding_stroke(event);
   if (!stroke.empty() || event.is_character() || event == Event::Escape) binding_notice_.clear();
+  const auto available = [local_allowed, escape_allowed](std::string_view command) {
+    return command == ESCAPE_BINDING ? escape_allowed : local_allowed || command == "quit";
+  };
   const auto first = std::exchange(pending_key_, {});
   const auto sequence = first.empty() ? stroke : first + " " + stroke;
-  if (const auto binding = keybindings_.find(sequence);
-      binding != keybindings_.end() && (local_allowed || binding->second == "quit")) {
+  if (const auto binding = keybindings_.find(sequence); binding != keybindings_.end() && available(binding->second)) {
+    if (binding->second == ESCAPE_BINDING) {
+      event = Event::Escape;
+      return false;
+    }
     const auto command = std::ranges::find(LOCAL_COMMANDS, binding->second, &CommandSuggestion::name);
     if (command->accepts_argument) {
       open_palette(binding->second + " ");
@@ -211,7 +216,9 @@ bool Tui::handle_keybinding(const Event& event, bool local_allowed) {
     return true;
   }
   if (!first.empty()) {
-    if (event != Event::Escape && event != Event::CtrlG && event != Event::CtrlC) {
+    const auto binding = keybindings_.find(stroke);
+    const bool escape = binding != keybindings_.end() && binding->second == ESCAPE_BINDING;
+    if (!escape && event != Event::Escape && event != Event::CtrlG && event != Event::CtrlC) {
       binding_notice_ = "Unbound key sequence " + (stroke.empty() ? first : sequence);
     }
     return true;
@@ -220,7 +227,7 @@ bool Tui::handle_keybinding(const Event& event, bool local_allowed) {
   const auto prefix = stroke + " ";
   for (auto binding = keybindings_.lower_bound(prefix);
        binding != keybindings_.end() && binding->first.starts_with(prefix); ++binding) {
-    if (local_allowed || binding->second == "quit") {
+    if (available(binding->second)) {
       pending_key_ = stroke;
       return true;
     }
@@ -236,7 +243,8 @@ bool Tui::handle(Event event) {
   auto* editor = active_form_editor();
   const bool modal = permission || url || editor || auth_review_ || session_browser_ || config_browser_ ||
                      tool_browser_ || link_browser_ || help_view_;
-  if (handle_keybinding(event, !modal && !palette_open_)) return true;
+  const bool escape_allowed = !permission && (modal || palette_open_ || (welcome_ && welcome_->selected));
+  if (handle_keybinding(event, !modal && !palette_open_, escape_allowed)) return true;
   if (url && !permission) {
     handle_url(event, *url);
     return true;
@@ -288,7 +296,7 @@ bool Tui::handle(Event event) {
     return true;
   }
   if (event == Event::CtrlG || event == Event::CtrlC) {
-    client_.cancel();
+    if (!escape_allowed || event == Event::CtrlC) client_.cancel();
     return true;
   }
   if (scroll != 0) {

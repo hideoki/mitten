@@ -327,8 +327,8 @@ For multiple choices, use Space to toggle a choice and Enter to keep
 the selection. Delete clears the selected field.
 
 Review your answers and select **Submit answer** to send them. Select
-**Decline** to refuse the request, or press Escape from the review screen or
-C-g from anywhere in the form to cancel it.
+**Decline** to refuse the request. Press Escape from the review screen or
+C-c from anywhere in the form to cancel it.
 
 When the agent asks you to open a URL, review the requesting agent, host, and
 full URL. Use Page Up and Page Down to scroll if needed. Press `o` to open
@@ -380,6 +380,7 @@ prompt before submitting it. The history stores prompt text in memory.
 | Close the current session and keep its history | C-x k |
 | Open session settings | C-x c |
 | Complete the selected local command or first agent slash command | Tab |
+| Go back or close the active view | Esc or C-g |
 | Cancel the current turn | C-g or C-c |
 | Exit and stop the agent | C-x C-c or `M-x quit` |
 
@@ -387,19 +388,19 @@ Press M-x (typically Alt+x or Option+x) to open the local command palette.
 Type a command name to filter its suggestions. Use Up and Down or C-p and C-n
 to select a suggestion, Tab to complete its name, and Enter to run it.
 For a command that takes an argument, such as `attach`, press Tab and then
-type the argument before pressing Enter. Escape or C-g closes the palette
+type the argument before pressing Enter. Escape closes the palette
 and returns to your draft.
 
 `M-x help` opens a temporary view with local commands followed by keybindings.
 Use the arrow keys or Page Up and Page Down to scroll. Press Tab to switch
 between local help and short descriptions of the agent's slash commands.
-`M-x agent-commands` opens the agent command list directly. Press Escape or
-C-g to return to the same conversation and draft.
+`M-x agent-commands` opens the agent command list directly. Press Escape
+to return to the same conversation and draft.
 
-C-g and C-c act on the active view. In the prompt editor or permission
-view they cancel the turn. In help, the command palette, the session browser,
-the settings browser, or a form they close the view or cancel the form.
-Escape or C-g clears a pending key sequence.
+By default, C-g follows Escape in views such as `M-x tools`, `M-x background`,
+and session settings. In a detail screen it goes back one level, and in the
+list it closes the view. In the prompt editor or permission view, C-g and
+C-c cancel the turn. Escape or C-g clears a pending key sequence.
 
 Use the command palette for mitten commands. For example, use `M-x quit`
 in place of the former `/quit` command. Mitten sends slash commands to the
@@ -417,13 +418,14 @@ ready for another prompt and displays stop reasons such as `cancelled`.
 
 ### Custom keybindings
 
-Add a `bindings` map to `~/.config/mitten/keybindings.yml` to bind keys to
-local commands. With an absolute `XDG_CONFIG_HOME`, the path is
+Add a `bindings` map to `~/.config/mitten/keybindings.yml` to set shortcuts.
+With an absolute `XDG_CONFIG_HOME`, the path is
 `$XDG_CONFIG_HOME/mitten/keybindings.yml`.
 
 ```yaml
 bindings:
   "F2": config
+  "F3": escape
   "C-x s": sessions
   "C-x b": ""
 ```
@@ -432,10 +434,12 @@ Entries add or replace shortcuts. An empty string removes a default
 shortcut. A shortcut can use a Control or Meta letter (`C-t` or `M-s`), or
 a function key from `F1` to `F12`. A two-key sequence can also use a
 printable ASCII key as its second key. Separate the keys with one space.
-Prompt editing, cancellation and the command palette keep their built-in
-keys. Shortcuts run from the conversation, and the shortcut for `quit`
-also works in other views. Commands that take an argument open the palette
-with their name filled in.
+The `escape` action follows Escape in views that can be dismissed. Its
+default binding is `"C-g": escape`. Set `"C-g": ""` to remove that alias.
+Prompt editing, turn cancellation and the palette keep their built-in keys.
+Local commands run from the conversation, and `quit` also works in other
+views. Commands that take an argument open the palette with their name
+filled in.
 
 Mitten reads the file at startup. If the file is invalid, mitten uses the
 defaults and shows an error above the prompt. `M-x help` lists the active

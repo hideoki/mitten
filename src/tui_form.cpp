@@ -145,8 +145,7 @@ void Tui::finish_form(FormEditor& editor, FormAction action) {
 
 void Tui::handle_form(const Event& event, FormEditor& editor) {
   const auto& fields = active_form().fields;
-  if (event == Event::CtrlG || event == Event::CtrlC ||
-      (event == Event::Escape && editor.mode == FormEditor::Mode::Review)) {
+  if (event == Event::CtrlC || (event == Event::Escape && editor.mode == FormEditor::Mode::Review)) {
     finish_form(editor, FormAction::Cancel);
     return;
   }
@@ -206,7 +205,7 @@ void Tui::handle_url(const Event& event, const acp_v1::UrlElicitation& request) 
   if (event == Event::PageUp) review.top = std::max(0, review.top - page);
   if (event == Event::PageDown) review.top = std::min(review.bottom, review.top + page);
   std::optional<FormAction> action;
-  if (event == Event::Escape || event == Event::CtrlG || event == Event::CtrlC) {
+  if (event == Event::Escape || event == Event::CtrlC) {
     action = FormAction::Cancel;
   } else if (event == Event::Character('d')) {
     action = FormAction::Decline;

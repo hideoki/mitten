@@ -30,7 +30,7 @@ constexpr std::array KEY_HELP{
     CommandSuggestion{"M->", "Follow new output"},
     CommandSuggestion{"M-x", "Open local commands"},
     CommandSuggestion{"Tab", "Complete a command"},
-    CommandSuggestion{"C-g / C-c", "Cancel the turn"},
+    CommandSuggestion{"C-g / C-c", "Cancel the turn from the prompt or permission view"},
 };
 
 void help_row(std::vector<Row>& rows, std::string label, std::string_view description, int width, int indent,
@@ -87,8 +87,12 @@ Element Tui::render_help(int width) {
     rows.push_back({});
     rows.push_back({"Keybindings", ACCENT, true});
     for (const auto& [sequence, command] : keybindings_) {
-      const auto entry = std::ranges::find(LOCAL_COMMANDS, command, &CommandSuggestion::name);
-      help_row(rows, sequence, entry->description, width, indent);
+      if (command == ESCAPE_BINDING) {
+        help_row(rows, sequence, "Go back or close the active view", width, indent);
+      } else {
+        const auto entry = std::ranges::find(LOCAL_COMMANDS, command, &CommandSuggestion::name);
+        help_row(rows, sequence, entry->description, width, indent);
+      }
     }
     for (const auto& entry : KEY_HELP) {
       help_row(rows, std::string(entry.name), entry.description, width, indent);
@@ -316,7 +320,7 @@ std::vector<CommandSuggestion> Tui::local_suggestions() {
 }
 
 void Tui::handle_palette(Event event) {
-  if (event == Event::Escape || event == Event::CtrlG || event == Event::CtrlC || event == Event::AltX) {
+  if (event == Event::Escape || event == Event::CtrlC || event == Event::AltX) {
     palette_open_ = false;
     return;
   }

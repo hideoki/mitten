@@ -30,7 +30,7 @@ std::expected<void, std::string> open_in_pager(std::string_view cwd, const Markd
 void Tui::handle_links(const ftxui::Event& event) {
   using namespace ftxui;
   auto& browser = *link_browser_;
-  if (event == Event::Escape || event == Event::CtrlG || event == Event::CtrlC) {
+  if (event == Event::Escape || event == Event::CtrlC) {
     link_browser_.reset();
     return;
   }

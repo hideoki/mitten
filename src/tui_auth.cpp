@@ -64,7 +64,7 @@ void Tui::handle_auth_review(const ftxui::Event& event) {
   const auto page = std::max(1, pane_height_ - 1);
   if (event == Event::PageUp) review.top = std::max(0, review.top - page);
   if (event == Event::PageDown) review.top = std::min(review.bottom, review.top + page);
-  if (event == Event::Escape || event == Event::CtrlC || event == Event::CtrlG || event == Event::Character('n')) {
+  if (event == Event::Escape || event == Event::CtrlC || event == Event::Character('n')) {
     auth_review_.reset();
     return;
   }

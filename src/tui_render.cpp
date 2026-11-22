@@ -448,6 +448,7 @@ std::string Tui::view_hint(bool palette) {
   if (permission) {
     return "↑/↓ select · Enter confirm · PgUp/PgDn scroll · C-g cancel";
   }
+  const auto escape = keybindings_.contains("C-g") ? "Esc / C-g" : "Esc";
   if (url) {
     return url_review_.reviewed ? "o open in browser · d decline · Esc cancel · PgUp/PgDn scroll"
                                 : "PgDn review URL · d decline · Esc cancel";
@@ -458,7 +459,7 @@ std::string Tui::view_hint(bool palette) {
         return form_editor_ ? "↑/↓ select · Enter edit or submit · Del clear · Esc cancel"
                             : "↑/↓ select · Enter edit or insert · Del clear · Esc cancel";
       case FormEditor::Mode::Text:
-        return "Enter keep value · Esc back · C-g cancel";
+        return std::format("Enter keep value · {} back · C-c cancel", escape);
       case FormEditor::Mode::Choices:
         return "↑/↓ select · Space toggle multiple · Enter keep · Esc back";
     }
@@ -475,20 +476,20 @@ std::string Tui::view_hint(bool palette) {
     return std::string("↑/↓ select · Enter open · Tab scope") + (browser.next_cursor ? " · n more" : "") +
            (can_delete ? " · d remove" : "") + " · Esc close";
   }
-  if (config_browser_) return "↑/↓ select · Enter confirm · Esc back · C-g close";
+  if (config_browser_) return std::format("↑/↓ select · Enter confirm · {} back", escape);
   if (tool_browser_) {
     const auto& browser = *tool_browser_;
     const auto& target = browser.details ? browser.details : browser.selection;
     const bool stoppable = target && client_.can_cancel_activity(*target) &&
                            (!browser.background_only ||
                             (client_.background() && std::ranges::contains(*client_.background(), *target)));
-    return std::string(browser.details ? "PgUp/PgDn scroll · Esc back" : "↑/↓ select · Enter inspect · Esc close") +
-           (stoppable ? " · x stop" : "");
+    const auto keys = browser.details ? "PgUp/PgDn scroll" : "↑/↓ select · Enter inspect";
+    return std::format("{} · {} {}{}", keys, escape, browser.details ? "back" : "close", stoppable ? " · x stop" : "");
   }
   if (link_browser_) return "↑/↓ select · Enter open in pager · Tab scope · Esc back";
   if (help_view_) {
-    return help_view_->agent_commands ? "Esc / C-g close · Tab local help · ↑/↓ scroll"
-                                      : "Esc / C-g close · Tab agent commands · ↑/↓ scroll";
+    return std::format("{} close · Tab {} · ↑/↓ scroll", escape,
+                       help_view_->agent_commands ? "local help" : "agent commands");
   }
   if (palette) return "↑/↓ select · Tab complete · Enter run · Esc close";
   if (welcome_ && !welcome_->sessions.empty() && client_.state() == State::Ready && draft_.empty() &&

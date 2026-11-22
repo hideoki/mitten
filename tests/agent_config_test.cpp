@@ -33,6 +33,7 @@ protected:
 TEST_F(AgentConfig, UsesDefaultKeybindingsWithoutAFile) {
   const auto bindings = tui::load_keybindings(directory);
   ASSERT_TRUE(bindings) << bindings.error();
+  EXPECT_EQ(bindings->at("C-g"), tui::ESCAPE_BINDING);
   EXPECT_EQ(bindings->at("C-x b"), "sessions");
   EXPECT_EQ(bindings->at("C-x C-b"), "sessions");
   EXPECT_EQ(bindings->at("C-x k"), "close-session");
@@ -61,12 +62,33 @@ bindings:
   EXPECT_FALSE(bindings->contains("C-x c"));
 }
 
+TEST_F(AgentConfig, RebindsEscapeAndCanRemoveTheDefaultAlias) {
+  write(R"(
+bindings:
+  "C-g": ""
+  "F2": escape
+  "M-s q": escape
+)",
+        "keybindings.yml");
+  const auto bindings = tui::load_keybindings(directory);
+  ASSERT_TRUE(bindings) << bindings.error();
+  EXPECT_FALSE(bindings->contains("C-g"));
+  EXPECT_EQ(bindings->at("F2"), tui::ESCAPE_BINDING);
+  EXPECT_EQ(bindings->at("M-s q"), tui::ESCAPE_BINDING);
+
+  write("bindings: {C-g: escape}", "keybindings.yml");
+  const auto defaults = tui::load_keybindings(directory);
+  ASSERT_TRUE(defaults) << defaults.error();
+  EXPECT_EQ(defaults->at("C-g"), tui::ESCAPE_BINDING);
+}
+
 TEST_F(AgentConfig, RejectsInvalidKeybindingFiles) {
   for (const auto yaml : {
            "bindings: [",
            "bindings: {F2: made-up-command}",
            "bindings: {C-x: config}",
            "bindings: {C-a: config}",
+           "bindings: {C-g: config}",
            "bindings: {M-x: config}",
            "bindings: {'b c': config}",
            "bindings: {'F2 a b': config}",
