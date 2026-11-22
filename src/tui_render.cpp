@@ -176,7 +176,7 @@ Element Tui::render_status_line(int width, bool attention) {
   const auto context = context_label();
   const int available = width - string_width(context) - 2;
   if (available <= 2) {
-    return text(fit_head(status, width)) | bold | inverted;
+    return text(fit_head(status, width)) | bold;
   }
   status = fit_head(std::move(status), std::clamp(available / 3, 16, 28));
   const int status_width = std::min(available, string_width(status) + 2);
@@ -201,8 +201,8 @@ Element Tui::render_status_line(int width, bool attention) {
     details += cwd_label;
   }
 
-  return hbox({text(status) | bold | color(attention ? ATTENTION : Color::Default) | inverted,
-               text(details.empty() ? "" : " " + details), filler(), text("  " + context) | color(MUTED)});
+  return hbox({text(status) | bold | color(attention ? ATTENTION : Color::Default),
+               text(details.empty() ? "" : " " + details), filler(), text("  " + context)});
 }
 
 Element Tui::render_permission(const acp_v1::PermissionRequest& request, int width) {
@@ -376,10 +376,11 @@ Element Tui::render() {
                      size(HEIGHT, EQUAL, input_height));
   }
 
-  layout.push_back(
-      render_status_line(width, permission || url || editor || auth_review_ || client_.state() == State::Failed));
   const std::string padding(margin, ' ');
-  return hbox({text(padding), vbox(std::move(layout)) | flex, text(padding)});
+  const bool attention = permission || url || editor || auth_review_ || client_.state() == State::Failed;
+  auto status = hbox({text(padding), render_status_line(width, attention) | xflex, text(padding)}) | inverted;
+  if (layout.empty()) return status;
+  return vbox({hbox({text(padding), vbox(std::move(layout)) | flex, text(padding)}), std::move(status)});
 }
 
 std::string Tui::view_hint(bool palette) {
