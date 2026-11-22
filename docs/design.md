@@ -9,7 +9,7 @@ queued attachments, permission requests, and form answers are held in memory.
 
 | Component | Responsibility |
 | --- | --- |
-| `agent_config` | Read YAML or JSON presets and validate the agent command, arguments, environment, and MCP server definitions. |
+| `agent_config` | Load Mitten settings from `config.yml`. Read YAML or JSON presets and validate the agent command, arguments, environment, and MCP server definitions. |
 | `stdio_transport` | Start the subprocess, frame messages by newline, and exchange queued input and output on a worker thread. |
 | `json_rpc` | Decode and validate JSON-RPC envelopes. Encode requests, notifications, and responses with typed parameters and results. |
 | `acp_v1` | Negotiate capabilities, route JSON-RPC messages, and manage session and request state. |

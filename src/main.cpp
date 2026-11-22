@@ -56,6 +56,15 @@ int main(int argc, char** argv) {
     return 1;
   }
 
+  mitten::AppSettings settings;
+  if (const auto directory = mitten::agent_config_directory()) {
+    if (const auto loaded = mitten::load_app_settings(*directory)) {
+      settings = *loaded;
+    } else {
+      std::cerr << "mitten: " << loaded.error() << '\n';
+    }
+  }
+
   const auto end = argv + argc;
   const auto separator = std::find_if(argv + 1, end, [](std::string_view argument) { return argument == "--"; });
   const bool explicit_command = separator != end && end - separator - 1 == std::ssize(args.agent.value());
@@ -81,5 +90,5 @@ int main(int argc, char** argv) {
   }
 
   return mitten::run_tui(std::move(*command), std::move(load_command), cwd.string(), std::move(args.resume.value()),
-                         args.acp_v2.value(), std::move(args.protocol_log.value()));
+                         args.acp_v2.value(), std::move(args.protocol_log.value()), settings);
 }

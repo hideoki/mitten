@@ -4,6 +4,7 @@
 
 #include <cstdlib>
 #include <fstream>
+#include <iterator>
 
 #include "keybindings.hpp"
 
@@ -29,6 +30,53 @@ protected:
 
   std::filesystem::path directory;
 };
+
+TEST_F(AgentConfig, CreatesAConfigWithOnlyTheDefaultSpinner) {
+  const auto config_dir = directory / ".config" / "mitten";
+  const auto settings = load_app_settings(config_dir);
+  ASSERT_TRUE(settings) << settings.error();
+  EXPECT_EQ(settings->spinner_type, SpinnerType::Braille);
+
+  std::ifstream file(config_dir / "config.yml");
+  ASSERT_TRUE(file);
+  const std::string contents{std::istreambuf_iterator<char>(file), {}};
+  EXPECT_EQ(contents, "spinner-type: braille\n");
+}
+
+TEST_F(AgentConfig, ReadsSpinnerTypesAlongsideAgentPresets) {
+  for (const auto [name, type] : {std::pair{"braille", SpinnerType::Braille}, std::pair{"line", SpinnerType::Line},
+                                  std::pair{"circle", SpinnerType::Circle}}) {
+    SCOPED_TRACE(name);
+    write("spinner-type: " + std::string(name) + "\nagents: {demo: {command: example-agent}}\n", "config.yml");
+    const auto settings = load_app_settings(directory);
+    ASSERT_TRUE(settings) << settings.error();
+    EXPECT_EQ(settings->spinner_type, type);
+    const auto preset = load_agent_preset(directory, "demo");
+    ASSERT_TRUE(preset) << preset.error();
+    EXPECT_EQ(preset->argv, (std::vector<std::string>{"example-agent"}));
+  }
+}
+
+TEST_F(AgentConfig, KeepsAnExistingConfigWithNoSpinnerSetting) {
+  const std::string expected = "# Existing presets\nagents: {demo: {command: example-agent}}\n";
+  write(expected, "config.yml");
+  const auto settings = load_app_settings(directory);
+  ASSERT_TRUE(settings) << settings.error();
+  EXPECT_EQ(settings->spinner_type, SpinnerType::Braille);
+  std::ifstream file(directory / "config.yml");
+  ASSERT_TRUE(file);
+  const std::string contents{std::istreambuf_iterator<char>(file), {}};
+  EXPECT_EQ(contents, expected);
+}
+
+TEST_F(AgentConfig, ReportsInvalidSpinnerValuesWithoutEchoingThem) {
+  write("spinner-type: private fixture value\nagents: {demo: {command: example-agent}}\n", "config.yml");
+  const auto settings = load_app_settings(directory);
+  ASSERT_FALSE(settings);
+  EXPECT_TRUE(settings.error().contains("Invalid spinner-type"));
+  EXPECT_FALSE(settings.error().contains("private fixture value"));
+  EXPECT_TRUE(load_agent_preset(directory, "demo"));
+}
 
 TEST_F(AgentConfig, UsesDefaultKeybindingsWithoutAFile) {
   const auto bindings = tui::load_keybindings(directory);
@@ -114,6 +162,20 @@ TEST_F(AgentConfig, LoadsLegacyJson) {
   ASSERT_TRUE(preset) << preset.error();
   EXPECT_EQ(preset->argv, (std::vector<std::string>{"/path with spaces/agent", "--stdio", "with spaces", ""}));
   EXPECT_EQ(preset->env.at("KEY"), "a=b");
+}
+
+TEST_F(AgentConfig, KeepsLegacyPresetsAfterCreatingTheConfigYml) {
+  write(R"({"agents":{"demo":{"command":"json-agent"}}})");
+  const auto settings = load_app_settings(directory);
+  ASSERT_TRUE(settings) << settings.error();
+  const auto json_preset = load_agent_preset(directory, "demo");
+  ASSERT_TRUE(json_preset) << json_preset.error();
+  EXPECT_EQ(json_preset->argv, (std::vector<std::string>{"json-agent"}));
+
+  write("agents: {demo: {command: yaml-agent}}\n", "config.yaml");
+  const auto yaml_preset = load_agent_preset(directory, "demo");
+  ASSERT_TRUE(yaml_preset) << yaml_preset.error();
+  EXPECT_EQ(yaml_preset->argv, (std::vector<std::string>{"yaml-agent"}));
 }
 
 TEST_F(AgentConfig, LoadsYamlWithCommentsArgumentsAndEnvironment) {
@@ -261,10 +323,10 @@ TEST_F(AgentConfig, RejectsInvalidConfigWithoutIncludingItsContentInErrors) {
   }
 }
 
-TEST_F(AgentConfig, SuggestsYamlWhenNoPresetFileExists) {
+TEST_F(AgentConfig, SuggestsConfigYmlWhenNoPresetFileExists) {
   const auto preset = load_agent_preset(directory, "demo");
   ASSERT_FALSE(preset);
-  EXPECT_NE(preset.error().find((directory / "config.yaml").string()), std::string::npos);
+  EXPECT_TRUE(preset.error().contains((directory / "config.yml").string()));
 }
 
 }  // namespace

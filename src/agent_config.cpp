@@ -1,9 +1,13 @@
 #include "agent_config.hpp"
 
+#include <unistd.h>
+
 #include <algorithm>
+#include <cerrno>
 #include <cstdlib>
 #include <glaze/json/read.hpp>
 #include <glaze/yaml/read.hpp>
+#include <optional>
 #include <set>
 #include <system_error>
 #include <utility>
@@ -21,12 +25,25 @@ struct Preset {
 };
 
 struct File {
-  std::map<std::string, Preset, std::less<>> agents;
+  std::optional<std::map<std::string, Preset, std::less<>>> agents;
+  std::optional<std::string> spinner_type;
 };
 
 }  // namespace config
+}  // namespace mitten
+
+template <>
+struct glz::meta<mitten::config::File> {
+  using T = mitten::config::File;
+  static constexpr auto value = glz::object("agents", &T::agents, "spinner-type", &T::spinner_type);
+};
+
+namespace mitten {
 
 namespace {
+
+constexpr auto CONFIG_YML = "config.yml";
+constexpr std::string_view DEFAULT_CONFIG = "spinner-type: braille\n";
 
 struct ConfigReadOptions : glz::opts {
   bool validate_trailing_whitespace = true;
@@ -67,54 +84,60 @@ bool valid_mcp_server(const McpServer& server) {
          });
 }
 
-std::expected<std::filesystem::path, std::string> find_config_file(const std::filesystem::path& directory) {
-  for (const auto* filename : {"config.yaml", "config.yml", "config.json"}) {
-    const auto path = directory / filename;
-    std::error_code error;
-    const auto status = std::filesystem::symlink_status(path, error);
-    if (error && error != std::errc::no_such_file_or_directory) {
-      return std::unexpected("Could not check " + path.string() + " (" + error.message() + ")");
-    }
-    if (std::filesystem::exists(status)) {
-      return path;
-    }
-  }
-  return std::unexpected("No agent preset file found. Create " + (directory / "config.yaml").string() + ".");
+std::expected<bool, std::string> config_file_exists(const std::filesystem::path& path) {
+  std::error_code error;
+  const auto status = std::filesystem::symlink_status(path, error);
+  if (error == std::errc::no_such_file_or_directory) return false;
+  if (error) return std::unexpected("Could not check " + path.string() + " (" + error.message() + ")");
+  return std::filesystem::exists(status);
 }
 
-}  // namespace
+std::error_code create_default_config(const std::filesystem::path& path) {
+  std::error_code error;
+  std::filesystem::create_directories(path.parent_path(), error);
+  if (error) return error;
 
-std::expected<std::filesystem::path, std::string> agent_config_directory() {
-  if (const auto* xdg = std::getenv("XDG_CONFIG_HOME"); xdg && std::filesystem::path(xdg).is_absolute()) {
-    return std::filesystem::path(xdg) / "mitten";
+  auto temporary = path.string() + ".XXXXXX";
+  const int fd = mkstemp(temporary.data());
+  if (fd == -1) return {errno, std::generic_category()};
+
+  for (auto remaining = DEFAULT_CONFIG; !remaining.empty();) {
+    const auto count = write(fd, remaining.data(), remaining.size());
+    if (count == -1 && errno == EINTR) continue;
+    if (count <= 0) {
+      error = {count == 0 ? EIO : errno, std::generic_category()};
+      break;
+    }
+    remaining.remove_prefix(static_cast<std::size_t>(count));
   }
-  if (const auto* home = std::getenv("HOME"); home && *home) {
-    return std::filesystem::path(home) / ".config" / "mitten";
+  if (close(fd) == -1 && !error) error = {errno, std::generic_category()};
+  if (!error) {
+    // Publish the complete file without replacing a concurrent writer's config.
+    std::filesystem::create_hard_link(temporary, path, error);
+    if (error == std::errc::file_exists) error.clear();
   }
-  return std::unexpected("Set HOME or an absolute XDG_CONFIG_HOME to find the mitten configuration directory.");
+  std::error_code cleanup_error;
+  std::filesystem::remove(temporary, cleanup_error);
+  return error;
 }
 
-std::expected<AgentCommand, std::string> load_agent_preset(const std::filesystem::path& directory,
-                                                           std::string_view name) {
-  const auto path = find_config_file(directory);
-  if (!path) {
-    return std::unexpected(path.error());
+std::expected<config::File, std::string> read_config_file(const std::filesystem::path& path) {
+  const auto filename = path.string();
+  std::error_code status_error;
+  if (!std::filesystem::is_regular_file(path, status_error)) {
+    return std::unexpected("Could not read " + filename +
+                           (status_error ? " (" + status_error.message() + ")" : " (expected a regular file)"));
   }
 
   std::string contents;
   config::File config;
-  const auto filename = path->string();
-  const auto error = path->extension() == ".json" ? glz::read_file_json<ConfigReadOptions{}>(config, filename, contents)
-                                                  : glz::read_file_yaml(config, filename, contents);
-  if (error) {
-    return std::unexpected("Could not read " + filename + " (" + glz::format_error(error.ec) + ")");
-  }
-  const auto found = config.agents.find(name);
-  if (found == config.agents.end()) {
-    return std::unexpected("Unknown agent preset '" + std::string(name) + "' in " + filename);
-  }
+  const auto error = path.extension() == ".json" ? glz::read_file_json<ConfigReadOptions{}>(config, filename, contents)
+                                                 : glz::read_file_yaml(config, filename, contents);
+  if (error) return std::unexpected("Could not read " + filename + " (" + glz::format_error(error.ec) + ")");
+  return config;
+}
 
-  auto& preset = found->second;
+std::expected<AgentCommand, std::string> make_agent_command(config::Preset preset, std::string_view name) {
   if (preset.command.empty() || has_nul(preset.command) || std::ranges::any_of(preset.args, has_nul)) {
     return std::unexpected("Agent preset '" + std::string(name) + "' has an invalid command or argument");
   }
@@ -139,6 +162,56 @@ std::expected<AgentCommand, std::string> load_agent_preset(const std::filesystem
       std::move(argv),
       std::move(preset.env),
       {std::move(preset.mcp_servers), std::move(preset.system_prompt), std::move(preset.additional_directories)}};
+}
+
+}  // namespace
+
+std::expected<std::filesystem::path, std::string> agent_config_directory() {
+  if (const auto* xdg = std::getenv("XDG_CONFIG_HOME"); xdg && std::filesystem::path(xdg).is_absolute()) {
+    return std::filesystem::path(xdg) / "mitten";
+  }
+  if (const auto* home = std::getenv("HOME"); home && *home) {
+    return std::filesystem::path(home) / ".config" / "mitten";
+  }
+  return std::unexpected("Set HOME or an absolute XDG_CONFIG_HOME to find the mitten configuration directory.");
+}
+
+std::expected<AppSettings, std::string> load_app_settings(const std::filesystem::path& directory) {
+  const auto path = directory / CONFIG_YML;
+  const auto exists = config_file_exists(path);
+  if (!exists) return std::unexpected(exists.error());
+  if (!*exists) {
+    if (const auto error = create_default_config(path)) {
+      return std::unexpected("Could not create " + path.string() + " (" + error.message() + ")");
+    }
+  }
+  const auto config = read_config_file(path);
+  if (!config) return std::unexpected(config.error());
+  if (!config->spinner_type) return AppSettings{};
+  if (*config->spinner_type == "braille") return AppSettings{SpinnerType::Braille};
+  if (*config->spinner_type == "line") return AppSettings{SpinnerType::Line};
+  if (*config->spinner_type == "circle") return AppSettings{SpinnerType::Circle};
+  return std::unexpected("Invalid spinner-type in " + path.string() + ". Use braille, line, or circle.");
+}
+
+std::expected<AgentCommand, std::string> load_agent_preset(const std::filesystem::path& directory,
+                                                           std::string_view name) {
+  for (const std::string_view filename : {"config.yaml", CONFIG_YML, "config.json"}) {
+    const auto path = directory / filename;
+    const auto exists = config_file_exists(path);
+    if (!exists) return std::unexpected(exists.error());
+    if (!*exists) continue;
+
+    auto config = read_config_file(path);
+    if (!config) return std::unexpected(config.error());
+    if (filename == CONFIG_YML && !config->agents && config->spinner_type) continue;
+    if (config->agents) {
+      const auto found = config->agents->find(name);
+      if (found != config->agents->end()) return make_agent_command(std::move(found->second), name);
+    }
+    return std::unexpected("Unknown agent preset '" + std::string(name) + "' in " + path.string());
+  }
+  return std::unexpected("No agent presets found. Add an agents entry in " + (directory / CONFIG_YML).string() + ".");
 }
 
 }  // namespace mitten

@@ -82,10 +82,24 @@ agent decides whether its open sessions remain usable after signing out.
 Use `M-x auth ID` to sign in again. Mitten retries a new or reopened session
 that was waiting for sign-in. You can repeat other operations after signing in.
 
+## Mitten configuration
+
+At startup, Mitten creates `~/.config/mitten/config.yml` if it is missing.
+An absolute `XDG_CONFIG_HOME` places the file at `$XDG_CONFIG_HOME/mitten/config.yml`.
+The new file contains one setting.
+
+```yaml
+spinner-type: braille
+```
+
+Choose `braille` for the default animation, `line` for an ASCII spinner
+(`|`, `/`, `-`, `\`), or `circle` for rotating half-filled circles (`◐`, `◓`, `◑`, `◒`).
+Restart Mitten to apply changes. Mitten reports invalid spinner names and uses
+the default animation.
+
 ## Agent presets
 
-Save presets in `~/.config/mitten/config.yaml`. If `XDG_CONFIG_HOME` is an
-absolute path, use `$XDG_CONFIG_HOME/mitten/config.yaml`.
+Add presets to the `agents` section of `config.yml`.
 
 ```yaml
 agents:
@@ -99,8 +113,9 @@ Start the preset with `./build/mitten codex`. Only `command` is required. Each
 item in `args` becomes one argument. Values in `env` override the environment
 of the agent process.
 
-mitten looks for `config.yaml`, `config.yml`, and `config.json` in that order and
-reads the first file it finds. All three use the same fields.
+For presets, Mitten checks `config.yaml`, `config.yml`, and `config.json` in
+that order. A `config.yml` with `spinner-type` and no `agents` entry lets
+Mitten continue to `config.json` for presets.
 
 ### System prompt
 

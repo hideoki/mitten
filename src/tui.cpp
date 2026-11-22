@@ -11,11 +11,12 @@ namespace mitten::tui {
 using namespace ftxui;
 
 Tui::Tui(AgentCommand command, LoadAgentCommand load_command, std::string cwd, std::string resume_id, bool prefer_v2,
-         std::string protocol_log_path)
+         std::string protocol_log_path, AppSettings settings)
     : load_command_(std::move(load_command)),
       command_(std::move(command)),
       prefer_v2_(prefer_v2),
       protocol_log_path_(std::move(protocol_log_path)),
+      settings_(settings),
       client_(make_client(std::move(cwd), resume_id, command_.session)),
       restart_session_(resume_id.empty() ? std::nullopt : std::optional{std::move(resume_id)}) {
   start_transport();
@@ -198,9 +199,9 @@ void Tui::say(std::string text) {
 namespace mitten {
 
 int run_tui(AgentCommand command, LoadAgentCommand load_command, std::string cwd, std::string resume_id, bool prefer_v2,
-            std::string protocol_log_path) {
+            std::string protocol_log_path, AppSettings settings) {
   return tui::Tui(std::move(command), std::move(load_command), std::move(cwd), std::move(resume_id), prefer_v2,
-                  std::move(protocol_log_path))
+                  std::move(protocol_log_path), settings)
       .run();
 }
 

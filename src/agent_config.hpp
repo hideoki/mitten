@@ -33,7 +33,14 @@ struct AgentCommand {
   SessionOptions session{};
 };
 
+enum class SpinnerType { Braille, Line, Circle };
+
+struct AppSettings {
+  SpinnerType spinner_type = SpinnerType::Braille;
+};
+
 std::expected<std::filesystem::path, std::string> agent_config_directory();
+std::expected<AppSettings, std::string> load_app_settings(const std::filesystem::path& directory);
 std::expected<AgentCommand, std::string> load_agent_preset(const std::filesystem::path& directory,
                                                            std::string_view name);
 

@@ -6,6 +6,7 @@
 #include <ftxui/screen/string.hpp>
 #include <ftxui/screen/terminal.hpp>
 #include <ranges>
+#include <span>
 #include <utility>
 
 #include "tui_app.hpp"
@@ -173,6 +174,21 @@ std::string fit_directory(std::string directory, const std::string& branch, int 
   return fit_tail(std::move(directory), width) + suffix;
 }
 
+std::span<const std::string_view> spinner_frames(SpinnerType type) {
+  static constexpr std::array<std::string_view, 10> BRAILLE{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"};
+  static constexpr std::array<std::string_view, 4> LINE{"|", "/", "-", "\\"};
+  static constexpr std::array<std::string_view, 4> CIRCLE{"◐", "◓", "◑", "◒"};
+  switch (type) {
+    case SpinnerType::Braille:
+      return BRAILLE;
+    case SpinnerType::Line:
+      return LINE;
+    case SpinnerType::Circle:
+      return CIRCLE;
+  }
+  return BRAILLE;
+}
+
 }  // namespace
 
 Element Tui::render_status_line(int width, int margin, bool attention) {
@@ -184,7 +200,7 @@ Element Tui::render_status_line(int width, int margin, bool attention) {
   auto status = waiting_for_user ? "Action required" : display_text(client_.status(), false);
   std::string spinner;
   if (animated && width >= 3) {
-    constexpr std::array frames = {"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"};
+    const auto frames = spinner_frames(settings_.spinner_type);
     const auto tick = std::chrono::steady_clock::now().time_since_epoch() / SPINNER_INTERVAL;
     spinner = std::string(frames[tick % frames.size()]) + ' ';
   }

@@ -10,6 +10,6 @@ namespace mitten {
 using LoadAgentCommand = std::function<std::expected<AgentCommand, std::string>()>;
 
 int run_tui(AgentCommand command, LoadAgentCommand load_command, std::string cwd, std::string resume_id, bool prefer_v2,
-            std::string protocol_log_path);
+            std::string protocol_log_path, AppSettings settings);
 
 }  // namespace mitten
