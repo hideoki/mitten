@@ -16,6 +16,14 @@ add_executable(mitten_tests
 target_link_libraries(mitten_tests PRIVATE mitten_core GTest::gtest_main)
 gtest_discover_tests(mitten_tests)
 
+add_executable(mitten_tui_tests
+    tui_transcript_test.cpp
+    ../src/tui_rows.cpp
+    ../src/tui_transcript.cpp
+)
+target_link_libraries(mitten_tui_tests PRIVATE mitten_core ftxui::dom GTest::gtest_main)
+gtest_discover_tests(mitten_tui_tests)
+
 add_test(NAME Mitten.BuildInfo
     COMMAND "${CMAKE_COMMAND}"
         "-DMITTEN_EXECUTABLE=$<TARGET_FILE:mitten>"

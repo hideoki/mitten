@@ -22,6 +22,8 @@ std::string fit_head(std::string text, int width);
 std::string fit_tail(std::string text, int width);
 void wrap(std::vector<Row>& rows, std::string_view value, int width, ftxui::Color color = ftxui::Color::Default,
           bool bold = false, std::string_view prefix = {});
+bool append_wrapped(std::vector<Row>& rows, std::size_t start, std::string_view suffix, int width,
+                    std::string_view prefix);
 int last_page(std::size_t rows, int height);
 ftxui::Element render_rows(const std::vector<Row>& rows, int top, int height, int highlight_start = -1,
                            int highlight_end = -1);

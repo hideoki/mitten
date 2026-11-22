@@ -35,6 +35,11 @@ public:
   ftxui::Element render(int width, int height);
 
 private:
+  struct PendingAppend {
+    std::size_t entry;
+    std::size_t offset;
+  };
+
   struct DetailsHeading {
     std::size_t entry;
     int row;
@@ -43,6 +48,7 @@ private:
 
   void toggle_details(DetailsHeading heading);
   void invalidate(std::size_t index);
+  void append_message(std::size_t index, const std::string& suffix);
   void render_message(const acp_v1::Message& message, int width, std::string_view arrow, bool expanded);
   std::size_t heading_row(std::size_t index) const;
 
@@ -52,6 +58,7 @@ private:
   std::map<std::pair<acp_v1::Message::Role, std::string>, std::size_t> messages_;
   std::vector<Row> rows_;
   std::vector<std::size_t> row_offsets_;
+  std::optional<PendingAppend> pending_append_;
   std::set<std::size_t> expanded_;
   std::vector<DetailsHeading> visible_details_;
   std::optional<DetailsHeading> scroll_anchor_;

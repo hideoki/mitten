@@ -17,6 +17,8 @@ using acp_v1::ToolCall;
 
 namespace {
 
+constexpr std::string_view REPLY_PREFIX = "* ";
+
 bool has_details(const acp_v1::Event& event) {
   if (const auto* message = std::get_if<Message>(&event)) {
     return message->role == Message::Role::Thought && !message->text.empty();
@@ -175,11 +177,11 @@ void Transcript::add(acp_v1::Event event) {
     if (!inserted) {
       auto& previous = std::get<Message>(entries_[entry->second]);
       if (message->append) {
-        previous.text += message->text;
+        append_message(entry->second, message->text);
       } else {
         previous.text = std::move(message->text);
+        invalidate(entry->second);
       }
-      invalidate(entry->second);
       return;
     }
     entries_.push_back(std::move(event));
@@ -208,12 +210,27 @@ void Transcript::add(acp_v1::Event event) {
   } else if (const auto* message = std::get_if<Message>(&event); message && message->append && !entries_.empty()) {
     auto* previous = std::get_if<Message>(&entries_.back());
     if (previous && previous->role == message->role && previous->id == message->id) {
-      previous->text += message->text;
-      invalidate(entries_.size() - 1);
+      append_message(entries_.size() - 1, message->text);
       return;
     }
   }
   entries_.push_back(std::move(event));
+}
+
+void Transcript::append_message(std::size_t index, const std::string& suffix) {
+  if (suffix.empty()) return;
+  auto& message = std::get<Message>(entries_[index]);
+  if (index < row_offsets_.size() && (!pending_append_ || pending_append_->entry != index)) {
+    const auto end = index + 1 < row_offsets_.size() ? row_offsets_[index + 1] : rows_.size();
+    if (message.role == Message::Role::Agent && end > heading_row(index)) {
+      rows_.resize(end);
+      row_offsets_.resize(index + 1);
+      pending_append_ = PendingAppend{index, message.text.size()};
+    } else {
+      invalidate(index);
+    }
+  }
+  message.text += suffix;
 }
 
 void Transcript::scroll(int lines) {
@@ -297,7 +314,7 @@ TranscriptLinks Transcript::file_links() const {
           const auto visible = std::ranges::partition_point(links, [&](const MarkdownFileLink& link) {
             std::vector<Row> prefix;
             wrap(prefix, std::string_view(message->text).substr(0, link.offset + 1), width_, Color::Default, false,
-                 "* ");
+                 REPLY_PREFIX);
             return start + prefix.size() <= top;
           });
           result.selected = static_cast<int>(std::min(visible, links.end() - 1) - links.begin());
@@ -315,6 +332,11 @@ Element Transcript::render(int width, int height) {
   if (width != width_) {
     width_ = width;
     invalidate(0);
+  }
+  if (const auto append = std::exchange(pending_append_, std::nullopt)) {
+    const auto& message = std::get<Message>(entries_[append->entry]);
+    const auto suffix = std::string_view(message.text).substr(append->offset);
+    if (!append_wrapped(rows_, heading_row(append->entry), suffix, width, REPLY_PREFIX)) invalidate(append->entry);
   }
   for (auto index = row_offsets_.size(); index < entries_.size(); ++index) {
     row_offsets_.push_back(rows_.size());
@@ -373,6 +395,7 @@ Element Transcript::render(int width, int height) {
 std::size_t Transcript::heading_row(std::size_t index) const { return row_offsets_[index] + (index != 0); }
 
 void Transcript::invalidate(std::size_t index) {
+  if (pending_append_ && pending_append_->entry >= index) pending_append_.reset();
   if (index < row_offsets_.size()) {
     rows_.resize(row_offsets_[index]);
     row_offsets_.resize(index);
@@ -387,7 +410,7 @@ void Transcript::render_message(const Message& message, int width, std::string_v
       prefix = "> ";
       break;
     case Message::Role::Agent:
-      prefix = "* ";
+      prefix = REPLY_PREFIX;
       break;
     case Message::Role::Thought:
       wrap(rows_, "Thinking", width, MUTED, true, arrow);
