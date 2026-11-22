@@ -13,6 +13,10 @@ If the Codex ACP adapter is on your `PATH`, start it with the following command.
 ./build/mitten -- codex-acp
 ```
 
+Run `mitten --build-info` from the shell or `M-x build-info` in mitten to
+see the version, build type, Git branch and commit, UTC build time, and
+compiler name and version.
+
 To try a new text conversation using the ACP v2 preview, start an agent that
 supports v2 with this option.
 

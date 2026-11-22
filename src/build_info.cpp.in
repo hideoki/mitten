@@ -1,0 +1,15 @@
+#include "build_info.hpp"
+
+namespace mitten {
+
+std::string_view build_info() {
+  return "Project     mitten\n"
+         "Version     @MITTEN_VERSION@\n"
+         "Build type  @MITTEN_BUILD_TYPE@\n"
+         "Branch      @MITTEN_GIT_BRANCH@\n"
+         "Commit      @MITTEN_GIT_COMMIT@\n"
+         "Build time  @MITTEN_BUILD_TIME@\n"
+         "Compiler    @MITTEN_COMPILER_NAME@ @MITTEN_COMPILER_VERSION@";
+}
+
+}  // namespace mitten

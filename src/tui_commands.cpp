@@ -4,6 +4,7 @@
 #include <ranges>
 #include <utility>
 
+#include "build_info.hpp"
 #include "prompt_attachment.hpp"
 #include "prompt_editor.hpp"
 #include "tui_app.hpp"
@@ -127,6 +128,8 @@ void Tui::run_local_command(std::string_view command, std::string_view argument)
     screen_.Exit();
   } else if (command == "help" || command == "agent-commands") {
     help_view_ = HelpView{.agent_commands = command == "agent-commands"};
+  } else if (command == "build-info") {
+    say(std::string(build_info()));
   } else if (command == "status") {
     const auto& metadata = client_.session_metadata();
     std::string session;

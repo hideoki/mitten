@@ -12,3 +12,10 @@ add_executable(mitten_tests
 )
 target_link_libraries(mitten_tests PRIVATE mitten_core GTest::gtest_main)
 gtest_discover_tests(mitten_tests)
+
+add_test(NAME Mitten.BuildInfo
+    COMMAND "${CMAKE_COMMAND}"
+        "-DMITTEN_EXECUTABLE=$<TARGET_FILE:mitten>"
+        "-DMITTEN_EXPECTED_COMPILER=${MITTEN_COMPILER_NAME} ${CMAKE_CXX_COMPILER_VERSION}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/build_info_test.cmake"
+)

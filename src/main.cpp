@@ -7,13 +7,21 @@
 #include <iostream>
 #include <iterator>
 
+#include "build_info.hpp"
 #include "tui.hpp"
 
 namespace {
 
+constexpr auto PRINT_BUILD_INFO = cli::action::custom<[](cli::ActionCtx<>, auto input) {
+  if (input) std::cout << mitten::build_info() << '\n';
+  return input;
+}>;
+
 struct Args {
   cli::Description description{"Interactive ACP client. Use mitten -- AGENT [ARG ...] or mitten PRESET."};
   cli::Help<> help{{.help = "Show help"}};
+  cli::Arg<"build-info", PRINT_BUILD_INFO | cli::action::exit_success, cli::nargs::none> build_info{
+      {.help = "Show build information"}};
   cli::Flag<"acp-v2"> acp_v2{{.help = "Try the ACP v2 preview for text conversations"}};
   cli::StringOption<"resume"> resume{{.help = "Reopen an existing ACP session by ID"}};
   cli::Positional<std::string, cli::nargs::one_or_more> agent{

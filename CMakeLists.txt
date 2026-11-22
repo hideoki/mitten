@@ -16,6 +16,7 @@ include(CTest)
 include(GNUInstallDirs)
 
 find_package(Threads REQUIRED)
+find_package(Git QUIET)
 
 # ------------------------------------------------------------------------------
 # FTXUI
@@ -96,6 +97,31 @@ add_executable(${PROJECT_NAME}
     src/tui_render.cpp
     src/tui_transcript.cpp
 )
+
+set(MITTEN_COMPILER_NAME "${CMAKE_CXX_COMPILER_ID}")
+if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    set(MITTEN_COMPILER_NAME "GCC")
+elseif(CMAKE_CXX_COMPILER_ID STREQUAL "AppleClang")
+    set(MITTEN_COMPILER_NAME "Apple Clang")
+endif()
+
+set(MITTEN_BUILD_INFO_SOURCE "${PROJECT_BINARY_DIR}/generated/$<CONFIG>/build_info.cpp")
+add_custom_target(mitten_build_info
+    COMMAND "${CMAKE_COMMAND}"
+        "-DMITTEN_SOURCE_DIR=${PROJECT_SOURCE_DIR}"
+        "-DMITTEN_BUILD_INFO_SOURCE=${MITTEN_BUILD_INFO_SOURCE}"
+        "-DMITTEN_VERSION=${PROJECT_VERSION}"
+        "-DMITTEN_BUILD_TYPE=$<CONFIG>"
+        "-DMITTEN_COMPILER_NAME=${MITTEN_COMPILER_NAME}"
+        "-DMITTEN_COMPILER_VERSION=${CMAKE_CXX_COMPILER_VERSION}"
+        "-DGIT_EXECUTABLE=${GIT_EXECUTABLE}"
+        -P "${PROJECT_SOURCE_DIR}/cmake/GenerateBuildInfo.cmake"
+    BYPRODUCTS "${MITTEN_BUILD_INFO_SOURCE}"
+    COMMENT "Generate mitten build information"
+    VERBATIM
+)
+target_sources(${PROJECT_NAME} PRIVATE "${MITTEN_BUILD_INFO_SOURCE}")
+add_dependencies(${PROJECT_NAME} mitten_build_info)
 
 target_link_libraries(${PROJECT_NAME}
     PRIVATE
