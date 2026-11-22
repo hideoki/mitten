@@ -1,6 +1,7 @@
 #pragma once
 
 #include <map>
+#include <set>
 
 #include "acp_v1.hpp"
 #include "markdown_link.hpp"
@@ -23,13 +24,23 @@ public:
   void scroll(int lines);
   void follow();
   bool following() const;
+  bool toggle_visible_details();
+  bool toggle_details_at(int x, int y);
   std::vector<const acp_v1::ToolCall*> tools() const;
   TranscriptLinks file_links() const;
   ftxui::Element render(int width, int height);
 
 private:
+  struct DetailsHeading {
+    std::size_t entry;
+    int row;
+    int width;
+  };
+
+  void toggle_details(DetailsHeading heading);
   void invalidate(std::size_t index);
-  void render_message(const acp_v1::Message& message, int width);
+  void render_message(const acp_v1::Message& message, int width, std::string_view arrow, bool expanded);
+  std::size_t heading_row(std::size_t index) const;
 
   std::vector<acp_v1::Event> entries_;
   std::map<std::string, std::size_t, std::less<>> tools_;
@@ -37,6 +48,10 @@ private:
   std::map<std::pair<acp_v1::Message::Role, std::string>, std::size_t> messages_;
   std::vector<Row> rows_;
   std::vector<std::size_t> row_offsets_;
+  std::set<std::size_t> expanded_;
+  std::vector<DetailsHeading> visible_details_;
+  std::optional<DetailsHeading> scroll_anchor_;
+  ftxui::Box box_{};
   std::optional<int> top_;
   int width_ = 0;
   int height_ = 0;

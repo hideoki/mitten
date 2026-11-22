@@ -220,6 +220,14 @@ Page Down to scroll and Escape to return. The permission prompt also shows
 any diff the agent supplies for the requested call. A marker identifies a
 final line that has no terminating newline.
 
+## Expand conversation details
+
+Thinking text, tool details, and context compaction summaries start folded.
+Click a heading marked with `▸` or `▾` to open or close it in place. Press
+C-x t or run `M-x toggle-details` to toggle the last expandable section in
+view. The transcript keeps the heading in view when the available space
+allows it. Mitten shows the text and tool details supplied by the agent.
+
 ## Open linked files
 
 Use `M-x links` or `C-x l` to see local file links from the reply at the
@@ -341,6 +349,7 @@ prompt before submitting it. The history stores prompt text in memory.
 | Open the local command palette | M-x |
 | Browse saved sessions | C-x b or C-x C-b |
 | Browse Markdown file links | C-x l |
+| Expand or collapse conversation details | C-x t |
 | Close the current session and keep its history | C-x k |
 | Open session settings | C-x c |
 | Complete the selected local command or first agent slash command | Tab |

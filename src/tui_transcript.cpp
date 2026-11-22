@@ -1,6 +1,7 @@
 #include "tui_transcript.hpp"
 
 #include <algorithm>
+#include <ftxui/screen/string.hpp>
 #include <iterator>
 #include <utility>
 
@@ -14,6 +15,20 @@ using acp_v1::Message;
 using acp_v1::ToolCall;
 
 namespace {
+
+bool has_details(const acp_v1::Event& event) {
+  if (const auto* message = std::get_if<Message>(&event)) {
+    return message->role == Message::Role::Thought && !message->text.empty();
+  }
+  if (const auto* tool = std::get_if<ToolCall>(&event)) {
+    return tool->kind || tool->raw_input || tool->raw_output || (tool->locations && !tool->locations->empty()) ||
+           (tool->content && !tool->content->empty());
+  }
+  if (const auto* compaction = std::get_if<acp_v1::Compaction>(&event)) {
+    return compaction->summary && !compaction->summary->empty();
+  }
+  return false;
+}
 
 void describe_diff(std::vector<Row>& rows, std::string_view before, std::string_view after, int width) {
   const auto diff = line_diff(before, after);
@@ -134,8 +149,31 @@ void Transcript::scroll(int lines) {
   top_ = next < bottom ? std::optional{next} : std::nullopt;
 }
 
-void Transcript::follow() { top_.reset(); }
+void Transcript::follow() {
+  top_.reset();
+  scroll_anchor_.reset();
+}
 bool Transcript::following() const { return !top_; }
+
+bool Transcript::toggle_visible_details() {
+  if (visible_details_.empty()) return false;
+  toggle_details(visible_details_.back());
+  return true;
+}
+
+bool Transcript::toggle_details_at(int x, int y) {
+  if (!box_.Contain(x, y)) return false;
+  const auto heading = std::ranges::find(visible_details_, y - box_.y_min, &DetailsHeading::row);
+  if (heading == visible_details_.end() || x - box_.x_min >= heading->width) return false;
+  toggle_details(*heading);
+  return true;
+}
+
+void Transcript::toggle_details(DetailsHeading heading) {
+  if (expanded_.erase(heading.entry) == 0) expanded_.insert(heading.entry);
+  scroll_anchor_ = heading;
+  invalidate(heading.entry);
+}
 
 std::vector<const ToolCall*> Transcript::tools() const {
   std::vector<const ToolCall*> result;
@@ -156,7 +194,7 @@ TranscriptLinks Transcript::file_links() const {
   std::size_t reply = entries_.size();
   auto end = rows_.size();
   for (auto index = row_offsets_.size(); index > 0 && end > top; --index) {
-    const auto start = row_offsets_[index - 1] + (index > 1);
+    const auto start = heading_row(index - 1);
     if (start < viewport_end && is_reply(entries_[index - 1])) {
       reply = index - 1;
       break;
@@ -176,7 +214,7 @@ TranscriptLinks Transcript::file_links() const {
       result.reply_start = result.entries.size();
       result.reply_count = links.size();
       if (!links.empty() && index < row_offsets_.size()) {
-        const auto start = row_offsets_[index] + (index > 0);
+        const auto start = heading_row(index);
         if (top > start) {
           const auto visible = std::ranges::partition_point(links, [&](const MarkdownFileLink& link) {
             std::vector<Row> prefix;
@@ -205,11 +243,14 @@ Element Transcript::render(int width, int height) {
     if (index != 0) {
       rows_.push_back({});
     }
+    const bool expanded = expanded_.contains(index);
+    const auto arrow = has_details(entries_[index]) ? (expanded ? "▾ " : "▸ ") : "";
     if (const auto* message = std::get_if<Message>(&entries_[index])) {
-      render_message(*message, width);
+      render_message(*message, width, arrow, expanded);
     } else if (const auto* tool = std::get_if<ToolCall>(&entries_[index])) {
       const auto status = tool->status.value_or("pending");
-      wrap(rows_, "Tool · " + status + " · " + tool->title.value_or(tool->tool_call_id), width, ATTENTION, true);
+      wrap(rows_, "Tool · " + status + " · " + tool->title.value_or(tool->tool_call_id), width, ATTENTION, true, arrow);
+      if (expanded) describe_tool(rows_, *tool, width);
     } else if (const auto* notice = std::get_if<acp_v1::Notice>(&entries_[index])) {
       const bool error = notice->severity == "error";
       const bool warning = notice->severity == "warning";
@@ -219,20 +260,38 @@ Element Transcript::render(int width, int height) {
     } else {
       const auto& compaction = std::get<acp_v1::Compaction>(entries_[index]);
       auto status = compaction.status == "in_progress" ? "in progress" : compaction.status;
-      wrap(rows_, "Context compaction · " + status, width, MUTED, true);
-      if (compaction.summary) {
+      wrap(rows_, "Context compaction · " + status, width, MUTED, true, arrow);
+      if (expanded && compaction.summary) {
         for (const auto& block : *compaction.summary) wrap(rows_, block, width);
       }
       if (compaction.error && !compaction.error->empty()) wrap(rows_, *compaction.error, width, ATTENTION);
     }
   }
 
+  if (const auto anchor = std::exchange(scroll_anchor_, std::nullopt)) {
+    const int last_heading_row = height - (expanded_.contains(anchor->entry) ? 2 : 1);
+    const int row = std::clamp(anchor->row, 0, std::max(0, last_heading_row));
+    top_ = std::max(0, static_cast<int>(heading_row(anchor->entry)) - row);
+  }
   const int bottom = last_page(rows_.size(), height);
   if (top_ && *top_ >= bottom) {
     follow();
   }
-  return render_rows(rows_, top_.value_or(bottom), height);
+  const int top = top_.value_or(bottom);
+  visible_details_.clear();
+  const auto after_top = std::ranges::upper_bound(row_offsets_, static_cast<std::size_t>(top));
+  const auto first = after_top == row_offsets_.begin() ? after_top : std::prev(after_top);
+  for (auto offset = first; offset != row_offsets_.end(); ++offset) {
+    const auto entry = static_cast<std::size_t>(offset - row_offsets_.begin());
+    const auto heading = heading_row(entry);
+    const int row = static_cast<int>(heading) - top;
+    if (row >= height) break;
+    if (has_details(entries_[entry])) visible_details_.push_back({entry, row, string_width(rows_[heading].text)});
+  }
+  return render_rows(rows_, top, height) | reflect(box_);
 }
+
+std::size_t Transcript::heading_row(std::size_t index) const { return row_offsets_[index] + (index != 0); }
 
 void Transcript::invalidate(std::size_t index) {
   if (index < row_offsets_.size()) {
@@ -241,7 +300,7 @@ void Transcript::invalidate(std::size_t index) {
   }
 }
 
-void Transcript::render_message(const Message& message, int width) {
+void Transcript::render_message(const Message& message, int width, std::string_view arrow, bool expanded) {
   std::string_view prefix;
   Color color = Color::Default;
   switch (message.role) {
@@ -252,7 +311,8 @@ void Transcript::render_message(const Message& message, int width) {
       prefix = "* ";
       break;
     case Message::Role::Thought:
-      wrap(rows_, "Thinking", width, MUTED, true);
+      wrap(rows_, "Thinking", width, MUTED, true, arrow);
+      if (!expanded) return;
       color = MUTED;
       break;
     case Message::Role::System:

@@ -250,6 +250,13 @@ bool Tui::handle(Event event) {
       open_palette();
       return true;
     }
+    if (event.is_mouse()) {
+      const auto& mouse = event.mouse();
+      if (mouse.button == Mouse::Left && mouse.motion == Mouse::Pressed && !mouse.shift && !mouse.meta &&
+          !mouse.control && transcript_.toggle_details_at(mouse.x, mouse.y)) {
+        return true;
+      }
+    }
   }
   int scroll = 0;
   if (event == Event::PageUp || event == Event::AltV) scroll = -std::max(1, pane_height_ - 1);
