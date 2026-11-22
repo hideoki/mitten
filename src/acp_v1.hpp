@@ -214,7 +214,7 @@ public:
   bool delete_session(std::string_view session_id);
   std::optional<std::string> take_deleted_session();
   bool can_reopen_sessions() const { return can_load_sessions_ || can_resume_sessions_; }
-  bool replays_session_history() const { return can_load_sessions_; }
+  bool replays_session_history() const { return can_load_sessions_ || (use_v2_ && can_resume_sessions_); }
   bool can_delete_sessions() const { return can_delete_sessions_; }
   bool can_logout() const { return can_logout_; }
   bool can_authenticate() const;
@@ -274,10 +274,14 @@ private:
   void authentication_failed(std::string reason);
   void replace_config(const std::vector<rpc::Raw>& options);
   void on_response(const rpc::Incoming& message);
+  void on_session_list_response(const rpc::Incoming& message);
+  void on_session_end_response(const rpc::Incoming& message);
   void start_v2();
+  void open_v2_session();
   void receive_v2(std::string_view line);
   void on_v2_response(const rpc::Incoming& message);
-  void on_v2_update(const SessionUpdate& update);
+  void on_v2_session_setup(const rpc::Incoming& message);
+  void on_v2_update(const SessionUpdate& update, bool replaying = false);
   bool submit_v2(std::string prompt);
   void cancel_v2();
   void refresh_v2_turn_state();

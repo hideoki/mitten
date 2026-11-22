@@ -101,17 +101,112 @@ TEST_F(AcpV2, RequiresTheSessionCapability) {
   EXPECT_EQ(sent.size(), 1);
 }
 
-TEST_F(AcpV2, ExplainsTheSessionBrowserRequiresV1) {
+TEST_F(AcpV2, ListsSessionsAndPassesOpaqueCursors) {
   ready_v2();
-  const auto requests = sent.size();
-  EXPECT_FALSE(client.list_sessions(false));
-  EXPECT_EQ(sent.size(), requests);
+  ASSERT_TRUE(client.list_sessions(false));
+  auto request = rpc::parse(sent.back());
+  ASSERT_TRUE(request);
+  EXPECT_EQ(request->method, "session/list");
+  EXPECT_EQ(request->params.str, R"({"cwd":"/workspace"})");
+  reply(R"({"sessions":[{"sessionId":"past","cwd":"/workspace","title":"Past"},false,
+                       {"sessionId":"bad","cwd":"relative"}],"nextCursor":""})");
+  const auto page = client.take_session_page();
+  ASSERT_TRUE(page);
+  ASSERT_EQ(page->sessions.size(), 1);
+  EXPECT_EQ(page->sessions.front().title, "Past");
+  ASSERT_EQ(page->next_cursor, "");
   EXPECT_EQ(client.state(), State::Ready);
+
+  ASSERT_TRUE(client.list_sessions(true, page->next_cursor));
+  request = rpc::parse(sent.back());
+  ASSERT_TRUE(request);
+  EXPECT_EQ(request->params.str, R"({"cursor":""})");
+  state_update("running");
+  EXPECT_EQ(client.state(), State::ListingSessions);
+  reply(R"({"sessions":[],"nextCursor":null})");
+  EXPECT_EQ(client.state(), State::Running);
+  EXPECT_FALSE(client.take_session_page()->next_cursor);
+  state_update("idle");
+  EXPECT_EQ(client.state(), State::Ready);
+}
+
+TEST_F(AcpV2, AdoptsReplayedHistoryAndPostReplayForegroundStateTogether) {
+  ready_v2();
+  ASSERT_TRUE(client.load_session({"past", "/old", "Earlier", {}}));
+  ASSERT_EQ(client.state(), State::LoadingSession);
+  update(R"({"sessionUpdate":"state_update","state":"unknown"})", "past");
+  update(R"({"sessionUpdate":"user_message","messageId":"user","content":[{"type":"text","text":"Archived prompt"}]})",
+         "past");
+  update(
+      R"({"sessionUpdate":"agent_message_chunk","messageId":"agent","content":{"type":"text","text":"Archived reply"}})",
+      "past");
+  update(R"({"sessionUpdate":"replay_complete"})", "past");
+  update(R"({"sessionUpdate":"state_update","state":"running"})", "past");
+  EXPECT_EQ(client.session_id(), "session");
+  EXPECT_TRUE(client.take_events().empty());
+  reply("{}");
+
+  EXPECT_EQ(client.session_id(), "past");
+  EXPECT_EQ(client.cwd(), "/old");
+  EXPECT_EQ(client.session_metadata().title, "Earlier");
+  EXPECT_EQ(client.state(), State::Running);
+  EXPECT_FALSE(client.submit("Too early"));
   const auto events = client.take_events();
-  ASSERT_EQ(events.size(), 1);
-  const auto& message = std::get<Message>(events.front());
-  EXPECT_EQ(message.role, Message::Role::System);
-  EXPECT_EQ(message.text, "The mitten session browser requires ACP v1. Omit --acp-v2 to browse saved sessions.");
+  ASSERT_EQ(events.size(), 3);
+  EXPECT_EQ(std::get<Message>(events[0]).text, "Archived prompt");
+  EXPECT_EQ(std::get<Message>(events[1]).text, "Archived reply");
+}
+
+TEST_F(AcpV2, KeepsTheCurrentSessionWhenResumeFailsOrIsIncomplete) {
+  ready_v2();
+  for (const bool fail : {true, false}) {
+    ASSERT_TRUE(client.load_session({"past", "/old", {}, {}}));
+    update(
+        R"({"sessionUpdate":"agent_message_chunk","messageId":"agent","content":{"type":"text","text":"Partial reply"}})",
+        "past");
+    update(
+        R"({"sessionUpdate":"agent_message_chunk","messageId":"live","content":{"type":"text","text":"Current reply"}})");
+    if (fail) {
+      error_reply(-32002, "Missing session");
+    } else {
+      update(R"({"sessionUpdate":"replay_complete"})", "past");
+      update(R"({"sessionUpdate":"state_update","state":"idle"})", "unrelated");
+      reply("{}");
+    }
+    EXPECT_EQ(client.session_id(), "session");
+    EXPECT_EQ(client.cwd(), "/workspace");
+    EXPECT_EQ(client.state(), State::Ready);
+    const auto events = client.take_events();
+    ASSERT_EQ(events.size(), 2);
+    EXPECT_EQ(std::get<Message>(events[0]).text, "Current reply");
+    EXPECT_EQ(std::get<Message>(events[1]).role, Message::Role::System);
+  }
+}
+
+TEST_F(AcpV2, ClosesStartsAndDeletesSessionsWithNegotiatedCapabilities) {
+  initialize(
+      R"({"protocolVersion":2,"info":{"name":"fixture","version":"2"},"capabilities":{"session":{"delete":{}}}})");
+  reply(R"({"sessionId":"session"})");
+  ASSERT_TRUE(client.can_delete_sessions());
+  ASSERT_TRUE(client.close_session());
+  EXPECT_EQ(rpc::parse(sent.back())->method, "session/close");
+  reply("{}");
+  EXPECT_EQ(client.state(), State::Closed);
+  EXPECT_TRUE(client.session_id().empty());
+  ASSERT_TRUE(client.list_sessions(false));
+  error_reply(-32603, "List failed");
+  EXPECT_EQ(client.state(), State::Closed);
+
+  ASSERT_TRUE(client.new_session());
+  EXPECT_EQ(rpc::parse(sent.back())->method, "session/new");
+  reply(R"({"sessionId":"next"})");
+  EXPECT_EQ(client.state(), State::Ready);
+  EXPECT_EQ(client.session_id(), "next");
+  ASSERT_TRUE(client.delete_session("past"));
+  EXPECT_EQ(rpc::parse(sent.back())->method, "session/delete");
+  reply("{}");
+  EXPECT_EQ(client.take_deleted_session(), "past");
+  EXPECT_EQ(client.session_id(), "next");
 }
 
 class AcpV2Resume : public AcpV2 {
@@ -119,10 +214,20 @@ protected:
   AcpV2Resume() : AcpV2("existing") {}
 };
 
-TEST_F(AcpV2Resume, RejectsV2ResumeUntilItCanReplayHistory) {
+TEST_F(AcpV2Resume, RequestsFullReplayAtStartupAndAcceptsEmptyHistory) {
   initialize(V2_INITIALIZE);
-  EXPECT_EQ(client.state(), State::Failed);
-  EXPECT_EQ(sent.size(), 1);
+  ASSERT_EQ(client.state(), State::LoadingSession);
+  ASSERT_EQ(sent.size(), 2);
+  const auto request = rpc::parse(sent.back());
+  ASSERT_TRUE(request);
+  EXPECT_EQ(request->method, "session/resume");
+  EXPECT_EQ(request->params.str, R"({"sessionId":"existing","cwd":"/workspace","replayFrom":{"type":"start"}})");
+  update(R"({"sessionUpdate":"replay_complete"})", "existing");
+  update(R"({"sessionUpdate":"state_update","state":"idle"})", "existing");
+  reply("{}");
+  EXPECT_EQ(client.state(), State::Ready);
+  EXPECT_EQ(client.session_id(), "existing");
+  EXPECT_TRUE(client.replays_session_history());
 }
 
 TEST_F(AcpV2, KeepsWaitingWhenAcceptancePrecedesForegroundWork) {

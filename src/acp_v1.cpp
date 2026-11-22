@@ -178,7 +178,7 @@ struct ListSessionsParams {
 };
 
 struct ListSessionsResult {
-  std::optional<std::vector<SessionInfo>> sessions;
+  std::optional<std::vector<rpc::Raw>> sessions;
   std::optional<std::string> next_cursor;
 };
 
@@ -317,6 +317,10 @@ std::optional<std::string> Client::reconnect_after_terminal_authentication() {
 }
 
 void Client::open_session() {
+  if (use_v2_) {
+    open_v2_session();
+    return;
+  }
   auto servers = wire_servers(options_.mcp_servers);
   std::optional<SystemPrompt> system_prompt;
   if (!options_.system_prompt.empty()) {
@@ -345,10 +349,6 @@ void Client::open_session() {
 std::string_view Client::reopen_method() const { return can_load_sessions_ ? "session/load" : "session/resume"; }
 
 bool Client::list_sessions(bool all, const std::optional<std::string>& cursor) {
-  if (use_v2_) {
-    report("The mitten session browser requires ACP v1. Omit --acp-v2 to browse saved sessions.");
-    return false;
-  }
   if (!can_list_sessions_) {
     report("This agent does not support listing sessions.");
     return false;
@@ -444,10 +444,6 @@ bool Client::load_session(const SessionInfo& session) {
 }
 
 bool Client::new_session() {
-  if (use_v2_) {
-    report("Use M-x restart-agent new to start another ACP v2 conversation.");
-    return false;
-  }
   if (state_ != State::Ready && state_ != State::Closed) {
     report("Wait until the agent is idle to create a session.");
     return false;
@@ -496,6 +492,10 @@ void Client::clear_session_data() {
   plans_.clear();
   context_usage_.reset();
   session_cost_.reset();
+  foreground_ = Foreground::Idle;
+  v2_stop_reason_.clear();
+  v2_cancelling_ = false;
+  v2_waiting_for_work_ = false;
 }
 
 void Client::session_setup_failed(std::string error) {
@@ -510,6 +510,7 @@ void Client::session_setup_failed(std::string error) {
             : can_load_sessions_               ? "Ready · load failed"
                                                : "Ready · resume failed";
   state_ = session_closed_ ? State::Closed : State::Ready;
+  if (use_v2_ && !session_closed_ && foreground_ != Foreground::Idle) refresh_v2_turn_state();
   report(std::move(error));
 }
 
@@ -578,6 +579,7 @@ void Client::logout() {
 void Client::restore_idle_state() {
   state_ = session_closed_ ? State::Closed : State::Ready;
   status_ = session_closed_ ? "Session closed" : "Ready";
+  if (use_v2_ && !session_closed_) refresh_v2_turn_state();
 }
 
 void Client::report_authentication_required(std::string reason) {
@@ -614,6 +616,55 @@ void Client::receive(std::string_view line) {
   }
 }
 
+void Client::on_session_list_response(const rpc::Incoming& message) {
+  restore_idle_state();
+  if (message.error) {
+    if (state_ == State::Ready) status_ = "Ready · list failed";
+    report("Agent error " + std::to_string(message.error->code) + ": " + message.error->message);
+    return;
+  }
+  auto result = rpc::read<ListSessionsResult>(message.result.str);
+  if (!result || !result->sessions) {
+    report("Invalid session/list response");
+    return;
+  }
+  SessionPage page{{}, std::move(result->next_cursor)};
+  for (const auto& item : *result->sessions) {
+    auto entry = rpc::read<SessionInfo>(item.str);
+    if (entry && !entry->session_id.empty() && entry->cwd.starts_with('/') && !entry->cwd.contains('\0')) {
+      page.sessions.push_back(std::move(*entry));
+    }
+  }
+  session_page_ = std::move(page);
+}
+
+void Client::on_session_end_response(const rpc::Incoming& message) {
+  const bool closing = state_ == State::ClosingSession;
+  const auto method = closing ? "session/close" : "session/delete";
+  auto target = std::exchange(deleting_session_, {});
+  const bool already_absent = message.error && message.error->code == SESSION_NOT_FOUND;
+  if (message.error && !already_absent) {
+    report("Agent error " + std::to_string(message.error->code) + ": " + message.error->message);
+  } else if (!already_absent && !rpc::read<EmptySessionResult>(message.result.str)) {
+    report("Invalid " + std::string(method) + " response");
+  } else {
+    if (closing || target == session_id_) {
+      if (!cancel_elicitations({}, true)) return;
+      session_id_.clear();
+      session_closed_ = true;
+      events_.clear();
+      clear_session_data();
+    }
+    if (closing) {
+      report(can_list_sessions_ && can_reopen_sessions() ? "Session closed. Use M-x sessions to reopen it."
+                                                         : "Session closed.");
+    } else {
+      deleted_session_ = std::move(target);
+    }
+  }
+  restore_idle_state();
+}
+
 void Client::on_response(const rpc::Incoming& message) {
   if (!pending_ || message.id != pending_) {
     return;
@@ -648,30 +699,12 @@ void Client::on_response(const rpc::Incoming& message) {
   }
 
   if (state_ == State::ClosingSession || state_ == State::DeletingSession) {
-    const bool closing = state_ == State::ClosingSession;
-    const auto method = closing ? "session/close" : "session/delete";
-    auto target = std::exchange(deleting_session_, {});
-    const bool already_absent = message.error && message.error->code == SESSION_NOT_FOUND;
-    if (message.error && !already_absent) {
-      report("Agent error " + std::to_string(message.error->code) + ": " + message.error->message);
-    } else if (!already_absent && !rpc::read<EmptySessionResult>(message.result.str)) {
-      report("Invalid " + std::string(method) + " response");
-    } else {
-      if (closing || *target == session_id_) {
-        if (!cancel_elicitations({}, true)) return;
-        session_id_.clear();
-        session_closed_ = true;
-        events_.clear();
-        clear_session_data();
-      }
-      if (closing) {
-        report(can_list_sessions_ && can_reopen_sessions() ? "Session closed. Use M-x sessions to reopen it."
-                                                           : "Session closed.");
-      } else {
-        deleted_session_ = std::move(target);
-      }
-    }
-    restore_idle_state();
+    on_session_end_response(message);
+    return;
+  }
+
+  if (state_ == State::ListingSessions) {
+    on_session_list_response(message);
     return;
   }
 
@@ -698,12 +731,9 @@ void Client::on_response(const rpc::Incoming& message) {
           (!session_id_.empty() || session_closed_)) {
         session_setup_failed(std::move(description));
       } else {
-        const bool listing = state_ == State::ListingSessions;
         const bool setting = state_ == State::SettingConfig;
-        state_ = listing && session_closed_ ? State::Closed
-                 : in_turn || listing || setting ? State::Ready : State::Failed;
+        state_ = in_turn || setting ? State::Ready : State::Failed;
         status_ = in_turn   ? "Ready · prompt failed"
-                  : listing ? "Ready · list failed"
                   : setting ? "Ready · setting failed"
                             : "Setup failed";
         report(std::move(description));
@@ -820,20 +850,6 @@ void Client::on_response(const rpc::Incoming& message) {
       session_metadata_ = {std::move(target->title), std::move(target->updated_at)};
       session_ready(std::move(target->session_id));
       if (result->config_options) replace_config(*result->config_options);
-      break;
-    }
-    case State::ListingSessions: {
-      auto result = rpc::read<ListSessionsResult>(message.result.str);
-      state_ = session_closed_ ? State::Closed : State::Ready;
-      status_ = session_closed_ ? "Session closed" : "Ready";
-      if (!result || !result->sessions) {
-        report("Invalid session/list response");
-        break;
-      }
-      std::erase_if(*result->sessions, [](const SessionInfo& entry) {
-        return entry.session_id.empty() || !entry.cwd.starts_with('/') || entry.cwd.contains('\0');
-      });
-      session_page_ = SessionPage{std::move(*result->sessions), std::move(result->next_cursor)};
       break;
     }
     case State::SettingConfig: {

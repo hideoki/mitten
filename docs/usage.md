@@ -22,9 +22,9 @@ supports v2 with this option.
 
 Mitten uses ACP v1 by default. If the agent selects v1 during negotiation,
 Mitten restarts it with the full v1 initialization. The v2 preview supports
-new sessions, text streaming and foreground cancellation. Use v1 to browse
-and reopen sessions, attach files, use preset session options, sign in, and
-interact with tools.
+text streaming, foreground cancellation, browsing saved sessions, and
+reopening sessions with history. Use v1 to attach files, use preset session
+options, sign in, and interact with tools.
 
 Use `M-x auth` to list the agent's sign-in methods and `M-x auth ID` to select
 one. If the agent offers no method, sign in with the agent directly and use
@@ -127,10 +127,11 @@ the updated MCP configuration. If mitten cannot load the preset, it keeps
 the current agent running. If you launched with an explicit command, mitten
 starts that command again with the same arguments.
 
-Reopening requires `session/load` or `session/resume`. With `session/load`,
-the agent replays the transcript. With `session/resume`, mitten keeps the
-transcript already on screen. If the current agent is idle and does not
-support either method, mitten keeps it running.
+Reopening requires `session/load` or `session/resume`. ACP v1
+`session/load` and ACP v2 `session/resume` replay the transcript.
+With ACP v1 `session/resume`, mitten keeps the transcript already on screen.
+If the current agent is idle and does not support either method, mitten
+keeps it running.
 
 If reopening fails, use the error message to diagnose the failure and retry
 `M-x restart-agent`. Use `M-x restart-agent new` to restart the agent and start
@@ -151,13 +152,16 @@ start mitten from the session's working directory and use the same agent.
 ```sh
 ./build/mitten --resume SESSION_ID codex
 ./build/mitten --resume SESSION_ID -- codex-acp
+./build/mitten --acp-v2 --resume SESSION_ID -- codex-acp
 ```
 
-Browsing requires the agent's session-list capability. Both ways of reopening
-a session use `session/load` when the agent advertises `loadSession`, so the
-transcript includes earlier messages. If the agent only advertises
-`sessionCapabilities.resume`, mitten uses `session/resume` and the transcript
-starts with new messages while the agent retains the conversation context.
+Browsing requires the agent's session-list capability in ACP v1 or the
+baseline session capability in ACP v2. In v1, mitten prefers `session/load`
+so the transcript includes earlier messages. With the v1
+`sessionCapabilities.resume` capability alone, the agent retains context and
+the transcript starts with new messages. In v2, mitten requests
+`session/resume` with full history replay and uses the reported foreground
+state after replay.
 A successful switch replaces the transcript and clears queued attachments. If
 the switch fails, the current conversation and queued attachments stay
 available. While creating or reopening a session, mitten buffers up to

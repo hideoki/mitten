@@ -27,16 +27,28 @@ struct Version {
   int protocol_version{};
 };
 
+struct SessionCapabilities {
+  std::optional<rpc::Raw> delete_;
+};
+
 struct InitializeResult {
   Implementation info;
   struct Capabilities {
-    std::optional<Empty> session;
+    std::optional<SessionCapabilities> session;
   };
   std::optional<Capabilities> capabilities;
 };
 
 struct NewSessionParams {
   std::string_view cwd;
+};
+
+struct ResumeSessionParams {
+  std::string_view session_id;
+  std::string_view cwd;
+  struct ReplayFrom {
+    std::string_view type = "start";
+  } replay_from{};
 };
 
 struct PromptParams {
@@ -89,6 +101,13 @@ struct glz::meta<mitten::acp_v2::wire::InitializeParams> : glz::camel_case {};
 template <>
 struct glz::meta<mitten::acp_v2::wire::Version> : glz::camel_case {};
 template <>
+struct glz::meta<mitten::acp_v2::wire::SessionCapabilities> {
+  using T = mitten::acp_v2::wire::SessionCapabilities;
+  static constexpr auto value = glz::object("delete", &T::delete_);
+};
+template <>
+struct glz::meta<mitten::acp_v2::wire::ResumeSessionParams> : glz::camel_case {};
+template <>
 struct glz::meta<mitten::acp_v2::wire::PromptParams> : glz::camel_case {};
 template <>
 struct glz::meta<mitten::acp_v2::wire::PromptResult> : glz::camel_case {};
@@ -120,11 +139,44 @@ std::string text_block(const Content& block) {
   return "[" + block.type + "]";
 }
 
+std::optional<std::size_t> replay_boundary(const std::vector<SessionUpdate>& updates, std::string_view session_id) {
+  std::optional<std::size_t> boundary;
+  bool received_state = false;
+  for (std::size_t index = 0; index < updates.size(); ++index) {
+    const auto& update = updates[index];
+    if (update.session_id != session_id) continue;
+    const auto kind = rpc::read<v2::UpdateKind>(update.update.str);
+    if (!kind) continue;
+    if (kind->session_update == "replay_complete") {
+      if (boundary) return {};
+      boundary = index;
+    } else if (boundary && kind->session_update == "state_update") {
+      const auto state = rpc::read<v2::StateUpdate>(update.update.str);
+      received_state |= state && !state->state.empty();
+    }
+  }
+  return received_state ? boundary : std::nullopt;
+}
+
 }  // namespace
 
 void Client::start_v2() {
   status_ = "Initializing ACP v2";
   if (!request("initialize", v2::InitializeParams{})) transport_error();
+}
+
+void Client::open_v2_session() {
+  if (load_target_) {
+    state_ = State::LoadingSession;
+    status_ = "Resuming session";
+    if (!request("session/resume", v2::ResumeSessionParams{load_target_->session_id, load_target_->cwd})) {
+      transport_error();
+    }
+  } else {
+    state_ = State::CreatingSession;
+    status_ = "Creating session";
+    if (!request("session/new", v2::NewSessionParams{cwd_})) transport_error();
+  }
 }
 
 void Client::receive_v2(std::string_view line) {
@@ -157,7 +209,9 @@ void Client::receive_v2(std::string_view line) {
       respond_error(*id, -32601, "Method not available in the ACP v2 preview");
     } else if (*method == "session/update") {
       if (auto update = rpc::read<SessionUpdate>(envelope->params.str); update && !update->session_id.empty()) {
-        if (state_ == State::CreatingSession) {
+        const bool creating = state_ == State::CreatingSession && update->session_id != session_id_;
+        const bool resuming = state_ == State::LoadingSession && update->session_id == load_target_->session_id;
+        if (creating || resuming) {
           early_updates_.add(std::move(*update));
         } else {
           on_v2_update(*update);
@@ -214,33 +268,29 @@ void Client::on_v2_response(const rpc::Incoming& message) {
       disconnected("The agent did not advertise ACP v2 sessions.");
       return;
     }
-    if (load_target_ || !options_.mcp_servers.empty() || !options_.system_prompt.empty() ||
-        !options_.additional_directories.empty()) {
-      disconnected("ACP v2 preview requires a new session without preset session options. Use ACP v1 for this launch.");
+    if (!options_.mcp_servers.empty() || !options_.system_prompt.empty() || !options_.additional_directories.empty()) {
+      disconnected("ACP v2 preview requires a session without preset session options. Use ACP v1 for this launch.");
       return;
     }
-    state_ = State::CreatingSession;
-    status_ = "Creating session";
-    if (!request("session/new", v2::NewSessionParams{cwd_})) transport_error();
+    can_list_sessions_ = true;
+    can_resume_sessions_ = true;
+    can_close_sessions_ = true;
+    const auto& delete_capability = result->capabilities->session->delete_;
+    can_delete_sessions_ = delete_capability && rpc::read<v2::Empty>(delete_capability->str).has_value();
+    open_v2_session();
     return;
   }
 
-  if (state_ == State::CreatingSession) {
-    if (message.error) {
-      auto error = error_text(*message.error);
-      if (message.error->code == -32000) error += "\nSign in with the agent directly and restart mitten.";
-      disconnected(std::move(error));
-      return;
-    }
-    const auto result = rpc::read<wire::SessionId>(message.result.str);
-    if (!result || result->session_id.empty() || early_updates_.overflow) {
-      disconnected(early_updates_.overflow ? "Session updates exceeded the buffer limit before session/new completed."
-                                           : "Invalid session/new response");
-      return;
-    }
-    session_id_ = result->session_id;
-    refresh_v2_turn_state();
-    for (const auto& update : std::exchange(early_updates_, {}).updates) on_v2_update(update);
+  if (state_ == State::CreatingSession || state_ == State::LoadingSession) {
+    on_v2_session_setup(message);
+    return;
+  }
+  if (state_ == State::ListingSessions) {
+    on_session_list_response(message);
+    return;
+  }
+  if (state_ == State::ClosingSession || state_ == State::DeletingSession) {
+    on_session_end_response(message);
     return;
   }
 
@@ -263,6 +313,56 @@ void Client::on_v2_response(const rpc::Incoming& message) {
   }
   v2_pending_prompt_.reset();
   refresh_v2_turn_state();
+}
+
+void Client::on_v2_session_setup(const rpc::Incoming& message) {
+  if (message.error) {
+    auto error = error_text(*message.error);
+    if (message.error->code == -32000) error += "\nSign in with the agent directly and restart mitten.";
+    session_setup_failed(std::move(error));
+    return;
+  }
+  if (early_updates_.overflow) {
+    session_setup_failed("Session updates exceeded the buffer limit during session setup.");
+    return;
+  }
+
+  std::string session_id;
+  std::size_t boundary = 0;
+  if (load_target_) {
+    if (!rpc::read<v2::Empty>(message.result.str)) {
+      session_setup_failed("Invalid session/resume response");
+      return;
+    }
+    const auto replay = replay_boundary(early_updates_.updates, load_target_->session_id);
+    if (!replay) {
+      session_setup_failed("Incomplete session/resume replay or state snapshot.");
+      return;
+    }
+    boundary = *replay;
+    session_id = load_target_->session_id;
+  } else {
+    auto result = rpc::read<wire::SessionId>(message.result.str);
+    if (!result || result->session_id.empty() || result->session_id == session_id_) {
+      session_setup_failed("Invalid session/new response");
+      return;
+    }
+    session_id = std::move(result->session_id);
+  }
+
+  if (!session_id_.empty() || session_closed_) events_.clear();
+  clear_session_data();
+  if (auto target = std::exchange(load_target_, {})) {
+    cwd_ = std::move(target->cwd);
+    session_metadata_ = {std::move(target->title), std::move(target->updated_at)};
+  }
+  session_id_ = std::move(session_id);
+  session_closed_ = false;
+  restore_idle_state();
+  const auto updates = std::exchange(early_updates_, {});
+  for (std::size_t index = 0; index < updates.updates.size(); ++index) {
+    on_v2_update(updates.updates[index], index < boundary);
+  }
 }
 
 bool Client::submit_v2(std::string prompt) {
@@ -315,12 +415,13 @@ void Client::refresh_v2_turn_state() {
   }
 }
 
-void Client::on_v2_update(const SessionUpdate& update) {
+void Client::on_v2_update(const SessionUpdate& update, bool replaying) {
   if (session_id_.empty() || update.session_id != session_id_) return;
   const auto kind = rpc::read<v2::UpdateKind>(update.update.str);
   if (!kind) return;
 
   if (kind->session_update == "state_update") {
+    if (replaying) return;
     const auto state = rpc::read<v2::StateUpdate>(update.update.str);
     if (!state || state->state.empty()) return;
     if (state->state == "idle") {
@@ -336,7 +437,9 @@ void Client::on_v2_update(const SessionUpdate& update) {
                                                         : Foreground::Unknown;
       v2_waiting_for_work_ = false;
     }
-    refresh_v2_turn_state();
+    if (state_ == State::Ready || state_ == State::Running || state_ == State::Cancelling) {
+      refresh_v2_turn_state();
+    }
     return;
   }
 
