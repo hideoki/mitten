@@ -391,7 +391,7 @@ bool Client::set_config(std::string_view id, const ConfigValue& value) {
   }
   const auto option = std::ranges::find(config_options_, id, &ConfigOption::id);
   if (option == config_options_.end() || !std::ranges::contains(option->choices, value, &ConfigChoice::value)) {
-    report("The setting or value is no longer available.");
+    report("The setting '" + std::string(id) + "' or its requested value is unavailable in this session.");
     return false;
   }
   if (option->current == value) {
@@ -439,6 +439,30 @@ void Client::replace_config(const std::vector<rpc::Raw>& options) {
       config_options_.push_back({std::move(id), std::move(entry->name), std::move(entry->description),
                                  std::move(entry->category), std::move(*entry->current_value), std::move(choices)});
     }
+  }
+}
+
+void Client::start_initial_settings() {
+  initial_settings_ = options_.agent_settings;
+  apply_initial_settings();
+}
+
+void Client::apply_initial_settings() {
+  while (state_ == State::Ready && !initial_settings_.empty()) {
+    const auto requested = [this](const ConfigOption& option) { return initial_settings_.contains(option.id); };
+    auto option = std::ranges::find_if(config_options_, [&](const ConfigOption& candidate) {
+      return (candidate.id == "model" || candidate.category == "model") && requested(candidate);
+    });
+    if (option == config_options_.end()) option = std::ranges::find_if(config_options_, requested);
+    if (option == config_options_.end()) {
+      for (const auto& [id, value] : initial_settings_) {
+        report("The setting '" + id + "' is unavailable in this session.");
+      }
+      initial_settings_.clear();
+      return;
+    }
+    const auto setting = initial_settings_.extract(option->id);
+    set_config(setting.key(), setting.mapped());
   }
 }
 
@@ -504,6 +528,7 @@ void Client::clear_session_data() {
   commands_.clear();
   turn_tools_.clear();
   config_options_.clear();
+  initial_settings_.clear();
   plans_.clear();
   context_usage_.reset();
   session_cost_.reset();
@@ -716,6 +741,7 @@ void Client::on_config_response(const rpc::Incoming& message) {
   } else {
     report("Invalid session/set_config_option response");
   }
+  apply_initial_settings();
 }
 
 void Client::on_response(const rpc::Incoming& message) {
@@ -889,6 +915,7 @@ void Client::on_response(const rpc::Incoming& message) {
       clear_session_data();
       session_ready(std::move(result->session_id));
       if (result->config_options) replace_config(*result->config_options);
+      start_initial_settings();
       break;
     }
     case State::LoadingSession: {
@@ -931,6 +958,7 @@ void Client::disconnected(std::string reason) {
   state_ = State::Failed;
   status_ = "Disconnected";
   pending_.reset();
+  initial_settings_.clear();
   pending_recent_sessions_.reset();
   recent_sessions_.reset();
   permissions_.clear();

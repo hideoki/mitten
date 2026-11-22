@@ -5,11 +5,14 @@
 #include <map>
 #include <string>
 #include <string_view>
+#include <variant>
 #include <vector>
 
 namespace mitten {
 
 using NamedValues = std::map<std::string, std::string, std::less<>>;
+using AgentSettingValue = std::variant<std::string, bool>;
+using AgentSettings = std::map<std::string, AgentSettingValue, std::less<>>;
 
 struct McpServer {
   std::string name;
@@ -25,6 +28,7 @@ struct SessionOptions {
   std::vector<McpServer> mcp_servers;
   std::string system_prompt{};
   std::vector<std::string> additional_directories{};
+  AgentSettings agent_settings{};
 };
 
 struct AgentCommand {

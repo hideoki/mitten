@@ -309,7 +309,7 @@ void Client::on_v2_response(const rpc::Incoming& message) {
       return;
     }
     if (!options_.mcp_servers.empty() || !options_.system_prompt.empty() || !options_.additional_directories.empty()) {
-      disconnected("ACP v2 preview requires a session without preset session options. Use ACP v1 for this launch.");
+      disconnected("Use ACP v1 for preset MCP servers, system prompts, or additional workspace roots.");
       return;
     }
     can_list_sessions_ = true;
@@ -383,6 +383,7 @@ void Client::on_v2_session_setup(const rpc::Incoming& message) {
     return;
   }
 
+  const bool creating = !load_target_;
   std::string session_id;
   std::size_t boundary = 0;
   const auto result = rpc::read<v2::SessionSetupResult>(message.result.str);
@@ -419,9 +420,10 @@ void Client::on_v2_session_setup(const rpc::Incoming& message) {
   for (std::size_t index = 0; index < updates.updates.size(); ++index) {
     on_v2_update(updates.updates[index], index < boundary);
   }
-  replace_config(rpc::read<std::vector<rpc::Raw>>(result->config_options.str).value_or(std::vector<rpc::Raw>{}));
+  if (const auto config = rpc::read<std::vector<rpc::Raw>>(result->config_options.str)) replace_config(*config);
   replace_v2_commands(
       rpc::read<std::vector<rpc::Raw>>(result->available_commands.str).value_or(std::vector<rpc::Raw>{}));
+  if (creating) start_initial_settings();
 }
 
 void Client::replace_v2_commands(const std::vector<rpc::Raw>& commands) {
@@ -590,6 +592,7 @@ void Client::on_v2_update(const SessionUpdate& update, bool replaying) {
     }
     if (state_ == State::Ready || state_ == State::Running || state_ == State::Cancelling) {
       refresh_v2_turn_state();
+      apply_initial_settings();
     }
     return;
   }

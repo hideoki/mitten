@@ -111,7 +111,8 @@ std::optional<std::string> url_host(std::string_view url) {
 using namespace wire;
 
 bool Client::can_submit() const {
-  return state_ == State::Ready || (use_v2_ && (state_ == State::Running || state_ == State::Cancelling));
+  return initial_settings_.empty() &&
+         (state_ == State::Ready || (use_v2_ && (state_ == State::Running || state_ == State::Cancelling)));
 }
 
 bool Client::submit(std::string prompt, std::span<const Content> attachments) {

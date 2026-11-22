@@ -286,6 +286,51 @@ TEST_F(AcpV1, PresentsAndChangesAgentSuppliedConfigOptions) {
   EXPECT_TRUE(client.config_options().empty());
 }
 
+class AcpV1PresetSettings : public AcpV1 {
+protected:
+  AcpV1PresetSettings()
+      : AcpV1({}, {.mcp_servers = {},
+                   .agent_settings = {
+                       {"engine", std::string("deep")}, {"effort", std::string("high")}, {"unknown", true}}}) {}
+};
+
+TEST_F(AcpV1PresetSettings, AppliesTheModelBeforeValidatingTheOtherChoices) {
+  initialize();
+  reply(R"({"sessionId":"session","configOptions":[
+    {"id":"effort","name":"Effort","type":"select","currentValue":"low","options":[{"value":"low","name":"Low"}]},
+    {"id":"engine","name":"Model","category":"model","type":"select","currentValue":"fast",
+     "options":[{"value":"fast","name":"Fast"},{"value":"deep","name":"Deep"}]}
+  ]})");
+  ASSERT_EQ(client.state(), State::SettingConfig);
+  EXPECT_FALSE(client.can_submit());
+  EXPECT_TRUE(sent.back().contains(R"("configId":"engine","value":"deep")"));
+  reply(R"({"configOptions":[
+    {"id":"effort","name":"Effort","type":"select","currentValue":"low","options":[{"value":"high","name":"High"}]}
+  ]})");
+  ASSERT_EQ(client.state(), State::SettingConfig);
+  EXPECT_TRUE(sent.back().contains(R"("configId":"effort","value":"high")"));
+  reply(R"({"configOptions":[]})");
+  EXPECT_TRUE(client.can_submit());
+  const auto events = client.take_events();
+  ASSERT_EQ(events.size(), 1);
+  EXPECT_TRUE(std::get<acp_v1::Message>(events.front()).text.contains("'unknown'"));
+}
+
+TEST_F(AcpV1PresetSettings, PreservesTheConfigOfAnExistingSession) {
+  initialize(R"({"protocolVersion":1,"agentCapabilities":{"loadSession":true}})");
+  reply(R"({"sessionId":"session"})");
+  ASSERT_TRUE(client.load_session({"saved", "/workspace", {}, {}}));
+  const auto requests = sent.size();
+  reply(R"({"configOptions":[
+    {"id":"engine","name":"Model","type":"select","currentValue":"fast",
+     "options":[{"value":"fast","name":"Fast"},{"value":"deep","name":"Deep"}]}
+  ]})");
+  EXPECT_EQ(sent.size(), requests);
+  ASSERT_EQ(client.config_options().size(), 1);
+  EXPECT_EQ(client.config_options().front().current, acp_v1::ConfigValue{std::string("fast")});
+  EXPECT_EQ(client.state(), State::Ready);
+}
+
 TEST_F(AcpV1, ReplacesPlanAndKeepsValidContextUsageForTheActiveSession) {
   initialize(R"({"protocolVersion":1,"agentCapabilities":{"loadSession":true}})");
   reply(R"({"sessionId":"session"})");

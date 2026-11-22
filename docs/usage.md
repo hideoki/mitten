@@ -45,7 +45,8 @@ text streaming, foreground cancellation, browsing and reopening saved
 sessions, editing session settings, and attaching files. It also displays
 reported context usage, plans, agent commands, and live tool details. Use
 `M-x tools` to inspect streamed output and structured file changes. Use v1
-for preset session options, sign-in, and tool permission prompts.
+for preset MCP servers, system prompts, extra workspace roots, sign-in, and
+tool permission prompts.
 
 When an ACP v2 agent reports background work, the status hint shows its count.
 Use `M-x background` to browse that work or `M-x tools` to inspect the full
@@ -121,6 +122,30 @@ of the agent process.
 For presets, Mitten checks `config.yaml`, `config.yml`, and `config.json` in
 that order. A `config.yml` containing only Mitten settings lets Mitten
 continue to `config.json` for presets.
+
+### Initial agent settings
+
+Add `agent-settings` to a preset to select the agent's initial settings.
+
+```yaml
+agents:
+  codex:
+    command: codex-acp
+    agent-settings:
+      model: your-model-id
+      reasoning_effort: high
+      fast-mode: true
+```
+
+Use the configuration IDs and values advertised by the agent. Use YAML
+strings for choices and `true` or `false` for boolean settings. The available
+choices depend on the agent and model. `M-x session-settings` shows the
+agent's available settings and choices in the current session.
+
+Mitten applies these settings to each new session created from the preset
+over ACP v1 or v2. It applies the model first and uses the updated choices
+for the other settings. Unsupported or rejected entries appear in the
+conversation. Reopened sessions keep their saved settings.
 
 ### System prompt
 

@@ -166,7 +166,7 @@ struct SessionPage {
   std::optional<std::string> next_cursor;
 };
 
-using ConfigValue = std::variant<std::string, bool>;
+using ConfigValue = AgentSettingValue;
 
 struct ConfigChoice {
   ConfigValue value;
@@ -338,6 +338,8 @@ private:
   void report_authentication_required(std::string reason);
   void authentication_failed(std::string reason);
   void replace_config(const std::vector<rpc::Raw>& options);
+  void start_initial_settings();
+  void apply_initial_settings();
   void replace_v2_commands(const std::vector<rpc::Raw>& commands);
   void on_response(const rpc::Incoming& message);
   bool on_recent_sessions_response(const rpc::Incoming& message);
@@ -458,6 +460,7 @@ private:
   std::vector<AuthMethod> auth_methods_;
   std::vector<Command> commands_;
   std::vector<ConfigOption> config_options_;
+  AgentSettings initial_settings_;
   std::vector<Plan> plans_;
   std::optional<ContextUsage> context_usage_;
   std::optional<SessionCost> session_cost_;

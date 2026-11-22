@@ -220,6 +220,34 @@ agents:
   EXPECT_EQ(preset->env.at("FLAG"), "1");
 }
 
+TEST_F(AgentConfig, LoadsPresetAgentSettingsWithTypedValues) {
+  write(R"(
+acp-version: 2
+agents:
+  demo:
+    command: example-agent
+    agent-settings:
+      model: example-model
+      reasoning_effort: high
+      fast-mode: true
+      literal: "false"
+  other:
+    command: other-agent
+)",
+        "config.yml");
+  const auto preset = load_agent_preset(directory, "demo");
+  ASSERT_TRUE(preset) << preset.error();
+  const auto& settings = preset->session.agent_settings;
+  ASSERT_EQ(settings.size(), 4);
+  EXPECT_EQ(settings.at("model"), AgentSettingValue{std::string("example-model")});
+  EXPECT_EQ(settings.at("reasoning_effort"), AgentSettingValue{std::string("high")});
+  EXPECT_EQ(settings.at("fast-mode"), AgentSettingValue{true});
+  EXPECT_EQ(settings.at("literal"), AgentSettingValue{std::string("false")});
+  const auto other = load_agent_preset(directory, "other");
+  ASSERT_TRUE(other) << other.error();
+  EXPECT_TRUE(other->session.agent_settings.empty());
+}
+
 TEST_F(AgentConfig, SelectsYamlBeforeYmlAndJson) {
   write(R"({"agents":{"demo":{"command":"json-agent"}}})");
   write("agents: {demo: {command: yml-agent}}\n", "config.yml");

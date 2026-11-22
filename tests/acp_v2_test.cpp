@@ -383,6 +383,46 @@ TEST_F(AcpV2, ReadsInitialSettingsAndSendsTypedConfigValues) {
   EXPECT_EQ(client.config_options()[0].current, acp_v1::ConfigValue{false});
 }
 
+class AcpV2PresetSettings : public AcpV2 {
+protected:
+  AcpV2PresetSettings()
+      : AcpV2({}, {.mcp_servers = {},
+                   .agent_settings = {
+                       {"model", std::string("deep")}, {"effort", std::string("high")}, {"fast-mode", true}}}) {}
+};
+
+TEST_F(AcpV2PresetSettings, WaitsForIdleAndContinuesAfterAnAgentRejectsASetting) {
+  initialize(V2_INITIALIZE);
+  update(R"({"sessionUpdate":"config_option_update","configOptions":[
+    {"type":"select","configId":"model","name":"Model","currentValue":"fast",
+     "options":[{"value":"fast","name":"Fast"},{"value":"deep","name":"Deep"}]}
+  ]})");
+  reply(R"({"sessionId":"session"})");
+  ASSERT_EQ(client.state(), State::SettingConfig);
+  EXPECT_TRUE(sent.back().contains(R"("configId":"model","value":"deep","type":"id")"));
+  state_update("running");
+  const auto requests = sent.size();
+  reply(R"({"configOptions":[
+    {"type":"select","configId":"effort","name":"Effort","currentValue":"low",
+     "options":[{"value":"low","name":"Low"},{"value":"high","name":"High"}]},
+    {"type":"boolean","configId":"fast-mode","name":"Fast mode","currentValue":false}
+  ]})");
+  EXPECT_EQ(client.state(), State::Running);
+  EXPECT_EQ(sent.size(), requests);
+  EXPECT_FALSE(client.can_submit());
+  state_update("idle");
+  ASSERT_EQ(client.state(), State::SettingConfig);
+  EXPECT_TRUE(sent.back().contains(R"("configId":"effort","value":"high","type":"id")"));
+  error_reply(-32602, "Effort rejected");
+  ASSERT_EQ(client.state(), State::SettingConfig);
+  EXPECT_TRUE(sent.back().contains(R"("configId":"fast-mode","value":true,"type":"boolean")"));
+  reply(R"({"configOptions":[{"type":"boolean","configId":"fast-mode","name":"Fast mode","currentValue":true}]})");
+  EXPECT_TRUE(client.can_submit());
+  const auto events = client.take_events();
+  ASSERT_EQ(events.size(), 1);
+  EXPECT_TRUE(std::get<Message>(events.front()).text.contains("Effort rejected"));
+}
+
 TEST_F(AcpV2, TracksSharedSessionUpdatesAndResumedSettings) {
   ready_v2();
   update(R"({"sessionUpdate":"session_info_update","title":"Current title","updatedAt":"2026-11-22T00:00:00Z"})");

@@ -22,6 +22,7 @@ struct Preset {
   std::vector<McpServer> mcp_servers;
   std::string system_prompt;
   std::vector<std::string> additional_directories;
+  AgentSettings agent_settings;
 };
 
 struct File {
@@ -32,6 +33,14 @@ struct File {
 
 }  // namespace config
 }  // namespace mitten
+
+template <>
+struct glz::meta<mitten::config::Preset> {
+  using T = mitten::config::Preset;
+  static constexpr auto value = glz::object(
+      "command", &T::command, "args", &T::args, "env", &T::env, "mcp_servers", &T::mcp_servers, "system_prompt",
+      &T::system_prompt, "additional_directories", &T::additional_directories, "agent-settings", &T::agent_settings);
+};
 
 template <>
 struct glz::meta<mitten::config::File> {
@@ -160,10 +169,10 @@ std::expected<AgentCommand, std::string> make_agent_command(config::Preset prese
 
   auto argv = std::move(preset.args);
   argv.insert(argv.begin(), std::move(preset.command));
-  return AgentCommand{
-      std::move(argv),
-      std::move(preset.env),
-      {std::move(preset.mcp_servers), std::move(preset.system_prompt), std::move(preset.additional_directories)}};
+  return AgentCommand{std::move(argv),
+                      std::move(preset.env),
+                      {std::move(preset.mcp_servers), std::move(preset.system_prompt),
+                       std::move(preset.additional_directories), std::move(preset.agent_settings)}};
 }
 
 }  // namespace
