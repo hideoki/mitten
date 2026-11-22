@@ -36,6 +36,7 @@ TEST_F(AgentConfig, UsesDefaultKeybindingsWithoutAFile) {
   EXPECT_EQ(bindings->at("C-x b"), "sessions");
   EXPECT_EQ(bindings->at("C-x C-b"), "sessions");
   EXPECT_EQ(bindings->at("C-x k"), "close-session");
+  EXPECT_EQ(bindings->at("C-x l"), "links");
   EXPECT_EQ(bindings->at("C-x c"), "config");
   EXPECT_EQ(bindings->at("C-x C-e"), "edit-prompt");
   EXPECT_EQ(bindings->at("C-x C-c"), "quit");

@@ -3,11 +3,19 @@
 #include <map>
 
 #include "acp_v1.hpp"
+#include "markdown_link.hpp"
 #include "tui_view.hpp"
 
 namespace mitten::tui {
 
 void describe_tool(std::vector<Row>& rows, const acp_v1::ToolCall& tool, int width);
+
+struct TranscriptLinks {
+  std::vector<MarkdownFileLink> entries;
+  std::size_t reply_start = 0;
+  std::size_t reply_count = 0;
+  int selected = 0;
+};
 
 class Transcript {
 public:
@@ -16,6 +24,7 @@ public:
   void follow();
   bool following() const;
   std::vector<const acp_v1::ToolCall*> tools() const;
+  TranscriptLinks file_links() const;
   ftxui::Element render(int width, int height);
 
 private:

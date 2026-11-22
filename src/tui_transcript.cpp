@@ -1,6 +1,7 @@
 #include "tui_transcript.hpp"
 
 #include <algorithm>
+#include <iterator>
 #include <utility>
 
 #include "line_diff.hpp"
@@ -140,6 +141,55 @@ std::vector<const ToolCall*> Transcript::tools() const {
   std::vector<const ToolCall*> result;
   for (const auto& event : entries_) {
     if (const auto* tool = std::get_if<ToolCall>(&event)) result.push_back(tool);
+  }
+  return result;
+}
+
+TranscriptLinks Transcript::file_links() const {
+  TranscriptLinks result;
+  const auto is_reply = [](const auto& event) {
+    const auto* message = std::get_if<Message>(&event);
+    return message && message->role == Message::Role::Agent;
+  };
+  const auto top = static_cast<std::size_t>(top_.value_or(last_page(rows_.size(), height_)));
+  const auto viewport_end = top + height_;
+  std::size_t reply = entries_.size();
+  auto end = rows_.size();
+  for (auto index = row_offsets_.size(); index > 0 && end > top; --index) {
+    const auto start = row_offsets_[index - 1] + (index > 1);
+    if (start < viewport_end && is_reply(entries_[index - 1])) {
+      reply = index - 1;
+      break;
+    }
+    end = row_offsets_[index - 1];
+  }
+  if (reply == entries_.size()) {
+    const auto latest = std::find_if(entries_.rbegin(), entries_.rend(), is_reply);
+    if (latest != entries_.rend()) reply = static_cast<std::size_t>(latest.base() - entries_.begin() - 1);
+  }
+
+  for (std::size_t index = 0; index < entries_.size(); ++index) {
+    const auto* message = std::get_if<Message>(&entries_[index]);
+    if (!message || (message->role != Message::Role::Agent && message->role != Message::Role::User)) continue;
+    auto links = markdown_file_links(message->text);
+    if (index == reply) {
+      result.reply_start = result.entries.size();
+      result.reply_count = links.size();
+      if (!links.empty() && index < row_offsets_.size()) {
+        const auto start = row_offsets_[index] + (index > 0);
+        if (top > start) {
+          const auto visible = std::ranges::partition_point(links, [&](const MarkdownFileLink& link) {
+            std::vector<Row> prefix;
+            wrap(prefix, std::string_view(message->text).substr(0, link.offset + 1), width_, Color::Default, false,
+                 "* ");
+            return start + prefix.size() <= top;
+          });
+          result.selected = static_cast<int>(std::min(visible, links.end() - 1) - links.begin());
+        }
+      }
+    }
+    result.entries.insert(result.entries.end(), std::make_move_iterator(links.begin()),
+                          std::make_move_iterator(links.end()));
   }
   return result;
 }

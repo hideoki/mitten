@@ -19,10 +19,12 @@ queued attachments, permission requests, and form answers are held in memory.
 | `prompt_snippet` | Find saved prompts, collect placeholder definitions, and expand answers into draft text. |
 | `elicitation` | Decode form schemas and validate answers before submission. |
 | `line_diff` | Compare the lines in a tool's proposed edit, preserving final newlines. |
+| `markdown_link` | Extract local file links and line numbers from inline Markdown. |
 | `tui` | Own the FTXUI app and connect it to the transport and ACP client. Drain incoming frames, handle restart, and update view state. |
 | `tui_auth` | List sign-in methods, review terminal launch details, and reconnect after interactive sign-in. |
 | `tui_input`, `tui_commands`, `tui_form` | Route keyboard input in the active view and handle local commands, prompt editing, and form answers. |
 | `tui_render`, `tui_transcript` | Lay out the terminal views, merge transcript events, and display tool details and diffs. |
+| `tui_links` | Browse transcript links and hand the terminal to the pager for the selected file. |
 
 The transport starts the agent directly with `posix_spawnp`. Each command-line
 argument reaches the agent as a separate argument. Preset environment values

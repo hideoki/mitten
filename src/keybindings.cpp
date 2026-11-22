@@ -46,6 +46,7 @@ NamedValues default_keybindings() {
   return {{"C-x b", "sessions"},
           {"C-x C-b", "sessions"},
           {"C-x k", "close-session"},
+          {"C-x l", "links"},
           {"C-x c", "config"},
           {"C-x C-e", "edit-prompt"},
           {"C-x C-c", "quit"}};

@@ -129,9 +129,11 @@ void Tui::update() {
     active_session_ = session_id;
     transcript_ = Transcript{};
     tool_browser_.reset();
+    link_browser_.reset();
     attachments_.clear();
   } else if (restarted && client_.replays_session_history()) {
     transcript_ = Transcript{};
+    link_browser_.reset();
   }
   const auto deleted = client_.take_deleted_session();
   if (session_browser_ && session_browser_->deleting && client_.state() != State::DeletingSession) {

@@ -213,8 +213,8 @@ bool Tui::handle(Event event) {
   const auto* permission = client_.permission();
   const auto* url = client_.url_elicitation();
   auto* editor = active_form_editor();
-  const bool modal =
-      permission || url || editor || auth_review_ || session_browser_ || config_browser_ || tool_browser_ || help_view_;
+  const bool modal = permission || url || editor || auth_review_ || session_browser_ || config_browser_ ||
+                     tool_browser_ || link_browser_ || help_view_;
   if (handle_keybinding(event, !modal && !palette_open_)) return true;
   if (url && !permission) {
     handle_url(event, *url);
@@ -234,6 +234,10 @@ bool Tui::handle(Event event) {
   }
   if (config_browser_) {
     handle_config(event);
+    return true;
+  }
+  if (link_browser_ && !permission) {
+    handle_links(event);
     return true;
   }
   if (!modal) {

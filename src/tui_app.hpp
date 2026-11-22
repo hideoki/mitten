@@ -7,6 +7,7 @@
 #include <ftxui/component/component_base.hpp>
 #include <ftxui/component/event.hpp>
 #include <ftxui/dom/elements.hpp>
+#include <span>
 #include <utility>
 
 #include "acp_v1.hpp"
@@ -56,6 +57,18 @@ private:
     bool details = false;
     int top = 0;
     int bottom = 0;
+  };
+
+  struct LinkBrowser {
+    TranscriptLinks links;
+    bool all = false;
+    int selected = links.selected;
+    std::string error{};
+
+    std::span<const MarkdownFileLink> choices() const {
+      const std::span<const MarkdownFileLink> entries(links.entries);
+      return all ? entries : entries.subspan(links.reply_start, links.reply_count);
+    }
   };
 
   struct HelpView {
@@ -134,6 +147,7 @@ private:
   void handle_sessions(const ftxui::Event& event);
   void handle_config(const ftxui::Event& event);
   void handle_tools(const ftxui::Event& event, int scroll);
+  void handle_links(const ftxui::Event& event);
   void handle_help(const ftxui::Event& event, int scroll);
 
   FormEditor* active_form_editor();
@@ -151,6 +165,7 @@ private:
   ftxui::Element render_sessions(int width) const;
   ftxui::Element render_config() const;
   ftxui::Element render_tools(int width);
+  ftxui::Element render_links(int width) const;
   ftxui::Element render_help(int width);
   ftxui::Element render_form(int width, const FormEditor& editor);
   ftxui::Element render_url(int width, const acp_v1::UrlElicitation& request);
@@ -168,6 +183,7 @@ private:
   std::optional<SessionBrowser> session_browser_;
   std::optional<ConfigBrowser> config_browser_;
   std::optional<ToolBrowser> tool_browser_;
+  std::optional<LinkBrowser> link_browser_;
   std::optional<HelpView> help_view_;
   std::vector<acp_v1::Content> attachments_;
   std::optional<std::uint64_t> elicitation_sequence_;

@@ -168,6 +168,8 @@ void Tui::run_local_command(std::string_view command, std::string_view argument)
     } else {
       tool_browser_.emplace();
     }
+  } else if (command == "links") {
+    link_browser_ = LinkBrowser{.links = transcript_.file_links()};
   } else if (command == "plan") {
     std::string summary;
     for (const auto& plan : client_.plans()) {

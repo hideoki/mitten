@@ -220,6 +220,21 @@ Page Down to scroll and Escape to return. The permission prompt also shows
 any diff the agent supplies for the requested call. A marker identifies a
 final line that has no terminating newline.
 
+## Open linked files
+
+Use `M-x links` or `C-x l` to see local file links from the reply at the
+current scroll position. Each entry shows the Markdown label, file path, and
+line number when present. Use Up or Down to select an entry, Tab to switch
+between the reply and the entire conversation, and Enter to open the file.
+The list retains the selected entry after the pager exits. Escape returns
+to the conversation and its current draft.
+
+Mitten opens files with `$PAGER`, or `less` if `$PAGER` is unset or empty.
+It resolves relative paths from the session's working directory. The list
+includes inline Markdown links to local paths and local `file://` URLs.
+Links can include a line suffix such as `src/main.cpp:42` or `src/main.cpp#L42`.
+With `less`, the display starts at that line.
+
 ## Progress and context
 
 During a turn, the agent's checklists show how many steps are complete
@@ -316,6 +331,7 @@ before it exits.
 | Follow new output | M-> or scroll to the end |
 | Open the local command palette | M-x |
 | Browse saved sessions | C-x b or C-x C-b |
+| Browse Markdown file links | C-x l |
 | Close the current session and keep its history | C-x k |
 | Open session settings | C-x c |
 | Complete the selected local command or first agent slash command | Tab |

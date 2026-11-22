@@ -77,6 +77,7 @@ add_library(mitten_core STATIC
     src/json_rpc.cpp
     src/keybindings.cpp
     src/line_diff.cpp
+    src/markdown_link.cpp
     src/prompt_attachment.cpp
     src/prompt_editor.cpp
     src/prompt_snippet.cpp
@@ -95,6 +96,7 @@ add_executable(${PROJECT_NAME}
     src/tui_commands.cpp
     src/tui_form.cpp
     src/tui_input.cpp
+    src/tui_links.cpp
     src/tui_render.cpp
     src/tui_transcript.cpp
 )
