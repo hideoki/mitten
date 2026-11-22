@@ -19,15 +19,15 @@ public:
     std::string disconnect_reason;
   };
 
-  StdioTransport(AgentCommand command, std::function<void()> wake_ui);
+  StdioTransport(AgentCommand command, std::function<void()> wake_ui, std::string protocol_log_path = {});
   ~StdioTransport();
 
   bool send(std::string message);
   Batch drain();
 
 private:
-  void run(std::stop_token stop, AgentCommand command);
-  bool receive(std::string_view bytes, std::string& partial);
+  void run(std::stop_token stop, AgentCommand command, const std::string& protocol_log_path);
+  bool receive(std::string_view bytes, std::string& partial, int protocol_log);
   void stop_sending();
   void report_disconnect(std::string reason);
 

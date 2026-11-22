@@ -10,14 +10,15 @@ namespace mitten::tui {
 
 using namespace ftxui;
 
-Tui::Tui(AgentCommand command, LoadAgentCommand load_command, std::string cwd, std::string resume_id, bool prefer_v2)
+Tui::Tui(AgentCommand command, LoadAgentCommand load_command, std::string cwd, std::string resume_id, bool prefer_v2,
+         std::string protocol_log_path)
     : load_command_(std::move(load_command)),
       command_(std::move(command)),
       prefer_v2_(prefer_v2),
-      transport_(std::in_place, AgentCommand{command_.argv, command_.env},
-                 [this] { screen_.PostEvent(Event::Custom); }),
+      protocol_log_path_(std::move(protocol_log_path)),
       client_(make_client(std::move(cwd), resume_id, command_.session)),
       restart_session_(resume_id.empty() ? std::nullopt : std::optional{std::move(resume_id)}) {
+  start_transport();
   if (const auto directory = agent_config_directory()) {
     auto bindings = load_keybindings(*directory);
     if (bindings) {
@@ -63,7 +64,8 @@ acp_v1::Client Tui::make_client(std::string cwd, std::string session_id, Session
 }
 
 void Tui::start_transport() {
-  transport_.emplace(AgentCommand{command_.argv, command_.env}, [this] { screen_.PostEvent(Event::Custom); });
+  transport_.emplace(
+      AgentCommand{command_.argv, command_.env}, [this] { screen_.PostEvent(Event::Custom); }, protocol_log_path_);
 }
 
 void Tui::restart_agent(std::string_view argument) {
@@ -189,9 +191,11 @@ void Tui::say(std::string text) {
 
 namespace mitten {
 
-int run_tui(AgentCommand command, LoadAgentCommand load_command, std::string cwd, std::string resume_id,
-            bool prefer_v2) {
-  return tui::Tui(std::move(command), std::move(load_command), std::move(cwd), std::move(resume_id), prefer_v2).run();
+int run_tui(AgentCommand command, LoadAgentCommand load_command, std::string cwd, std::string resume_id, bool prefer_v2,
+            std::string protocol_log_path) {
+  return tui::Tui(std::move(command), std::move(load_command), std::move(cwd), std::move(resume_id), prefer_v2,
+                  std::move(protocol_log_path))
+      .run();
 }
 
 }  // namespace mitten

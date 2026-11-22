@@ -5,6 +5,7 @@
 #include <pthread.h>
 #include <signal.h>
 #include <spawn.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -56,6 +57,21 @@ void check_error(int error, const std::string& operation) {
 void check_syscall(int result, const char* operation) {
   if (result == -1) {
     check_error(errno, operation);
+  }
+}
+
+void log_frame(int fd, std::string_view direction, std::string_view frame) {
+  if (fd == -1 || frame.empty()) return;
+
+  std::string record;
+  record.reserve(direction.size() + frame.size() + 1);
+  record.append(direction).append(frame).push_back('\n');
+  std::string_view remaining = record;
+  while (!remaining.empty()) {
+    const auto count = write(fd, remaining.data(), remaining.size());
+    if (count == -1 && errno == EINTR) continue;
+    if (count <= 0) check_error(count == 0 ? EIO : errno, "Write protocol log");
+    remaining.remove_prefix(static_cast<std::size_t>(count));
   }
 }
 
@@ -260,10 +276,11 @@ std::expected<void, std::string> run_interactive_command(AgentCommand command, s
   }
 }
 
-StdioTransport::StdioTransport(AgentCommand command, std::function<void()> wake_ui)
-    : wake_ui_(std::move(wake_ui)), worker_([this, command = std::move(command)](std::stop_token stop) mutable {
+StdioTransport::StdioTransport(AgentCommand command, std::function<void()> wake_ui, std::string protocol_log_path)
+    : wake_ui_(std::move(wake_ui)),
+      worker_([this, command = std::move(command), path = std::move(protocol_log_path)](std::stop_token stop) mutable {
         try {
-          run(stop, std::move(command));
+          run(stop, std::move(command), path);
         } catch (const std::system_error& error) {
           stop_sending();
           report_disconnect(error.what());
@@ -290,30 +307,29 @@ StdioTransport::Batch StdioTransport::drain() {
   return std::exchange(incoming_, {});
 }
 
-bool StdioTransport::receive(std::string_view bytes, std::string& partial) {
+bool StdioTransport::receive(std::string_view bytes, std::string& partial, int protocol_log) {
   bool wake = false;
-  {
-    std::lock_guard lock(mutex_);
-    wake = incoming_.messages.empty();
-    while (!bytes.empty()) {
-      const auto newline = bytes.find('\n');
-      partial.append(bytes.substr(0, newline));
-      if (partial.size() > MAX_MESSAGE) {
-        return false;
-      }
-      if (newline == std::string_view::npos) {
-        break;
-      }
-      if (incoming_.messages.size() >= MAX_FRAMES || incoming_bytes_ + partial.size() > MAX_QUEUED) {
-        return false;
-      }
-      if (!partial.empty()) {
-        incoming_bytes_ += partial.size();
-        incoming_.messages.push_back(std::exchange(partial, {}));
-      }
-      bytes.remove_prefix(newline + 1);
+  while (!bytes.empty()) {
+    const auto newline = bytes.find('\n');
+    partial.append(bytes.substr(0, newline));
+    if (partial.size() > MAX_MESSAGE) {
+      return false;
     }
-    wake = wake && !incoming_.messages.empty();
+    if (newline == std::string_view::npos) {
+      break;
+    }
+    log_frame(protocol_log, "<- ", partial);
+    bytes.remove_prefix(newline + 1);
+
+    std::lock_guard lock(mutex_);
+    if (incoming_.messages.size() >= MAX_FRAMES || incoming_bytes_ + partial.size() > MAX_QUEUED) {
+      return false;
+    }
+    if (!partial.empty()) {
+      wake = wake || incoming_.messages.empty();
+      incoming_bytes_ += partial.size();
+      incoming_.messages.push_back(std::exchange(partial, {}));
+    }
   }
   if (wake) {
     wake_ui_();
@@ -336,7 +352,19 @@ void StdioTransport::report_disconnect(std::string reason) {
   wake_ui_();
 }
 
-void StdioTransport::run(std::stop_token stop, AgentCommand command) {
+void StdioTransport::run(std::stop_token stop, AgentCommand command, const std::string& protocol_log_path) {
+  FileDescriptor protocol_log;
+  if (!protocol_log_path.empty()) {
+    const int fd = open(protocol_log_path.c_str(), O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC | O_NONBLOCK, 0600);
+    if (fd == -1) check_error(errno, "Open protocol log " + protocol_log_path);
+    protocol_log.reset(fd);
+    struct stat info{};
+    check_syscall(fstat(fd, &info), "Inspect protocol log");
+    if (!S_ISREG(info.st_mode)) {
+      check_error(EINVAL, "Use a regular file for the protocol log " + protocol_log_path);
+    }
+  }
+
   Pipe input;
   Pipe output;
   Pipe errors;
@@ -418,7 +446,7 @@ void StdioTransport::run(std::stop_token stop, AgentCommand command) {
     if (fds[0].revents) {
       const auto count = read(output.read_end.get(), buffer.data(), buffer.size());
       if (count > 0) {
-        if (!receive({buffer.data(), static_cast<std::size_t>(count)}, partial)) {
+        if (!receive({buffer.data(), static_cast<std::size_t>(count)}, partial, protocol_log.get())) {
           failure = "Agent message or receive queue exceeded its size limit";
           break;
         }
@@ -437,6 +465,7 @@ void StdioTransport::run(std::stop_token stop, AgentCommand command) {
       if (count > 0) {
         written += static_cast<std::size_t>(count);
         if (written == frame.size()) {
+          log_frame(protocol_log.get(), "-> ", std::string_view(frame).substr(0, frame.size() - 1));
           frame.clear();
         }
       } else if (count < 0 && errno != EINTR && errno != EAGAIN) {

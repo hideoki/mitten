@@ -1,9 +1,14 @@
 #include "stdio_transport.hpp"
 
 #include <gtest/gtest.h>
+#include <sys/stat.h>
 
 #include <atomic>
 #include <chrono>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <semaphore>
 #include <string_view>
 #include <thread>
@@ -111,6 +116,61 @@ TEST(StdioTransport, PreservesFrameOrderAcrossPartialReadsAndWrites) {
   const std::deque<std::string> expected{large, "next"};
   EXPECT_EQ(batch.messages, expected);
   EXPECT_TRUE(batch.disconnect_reason.empty());
+}
+
+class ProtocolLog : public testing::Test {
+protected:
+  void SetUp() override {
+    auto path = (std::filesystem::temp_directory_path() / "mitten-protocol-log.XXXXXX").string();
+    ASSERT_NE(mkdtemp(path.data()), nullptr);
+    directory = path;
+  }
+
+  void TearDown() override {
+    std::error_code error;
+    std::filesystem::remove_all(directory, error);
+  }
+
+  std::filesystem::path directory;
+};
+
+TEST_F(ProtocolLog, AppendsCompleteFramesInBothDirectionsAcrossConnections) {
+  const auto path = directory / "agent traffic.log";
+  const std::string request =
+      R"({"jsonrpc":"2.0","method":"fixture","params":{"text":")" + std::string(128 * 1024, 'x') + R"("}})";
+  const auto contents = [&] {
+    std::ifstream input(path, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(input), {});
+  };
+  const auto exchange = "-> " + request + "\n<- " + request + '\n';
+  {
+    StdioTransport transport({.argv = {"/bin/cat"}}, [] {}, path.string());
+    ASSERT_TRUE(transport.send(request));
+    ASSERT_EQ(collect(transport, 1).messages, std::deque<std::string>{request});
+    EXPECT_TRUE(contents() == exchange);
+  }
+  struct stat info{};
+  ASSERT_EQ(stat(path.c_str(), &info), 0);
+  EXPECT_EQ(info.st_mode & (S_IRWXG | S_IRWXO), 0);
+  {
+    StdioTransport transport(
+        {.argv = {"/bin/sh", "-c", R"(printf '\ninvalid JSON\npartial'; printf 'fixture stderr\n' >&2)"}}, [] {},
+        path.string());
+    const auto batch = collect(transport, 1, true);
+    EXPECT_EQ(batch.messages, std::deque<std::string>{"invalid JSON"});
+    EXPECT_TRUE(batch.disconnect_reason.contains("fixture stderr"));
+  }
+  EXPECT_TRUE(contents() == exchange + "<- invalid JSON\n");
+}
+
+TEST_F(ProtocolLog, ReportsAnUnwritablePathBeforeSpawningTheAgent) {
+  const auto path = directory / "missing" / "protocol.log";
+  const auto started = directory / "started";
+  StdioTransport transport({.argv = {"/bin/sh", "-c", R"(touch "$1")", "sh", started.string()}}, [] {}, path.string());
+  const auto batch = collect(transport, 0, true);
+  EXPECT_TRUE(batch.disconnect_reason.contains("Open protocol log " + path.string()));
+  EXPECT_FALSE(std::filesystem::exists(started));
+  EXPECT_FALSE(transport.send("request"));
 }
 
 TEST(StdioTransport, KeepsCompleteFramesBeforeAnOversizedMessage) {

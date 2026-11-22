@@ -23,6 +23,7 @@ struct Args {
   cli::Arg<"build-info", PRINT_BUILD_INFO | cli::action::exit_success, cli::nargs::none> build_info{
       {.help = "Show build information"}};
   cli::Flag<"acp-v2"> acp_v2{{.help = "Try the ACP v2 preview for text conversations"}};
+  cli::StringOption<"protocol-log"> protocol_log{{.help = "Append raw ACP messages to a debug log file"}};
   cli::StringOption<"resume"> resume{{.help = "Reopen an existing ACP session by ID"}};
   cli::Positional<std::string, cli::nargs::one_or_more> agent{
       {.help = "Agent preset or command and arguments", .presence = cli::required}};
@@ -48,6 +49,10 @@ int main(int argc, char** argv) {
   auto args = cli::parse_or_exit<Args>(argc, argv);
   if (args.resume.provided() && args.resume.value().empty()) {
     std::cerr << "--resume requires a non-empty session ID.\n";
+    return 1;
+  }
+  if (args.protocol_log.provided() && args.protocol_log.value().empty()) {
+    std::cerr << "--protocol-log requires a non-empty filename.\n";
     return 1;
   }
 
@@ -76,5 +81,5 @@ int main(int argc, char** argv) {
   }
 
   return mitten::run_tui(std::move(*command), std::move(load_command), cwd.string(), std::move(args.resume.value()),
-                         args.acp_v2.value());
+                         args.acp_v2.value(), std::move(args.protocol_log.value()));
 }

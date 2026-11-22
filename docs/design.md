@@ -40,10 +40,9 @@ When a write fails, the transport rejects further sends and gives stdout a
 short interval to finish delivering frames. It limits each JSON-RPC message
 to 8 MiB and bounds its pending queues.
 
-The transport handles raw frame payloads at the newline boundary. This is
-where incoming messages can be observed before parsing and outgoing messages
-after writing. The JSON-RPC envelope and transport code are independent of
-ACP session methods.
+With `--protocol-log`, the transport appends raw inbound frames before
+parsing and outbound frames after writing them to the agent. The JSON-RPC
+envelope and transport code are independent of ACP session methods.
 
 ## Protocol and session state
 

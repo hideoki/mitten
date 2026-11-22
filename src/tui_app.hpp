@@ -30,7 +30,8 @@ inline constexpr auto SPINNER_INTERVAL = std::chrono::milliseconds(120);
 
 class Tui {
 public:
-  Tui(AgentCommand command, LoadAgentCommand load_command, std::string cwd, std::string resume_id, bool prefer_v2);
+  Tui(AgentCommand command, LoadAgentCommand load_command, std::string cwd, std::string resume_id, bool prefer_v2,
+      std::string protocol_log_path);
   int run();
 
 private:
@@ -158,6 +159,7 @@ private:
   LoadAgentCommand load_command_;
   AgentCommand command_;
   bool prefer_v2_;
+  const std::string protocol_log_path_;
   std::optional<StdioTransport> transport_;
   acp_v1::Client client_;
   std::optional<std::string> restart_session_;

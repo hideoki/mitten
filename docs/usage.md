@@ -17,6 +17,19 @@ Run `mitten --build-info` from the shell or `M-x build-info` in mitten to
 see the version, build type, Git branch and commit, UTC build time, and
 compiler name and version.
 
+To debug ACP traffic, pass `--protocol-log=<filename>` before `--` or the
+preset name.
+
+```sh
+./build/mitten --protocol-log=acp.log -- codex-acp
+```
+
+Mitten appends one line per complete frame, with `->` for messages to the
+agent and `<-` for messages from the agent. The same file is used across
+agent restarts. Mitten reports file errors as transport failures. New log
+files have owner-only permissions. Raw payloads can contain prompts, file
+contents, and credentials.
+
 To try a new text conversation using the ACP v2 preview, start an agent that
 supports v2 with this option.
 
