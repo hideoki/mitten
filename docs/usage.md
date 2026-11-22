@@ -312,6 +312,14 @@ Mitten uses `VISUAL`, then `EDITOR`, then `vi`. The editor command can
 include arguments. Use an editor command that waits for editing to finish
 before it exits.
 
+## Recall a prompt
+
+From the first line of the prompt input, press C-p to recall the most recent
+prompt you sent during this run of mitten. Press C-p again to go farther back
+or C-n to move toward newer prompts. After the newest entry, C-n restores the
+draft and cursor position you had before browsing. You can edit a recalled
+prompt before submitting it. The history stores prompt text in memory.
+
 ## Keybindings
 
 `C-` means Control. `M-` means Meta, typically Option configured to send Escape.
@@ -323,7 +331,8 @@ before it exits.
 | Edit the draft in an external editor | C-x C-e |
 | Move the cursor | C-b, C-f, or Left and Right |
 | Move by word | M-b, M-f |
-| Move by line | C-p, C-n, or Up and Down |
+| Move by line | Up and Down, or C-p and C-n outside history |
+| Recall older or newer prompts | C-p from the first line, then C-p and C-n |
 | Move to the start or end of a line | C-a, C-e |
 | Delete before or after the cursor | C-h, C-d |
 | Cut to the end of a line or paste the last cut | C-k, C-y |

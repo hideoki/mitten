@@ -12,6 +12,7 @@
 
 #include "acp_v1.hpp"
 #include "keybindings.hpp"
+#include "prompt_history.hpp"
 #include "prompt_snippet.hpp"
 #include "stdio_transport.hpp"
 #include "tui.hpp"
@@ -198,6 +199,7 @@ private:
   int palette_selected_ = 0;
   ftxui::Component palette_input_;
   std::string draft_;
+  PromptHistory prompt_history_;
   std::string kill_buffer_;
   int cursor_ = 0;
   ftxui::Component input_;

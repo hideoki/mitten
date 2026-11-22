@@ -80,6 +80,7 @@ add_library(mitten_core STATIC
     src/markdown_link.cpp
     src/prompt_attachment.cpp
     src/prompt_editor.cpp
+    src/prompt_history.cpp
     src/prompt_snippet.cpp
     src/stdio_transport.cpp
     src/working_directory.cpp

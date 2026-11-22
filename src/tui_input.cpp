@@ -43,6 +43,7 @@ void Tui::submit() {
   if ((empty_prompt && attachments_.empty()) || !client_.submit(empty_prompt ? "" : draft_, attachments_)) {
     return;
   }
+  prompt_history_.submitted(empty_prompt ? std::string_view{} : std::string_view(draft_));
   attachments_.clear();
   transcript_.follow();
   draft_.clear();
@@ -336,8 +337,8 @@ bool Tui::handle(Event event) {
   }
   if (event == Event::CtrlB) return input_->OnEvent(Event::ArrowLeft);
   if (event == Event::CtrlF) return input_->OnEvent(Event::ArrowRight);
-  if (event == Event::CtrlP) return input_->OnEvent(Event::ArrowUp);
-  if (event == Event::CtrlN) return input_->OnEvent(Event::ArrowDown);
+  if (event == Event::CtrlP) return prompt_history_.previous(draft_, cursor_) || input_->OnEvent(Event::ArrowUp);
+  if (event == Event::CtrlN) return prompt_history_.next(draft_, cursor_) || input_->OnEvent(Event::ArrowDown);
   if (event == Event::AltB) return input_->OnEvent(Event::ArrowLeftCtrl);
   if (event == Event::AltF) return input_->OnEvent(Event::ArrowRightCtrl);
   if (event == Event::CtrlH) return input_->OnEvent(Event::Backspace);
