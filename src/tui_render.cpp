@@ -4,6 +4,7 @@
 #include <cstdlib>
 #include <format>
 #include <ftxui/screen/string.hpp>
+#include <ftxui/screen/terminal.hpp>
 #include <ranges>
 #include <utility>
 
@@ -174,7 +175,8 @@ std::string fit_directory(std::string directory, const std::string& branch, int 
 
 }  // namespace
 
-Element Tui::render_status_line(int width, bool attention) {
+Element Tui::render_status_line(int width, int margin, bool attention) {
+  const bool use_colors = Terminal::ColorSupport() >= Terminal::Palette256;
   const auto state = client_.state();
   const bool waiting_for_user = client_.permission() || client_.url_elicitation() || client_.form();
   const bool animated = !waiting_for_user && (state == State::Running || state == State::Cancelling);
@@ -213,17 +215,25 @@ Element Tui::render_status_line(int width, bool attention) {
     const int separator_width = settings.empty() ? 0 : 3;
     const auto directory =
         fit_directory(std::move(cwd), branch, details_space - string_width(settings) - separator_width);
-    if (!settings.empty()) bar.push_back(text(settings) | color(ACCENT));
+    if (!settings.empty()) {
+      bar.push_back(text(settings) | color(use_colors ? Color::RGB(0, 95, 135) : Color::Default));
+    }
     if (!directory.empty()) {
       if (separator_width > 0) bar.push_back(text(" · "));
-      bar.push_back(text(directory) | color(Color::GreenLight));
+      bar.push_back(text(directory) | color(use_colors ? Color::RGB(0, 95, 0) : Color::Default));
     }
   }
 
   bar.push_back(filler());
-  bar.push_back(text(status) | bold | color(attention ? ATTENTION : Color::Default));
+  auto status_text = text(status) | bold;
+  if (attention && use_colors) status_text |= color(Color::RGB(135, 0, 0));
+  bar.push_back(std::move(status_text));
   if (show_context) bar.push_back(text("  " + context));
-  return hbox(std::move(bar));
+
+  const std::string padding(margin, ' ');
+  auto line = hbox({text(padding), hbox(std::move(bar)) | xflex, text(padding)});
+  if (!use_colors) return line | inverted;
+  return line | color(Color::RGB(28, 28, 28)) | bgcolor(Color::RGB(238, 238, 238));
 }
 
 Element Tui::render_permission(const acp_v1::PermissionRequest& request, int width) {
@@ -399,7 +409,7 @@ Element Tui::render() {
 
   const std::string padding(margin, ' ');
   const bool attention = permission || url || editor || auth_review_ || client_.state() == State::Failed;
-  auto status = hbox({text(padding), render_status_line(width, attention) | xflex, text(padding)}) | inverted;
+  auto status = render_status_line(width, margin, attention);
   if (layout.empty()) return status;
   return vbox({hbox({text(padding), vbox(std::move(layout)) | flex, text(padding)}), std::move(status)});
 }

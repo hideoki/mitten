@@ -144,7 +144,7 @@ private:
   void handle_url(const ftxui::Event& event, const acp_v1::UrlElicitation& request);
 
   ftxui::Element render();
-  ftxui::Element render_status_line(int width, bool attention);
+  ftxui::Element render_status_line(int width, int margin, bool attention);
   std::string view_hint(bool palette);
   ftxui::Element render_permission(const acp_v1::PermissionRequest& request, int width);
   ftxui::Element render_sessions(int width) const;
