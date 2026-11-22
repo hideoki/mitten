@@ -57,5 +57,19 @@ TEST(Transcript, ReflowsInterleavedRepliesAfterAppendsReplacementsAndResize) {
   EXPECT_EQ(draw(streaming, 9), draw(complete, 9));
 }
 
+TEST(Transcript, KeepsTheTerminalTailAtACompleteUtf8Character) {
+  constexpr std::size_t LIMIT = 256 * 1024;
+  const std::string filler(LIMIT - 3, 'x');
+  Transcript transcript;
+  const acp_v1::ActivityId id{acp_v1::ActivityKind::Terminal, "terminal"};
+  transcript.add(acp_v1::ToolCall{
+      .tool_call_id = id.id, .source = id.kind, .terminal_output = "a界" + filler});
+  ASSERT_NE(transcript.tool(id), nullptr);
+  EXPECT_EQ(transcript.tool(id)->terminal_output, "界" + filler);
+
+  transcript.add(acp_v1::TerminalOutputChunk{id.id, "!"});
+  EXPECT_EQ(transcript.tool(id)->terminal_output, filler + "!");
+}
+
 }  // namespace
 }  // namespace mitten::tui

@@ -100,7 +100,7 @@ bool append_wrapped(std::vector<Row>& rows, std::size_t start, std::string_view 
   const auto clean = display_text(suffix);
   if (clean.empty()) return true;
   // A split UTF-8 code point can require bytes that the first render discarded.
-  if ((static_cast<unsigned char>(clean.front()) & 0xc0) == 0x80) return false;
+  if (is_utf8_continuation(clean.front())) return false;
 
   const int indent = wrap_indent(width, string_width(prefix));
   const std::string padding(indent, ' ');

@@ -79,7 +79,10 @@ void describe_file_changes(std::vector<Row>& rows, const acp_v1::ToolContent& di
 
 void keep_terminal_tail(std::string& text) {
   constexpr auto MAX_OUTPUT = 256 * 1024;
-  if (text.size() > MAX_OUTPUT) text.erase(0, text.size() - MAX_OUTPUT);
+  if (text.size() <= MAX_OUTPUT) return;
+  auto start = text.size() - MAX_OUTPUT;
+  while (start < text.size() && is_utf8_continuation(text[start])) ++start;
+  text.erase(0, start);
 }
 
 }  // namespace

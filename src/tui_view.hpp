@@ -17,6 +17,8 @@ struct Row {
   bool bold = false;
 };
 
+constexpr bool is_utf8_continuation(unsigned char byte) { return (byte & 0xc0) == 0x80; }
+
 std::string display_text(std::string_view input, bool multiline = true);
 std::string fit_head(std::string text, int width);
 std::string fit_tail(std::string text, int width);
