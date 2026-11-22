@@ -39,7 +39,7 @@ TEST_F(AgentConfig, UsesDefaultKeybindingsWithoutAFile) {
   EXPECT_EQ(bindings->at("C-x k"), "close-session");
   EXPECT_EQ(bindings->at("C-x l"), "links");
   EXPECT_EQ(bindings->at("C-x t"), "toggle-details");
-  EXPECT_EQ(bindings->at("C-x c"), "config");
+  EXPECT_EQ(bindings->at("C-x c"), "session-settings");
   EXPECT_EQ(bindings->at("C-x C-e"), "edit-prompt");
   EXPECT_EQ(bindings->at("C-x C-c"), "quit");
 }
@@ -47,7 +47,7 @@ TEST_F(AgentConfig, UsesDefaultKeybindingsWithoutAFile) {
 TEST_F(AgentConfig, AddsReplacesAndRemovesKeybindings) {
   write(R"(
 bindings:
-  "F2": config
+  "F2": session-settings
   "M-s a": attach
   "C-x b": status
   "C-x c": ""
@@ -55,11 +55,18 @@ bindings:
         "keybindings.yml");
   const auto bindings = tui::load_keybindings(directory);
   ASSERT_TRUE(bindings) << bindings.error();
-  EXPECT_EQ(bindings->at("F2"), "config");
+  EXPECT_EQ(bindings->at("F2"), "session-settings");
   EXPECT_EQ(bindings->at("M-s a"), "attach");
   EXPECT_EQ(bindings->at("C-x b"), "status");
   EXPECT_EQ(bindings->at("C-x C-b"), "sessions");
   EXPECT_FALSE(bindings->contains("C-x c"));
+}
+
+TEST_F(AgentConfig, AcceptsLegacySessionSettingsKeybindings) {
+  write("bindings: {F2: config}", "keybindings.yml");
+  const auto bindings = tui::load_keybindings(directory);
+  ASSERT_TRUE(bindings) << bindings.error();
+  EXPECT_EQ(bindings->at("F2"), "session-settings");
 }
 
 TEST_F(AgentConfig, RebindsEscapeAndCanRemoveTheDefaultAlias) {
@@ -86,13 +93,13 @@ TEST_F(AgentConfig, RejectsInvalidKeybindingFiles) {
   for (const auto yaml : {
            "bindings: [",
            "bindings: {F2: made-up-command}",
-           "bindings: {C-x: config}",
-           "bindings: {C-a: config}",
-           "bindings: {C-g: config}",
-           "bindings: {M-x: config}",
-           "bindings: {'b c': config}",
-           "bindings: {'F2 a b': config}",
-           "bindings: {'F2 C-g': config}",
+           "bindings: {C-x: session-settings}",
+           "bindings: {C-a: session-settings}",
+           "bindings: {C-g: session-settings}",
+           "bindings: {M-x: session-settings}",
+           "bindings: {'b c': session-settings}",
+           "bindings: {'F2 a b': session-settings}",
+           "bindings: {'F2 C-g': session-settings}",
        }) {
     SCOPED_TRACE(yaml);
     write(yaml, "keybindings.yml");

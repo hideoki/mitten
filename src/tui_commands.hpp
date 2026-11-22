@@ -11,6 +11,8 @@ struct CommandSuggestion {
   bool accepts_argument = false;
 };
 
+inline constexpr std::string_view SESSION_SETTINGS_COMMAND = "session-settings";
+
 inline constexpr std::array LOCAL_COMMANDS{
     CommandSuggestion{"help", "Show local commands and keybindings"},
     CommandSuggestion{"agent-commands", "Browse agent slash commands"},
@@ -21,7 +23,7 @@ inline constexpr std::array LOCAL_COMMANDS{
     CommandSuggestion{"retry-prompt", "Review or resend an unanswered ACP v2 prompt by number", true},
     CommandSuggestion{"new-session", "Start a new conversation in the current directory"},
     CommandSuggestion{"close-session", "Close the current session and keep its history"},
-    CommandSuggestion{"config", "Change model, mode and session settings"},
+    CommandSuggestion{SESSION_SETTINGS_COMMAND, "Change settings for the current agent session"},
     CommandSuggestion{"tools", "Inspect tool calls, output and diffs"},
     CommandSuggestion{"background", "Inspect and stop background work"},
     CommandSuggestion{"toggle-details", "Expand or collapse the last detail section in view"},

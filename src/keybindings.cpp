@@ -49,7 +49,7 @@ NamedValues default_keybindings() {
           {"C-x k", "close-session"},
           {"C-x l", "links"},
           {"C-x t", "toggle-details"},
-          {"C-x c", "config"},
+          {"C-x c", std::string(SESSION_SETTINGS_COMMAND)},
           {"C-x C-e", "edit-prompt"},
           {"C-x C-c", "quit"}};
 }
@@ -67,13 +67,14 @@ std::expected<NamedValues, std::string> load_keybindings(const std::filesystem::
   if (const auto read_error = glz::read_file_yaml(file, path.string(), contents)) {
     return std::unexpected("Could not read keybindings.yml (" + glz::format_error(read_error.ec) + ")");
   }
-  for (const auto& [sequence, command] : file.bindings) {
+  for (const auto& [sequence, configured_command] : file.bindings) {
+    const std::string_view command = configured_command == "config" ? SESSION_SETTINGS_COMMAND : configured_command;
     const bool valid = sequence == "C-g" ? command.empty() || command == ESCAPE_BINDING : valid_sequence(sequence);
     if (!valid) return std::unexpected("Invalid key sequence in keybindings.yml: " + sequence);
     if (command.empty()) {
       bindings.erase(sequence);
     } else if (command == ESCAPE_BINDING || std::ranges::contains(LOCAL_COMMANDS, command, &CommandSuggestion::name)) {
-      bindings.insert_or_assign(sequence, command);
+      bindings.insert_or_assign(sequence, std::string(command));
     } else {
       return std::unexpected("Unknown command in keybindings.yml for " + sequence);
     }

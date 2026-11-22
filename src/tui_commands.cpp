@@ -189,7 +189,7 @@ void Tui::run_local_command(std::string_view command, std::string_view argument)
     if (client_.list_sessions(false)) {
       session_browser_.emplace();
     }
-  } else if (command == "config") {
+  } else if (command == SESSION_SETTINGS_COMMAND) {
     if (client_.state() != State::Ready) {
       say("Wait until the agent is ready to change settings.");
     } else if (client_.config_options().empty()) {

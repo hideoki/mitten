@@ -235,9 +235,10 @@ conversation view.
 
 ## Session settings
 
-Use `M-x config` while the agent is idle to see the settings it provides, such
-as the model, reasoning level, or operating mode. Press Enter to open a
-setting and Enter again to apply the selected value. Escape goes back.
+Use `M-x session-settings` or `C-x c` while the agent is idle to see the
+settings it provides, such as the model, reasoning level, or operating mode.
+Press Enter to open a setting and Enter again to apply the selected value.
+Escape goes back.
 
 ## Tool details
 
@@ -424,12 +425,13 @@ With an absolute `XDG_CONFIG_HOME`, the path is
 
 ```yaml
 bindings:
-  "F2": config
+  "F2": session-settings
   "F3": escape
   "C-x s": sessions
   "C-x b": ""
 ```
 
+Existing bindings to `config` are read as `session-settings`.
 Entries add or replace shortcuts. An empty string removes a default
 shortcut. A shortcut can use a Control or Meta letter (`C-t` or `M-s`), or
 a function key from `F1` to `F12`. A two-key sequence can also use a
