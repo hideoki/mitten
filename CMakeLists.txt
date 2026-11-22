@@ -72,6 +72,7 @@ add_library(mitten_core STATIC
     src/acp_v1_turn.cpp
     src/acp_v1_updates.cpp
     src/acp_v2.cpp
+    src/acp_v2_tools.cpp
     src/agent_config.cpp
     src/elicitation.cpp
     src/json_rpc.cpp

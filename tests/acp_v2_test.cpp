@@ -101,6 +101,43 @@ TEST_F(AcpV2, RequiresTheSessionCapability) {
   EXPECT_EQ(sent.size(), 1);
 }
 
+TEST_F(AcpV2, AppliesToolPatchesAndStreamsStructuredContentWhileIdle) {
+  ready_v2();
+  update(R"({"sessionUpdate":"tool_call_update","toolCallId":"edit","title":"Edit files",)"
+         R"("status":"in_progress","rawInput":{"file":"old"},"content":[{"type":"content",)"
+         R"("content":{"type":"text","text":"checking"}}]})");
+  update(R"({"sessionUpdate":"tool_call_content_chunk","toolCallId":"edit","content":{"type":"diff",)"
+         R"("changes":[{"operation":"move","oldPath":"/old","path":"/new"},)"
+         R"({"operation":"delete","path":"/image","fileType":"binary"}],)"
+         R"("patch":{"format":"git_patch","text":"rename from /old\nrename to /new"}}})");
+  update(R"({"sessionUpdate":"tool_call_update","toolCallId":"edit",)"
+         R"("status":"completed","rawInput":null,"rawOutput":"done"})");
+  update(R"({"sessionUpdate":"tool_call_update","toolCallId":"edit","content":null})");
+
+  const auto events = client.take_events();
+  ASSERT_EQ(events.size(), 4);
+  ASSERT_TRUE(std::holds_alternative<acp_v1::ToolContentChunk>(events[1]))
+      << (std::holds_alternative<Message>(events[1]) ? std::get<Message>(events[1]).text : "Unexpected event");
+  const auto& chunk = std::get<acp_v1::ToolContentChunk>(events[1]);
+  EXPECT_EQ(chunk.tool_call_id, "edit");
+  ASSERT_TRUE(chunk.content.changes);
+  ASSERT_EQ(chunk.content.changes->size(), 2);
+  EXPECT_EQ(chunk.content.changes->front().old_path, "/old");
+  EXPECT_EQ(chunk.content.changes->back().file_type, "binary");
+  ASSERT_TRUE(chunk.content.patch);
+  EXPECT_EQ(chunk.content.patch->format, "git_patch");
+  const auto& tool = std::get<acp_v1::ToolCall>(events[2]);
+  EXPECT_EQ(tool.title, "Edit files");
+  EXPECT_EQ(tool.status, "completed");
+  EXPECT_FALSE(tool.raw_input);
+  ASSERT_TRUE(tool.raw_output);
+  EXPECT_EQ(tool.raw_output->str, R"("done")");
+  ASSERT_TRUE(tool.content);
+  EXPECT_EQ(tool.content->size(), 2);
+  EXPECT_FALSE(std::get<acp_v1::ToolCall>(events[3]).content);
+  EXPECT_EQ(client.state(), State::Ready);
+}
+
 TEST_F(AcpV2, ListsSessionsAndPassesOpaqueCursors) {
   ready_v2();
   ASSERT_TRUE(client.list_sessions(false));

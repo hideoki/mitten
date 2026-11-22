@@ -471,6 +471,10 @@ void Client::on_v2_update(const SessionUpdate& update, bool replaying) {
     }
     return;
   }
+  if (kind->session_update == "tool_call_update" || kind->session_update == "tool_call_content_chunk") {
+    on_v2_tool_update(kind->session_update, update.update.str);
+    return;
+  }
   constexpr std::string_view shared_updates[] = {
       "config_option_update", "session_info_update", "usage_update",      "notice",
       "plan_update",          "plan_removed",        "compaction_update", "compaction_summary_chunk"};

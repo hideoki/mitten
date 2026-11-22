@@ -41,8 +41,9 @@ Mitten uses ACP v1 by default. If the agent selects v1 during negotiation,
 Mitten restarts it with the full v1 initialization. The v2 preview supports
 text streaming, foreground cancellation, browsing and reopening saved
 sessions, editing session settings, and attaching files. It also displays
-reported context usage, plans, and agent commands. Use v1 for preset session
-options, sign-in, and tool interactions.
+reported context usage, plans, agent commands, and live tool details. Use
+`M-x tools` to inspect streamed output and structured file changes. Use v1
+for preset session options, sign-in, and tool permission prompts.
 
 With ACP v2, press Enter to send follow-up prompts while the agent is working.
 The agent can insert a follow-up immediately or hold it and insert it later

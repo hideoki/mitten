@@ -64,6 +64,16 @@ void describe_diff(std::vector<Row>& rows, std::string_view before, std::string_
   }
 }
 
+void describe_file_changes(std::vector<Row>& rows, const acp_v1::ToolContent& diff, int width) {
+  for (const auto& change : *diff.changes) {
+    auto label = change.operation;
+    if (change.file_type) label += " (" + *change.file_type + ")";
+    if (change.old_path) label += "  " + *change.old_path + " →";
+    wrap(rows, label + "  " + change.path, width, ATTENTION);
+  }
+  if (diff.patch && diff.patch->format == "git_patch") wrap(rows, diff.patch->text, width);
+}
+
 }  // namespace
 
 void describe_tool(std::vector<Row>& rows, const ToolCall& tool, int width) {
@@ -85,14 +95,22 @@ void describe_tool(std::vector<Row>& rows, const ToolCall& tool, int width) {
     wrap(rows, text ? *text : tool.raw_output->str, width);
   }
   if (tool.content) {
-    for (const auto& item : *tool.content) {
+    for (auto next = tool.content->begin(); next != tool.content->end();) {
+      const auto& item = *next++;
       if (item.path) {
         wrap(rows, *item.path, width);
       }
       if (item.content && item.content->text) {
-        wrap(rows, *item.content->text, width);
+        auto text = *item.content->text;
+        while (tool.join_content_text && next != tool.content->end() && next->type == "content" &&
+               next->content && next->content->type == "text" && next->content->text) {
+          text += *next++->content->text;
+        }
+        wrap(rows, text, width);
       }
-      if (item.type == "diff" && item.new_text) {
+      if (item.type == "diff" && item.changes) {
+        describe_file_changes(rows, item, width);
+      } else if (item.type == "diff" && item.new_text) {
         const std::string_view before = item.old_text ? *item.old_text : std::string_view{};
         describe_diff(rows, before, *item.new_text, width);
       }
@@ -101,6 +119,15 @@ void describe_tool(std::vector<Row>& rows, const ToolCall& tool, int width) {
 }
 
 void Transcript::add(acp_v1::Event event) {
+  if (auto* chunk = std::get_if<acp_v1::ToolContentChunk>(&event)) {
+    const auto [entry, inserted] = tools_.try_emplace(chunk->tool_call_id, entries_.size());
+    if (inserted) entries_.emplace_back(ToolCall{.tool_call_id = chunk->tool_call_id, .join_content_text = true});
+    auto& tool = std::get<ToolCall>(entries_[entry->second]);
+    if (!tool.content) tool.content.emplace();
+    tool.content->push_back(std::move(chunk->content));
+    invalidate(entry->second);
+    return;
+  }
   if (auto* message = std::get_if<Message>(&event); message && message->upsert && message->id) {
     const auto [entry, inserted] = messages_.try_emplace(std::pair{message->role, *message->id}, entries_.size());
     if (!inserted) {

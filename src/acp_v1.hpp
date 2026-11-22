@@ -22,12 +22,26 @@ struct Content {
   std::optional<std::string> data{};
 };
 
+struct FileChange {
+  std::string operation;
+  std::string path;
+  std::optional<std::string> old_path;
+  std::optional<std::string> file_type;
+};
+
+struct ToolPatch {
+  std::string format;
+  std::string text;
+};
+
 struct ToolContent {
   std::string type;
   std::optional<Content> content;
   std::optional<std::string> path;
   std::optional<std::string> old_text;
   std::optional<std::string> new_text;
+  std::optional<std::vector<FileChange>> changes{};
+  std::optional<ToolPatch> patch{};
 };
 
 struct Location {
@@ -44,6 +58,12 @@ struct ToolCall {
   std::optional<std::vector<ToolContent>> content;
   std::optional<rpc::Raw> raw_input;
   std::optional<rpc::Raw> raw_output;
+  bool join_content_text = false;
+};
+
+struct ToolContentChunk {
+  std::string tool_call_id;
+  ToolContent content;
 };
 
 struct CommandInput {
@@ -102,7 +122,7 @@ struct Compaction {
   void apply(Compaction update);
 };
 
-using Event = std::variant<Message, ToolCall, Notice, Compaction>;
+using Event = std::variant<Message, ToolCall, ToolContentChunk, Notice, Compaction>;
 
 struct SessionUpdate {
   std::string session_id;
@@ -295,6 +315,7 @@ private:
   bool on_v2_prompt_response(const rpc::Incoming& message);
   void on_v2_session_setup(const rpc::Incoming& message);
   void on_v2_update(const SessionUpdate& update, bool replaying = false);
+  void on_v2_tool_update(std::string_view kind, std::string_view payload);
   void track_v2_prompt(rpc::Id id, std::string prompt);
   void cancel_v2();
   void refresh_v2_turn_state();
@@ -395,6 +416,8 @@ private:
 
 template <>
 struct glz::meta<mitten::acp_v1::Content> : glz::camel_case {};
+template <>
+struct glz::meta<mitten::acp_v1::FileChange> : glz::camel_case {};
 template <>
 struct glz::meta<mitten::acp_v1::ToolContent> : glz::camel_case {};
 template <>
