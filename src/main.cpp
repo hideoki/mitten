@@ -12,8 +12,9 @@
 namespace {
 
 struct Args {
-  cli::Description description{"Interactive ACP v1 client. Use mitten -- AGENT [ARG ...] or mitten PRESET."};
+  cli::Description description{"Interactive ACP client. Use mitten -- AGENT [ARG ...] or mitten PRESET."};
   cli::Help<> help{{.help = "Show help"}};
+  cli::Flag<"acp-v2"> acp_v2{{.help = "Try the ACP v2 preview for text conversations"}};
   cli::StringOption<"resume"> resume{{.help = "Reopen an existing ACP session by ID"}};
   cli::Positional<std::string, cli::nargs::one_or_more> agent{
       {.help = "Agent preset or command and arguments", .presence = cli::required}};
@@ -66,5 +67,6 @@ int main(int argc, char** argv) {
     return 1;
   }
 
-  return mitten::run_tui(std::move(*command), std::move(load_command), cwd.string(), std::move(args.resume.value()));
+  return mitten::run_tui(std::move(*command), std::move(load_command), cwd.string(), std::move(args.resume.value()),
+                         args.acp_v2.value());
 }

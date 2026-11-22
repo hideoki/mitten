@@ -83,6 +83,7 @@ struct Message {
   std::string text;
   bool append = false;
   std::optional<std::string> id{};
+  bool upsert = false;
 };
 
 struct Notice {
@@ -196,8 +197,11 @@ public:
 
   using Send = std::function<bool(std::string)>;
 
-  Client(std::string cwd, Send send, std::string resume_id = {}, SessionOptions options = {});
+  Client(std::string cwd, Send send, std::string resume_id = {}, SessionOptions options = {}, bool prefer_v2 = false);
   void start(bool terminal_auth = false);
+  bool needs_v1_fallback() const { return v1_fallback_requested_; }
+  void start_v1_fallback();
+  int protocol_version() const { return use_v2_ ? 2 : 1; }
   std::optional<std::string> reconnect_after_terminal_authentication();
   bool submit(std::string prompt, std::span<const Content> attachments = {});
   void cancel();
@@ -269,6 +273,13 @@ private:
   void authentication_failed(std::string reason);
   void replace_config(const std::vector<rpc::Raw>& options);
   void on_response(const rpc::Incoming& message);
+  void start_v2();
+  void receive_v2(std::string_view line);
+  void on_v2_response(const rpc::Incoming& message);
+  void on_v2_update(const SessionUpdate& update);
+  bool submit_v2(std::string prompt);
+  void cancel_v2();
+  void refresh_v2_turn_state();
   void on_prompt_response(std::string_view payload);
   void on_request(const rpc::Id& id, std::string_view method, std::string_view params);
   void on_elicitation_request(const rpc::Id& id, std::string_view params);
@@ -321,6 +332,14 @@ private:
   bool retry_session_setup_ = false;
   bool authentication_was_required_ = false;
   bool terminal_auth_ = false;
+  bool use_v2_ = false;
+  bool v1_fallback_requested_ = false;
+  enum class Foreground { Idle, Running, RequiresAction, Unknown };
+  Foreground foreground_ = Foreground::Idle;
+  std::optional<std::string> v2_pending_prompt_;
+  bool v2_waiting_for_work_ = false;
+  bool v2_cancelling_ = false;
+  std::string v2_stop_reason_;
   std::optional<std::string> deleting_session_;
   std::optional<std::string> deleted_session_;
   bool supports_images_ = false;

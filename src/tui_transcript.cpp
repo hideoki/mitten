@@ -85,6 +85,21 @@ void describe_tool(std::vector<Row>& rows, const ToolCall& tool, int width) {
 }
 
 void Transcript::add(acp_v1::Event event) {
+  if (auto* message = std::get_if<Message>(&event); message && message->upsert && message->id) {
+    const auto [entry, inserted] = messages_.try_emplace(std::pair{message->role, *message->id}, entries_.size());
+    if (!inserted) {
+      auto& previous = std::get<Message>(entries_[entry->second]);
+      if (message->append) {
+        previous.text += message->text;
+      } else {
+        previous.text = std::move(message->text);
+      }
+      invalidate(entry->second);
+      return;
+    }
+    entries_.push_back(std::move(event));
+    return;
+  }
   if (auto* update = std::get_if<acp_v1::Compaction>(&event)) {
     const auto [entry, inserted] = compactions_.try_emplace(update->compaction_id, entries_.size());
     if (inserted) {

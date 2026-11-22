@@ -115,6 +115,13 @@ bool Client::submit(std::string prompt, std::span<const Content> attachments) {
     report("Agent is not ready for a prompt");
     return false;
   }
+  if (use_v2_) {
+    if (!attachments.empty()) {
+      report("ACP v2 preview currently accepts text prompts only.");
+      return false;
+    }
+    return submit_v2(std::move(prompt));
+  }
   if (!supports_images_ && std::ranges::contains(attachments, "image", &Content::type)) {
     report("The agent does not accept image prompts.");
     return false;
@@ -140,6 +147,10 @@ bool Client::submit(std::string prompt, std::span<const Content> attachments) {
 }
 
 void Client::cancel() {
+  if (use_v2_) {
+    cancel_v2();
+    return;
+  }
   if (state_ != State::Running) {
     return;
   }

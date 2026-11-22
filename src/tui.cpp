@@ -9,9 +9,10 @@ namespace mitten::tui {
 
 using namespace ftxui;
 
-Tui::Tui(AgentCommand command, LoadAgentCommand load_command, std::string cwd, std::string resume_id)
+Tui::Tui(AgentCommand command, LoadAgentCommand load_command, std::string cwd, std::string resume_id, bool prefer_v2)
     : load_command_(std::move(load_command)),
       command_(std::move(command)),
+      prefer_v2_(prefer_v2),
       transport_(std::in_place, AgentCommand{command_.argv, command_.env},
                  [this] { screen_.PostEvent(Event::Custom); }),
       client_(make_client(std::move(cwd), resume_id, command_.session)),
@@ -35,7 +36,7 @@ int Tui::run() {
 
 acp_v1::Client Tui::make_client(std::string cwd, std::string session_id, SessionOptions options) {
   return {std::move(cwd), [this](std::string frame) { return transport_->send(std::move(frame)); },
-          std::move(session_id), std::move(options)};
+          std::move(session_id), std::move(options), prefer_v2_};
 }
 
 void Tui::start_transport() {
@@ -86,8 +87,12 @@ void Tui::update() {
   auto batch = transport_->drain();
   for (const auto& message : batch.messages) {
     client_.receive(message);
+    if (client_.needs_v1_fallback()) break;
   }
-  if (!batch.disconnect_reason.empty()) {
+  if (client_.needs_v1_fallback()) {
+    start_transport();
+    client_.start_v1_fallback();
+  } else if (!batch.disconnect_reason.empty()) {
     client_.disconnected(std::move(batch.disconnect_reason));
   }
   if (auth_review_ && !client_.can_authenticate()) auth_review_.reset();
@@ -161,8 +166,8 @@ void Tui::say(std::string text) {
 
 namespace mitten {
 
-int run_tui(AgentCommand command, LoadAgentCommand load_command, std::string cwd, std::string resume_id) {
-  return tui::Tui(std::move(command), std::move(load_command), std::move(cwd), std::move(resume_id)).run();
+int run_tui(AgentCommand command, LoadAgentCommand load_command, std::string cwd, std::string resume_id, bool prefer_v2) {
+  return tui::Tui(std::move(command), std::move(load_command), std::move(cwd), std::move(resume_id), prefer_v2).run();
 }
 
 }  // namespace mitten

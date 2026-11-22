@@ -11,7 +11,7 @@ using State = Client::State;
 
 class AcpV1 : public testing::Test {
 protected:
-  explicit AcpV1(std::string resume_id = {}, SessionOptions options = {})
+  explicit AcpV1(std::string resume_id = {}, SessionOptions options = {}, bool prefer_v2 = false)
       : client(
             "/workspace",
             [this](std::string message) {
@@ -19,7 +19,7 @@ protected:
               sent.push_back(std::move(message));
               return true;
             },
-            std::move(resume_id), std::move(options)) {}
+            std::move(resume_id), std::move(options), prefer_v2) {}
 
   void initialize(std::string_view result = R"({"protocolVersion":1,"agentInfo":{"name":"fixture","version":"2"}})",
                   bool terminal_auth = false) {

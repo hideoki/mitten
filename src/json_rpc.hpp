@@ -21,6 +21,7 @@ struct ReadOptions : glz::opts {
 struct Error {
   int code{};
   std::string message;
+  std::optional<Raw> data{};
 };
 
 struct Incoming {

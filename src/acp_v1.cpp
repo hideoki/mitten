@@ -267,8 +267,8 @@ std::vector<AuthMethod> read_auth_methods(const std::optional<rpc::Raw>& raw, bo
 
 using namespace wire;
 
-Client::Client(std::string cwd, Send send, std::string resume_id, SessionOptions options)
-    : send_(std::move(send)), cwd_(std::move(cwd)), options_(std::move(options)) {
+Client::Client(std::string cwd, Send send, std::string resume_id, SessionOptions options, bool prefer_v2)
+    : send_(std::move(send)), cwd_(std::move(cwd)), options_(std::move(options)), use_v2_(prefer_v2) {
   if (!resume_id.empty()) {
     load_target_ = SessionInfo{std::move(resume_id), cwd_, {}, {}};
   }
@@ -276,11 +276,22 @@ Client::Client(std::string cwd, Send send, std::string resume_id, SessionOptions
 
 void Client::start(bool terminal_auth) {
   terminal_auth_ = terminal_auth;
+  if (use_v2_) {
+    start_v2();
+    return;
+  }
   InitializeParams params;
   if (terminal_auth_) params.client_capabilities.auth.emplace();
   if (!request("initialize", params)) {
     transport_error();
   }
+}
+
+void Client::start_v1_fallback() {
+  if (!std::exchange(v1_fallback_requested_, false)) return;
+  use_v2_ = false;
+  status_ = "Initializing ACP v1";
+  start(terminal_auth_);
 }
 
 std::optional<std::string> Client::reconnect_after_terminal_authentication() {
@@ -428,6 +439,10 @@ bool Client::load_session(const SessionInfo& session) {
 }
 
 bool Client::new_session() {
+  if (use_v2_) {
+    report("Use M-x restart-agent new to start another ACP v2 conversation.");
+    return false;
+  }
   if (state_ != State::Ready && state_ != State::Closed) {
     report("Wait until the agent is idle to create a session.");
     return false;
@@ -519,7 +534,7 @@ void Client::session_ready(std::string session_id) {
 }
 
 bool Client::can_authenticate() const {
-  return state_ == State::AuthenticationRequired || state_ == State::Ready || state_ == State::Closed;
+  return !use_v2_ && (state_ == State::AuthenticationRequired || state_ == State::Ready || state_ == State::Closed);
 }
 
 void Client::authenticate(std::string_view method) {
@@ -576,6 +591,10 @@ void Client::authentication_failed(std::string reason) {
 }
 
 void Client::receive(std::string_view line) {
+  if (use_v2_) {
+    if (!v1_fallback_requested_ && state_ != State::Failed) receive_v2(line);
+    return;
+  }
   const auto message = rpc::parse(line);
   if (!message) {
     report("Invalid agent message: " + message.error());
@@ -835,6 +854,10 @@ void Client::on_response(const rpc::Incoming& message) {
 void Client::transport_error() { disconnected("Could not send a JSON-RPC message to the agent"); }
 
 void Client::disconnected(std::string reason) {
+  if (v2_pending_prompt_) {
+    report("The agent may have received this prompt. Check its session before retrying:\n" + *v2_pending_prompt_);
+    v2_pending_prompt_.reset();
+  }
   state_ = State::Failed;
   status_ = "Disconnected";
   pending_.reset();

@@ -30,7 +30,7 @@ struct CommandSuggestion {
 
 class Tui {
 public:
-  Tui(AgentCommand command, LoadAgentCommand load_command, std::string cwd, std::string resume_id);
+  Tui(AgentCommand command, LoadAgentCommand load_command, std::string cwd, std::string resume_id, bool prefer_v2);
   int run();
 
 private:
@@ -146,6 +146,7 @@ private:
   ftxui::App screen_ = ftxui::App::Fullscreen();
   LoadAgentCommand load_command_;
   AgentCommand command_;
+  bool prefer_v2_;
   std::optional<StdioTransport> transport_;
   acp_v1::Client client_;
   std::optional<std::string> restart_session_;

@@ -25,6 +25,7 @@ private:
   std::vector<acp_v1::Event> entries_;
   std::map<std::string, std::size_t, std::less<>> tools_;
   std::map<std::string, std::size_t, std::less<>> compactions_;
+  std::map<std::pair<acp_v1::Message::Role, std::string>, std::size_t> messages_;
   std::vector<Row> rows_;
   std::vector<std::size_t> row_offsets_;
   std::optional<int> top_;

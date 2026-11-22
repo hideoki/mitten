@@ -1,0 +1,297 @@
+#include "acp_v1_fixture.hpp"
+
+namespace mitten::test {
+namespace {
+
+using acp_v1::Message;
+
+constexpr auto V2_INITIALIZE = R"({"protocolVersion":2,"info":{"name":"fixture","version":"2"},)"
+                               R"("capabilities":{"session":{}}})";
+
+class AcpV2 : public AcpV1 {
+protected:
+  explicit AcpV2(std::string resume_id = {}, SessionOptions options = {})
+      : AcpV1(std::move(resume_id), std::move(options), true) {}
+
+  void ready_v2() {
+    initialize(V2_INITIALIZE);
+    reply(R"({"sessionId":"session"})");
+    ASSERT_EQ(client.state(), State::Ready);
+  }
+
+  void state_update(std::string_view state) {
+    update(R"({"sessionUpdate":"state_update","state":")" + std::string(state) + R"("})");
+  }
+
+  void error_reply(int code, std::string_view text, std::optional<rpc::Raw> data = {}) {
+    const auto request = rpc::parse(sent.back());
+    ASSERT_TRUE(request && request->id);
+    error_reply_to(*request->id, {code, std::string(text), std::move(data)});
+  }
+
+  void error_reply_to(const rpc::Id& id, rpc::Error error) {
+    const auto response = glz::write_json(rpc::ErrorResponse{.id = id, .error = std::move(error)});
+    ASSERT_TRUE(response);
+    client.receive(*response);
+  }
+};
+
+TEST_F(AcpV2, NegotiatesWithV2FieldsAndAppliesBufferedUpdatesForTheNewSession) {
+  initialize(V2_INITIALIZE, true);
+  ASSERT_EQ(sent.size(), 2);
+  const auto initialize_request = rpc::parse(sent.front());
+  ASSERT_TRUE(initialize_request);
+  EXPECT_EQ(initialize_request->method, "initialize");
+  EXPECT_NE(initialize_request->params.str.find(R"("protocolVersion":2)"), std::string::npos);
+  EXPECT_NE(initialize_request->params.str.find(R"("info":{)"), std::string::npos);
+  EXPECT_NE(initialize_request->params.str.find(R"("capabilities":{})"), std::string::npos);
+  const auto new_session = rpc::parse(sent.back());
+  ASSERT_TRUE(new_session);
+  EXPECT_EQ(new_session->method, "session/new");
+  EXPECT_EQ(new_session->params.str, R"({"cwd":"/workspace"})");
+
+  update(R"({"sessionUpdate":"state_update","state":"idle"})", "other");
+  state_update("running");
+  reply(R"({"sessionId":"session"})");
+  EXPECT_EQ(client.state(), State::Running);
+  EXPECT_EQ(client.protocol_version(), 2);
+  EXPECT_EQ(client.agent(), "fixture");
+  EXPECT_FALSE(client.can_authenticate());
+}
+
+TEST_F(AcpV2, StartsFullV1InitializationOnlyAfterTheConnectionIsReplaced) {
+  initialize(R"({"protocolVersion":1,"agentInfo":{"name":"legacy","version":"1"}})", true);
+  ASSERT_TRUE(client.needs_v1_fallback());
+  EXPECT_EQ(sent.size(), 1);
+  client.receive(R"({"jsonrpc":"2.0","id":"old","method":"example"})");
+  EXPECT_EQ(sent.size(), 1);
+
+  client.start_v1_fallback();
+  ASSERT_EQ(sent.size(), 2);
+  EXPECT_FALSE(client.needs_v1_fallback());
+  EXPECT_EQ(client.protocol_version(), 1);
+  EXPECT_NE(sent.back().find(R"("protocolVersion":1)"), std::string::npos);
+  EXPECT_NE(sent.back().find(R"("clientCapabilities":{)"), std::string::npos);
+  EXPECT_NE(sent.back().find(R"("auth":{"terminal":true})"), std::string::npos);
+  reply(R"({"protocolVersion":1})");
+  EXPECT_EQ(client.state(), State::CreatingSession);
+  EXPECT_NE(sent.back().find(R"("method":"session/new")"), std::string::npos);
+}
+
+TEST_F(AcpV2, StopsOnUnsupportedVersionError) {
+  client.start();
+  error_reply(-32022, "Unsupported protocol version", rpc::Raw{R"({"requested":2,"supported":[3]})"});
+  EXPECT_FALSE(client.needs_v1_fallback());
+  EXPECT_EQ(client.state(), State::Failed);
+  EXPECT_EQ(sent.size(), 1);
+  const auto events = client.take_events();
+  ASSERT_EQ(events.size(), 1);
+  EXPECT_EQ(std::get<Message>(events.front()).text, "Agent error -32022: Unsupported protocol version");
+}
+
+TEST_F(AcpV2, RejectsAnInitializeResponseWithoutImplementationInfo) {
+  initialize(R"({"protocolVersion":2,"capabilities":{"session":{}}})");
+  EXPECT_EQ(client.state(), State::Failed);
+  EXPECT_EQ(sent.size(), 1);
+}
+
+TEST_F(AcpV2, RequiresTheSessionCapability) {
+  initialize(R"({"protocolVersion":2,"info":{"name":"fixture","version":"2"},"capabilities":{"session":null}})");
+  EXPECT_EQ(client.state(), State::Failed);
+  EXPECT_EQ(sent.size(), 1);
+}
+
+class AcpV2Resume : public AcpV2 {
+protected:
+  AcpV2Resume() : AcpV2("existing") {}
+};
+
+TEST_F(AcpV2Resume, RejectsV2ResumeUntilItCanReplayHistory) {
+  initialize(V2_INITIALIZE);
+  EXPECT_EQ(client.state(), State::Failed);
+  EXPECT_EQ(sent.size(), 1);
+}
+
+TEST_F(AcpV2, KeepsWaitingWhenAcceptancePrecedesForegroundWork) {
+  ready_v2();
+  EXPECT_TRUE(client.submit("Hello"));
+  const auto send_prompt = rpc::parse(sent.back());
+  ASSERT_TRUE(send_prompt);
+  EXPECT_EQ(send_prompt->method, "session/prompt");
+  EXPECT_EQ(send_prompt->params.str, R"({"sessionId":"session","prompt":[{"type":"text","text":"Hello"}]})");
+  reply(R"({"messageId":"user-1"})");
+  state_update("idle");
+  EXPECT_EQ(client.state(), State::Running);
+  EXPECT_FALSE(client.submit("second"));
+  state_update("running");
+  EXPECT_EQ(client.state(), State::Running);
+  state_update("idle");
+  EXPECT_EQ(client.state(), State::Ready);
+}
+
+TEST_F(AcpV2, UsesAgentEchoAndKeepsAnOutstandingSubmissionAfterWorkEnds) {
+  ready_v2();
+  EXPECT_TRUE(client.submit("Original input"));
+  EXPECT_TRUE(client.take_events().empty());
+  update(R"({"sessionUpdate":"user_message","messageId":"user-1","content":[{"type":"text","text":"Echo"}]})");
+  state_update("running");
+  state_update("idle");
+  EXPECT_EQ(client.state(), State::Running);
+  reply(R"({"messageId":"user-1"})");
+  EXPECT_EQ(client.state(), State::Ready);
+  const auto events = client.take_events();
+  ASSERT_EQ(events.size(), 1);
+  const auto& echo = std::get<Message>(events.front());
+  EXPECT_EQ(echo.role, Message::Role::User);
+  EXPECT_EQ(echo.id, "user-1");
+  EXPECT_EQ(echo.text, "Echo");
+  EXPECT_TRUE(echo.upsert);
+}
+
+TEST_F(AcpV2, SeparatesPromptErrorsFromForegroundCompletion) {
+  ready_v2();
+  EXPECT_TRUE(client.submit("Reject this"));
+  error_reply(-32602, "Rejected");
+  EXPECT_EQ(client.state(), State::Ready);
+  EXPECT_TRUE(client.submit("Start a hook"));
+  state_update("requires_action");
+  error_reply(-32602, "Rejected after the hook");
+  EXPECT_EQ(client.state(), State::Running);
+  state_update("idle");
+  EXPECT_EQ(client.state(), State::Ready);
+}
+
+TEST_F(AcpV2, ReportsPostAcceptanceErrorsOnceAndOnlyForTheActiveSession) {
+  ready_v2();
+  EXPECT_TRUE(client.submit("Execute"));
+  reply(R"({"messageId":"user-1"})");
+  state_update("running");
+  constexpr auto failure = R"({"sessionUpdate":"state_update","state":"idle","stopReason":"error",)"
+                           R"("error":{"code":-32603,"message":"Work failed"}})";
+  update(failure, "other");
+  EXPECT_EQ(client.state(), State::Running);
+  update(failure);
+  update(failure);
+  EXPECT_EQ(client.state(), State::Ready);
+  const auto events = client.take_events();
+  ASSERT_EQ(events.size(), 1);
+  EXPECT_EQ(std::get<Message>(events.front()).text, "Agent error -32603: Work failed");
+}
+
+TEST_F(AcpV2, CancelsForegroundWorkAndKeepsThePromptResponseIndependent) {
+  ready_v2();
+  EXPECT_TRUE(client.submit("Cancel this"));
+  const auto prompt = rpc::parse(sent.back());
+  ASSERT_TRUE(prompt && prompt->id);
+  state_update("running");
+  client.cancel();
+  ASSERT_EQ(client.state(), State::Cancelling);
+  const auto cancel = rpc::parse(sent.back());
+  ASSERT_TRUE(cancel);
+  EXPECT_EQ(cancel->method, "session/cancel");
+  EXPECT_FALSE(cancel->id);
+  reply_to(*prompt->id, R"({"messageId":"user-1"})");
+  EXPECT_EQ(client.state(), State::Cancelling);
+  update(R"({"sessionUpdate":"state_update","state":"idle","stopReason":"cancelled"})");
+  EXPECT_EQ(client.state(), State::Ready);
+  EXPECT_EQ(client.status(), "Ready · cancelled");
+}
+
+TEST_F(AcpV2, CancelsAnUninsertedPromptWithoutAStateTransition) {
+  ready_v2();
+  ASSERT_TRUE(client.submit("Cancel before starting"));
+  const auto prompt = rpc::parse(sent.back());
+  ASSERT_TRUE(prompt && prompt->id);
+  client.cancel();
+  ASSERT_EQ(client.state(), State::Cancelling);
+  error_reply_to(*prompt->id, {-32800, "Request cancelled"});
+  EXPECT_EQ(client.state(), State::Ready);
+  EXPECT_EQ(client.status(), "Ready · cancelled");
+  EXPECT_TRUE(client.take_events().empty());
+}
+
+TEST_F(AcpV2, HandlesAnUninsertedPromptCancellationAfterForegroundWorkStops) {
+  ready_v2();
+  ASSERT_TRUE(client.submit("Cancel the pre-insertion hook"));
+  const auto prompt = rpc::parse(sent.back());
+  ASSERT_TRUE(prompt && prompt->id);
+  state_update("running");
+  client.cancel();
+  update(R"({"sessionUpdate":"state_update","state":"idle","stopReason":"cancelled"})");
+  EXPECT_EQ(client.state(), State::Running);
+  error_reply_to(*prompt->id, {-32800, "Request cancelled"});
+  EXPECT_EQ(client.state(), State::Ready);
+  EXPECT_EQ(client.status(), "Ready · cancelled");
+  EXPECT_TRUE(client.take_events().empty());
+}
+
+TEST_F(AcpV2, TreatsAnUnrecognizedForegroundStateAsBusy) {
+  ready_v2();
+  state_update("_future");
+  EXPECT_EQ(client.state(), State::Running);
+  EXPECT_EQ(client.status(), "Agent activity unknown");
+  state_update("idle");
+  EXPECT_EQ(client.state(), State::Ready);
+}
+
+TEST_F(AcpV2, ShowsUnansweredPromptAfterDisconnectionWithoutResending) {
+  ready_v2();
+  EXPECT_TRUE(client.submit("Unanswered input"));
+  client.disconnected("Agent exited");
+  EXPECT_EQ(client.state(), State::Failed);
+  EXPECT_EQ(sent.size(), 3);
+  const auto events = client.take_events();
+  ASSERT_EQ(events.size(), 2);
+  EXPECT_NE(std::get<Message>(events.front()).text.find("Unanswered input"), std::string::npos);
+}
+
+TEST_F(AcpV2, PreservesUncertaintyWhenThePromptResponseIsMalformed) {
+  ready_v2();
+  ASSERT_TRUE(client.submit("Unconfirmed input"));
+  reply(R"({"messageId":null})");
+  EXPECT_EQ(client.state(), State::Failed);
+  const auto events = client.take_events();
+  ASSERT_EQ(events.size(), 2);
+  EXPECT_NE(std::get<Message>(events.front()).text.find("Unconfirmed input"), std::string::npos);
+}
+
+TEST_F(AcpV2, EmitsMessageChunksAndReplacementByRoleAndId) {
+  ready_v2();
+  update(R"({"sessionUpdate":"agent_message_chunk","messageId":"a","content":{"type":"text","text":"first"}})");
+  update(R"({"sessionUpdate":"agent_thought","messageId":"a","content":[{"type":"text","text":"thought"}]})");
+  update(R"({"sessionUpdate":"agent_message","messageId":"a"})");
+  update(R"({"sessionUpdate":"agent_message","messageId":"a","content":null})");
+  const auto events = client.take_events();
+  ASSERT_EQ(events.size(), 3);
+  const auto& chunk = std::get<Message>(events[0]);
+  EXPECT_TRUE(chunk.append);
+  EXPECT_EQ(chunk.text, "first");
+  EXPECT_EQ(std::get<Message>(events[1]).role, Message::Role::Thought);
+  const auto& clear = std::get<Message>(events[2]);
+  EXPECT_FALSE(clear.append);
+  EXPECT_EQ(clear.id, "a");
+  EXPECT_TRUE(clear.text.empty());
+}
+
+TEST_F(AcpV2, RejectsNullRequestIdsAndBatchesAndAnswersUnsupportedRequests) {
+  ready_v2();
+  const auto wire_count = sent.size();
+  client.receive(R"({"jsonrpc":"2.0","id":null,"method":"session/update","params":{}})");
+  ASSERT_EQ(sent.size(), wire_count + 1);
+  EXPECT_NE(sent.back().find(R"("id":null)"), std::string::npos);
+  EXPECT_NE(sent.back().find(R"("code":-32600)"), std::string::npos);
+  client.receive(R"([{"jsonrpc":"2.0","id":"batch","method":"test"}])");
+  ASSERT_EQ(sent.size(), wire_count + 2);
+  EXPECT_NE(sent.back().find(R"("id":null)"), std::string::npos);
+  EXPECT_NE(sent.back().find(R"("code":-32600)"), std::string::npos);
+  client.receive(R"({"jsonrpc":"2.0","id":"permission","method":"session/request_permission","params":{}})");
+  ASSERT_EQ(sent.size(), wire_count + 3);
+  const auto response = rpc::parse(sent.back());
+  ASSERT_TRUE(response && response->error);
+  EXPECT_EQ(response->id, rpc::Id{std::string("permission")});
+  EXPECT_EQ(response->error->code, -32601);
+  EXPECT_EQ(client.state(), State::Ready);
+}
+
+}  // namespace
+}  // namespace mitten::test

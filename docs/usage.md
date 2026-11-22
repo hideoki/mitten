@@ -13,6 +13,18 @@ If the Codex ACP adapter is on your `PATH`, start it with the following command.
 ./build/mitten -- codex-acp
 ```
 
+To try a new text conversation using the ACP v2 preview, start an agent that
+supports v2 with this option.
+
+```sh
+./build/mitten --acp-v2 -- codex-acp
+```
+
+Mitten uses ACP v1 by default. If the agent selects v1 during negotiation,
+Mitten restarts it with the full v1 initialization. The v2 preview supports
+new sessions, text streaming and foreground cancellation. Use v1 for session
+reopening, attachments, preset session options, sign-in and tool interactions.
+
 Use `M-x auth` to list the agent's sign-in methods and `M-x auth ID` to select
 one. If the agent offers no method, sign in with the agent directly and use
 `M-x restart-agent`.
