@@ -75,11 +75,12 @@ acp_v1::Client Tui::make_client(std::string cwd, std::string session_id, Session
 }
 
 void Tui::start_transport() {
-  transport_.emplace(AgentCommand{command_.argv, command_.env},
-                     [this] {
-                       if (!external_terminal_) screen_.PostEvent(Event::Custom);
-                     },
+  transport_.emplace(AgentCommand{command_.argv, command_.env}, [this] { wake_ui(); },
                      protocol_log_path_);
+}
+
+void Tui::wake_ui() {
+  if (!external_terminal_) screen_.PostEvent(Event::Custom);
 }
 
 void Tui::with_external_terminal(const Closure& command) {
@@ -142,6 +143,7 @@ void Tui::update() {
   } else if (!batch.disconnect_reason.empty()) {
     client_.disconnected(std::move(batch.disconnect_reason));
   }
+  git_branch_status_.set_directory(client_.cwd());
   if (auth_review_ && !client_.can_authenticate()) auth_review_.reset();
   const auto session_id = client_.session_id();
   const bool restarted = restart_session_ && !session_id.empty();

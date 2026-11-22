@@ -20,6 +20,7 @@
 #include "tui.hpp"
 #include "tui_commands.hpp"
 #include "tui_transcript.hpp"
+#include "working_directory.hpp"
 
 namespace mitten::tui {
 
@@ -178,6 +179,7 @@ private:
   ftxui::Element render_welcome(int width) const;
   ftxui::Element render_status_line(int width, int margin, bool attention);
   void draw_spinner();
+  void wake_ui();
   void with_external_terminal(const ftxui::Closure& command);
   std::string view_hint(bool palette);
   ftxui::Element render_permission(const acp_v1::PermissionRequest& request, int width);
@@ -195,6 +197,7 @@ private:
   const std::string protocol_log_path_;
   const AppSettings settings_;
   std::atomic_bool external_terminal_ = false;
+  GitBranchStatus git_branch_status_{[this] { wake_ui(); }};
   std::optional<StdioTransport> transport_;
   acp_v1::Client client_;
   std::optional<std::string> restart_session_;

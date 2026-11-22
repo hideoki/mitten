@@ -1,7 +1,9 @@
 #include "working_directory.hpp"
 
 #include <array>
+#include <chrono>
 #include <fstream>
+#include <utility>
 
 namespace mitten {
 namespace {
@@ -61,6 +63,44 @@ std::string git_branch(const fs::path& directory) {
     error.clear();
   }
   return {};
+}
+
+GitBranchStatus::GitBranchStatus(std::function<void()> on_change)
+    : on_change_(std::move(on_change)), worker_([this](std::stop_token stop) { refresh(stop); }) {}
+
+void GitBranchStatus::set_directory(std::string_view directory) {
+  {
+    std::lock_guard lock(mutex_);
+    if (directory_ == directory) return;
+    directory_ = directory;
+    branch_.clear();
+  }
+  changed_.notify_one();
+}
+
+std::string GitBranchStatus::branch() const {
+  std::lock_guard lock(mutex_);
+  return branch_;
+}
+
+void GitBranchStatus::refresh(std::stop_token stop) {
+  using namespace std::chrono_literals;
+  std::unique_lock lock(mutex_);
+  while (changed_.wait(lock, stop, [this] { return !directory_.empty(); }) && !stop.stop_requested()) {
+    const auto directory = directory_;
+    lock.unlock();
+    auto branch = git_branch(directory);
+    lock.lock();
+    if (stop.stop_requested()) return;
+    if (directory_ != directory) continue;
+    if (branch_ != branch) {
+      branch_ = std::move(branch);
+      lock.unlock();
+      on_change_();
+      lock.lock();
+    }
+    changed_.wait_for(lock, stop, 1s, [&] { return directory_ != directory; });
+  }
 }
 
 }  // namespace mitten

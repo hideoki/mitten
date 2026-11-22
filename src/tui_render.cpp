@@ -11,7 +11,6 @@
 #include <utility>
 
 #include "tui_app.hpp"
-#include "working_directory.hpp"
 
 namespace mitten::tui {
 
@@ -140,7 +139,7 @@ Element Tui::render_status_line(int width, int margin, bool attention) {
 
     const auto* home = std::getenv("HOME");
     auto cwd = display_text(abbreviate_home(client_.cwd(), home ? home : ""), false);
-    const auto branch = display_text(git_branch(client_.cwd()), false);
+    const auto branch = display_text(git_branch_status_.branch(), false);
     const int directory_width = string_width(cwd) + (branch.empty() ? 0 : string_width(branch) + 3);
     const int directory_reserve = details_space >= 9 ? std::min(directory_width, (details_space - 3) / 2) : 0;
     const int settings_space = details_space - directory_reserve - (directory_reserve > 0 ? 3 : 0);

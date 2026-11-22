@@ -2,8 +2,10 @@
 
 #include <gtest/gtest.h>
 
+#include <chrono>
 #include <cstdlib>
 #include <fstream>
+#include <semaphore>
 
 namespace mitten {
 namespace {
@@ -73,6 +75,25 @@ TEST_F(GitBranch, ResolvesSymlinkedDirectoriesAndLegacySymbolicHeads) {
   fs::create_directory_symlink(directory / "project", directory / "alias");
   fs::create_symlink("refs/heads/legacy", directory / "project" / ".git" / "HEAD");
   EXPECT_EQ(git_branch(directory / "alias"), "legacy");
+}
+
+TEST_F(GitBranch, RefreshesTheCachedBranchAndClearsItOnDirectoryChanges) {
+  using namespace std::chrono_literals;
+  write("project/.git/HEAD", "ref: refs/heads/main\n");
+  fs::create_directories(directory / "plain");
+  std::counting_semaphore changed{0};
+  GitBranchStatus status([&] { changed.release(); });
+  status.set_directory((directory / "project").string());
+  ASSERT_TRUE(changed.try_acquire_for(3s));
+  EXPECT_EQ(status.branch(), "main");
+
+  write("project/.git/HEAD.new", "ref: refs/heads/updated\n");
+  fs::rename(directory / "project/.git/HEAD.new", directory / "project/.git/HEAD");
+  ASSERT_TRUE(changed.try_acquire_for(3s));
+  EXPECT_EQ(status.branch(), "updated");
+
+  status.set_directory((directory / "plain").string());
+  EXPECT_TRUE(status.branch().empty());
 }
 
 }  // namespace
