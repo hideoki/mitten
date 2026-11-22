@@ -32,7 +32,7 @@ Tui::Tui(AgentCommand command, LoadAgentCommand load_command, std::string cwd, s
   input_ = Input(&draft_, "Type a prompt", options);
   options.cursor_position = &palette_cursor_;
   options.multiline = false;
-  palette_input_ = Input(&palette_query_, "Local command", options);
+  palette_input_ = Input(&palette_query_, "", options);
 }
 
 int Tui::run() {

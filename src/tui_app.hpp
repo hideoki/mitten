@@ -112,7 +112,7 @@ private:
 
   std::vector<CommandSuggestion> agent_suggestions() const;
   std::vector<CommandSuggestion> local_suggestions();
-  void attach(std::string_view file);
+  bool attach(std::string_view file);
   void run_local_command(std::string_view command, std::string_view argument);
   void open_snippet(const std::filesystem::path& path);
   void open_palette(std::string query = {});
@@ -175,6 +175,7 @@ private:
   std::optional<SnippetEditor> snippet_editor_;
   std::optional<std::expected<PromptSnippetFiles, std::string>> snippet_files_;
   bool palette_open_ = false;
+  bool attachment_palette_ = false;
   std::string palette_query_;
   int palette_cursor_ = 0;
   int palette_selected_ = 0;

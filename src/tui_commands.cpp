@@ -16,6 +16,7 @@ namespace {
 
 constexpr std::array KEY_HELP{
     CommandSuggestion{"Enter", "Send the prompt"},
+    CommandSuggestion{"@", "Attach a file from the prompt"},
     CommandSuggestion{"C-o", "Insert a newline"},
     CommandSuggestion{"C-a / C-e", "Move to the start or end of the line"},
     CommandSuggestion{"C-b / C-f", "Move by character"},
@@ -96,16 +97,16 @@ Element Tui::render_help(int width) {
   return render_rows(rows, view.top, pane_height_);
 }
 
-void Tui::attach(std::string_view file) {
+bool Tui::attach(std::string_view file) {
   if (client_.state() != State::Ready) {
     say("Wait until the agent is ready to attach a file.");
-    return;
+    return false;
   }
   const std::filesystem::path path(file);
   auto attachment = prepare_attachment(client_.cwd(), path, client_.supports_images());
   if (!attachment) {
     say(attachment.error());
-    return;
+    return false;
   }
   if (attachment->data) {
     constexpr std::size_t MAX_QUEUED_IMAGE_DATA = 6 * 1024 * 1024;
@@ -115,11 +116,12 @@ void Tui::attach(std::string_view file) {
     }
     if (bytes > MAX_QUEUED_IMAGE_DATA) {
       say("Too much image data for one prompt. Send or detach the queued images first.");
-      return;
+      return false;
     }
   }
   attachments_.push_back(std::move(*attachment));
   say("Queued " + path.filename().string());
+  return true;
 }
 
 void Tui::run_local_command(std::string_view command, std::string_view argument) {
@@ -238,6 +240,7 @@ void Tui::open_palette(std::string query) {
   palette_cursor_ = static_cast<int>(palette_query_.size());
   palette_selected_ = 0;
   snippet_files_.reset();
+  attachment_palette_ = false;
   palette_open_ = true;
 }
 
@@ -273,6 +276,19 @@ std::vector<CommandSuggestion> Tui::local_suggestions() {
 void Tui::handle_palette(Event event) {
   if (event == Event::Escape || event == Event::CtrlG || event == Event::CtrlC || event == Event::AltX) {
     palette_open_ = false;
+    return;
+  }
+  if (attachment_palette_) {
+    if (event == Event::Return) {
+      if (!palette_query_.empty() && attach(palette_query_)) palette_open_ = false;
+    } else if (palette_query_.empty() && event == Event::Character('@')) {
+      insert_draft("@");
+      palette_open_ = false;
+    } else {
+      if (event == Event::CtrlH) event = Event::Backspace;
+      if (event == Event::CtrlD) event = Event::Delete;
+      palette_input_->OnEvent(event);
+    }
     return;
   }
   const bool selecting =

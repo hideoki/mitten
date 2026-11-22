@@ -321,7 +321,9 @@ Element Tui::render() {
   const bool modal =
       permission || url || editor || auth_review_ || session_browser_ || config_browser_ || tool_browser_ || help_view_;
   const bool palette = palette_open_ && !modal;
-  const auto matches = modal ? std::vector<CommandSuggestion>{} : palette ? local_suggestions() : agent_suggestions();
+  const bool attach = palette && attachment_palette_;
+  const auto matches =
+      modal || attach ? std::vector<CommandSuggestion>{} : palette ? local_suggestions() : agent_suggestions();
   const int draft_height =
       std::clamp(static_cast<int>(std::ranges::count(draft_, '\n')) + 1, 1, std::clamp(lines / 4, 1, 5));
   const auto hint = view_hint(palette);
@@ -329,7 +331,7 @@ Element Tui::render() {
   const int hint_height = !hint.empty() && lines > input_height + 2 ? 1 : 0;
   const int divider_height = input_height > 0 && lines > input_height + hint_height + 2 ? 1 : 0;
   const int matches_height =
-      std::min(palette && matches.empty() ? 1 : static_cast<int>(matches.size()),
+      std::min(palette && !attach && matches.empty() ? 1 : static_cast<int>(matches.size()),
                std::clamp(lines - input_height - hint_height - divider_height - 2, 0, std::min(lines / 6, 5)));
   pane_height_ = std::max(1, lines - 1 - input_height - matches_height - hint_height - divider_height);
   Elements layout;
@@ -346,7 +348,9 @@ Element Tui::render() {
   }
   if (divider_height) layout.push_back(separator());
   if (hint_height) layout.push_back(text(fit_head(hint, width)) | color(MUTED));
-  if (palette && input_height) {
+  if (attach && input_height) {
+    layout.push_back(hbox({text("@ File path ") | color(ACCENT) | bold, palette_input_->Render() | flex}));
+  } else if (palette && input_height) {
     std::vector<Row> rows;
     for (const auto& match : matches) {
       auto label = std::string(match.name);
@@ -426,6 +430,7 @@ std::string Tui::view_hint(bool palette) {
     return help_view_->agent_commands ? "Esc / C-g close · Tab local help · ↑/↓ scroll"
                                       : "Esc / C-g close · Tab agent commands · ↑/↓ scroll";
   }
+  if (palette && attachment_palette_) return "Enter attach · Esc cancel · @@ insert @";
   if (palette) return "↑/↓ select · Tab complete · Enter run · Esc close";
 
   auto hint = plan_summary();
