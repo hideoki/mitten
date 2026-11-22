@@ -286,8 +286,13 @@ Type a command name to filter its suggestions. Use Up and Down or C-p and C-n
 to select a suggestion, Tab to complete its name, and Enter to run it.
 For a command that takes an argument, such as `attach`, press Tab and then
 type the argument before pressing Enter. Escape or C-g closes the palette
-and returns to your draft. Use `M-x help` to list the local commands,
-agent commands, and keybindings.
+and returns to your draft.
+
+`M-x help` opens a temporary view with local commands followed by keybindings.
+Use the arrow keys or Page Up and Page Down to scroll. Press Tab to switch
+between local help and short descriptions of the agent's slash commands.
+`M-x agent-commands` opens the agent command list directly. Press Escape or
+C-g to return to the same conversation and draft.
 
 C-g and C-c act on the active view. In the prompt editor or permission
 view they cancel the turn. In the command palette, session browser, settings

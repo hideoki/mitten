@@ -133,6 +133,23 @@ void Tui::handle_tools(const Event& event, int scroll) {
   }
 }
 
+void Tui::handle_help(const Event& event, int scroll) {
+  auto& view = *help_view_;
+  if (event == Event::Escape || event == Event::CtrlG || event == Event::CtrlC) {
+    help_view_.reset();
+  } else if (event == Event::Tab) {
+    view = HelpView{.agent_commands = !view.agent_commands};
+  } else if (event == Event::Home) {
+    view.top = 0;
+  } else if (event == Event::End) {
+    view.top = view.bottom;
+  } else {
+    if (event == Event::ArrowUp || event == Event::CtrlP) scroll = -1;
+    if (event == Event::ArrowDown || event == Event::CtrlN) scroll = 1;
+    view.top = std::clamp(view.top + scroll, 0, view.bottom);
+  }
+}
+
 bool Tui::handle(Event event) {
   update();
   if (event == Event::Custom) {
@@ -166,7 +183,7 @@ bool Tui::handle(Event event) {
     handle_config(event);
     return true;
   }
-  if (!client_.permission() && !tool_browser_) {
+  if (!client_.permission() && !tool_browser_ && !help_view_) {
     if (palette_open_) {
       handle_palette(event);
       return true;
@@ -180,16 +197,19 @@ bool Tui::handle(Event event) {
       return true;
     }
   }
-  if (event == Event::CtrlG || event == Event::CtrlC) {
-    client_.cancel();
-    return true;
-  }
-
   int scroll = 0;
   if (event == Event::PageUp || event == Event::AltV) scroll = -std::max(1, pane_height_ - 1);
   if (event == Event::PageDown || event == Event::CtrlV) scroll = std::max(1, pane_height_ - 1);
   if (event.is_mouse() && event.mouse().button == Mouse::WheelUp) scroll = -3;
   if (event.is_mouse() && event.mouse().button == Mouse::WheelDown) scroll = 3;
+  if (help_view_ && !client_.permission()) {
+    handle_help(event, scroll);
+    return true;
+  }
+  if (event == Event::CtrlG || event == Event::CtrlC) {
+    client_.cancel();
+    return true;
+  }
   if (scroll != 0) {
     if (client_.permission()) {
       permission_top_ = std::clamp(permission_top_ + scroll, 0, permission_bottom_);

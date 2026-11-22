@@ -319,7 +319,7 @@ Element Tui::render() {
   const auto* url = client_.url_elicitation();
   const auto* editor = active_form_editor();
   const bool modal =
-      permission || url || editor || auth_review_ || session_browser_ || config_browser_ || tool_browser_;
+      permission || url || editor || auth_review_ || session_browser_ || config_browser_ || tool_browser_ || help_view_;
   const bool palette = palette_open_ && !modal;
   const auto matches = modal ? std::vector<CommandSuggestion>{} : palette ? local_suggestions() : agent_suggestions();
   const int draft_height =
@@ -341,6 +341,7 @@ Element Tui::render() {
                      : session_browser_ ? render_sessions(width)
                      : config_browser_  ? render_config()
                      : tool_browser_    ? render_tools(width)
+                     : help_view_       ? render_help(width)
                                         : transcript_.render(width, pane_height_));
   }
   if (divider_height) layout.push_back(separator());
@@ -419,6 +420,10 @@ std::string Tui::view_hint(bool palette) {
   if (config_browser_) return "↑/↓ select · Enter confirm · Esc back · C-g close";
   if (tool_browser_) {
     return tool_browser_->details ? "PgUp/PgDn scroll · Esc back" : "↑/↓ select · Enter inspect · Esc close";
+  }
+  if (help_view_) {
+    return help_view_->agent_commands ? "Esc / C-g close · Tab local help · ↑/↓ scroll"
+                                      : "Esc / C-g close · Tab agent commands · ↑/↓ scroll";
   }
   if (palette) return "↑/↓ select · Tab complete · Enter run · Esc close";
 

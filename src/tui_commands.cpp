@@ -1,5 +1,6 @@
 #include <array>
 #include <format>
+#include <ftxui/screen/string.hpp>
 #include <ranges>
 #include <utility>
 
@@ -13,7 +14,8 @@ using namespace ftxui;
 namespace {
 
 constexpr std::array LOCAL_COMMANDS{
-    CommandSuggestion{"help", "Show keybindings and slash commands"},
+    CommandSuggestion{"help", "Show local commands and keybindings"},
+    CommandSuggestion{"agent-commands", "Browse agent slash commands"},
     CommandSuggestion{"status", "Show connection and session details"},
     CommandSuggestion{"sessions", "Browse saved sessions"},
     CommandSuggestion{"restart-agent", "Restart the agent and reopen the session", true},
@@ -31,12 +33,38 @@ constexpr std::array LOCAL_COMMANDS{
     CommandSuggestion{"quit", "Exit mitten and stop the agent"},
 };
 
-constexpr std::string_view KEY_HELP =
-    "Enter sends · C-o inserts a newline\n"
-    "C-a/C-e move to line ends · C-b/C-f move the cursor · M-b/M-f move by word\n"
-    "C-p/C-n move by line · C-d/C-h delete · C-k cuts to the end of the line · C-y pastes\n"
-    "M-v and C-v scroll by page · mouse wheel scrolls by line · M-> follows new output\n"
-    "M-x opens local commands · Tab completes a command · C-g or C-c cancels · C-x C-c exits";
+constexpr std::array KEY_HELP{
+    CommandSuggestion{"Enter", "Send the prompt"},
+    CommandSuggestion{"C-o", "Insert a newline"},
+    CommandSuggestion{"C-a / C-e", "Move to the start or end of the line"},
+    CommandSuggestion{"C-b / C-f", "Move by character"},
+    CommandSuggestion{"M-b / M-f", "Move by word"},
+    CommandSuggestion{"C-p / C-n", "Move by line"},
+    CommandSuggestion{"C-h / C-d", "Delete before or after the cursor"},
+    CommandSuggestion{"C-k / C-y", "Cut to the end of the line or paste the cut"},
+    CommandSuggestion{"M-v / C-v", "Scroll a page"},
+    CommandSuggestion{"M->", "Follow new output"},
+    CommandSuggestion{"M-x", "Open local commands"},
+    CommandSuggestion{"Tab", "Complete a command"},
+    CommandSuggestion{"C-g / C-c", "Cancel the turn"},
+    CommandSuggestion{"C-x C-c", "Exit mitten"},
+};
+
+void help_row(std::vector<Row>& rows, std::string label, std::string_view description, int width, int indent,
+              bool summarize = false) {
+  const int label_width = string_width(label);
+  if (label_width >= indent || width - indent < 12) {
+    rows.push_back({fit_head(std::move(label), width), Color::Default, true});
+    label.clear();
+    indent = std::min(2, width - 1);
+  }
+  label.append(indent - string_width(label), ' ');
+  if (summarize) {
+    rows.push_back({label + fit_head(display_text(description, false), width - indent)});
+  } else {
+    wrap(rows, description, width, Color::Default, false, label);
+  }
+}
 
 }  // namespace
 
@@ -54,23 +82,34 @@ std::vector<CommandSuggestion> Tui::agent_suggestions() const {
   return matches;
 }
 
-void Tui::show_help() {
-  std::string help{KEY_HELP};
-  help += "\n\nLocal commands (M-x)";
-  for (const auto& command : LOCAL_COMMANDS) {
-    help += "\n" + std::string(command.name) + "  " + std::string(command.description);
-  }
-  if (!client_.commands().empty()) {
-    help += "\n\nAgent commands";
+Element Tui::render_help(int width) {
+  auto& view = *help_view_;
+  std::vector<Row> rows;
+  if (view.agent_commands) {
+    rows.push_back({"Agent commands", ACCENT, true});
+    if (client_.commands().empty()) rows.push_back({"The agent has not advertised any commands.", MUTED});
+    const int indent = std::min(24, width / 2);
     for (const auto& command : client_.commands()) {
-      help += "\n/" + command.name;
-      if (command.input) {
-        help += " " + command.input->hint;
-      }
-      help += "  " + command.description;
+      if (command.name.empty()) continue;
+      auto name = "/" + display_text(command.name, false);
+      if (command.input && !command.input->hint.empty()) name += " " + display_text(command.input->hint, false);
+      help_row(rows, std::move(name), command.description, width, indent, true);
+    }
+  } else {
+    const int indent = std::min(18, width / 2);
+    rows.push_back({"Local commands (M-x)", ACCENT, true});
+    for (const auto& command : LOCAL_COMMANDS) {
+      help_row(rows, std::string(command.name), command.description, width, indent);
+    }
+    rows.push_back({});
+    rows.push_back({"Keybindings", ACCENT, true});
+    for (const auto& entry : KEY_HELP) {
+      help_row(rows, std::string(entry.name), entry.description, width, indent);
     }
   }
-  say(std::move(help));
+  view.bottom = last_page(rows.size(), pane_height_);
+  view.top = std::clamp(view.top, 0, view.bottom);
+  return render_rows(rows, view.top, pane_height_);
 }
 
 void Tui::attach(std::string_view file) {
@@ -102,8 +141,8 @@ void Tui::attach(std::string_view file) {
 void Tui::run_local_command(std::string_view command, std::string_view argument) {
   if (command == "quit") {
     screen_.Exit();
-  } else if (command == "help") {
-    show_help();
+  } else if (command == "help" || command == "agent-commands") {
+    help_view_ = HelpView{.agent_commands = command == "agent-commands"};
   } else if (command == "status") {
     const auto& metadata = client_.session_metadata();
     std::string session;
@@ -269,7 +308,9 @@ void Tui::handle_palette(Event event) {
   if (palette_query_ != previous) palette_selected_ = 0;
 }
 
-std::string Tui::agent_name() const { return client_.agent().empty() ? command_.argv.front() : std::string(client_.agent()); }
+std::string Tui::agent_name() const {
+  return client_.agent().empty() ? command_.argv.front() : std::string(client_.agent());
+}
 
 std::string Tui::context_label(bool detailed) const {
   const auto& usage = client_.context_usage();

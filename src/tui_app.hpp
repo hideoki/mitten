@@ -61,6 +61,12 @@ private:
     int bottom = 0;
   };
 
+  struct HelpView {
+    bool agent_commands = false;
+    int top = 0;
+    int bottom = 0;
+  };
+
   struct FormEditor {
     explicit FormEditor(const ElicitationForm& form);
 
@@ -110,7 +116,6 @@ private:
 
   std::vector<CommandSuggestion> agent_suggestions() const;
   std::vector<CommandSuggestion> local_suggestions();
-  void show_help();
   void attach(std::string_view file);
   void run_local_command(std::string_view command, std::string_view argument);
   void open_snippet(const std::filesystem::path& path);
@@ -129,6 +134,7 @@ private:
   void handle_sessions(const ftxui::Event& event);
   void handle_config(const ftxui::Event& event);
   void handle_tools(const ftxui::Event& event, int scroll);
+  void handle_help(const ftxui::Event& event, int scroll);
 
   FormEditor* active_form_editor();
   const ElicitationForm& active_form() const;
@@ -145,6 +151,7 @@ private:
   ftxui::Element render_sessions(int width) const;
   ftxui::Element render_config() const;
   ftxui::Element render_tools(int width);
+  ftxui::Element render_help(int width);
   ftxui::Element render_form(int width, const FormEditor& editor);
   ftxui::Element render_url(int width, const acp_v1::UrlElicitation& request);
 
@@ -160,6 +167,7 @@ private:
   std::optional<SessionBrowser> session_browser_;
   std::optional<ConfigBrowser> config_browser_;
   std::optional<ToolBrowser> tool_browser_;
+  std::optional<HelpView> help_view_;
   std::vector<acp_v1::Content> attachments_;
   std::optional<std::uint64_t> elicitation_sequence_;
   std::optional<FormEditor> form_editor_;
