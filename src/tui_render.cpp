@@ -383,7 +383,8 @@ Element Tui::render() {
 }
 
 std::string Tui::view_hint(bool palette) {
-  if (ctrl_x_) return "C-x · press C-c to exit";
+  if (!pending_key_.empty()) return pending_key_ + " …";
+  if (!binding_notice_.empty()) return display_text(binding_notice_, false);
   const auto* permission = client_.permission();
   const auto* url = client_.url_elicitation();
   const auto* editor = active_form_editor();

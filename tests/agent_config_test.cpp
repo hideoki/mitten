@@ -5,6 +5,8 @@
 #include <cstdlib>
 #include <fstream>
 
+#include "keybindings.hpp"
+
 namespace mitten {
 namespace {
 
@@ -27,6 +29,51 @@ protected:
 
   std::filesystem::path directory;
 };
+
+TEST_F(AgentConfig, UsesDefaultKeybindingsWithoutAFile) {
+  const auto bindings = tui::load_keybindings(directory);
+  ASSERT_TRUE(bindings) << bindings.error();
+  EXPECT_EQ(bindings->at("C-x b"), "sessions");
+  EXPECT_EQ(bindings->at("C-x C-b"), "sessions");
+  EXPECT_EQ(bindings->at("C-x k"), "close-session");
+  EXPECT_EQ(bindings->at("C-x c"), "config");
+  EXPECT_EQ(bindings->at("C-x C-c"), "quit");
+}
+
+TEST_F(AgentConfig, AddsReplacesAndRemovesKeybindings) {
+  write(R"(
+bindings:
+  "F2": config
+  "M-s a": attach
+  "C-x b": status
+  "C-x c": ""
+)",
+        "keybindings.yml");
+  const auto bindings = tui::load_keybindings(directory);
+  ASSERT_TRUE(bindings) << bindings.error();
+  EXPECT_EQ(bindings->at("F2"), "config");
+  EXPECT_EQ(bindings->at("M-s a"), "attach");
+  EXPECT_EQ(bindings->at("C-x b"), "status");
+  EXPECT_EQ(bindings->at("C-x C-b"), "sessions");
+  EXPECT_FALSE(bindings->contains("C-x c"));
+}
+
+TEST_F(AgentConfig, RejectsInvalidKeybindingFiles) {
+  for (const auto yaml : {
+           "bindings: [",
+           "bindings: {F2: made-up-command}",
+           "bindings: {C-x: config}",
+           "bindings: {C-a: config}",
+           "bindings: {M-x: config}",
+           "bindings: {'b c': config}",
+           "bindings: {'F2 a b': config}",
+           "bindings: {'F2 C-g': config}",
+       }) {
+    SCOPED_TRACE(yaml);
+    write(yaml, "keybindings.yml");
+    EXPECT_FALSE(tui::load_keybindings(directory));
+  }
+}
 
 TEST_F(AgentConfig, LoadsLegacyJson) {
   write(

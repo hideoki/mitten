@@ -277,6 +277,9 @@ On Debian, opening a URL requires `xdg-open` and a graphical browser session.
 | Scroll the conversation | M-v, C-v, Page Up, Page Down, or mouse wheel |
 | Follow new output | M-> or scroll to the end |
 | Open the local command palette | M-x |
+| Browse saved sessions | C-x b or C-x C-b |
+| Close the current session and keep its history | C-x k |
+| Open session settings | C-x c |
 | Complete the selected local command or first agent slash command | Tab |
 | Cancel the current turn | C-g or C-c |
 | Exit and stop the agent | C-x C-c or `M-x quit` |
@@ -295,8 +298,9 @@ between local help and short descriptions of the agent's slash commands.
 C-g to return to the same conversation and draft.
 
 C-g and C-c act on the active view. In the prompt editor or permission
-view they cancel the turn. In the command palette, session browser, settings
-browser, or form they close the view or cancel the form.
+view they cancel the turn. In help, the command palette, the session browser,
+the settings browser, or a form they close the view or cancel the form.
+Escape or C-g clears a pending key sequence.
 
 Use the command palette for mitten commands. For example, use `M-x quit`
 in place of the former `/quit` command. Mitten sends slash commands to the
@@ -311,3 +315,29 @@ the turn and any pending permission requests.
 The transcript stays in memory until you switch conversations or exit. Tool rows
 show the most recent reported status. The status bar shows when the agent is
 ready for another prompt and displays stop reasons such as `cancelled`.
+
+### Custom keybindings
+
+Add a `bindings` map to `~/.config/mitten/keybindings.yml` to bind keys to
+local commands. With an absolute `XDG_CONFIG_HOME`, the path is
+`$XDG_CONFIG_HOME/mitten/keybindings.yml`.
+
+```yaml
+bindings:
+  "F2": config
+  "C-x s": sessions
+  "C-x b": ""
+```
+
+Entries add or replace shortcuts. An empty string removes a default
+shortcut. A shortcut can use a Control or Meta letter (`C-t` or `M-s`), or
+a function key from `F1` to `F12`. A two-key sequence can also use a
+printable ASCII key as its second key. Separate the keys with one space.
+Prompt editing, cancellation and the command palette keep their built-in
+keys. Shortcuts run from the conversation, and the shortcut for `quit`
+also works in other views. Commands that take an argument open the palette
+with their name filled in.
+
+Mitten reads the file at startup. If the file is invalid, mitten uses the
+defaults and shows an error above the prompt. `M-x help` lists the active
+shortcuts.

@@ -13,26 +13,6 @@ using namespace ftxui;
 
 namespace {
 
-constexpr std::array LOCAL_COMMANDS{
-    CommandSuggestion{"help", "Show local commands and keybindings"},
-    CommandSuggestion{"agent-commands", "Browse agent slash commands"},
-    CommandSuggestion{"status", "Show connection and session details"},
-    CommandSuggestion{"sessions", "Browse saved sessions"},
-    CommandSuggestion{"restart-agent", "Restart the agent and reopen the session", true},
-    CommandSuggestion{"new-session", "Start a new conversation in the current directory"},
-    CommandSuggestion{"close-session", "Close the current session and keep its history"},
-    CommandSuggestion{"config", "Change model, mode and session settings"},
-    CommandSuggestion{"tools", "Inspect tool calls, output and diffs"},
-    CommandSuggestion{"plan", "Show the agent's execution plan"},
-    CommandSuggestion{"snippet", "Insert a saved prompt snippet", true},
-    CommandSuggestion{"attach", "Attach a file to the next prompt", true},
-    CommandSuggestion{"detach", "Clear attachments from the next prompt"},
-    CommandSuggestion{"cancel", "Cancel the current turn"},
-    CommandSuggestion{"auth", "List sign-in methods or authenticate with auth ID", true},
-    CommandSuggestion{"logout", "Sign out of the agent"},
-    CommandSuggestion{"quit", "Exit mitten and stop the agent"},
-};
-
 constexpr std::array KEY_HELP{
     CommandSuggestion{"Enter", "Send the prompt"},
     CommandSuggestion{"C-o", "Insert a newline"},
@@ -47,7 +27,6 @@ constexpr std::array KEY_HELP{
     CommandSuggestion{"M-x", "Open local commands"},
     CommandSuggestion{"Tab", "Complete a command"},
     CommandSuggestion{"C-g / C-c", "Cancel the turn"},
-    CommandSuggestion{"C-x C-c", "Exit mitten"},
 };
 
 void help_row(std::vector<Row>& rows, std::string label, std::string_view description, int width, int indent,
@@ -103,6 +82,10 @@ Element Tui::render_help(int width) {
     }
     rows.push_back({});
     rows.push_back({"Keybindings", ACCENT, true});
+    for (const auto& [sequence, command] : keybindings_) {
+      const auto entry = std::ranges::find(LOCAL_COMMANDS, command, &CommandSuggestion::name);
+      help_row(rows, sequence, entry->description, width, indent);
+    }
     for (const auto& entry : KEY_HELP) {
       help_row(rows, std::string(entry.name), entry.description, width, indent);
     }
@@ -231,6 +214,14 @@ std::optional<std::string_view> Tui::snippet_prefix() const {
   const std::string_view query(palette_query_);
   if (separator == std::string::npos || query.substr(0, separator) != "snippet") return std::nullopt;
   return query.substr(separator + 1);
+}
+
+void Tui::open_palette(std::string query) {
+  palette_query_ = std::move(query);
+  palette_cursor_ = static_cast<int>(palette_query_.size());
+  palette_selected_ = 0;
+  snippet_files_.reset();
+  palette_open_ = true;
 }
 
 std::vector<CommandSuggestion> Tui::local_suggestions() {

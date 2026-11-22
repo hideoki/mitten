@@ -1,0 +1,85 @@
+#include "keybindings.hpp"
+
+#include <algorithm>
+#include <glaze/yaml/read.hpp>
+
+#include "tui_commands.hpp"
+
+namespace mitten::tui {
+
+namespace config {
+
+struct KeybindingFile {
+  NamedValues bindings;
+};
+
+}  // namespace config
+
+namespace {
+
+bool valid_stroke(std::string_view stroke, bool allow_printable) {
+  if (stroke.empty()) return false;
+  if (allow_printable && stroke.size() == 1 && stroke.front() >= '!' && stroke.front() <= '~') return true;
+  if (stroke.size() == 3 && (stroke.starts_with("C-") || stroke.starts_with("M-"))) {
+    return stroke.back() >= 'a' && stroke.back() <= 'z';
+  }
+  return stroke.starts_with('F') && ((stroke.size() == 2 && stroke.back() >= '1' && stroke.back() <= '9') ||
+                                     stroke == "F10" || stroke == "F11" || stroke == "F12");
+}
+
+bool valid_sequence(std::string_view sequence) {
+  constexpr std::string_view RESERVED_KEYS[]{
+      "C-a", "C-b", "C-c", "C-d", "C-e", "C-f", "C-g", "C-h", "C-i", "C-j", "C-k",
+      "C-m", "C-n", "C-o", "C-p", "C-v", "C-y", "C-z", "M-b", "M-f", "M-v", "M-x",
+  };
+  const auto separator = sequence.find(' ');
+  const auto first = sequence.substr(0, separator);
+  if (!valid_stroke(first, false) || std::ranges::contains(RESERVED_KEYS, first)) return false;
+  if (separator == std::string_view::npos) return true;
+  const auto second = sequence.substr(separator + 1);
+  return second != "C-g" && second != "C-z" && valid_stroke(second, true);
+}
+
+}  // namespace
+
+NamedValues default_keybindings() {
+  return {{"C-x b", "sessions"},
+          {"C-x C-b", "sessions"},
+          {"C-x k", "close-session"},
+          {"C-x c", "config"},
+          {"C-x C-c", "quit"}};
+}
+
+std::expected<NamedValues, std::string> load_keybindings(const std::filesystem::path& directory) {
+  auto bindings = default_keybindings();
+  const auto path = directory / "keybindings.yml";
+  std::error_code error;
+  const auto status = std::filesystem::symlink_status(path, error);
+  if (error == std::errc::no_such_file_or_directory || (!error && !std::filesystem::exists(status))) return bindings;
+  if (error) return std::unexpected("Could not check keybindings.yml (" + error.message() + ")");
+
+  config::KeybindingFile file;
+  std::string contents;
+  if (const auto read_error = glz::read_file_yaml(file, path.string(), contents)) {
+    return std::unexpected("Could not read keybindings.yml (" + glz::format_error(read_error.ec) + ")");
+  }
+  for (const auto& [sequence, command] : file.bindings) {
+    if (!valid_sequence(sequence)) return std::unexpected("Invalid key sequence in keybindings.yml: " + sequence);
+    if (command.empty()) {
+      bindings.erase(sequence);
+    } else if (std::ranges::contains(LOCAL_COMMANDS, command, &CommandSuggestion::name)) {
+      bindings.insert_or_assign(sequence, command);
+    } else {
+      return std::unexpected("Unknown command in keybindings.yml for " + sequence);
+    }
+  }
+  for (const auto& [sequence, command] : bindings) {
+    if (const auto separator = sequence.find(' ');
+        separator != std::string::npos && bindings.contains(std::string_view(sequence).substr(0, separator))) {
+      return std::unexpected("Key sequence conflicts with its prefix in keybindings.yml: " + sequence);
+    }
+  }
+  return bindings;
+}
+
+}  // namespace mitten::tui

@@ -10,9 +10,11 @@
 #include <utility>
 
 #include "acp_v1.hpp"
+#include "keybindings.hpp"
 #include "prompt_snippet.hpp"
 #include "stdio_transport.hpp"
 #include "tui.hpp"
+#include "tui_commands.hpp"
 #include "tui_transcript.hpp"
 
 namespace mitten::tui {
@@ -25,12 +27,6 @@ using acp_v1::Message;
 using State = acp_v1::Client::State;
 
 inline constexpr auto SPINNER_INTERVAL = std::chrono::milliseconds(120);
-
-struct CommandSuggestion {
-  std::string_view name;
-  std::string_view description;
-  bool accepts_argument = false;
-};
 
 class Tui {
 public:
@@ -119,6 +115,7 @@ private:
   void attach(std::string_view file);
   void run_local_command(std::string_view command, std::string_view argument);
   void open_snippet(const std::filesystem::path& path);
+  void open_palette(std::string query = {});
   std::optional<std::string_view> snippet_prefix() const;
   void handle_palette(ftxui::Event event);
   bool terminal_auth_available() const;
@@ -129,6 +126,7 @@ private:
   void submit();
   void insert_draft(std::string_view text);
   bool handle(ftxui::Event event);
+  bool handle_keybinding(const ftxui::Event& event, bool local_allowed);
   static int move_selection(const ftxui::Event& event, int selected, int count, int page_size);
   void move_choice(int step);
   void handle_sessions(const ftxui::Event& event);
@@ -190,7 +188,9 @@ private:
   std::optional<std::uint64_t> permission_sequence_;
   std::optional<int> permission_choice_;
   bool reveal_choice_ = false;
-  bool ctrl_x_ = false;
+  NamedValues keybindings_ = default_keybindings();
+  std::string pending_key_;
+  std::string binding_notice_;
   std::atomic_bool animate_status_ = false;
 };
 

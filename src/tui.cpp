@@ -18,6 +18,14 @@ Tui::Tui(AgentCommand command, LoadAgentCommand load_command, std::string cwd, s
                  [this] { screen_.PostEvent(Event::Custom); }),
       client_(make_client(std::move(cwd), resume_id, command_.session)),
       restart_session_(resume_id.empty() ? std::nullopt : std::optional{std::move(resume_id)}) {
+  if (const auto directory = agent_config_directory()) {
+    auto bindings = load_keybindings(*directory);
+    if (bindings) {
+      keybindings_ = std::move(*bindings);
+    } else {
+      binding_notice_ = std::move(bindings.error());
+    }
+  }
   screen_.ForceHandleCtrlC(false);
   auto options = InputOption::Default();
   options.cursor_position = &cursor_;

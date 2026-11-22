@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <array>
 #include <utility>
 
 #include "tui_app.hpp"
@@ -6,6 +7,28 @@
 namespace mitten::tui {
 
 using namespace ftxui;
+
+namespace {
+
+std::string keybinding_stroke(const Event& event) {
+  const auto& input = event.input();
+  if (input.size() == 1) {
+    const char ch = input.front();
+    if (ch >= 1 && ch <= 26) return "C-" + std::string(1, static_cast<char>('a' + ch - 1));
+    if (event.is_character() && ch >= '!' && ch <= '~') return input;
+  }
+  if (input.size() == 2 && input.front() == '\x1b' && input.back() >= 'a' && input.back() <= 'z') {
+    return "M-" + input.substr(1);
+  }
+  static const std::array function_keys{Event::F1, Event::F2, Event::F3, Event::F4,  Event::F5,  Event::F6,
+                                        Event::F7, Event::F8, Event::F9, Event::F10, Event::F11, Event::F12};
+  if (const auto key = std::ranges::find(function_keys, event); key != function_keys.end()) {
+    return "F" + std::to_string(key - function_keys.begin() + 1);
+  }
+  return {};
+}
+
+}  // namespace
 
 int Tui::move_selection(const Event& event, int selected, int count, int page_size) {
   if (event == Event::ArrowUp || event == Event::CtrlP) --selected;
@@ -150,28 +173,58 @@ void Tui::handle_help(const Event& event, int scroll) {
   }
 }
 
+bool Tui::handle_keybinding(const Event& event, bool local_allowed) {
+  if (event.is_mouse() || event.is_cursor_position() || event.is_cursor_shape()) return false;
+  const auto stroke = keybinding_stroke(event);
+  if (!stroke.empty() || event.is_character() || event == Event::Escape) binding_notice_.clear();
+  const auto first = std::exchange(pending_key_, {});
+  const auto sequence = first.empty() ? stroke : first + " " + stroke;
+  if (const auto binding = keybindings_.find(sequence);
+      binding != keybindings_.end() && (local_allowed || binding->second == "quit")) {
+    const auto command = std::ranges::find(LOCAL_COMMANDS, binding->second, &CommandSuggestion::name);
+    if (command->accepts_argument) {
+      open_palette(binding->second + " ");
+    } else {
+      run_local_command(command->name, {});
+    }
+    return true;
+  }
+  if (!first.empty()) {
+    if (event != Event::Escape && event != Event::CtrlG && event != Event::CtrlC) {
+      binding_notice_ = "Unbound key sequence " + (stroke.empty() ? first : sequence);
+    }
+    return true;
+  }
+  if (stroke.empty()) return false;
+  const auto prefix = stroke + " ";
+  for (auto binding = keybindings_.lower_bound(prefix);
+       binding != keybindings_.end() && binding->first.starts_with(prefix); ++binding) {
+    if (local_allowed || binding->second == "quit") {
+      pending_key_ = stroke;
+      return true;
+    }
+  }
+  return false;
+}
+
 bool Tui::handle(Event event) {
   update();
-  if (event == Event::Custom) {
-    return true;
-  }
-  if (event == Event::CtrlX) {
-    ctrl_x_ = true;
-    return true;
-  }
-  if (std::exchange(ctrl_x_, false) && event == Event::CtrlC) {
-    screen_.Exit();
-    return true;
-  }
-  if (const auto* url = client_.url_elicitation(); url && !client_.permission()) {
+  if (event == Event::Custom) return true;
+  const auto* permission = client_.permission();
+  const auto* url = client_.url_elicitation();
+  auto* editor = active_form_editor();
+  const bool modal =
+      permission || url || editor || auth_review_ || session_browser_ || config_browser_ || tool_browser_ || help_view_;
+  if (handle_keybinding(event, !modal && !palette_open_)) return true;
+  if (url && !permission) {
     handle_url(event, *url);
     return true;
   }
-  if (auto* editor = active_form_editor(); editor && !client_.permission()) {
+  if (editor && !permission) {
     handle_form(event, *editor);
     return true;
   }
-  if (auth_review_ && !client_.permission()) {
+  if (auth_review_ && !permission) {
     handle_auth_review(event);
     return true;
   }
@@ -183,17 +236,13 @@ bool Tui::handle(Event event) {
     handle_config(event);
     return true;
   }
-  if (!client_.permission() && !tool_browser_ && !help_view_) {
+  if (!modal) {
     if (palette_open_) {
       handle_palette(event);
       return true;
     }
     if (event == Event::AltX) {
-      palette_query_.clear();
-      palette_cursor_ = 0;
-      palette_selected_ = 0;
-      snippet_files_.reset();
-      palette_open_ = true;
+      open_palette();
       return true;
     }
   }

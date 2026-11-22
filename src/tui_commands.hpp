@@ -1,0 +1,34 @@
+#pragma once
+
+#include <array>
+#include <string_view>
+
+namespace mitten::tui {
+
+struct CommandSuggestion {
+  std::string_view name;
+  std::string_view description;
+  bool accepts_argument = false;
+};
+
+inline constexpr std::array LOCAL_COMMANDS{
+    CommandSuggestion{"help", "Show local commands and keybindings"},
+    CommandSuggestion{"agent-commands", "Browse agent slash commands"},
+    CommandSuggestion{"status", "Show connection and session details"},
+    CommandSuggestion{"sessions", "Browse saved sessions"},
+    CommandSuggestion{"restart-agent", "Restart the agent and reopen the session", true},
+    CommandSuggestion{"new-session", "Start a new conversation in the current directory"},
+    CommandSuggestion{"close-session", "Close the current session and keep its history"},
+    CommandSuggestion{"config", "Change model, mode and session settings"},
+    CommandSuggestion{"tools", "Inspect tool calls, output and diffs"},
+    CommandSuggestion{"plan", "Show the agent's execution plan"},
+    CommandSuggestion{"snippet", "Insert a saved prompt snippet", true},
+    CommandSuggestion{"attach", "Attach a file to the next prompt", true},
+    CommandSuggestion{"detach", "Clear attachments from the next prompt"},
+    CommandSuggestion{"cancel", "Cancel the current turn"},
+    CommandSuggestion{"auth", "List sign-in methods or authenticate with auth ID", true},
+    CommandSuggestion{"logout", "Sign out of the agent"},
+    CommandSuggestion{"quit", "Exit mitten and stop the agent"},
+};
+
+}  // namespace mitten::tui
