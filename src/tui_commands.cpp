@@ -263,7 +263,7 @@ void Tui::open_snippet(const std::filesystem::path& path) {
 void Tui::edit_prompt() {
   std::expected<std::string, std::string> edited;
   animate_status_ = false;
-  screen_.WithRestoredIO([&] { edited = edit_prompt_in_editor(draft_); })();
+  screen_.WithRestoredIO([&] { edited = edit_prompt_in_editor(draft_, settings_.editor); })();
   if (!edited) {
     say(std::move(edited.error()));
     return;

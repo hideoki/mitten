@@ -15,6 +15,8 @@
 namespace mitten {
 namespace config {
 
+using Command = std::variant<std::string, std::vector<std::string>>;
+
 struct Preset {
   std::string command;
   std::vector<std::string> args;
@@ -29,6 +31,9 @@ struct File {
   std::optional<std::map<std::string, Preset, std::less<>>> agents;
   std::optional<std::string> spinner_type;
   std::optional<int> acp_version;
+  std::optional<Command> editor;
+  std::optional<Command> pager;
+  std::optional<Command> open_url_command;
 };
 
 }  // namespace config
@@ -46,7 +51,8 @@ template <>
 struct glz::meta<mitten::config::File> {
   using T = mitten::config::File;
   static constexpr auto value =
-      glz::object("agents", &T::agents, "spinner-type", &T::spinner_type, "acp-version", &T::acp_version);
+      glz::object("agents", &T::agents, "spinner-type", &T::spinner_type, "acp-version", &T::acp_version, "editor",
+                  &T::editor, "pager", &T::pager, "open-url-cmnd", &T::open_url_command);
 };
 
 namespace mitten {
@@ -61,6 +67,17 @@ struct ConfigReadOptions : glz::opts {
 };
 
 bool has_nul(std::string_view value) { return value.contains('\0'); }
+
+bool assign_command(std::vector<std::string>& argv, std::optional<config::Command> command) {
+  if (!command) return true;
+  if (auto* executable = std::get_if<std::string>(&*command)) {
+    argv.push_back(std::move(*executable));
+  } else {
+    argv = std::get<std::vector<std::string>>(std::move(*command));
+  }
+  return !argv.empty() && argv.front().find_first_not_of(" \t\r\n") != std::string::npos &&
+         !std::ranges::any_of(argv, has_nul);
+}
 
 bool valid_environment(const NamedValues& env) {
   return std::ranges::all_of(env, [](const auto& entry) {
@@ -196,7 +213,7 @@ std::expected<AppSettings, std::string> load_app_settings(const std::filesystem:
       return std::unexpected("Could not create " + path.string() + " (" + error.message() + ")");
     }
   }
-  const auto config = read_config_file(path);
+  auto config = read_config_file(path);
   if (!config) return std::unexpected(config.error());
   AppSettings settings;
   settings.acp_version = config->acp_version.value_or(settings.acp_version);
@@ -209,6 +226,15 @@ std::expected<AppSettings, std::string> load_app_settings(const std::filesystem:
     settings.spinner_type = SpinnerType::Circle;
   } else if (spinner && spinner != "braille") {
     return std::unexpected("Invalid spinner-type in " + path.string() + ". Use braille, line, or circle.");
+  }
+  if (!assign_command(settings.editor, std::move(config->editor))) {
+    return std::unexpected("Invalid editor command in " + path.string());
+  }
+  if (!assign_command(settings.pager, std::move(config->pager))) {
+    return std::unexpected("Invalid pager command in " + path.string());
+  }
+  if (!assign_command(settings.open_url_command, std::move(config->open_url_command))) {
+    return std::unexpected("Invalid open-url-cmnd in " + path.string());
   }
   return settings;
 }
@@ -223,7 +249,10 @@ std::expected<AgentCommand, std::string> load_agent_preset(const std::filesystem
 
     auto config = read_config_file(path);
     if (!config) return std::unexpected(config.error());
-    if (filename == CONFIG_YML && !config->agents && (config->spinner_type || config->acp_version)) continue;
+    if (filename == CONFIG_YML && !config->agents &&
+        (config->spinner_type || config->acp_version || config->editor || config->pager || config->open_url_command)) {
+      continue;
+    }
     if (config->agents) {
       const auto found = config->agents->find(name);
       if (found != config->agents->end()) return make_agent_command(std::move(found->second), name);

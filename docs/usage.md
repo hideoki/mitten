@@ -103,6 +103,20 @@ the default animation.
 Add `acp-version: 2` to try ACP v2 on startup. The default is `1`. For a
 single launch, use `mitten --acp-version 1 PRESET` or `mitten --acp-version 2 PRESET`.
 
+Set `editor`, `pager`, or `open-url-cmnd` to choose the external commands.
+Use a string for an executable without arguments or a list with the
+executable followed by each argument. Mitten passes the file path or URL
+as the final argument.
+
+```yaml
+editor: [code, --wait]
+pager: [less, -R]
+open-url-cmnd: open
+```
+
+The URL opener in this example is for macOS. Mitten uses `open` on macOS
+and `xdg-open` on Debian by default. The opener runs in the background.
+
 ## Agent presets
 
 Add presets to the `agents` section of `config.yml`.
@@ -310,7 +324,7 @@ between the reply and the entire conversation, and Enter to open the file.
 The list retains the selected entry after the pager exits. Escape returns
 to the conversation and its current draft.
 
-Mitten opens files with `$PAGER`, or `less` if `$PAGER` is unset or empty.
+Mitten opens files with the `pager` setting, then `$PAGER`, then `less`.
 It resolves relative paths from the session's working directory. The list
 includes inline Markdown links to local paths and local `file://` URLs.
 Links can include a line suffix such as `src/main.cpp:42` or `src/main.cpp#L42`.
@@ -378,9 +392,10 @@ C-c from anywhere in the form to cancel it.
 
 When the agent asks you to open a URL, review the requesting agent, host, and
 full URL. Use Page Up and Page Down to scroll if needed. Press `o` to open
-the URL in your default browser, `d` to decline, or Escape to cancel. The
-agent may report completion after you finish the interaction in the browser.
-On Debian, opening a URL requires `xdg-open` and a graphical browser session.
+the URL with `open-url-cmnd` or the default browser, `d` to decline, or Escape
+to cancel. The agent may report completion after you finish the interaction in
+the browser.
+The default opener on Debian requires `xdg-open` and a graphical browser session.
 
 ## Edit a prompt in an external editor
 
@@ -389,9 +404,8 @@ editor. Paste or edit multiple lines there, then save and exit to return
 the text to mitten. Press Enter to send it. If the editor exits with an
 error or the file cannot be read, mitten keeps the original draft.
 
-Mitten uses `VISUAL`, then `EDITOR`, then `vi`. The editor command can
-include arguments. Use an editor command that waits for editing to finish
-before it exits.
+Mitten uses the `editor` setting, then `VISUAL`, then `EDITOR`, then `vi`.
+Use an editor command that waits for editing to finish before it exits.
 
 ## Recall a prompt
 

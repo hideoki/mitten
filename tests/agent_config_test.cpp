@@ -57,6 +57,34 @@ TEST_F(AgentConfig, ReadsTheAcpVersionAlongsideOtherSettings) {
   EXPECT_TRUE(invalid.error().contains("Invalid acp-version"));
 }
 
+TEST_F(AgentConfig, LoadsExternalCommandsAsExecutableNamesAndArgumentLists) {
+  write(R"(
+editor: "/path with spaces/editor"
+pager: [less, -R, "", "two words"]
+open-url-cmnd:
+  - open
+  - -a
+  - "Example Browser"
+)",
+        "config.yml");
+  const auto settings = load_app_settings(directory);
+  ASSERT_TRUE(settings) << settings.error();
+  EXPECT_EQ(settings->editor, (std::vector<std::string>{"/path with spaces/editor"}));
+  EXPECT_EQ(settings->pager, (std::vector<std::string>{"less", "-R", "", "two words"}));
+  EXPECT_EQ(settings->open_url_command, (std::vector<std::string>{"open", "-a", "Example Browser"}));
+}
+
+TEST_F(AgentConfig, RejectsInvalidExternalCommands) {
+  for (const auto [yaml, key] : {std::pair{"editor: []", "editor"}, std::pair{"pager: ['', -R]", "pager"},
+                                 std::pair{R"(open-url-cmnd: [open, "invalid\0arg"])", "open-url-cmnd"}}) {
+    SCOPED_TRACE(key);
+    write(yaml, "config.yml");
+    const auto settings = load_app_settings(directory);
+    ASSERT_FALSE(settings);
+    EXPECT_TRUE(settings.error().contains(key));
+  }
+}
+
 TEST_F(AgentConfig, ReadsSpinnerTypesAlongsideAgentPresets) {
   for (const auto [name, type] : {std::pair{"braille", SpinnerType::Braille}, std::pair{"line", SpinnerType::Line},
                                   std::pair{"circle", SpinnerType::Circle}}) {
@@ -190,6 +218,11 @@ TEST_F(AgentConfig, KeepsLegacyPresetsAfterCreatingTheConfigYml) {
   const auto version_only = load_agent_preset(directory, "demo");
   ASSERT_TRUE(version_only) << version_only.error();
   EXPECT_EQ(version_only->argv, (std::vector<std::string>{"json-agent"}));
+
+  write("editor: vi\n", "config.yml");
+  const auto editor_only = load_agent_preset(directory, "demo");
+  ASSERT_TRUE(editor_only) << editor_only.error();
+  EXPECT_EQ(editor_only->argv, (std::vector<std::string>{"json-agent"}));
 
   write("agents: {demo: {command: yaml-agent}}\n", "config.yaml");
   const auto yaml_preset = load_agent_preset(directory, "demo");

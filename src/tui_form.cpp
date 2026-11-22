@@ -23,12 +23,20 @@ using namespace ftxui;
 
 namespace {
 
-std::expected<void, std::string> open_browser(std::string url) {
+std::expected<void, std::string> open_browser(std::span<const std::string> opener, std::string url) {
 #if defined(__APPLE__)
-  std::string opener = "/usr/bin/open";
+  constexpr auto DEFAULT_OPENER = "/usr/bin/open";
 #else
-  std::string opener = "/usr/bin/xdg-open";
+  constexpr auto DEFAULT_OPENER = "/usr/bin/xdg-open";
 #endif
+  std::vector<std::string> command(opener.begin(), opener.end());
+  if (command.empty()) command.emplace_back(DEFAULT_OPENER);
+  command.push_back(std::move(url));
+  std::vector<char*> args;
+  args.reserve(command.size() + 1);
+  for (auto& arg : command) args.push_back(arg.data());
+  args.push_back(nullptr);
+
   posix_spawn_file_actions_t files;
   if (const auto error = posix_spawn_file_actions_init(&files)) {
     return std::unexpected("Could not prepare the browser launcher: " + std::generic_category().message(error));
@@ -38,9 +46,8 @@ std::expected<void, std::string> open_browser(std::string url) {
     error = posix_spawn_file_actions_addopen(&files, fd, "/dev/null", fd == STDIN_FILENO ? O_RDONLY : O_WRONLY, 0);
     if (error) break;
   }
-  char* args[]{opener.data(), url.data(), nullptr};
   pid_t pid{};
-  if (!error) error = posix_spawn(&pid, opener.c_str(), &files, nullptr, args, environ);
+  if (!error) error = posix_spawnp(&pid, args.front(), &files, nullptr, args.data(), environ);
   posix_spawn_file_actions_destroy(&files);
   if (error) return std::unexpected("Could not start the browser launcher: " + std::generic_category().message(error));
 
@@ -210,7 +217,7 @@ void Tui::handle_url(const Event& event, const acp_v1::UrlElicitation& request) 
   } else if (event == Event::Character('d')) {
     action = FormAction::Decline;
   } else if (event == Event::Character('o') && review.reviewed) {
-    if (const auto result = open_browser(request.url); !result) {
+    if (const auto result = open_browser(settings_.open_url_command, request.url); !result) {
       review.error = result.error();
       return;
     }

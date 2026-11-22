@@ -42,6 +42,9 @@ enum class SpinnerType { Braille, Line, Circle };
 struct AppSettings {
   SpinnerType spinner_type = SpinnerType::Braille;
   int acp_version = 1;
+  std::vector<std::string> editor{};
+  std::vector<std::string> pager{};
+  std::vector<std::string> open_url_command{};
 };
 
 std::expected<std::filesystem::path, std::string> agent_config_directory();

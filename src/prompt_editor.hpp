@@ -1,11 +1,13 @@
 #pragma once
 
 #include <expected>
+#include <span>
 #include <string>
 #include <string_view>
 
 namespace mitten {
 
-std::expected<std::string, std::string> edit_prompt_in_editor(std::string_view draft, std::string_view editor = {});
+std::expected<std::string, std::string> edit_prompt_in_editor(std::string_view draft,
+                                                              std::span<const std::string> editor = {});
 
 }  // namespace mitten

@@ -7,20 +7,30 @@
 namespace mitten::tui {
 namespace {
 
-std::expected<void, std::string> open_in_pager(std::string_view cwd, const MarkdownFileLink& link) {
+std::expected<void, std::string> open_in_pager(std::string_view cwd, const MarkdownFileLink& link,
+                                               std::span<const std::string> pager_args) {
   std::error_code error;
   const auto file = std::filesystem::canonical(std::filesystem::path(cwd) / link.path, error);
   if (error || !std::filesystem::is_regular_file(file, error)) {
     return std::unexpected("Could not open a regular file at " + link.path.string());
   }
 
-  const auto* configured = std::getenv("PAGER");
-  std::string_view pager = configured ? configured : "";
-  const auto start = pager.find_first_not_of(" \t");
-  pager = start == std::string_view::npos ? "less" : pager.substr(start);
-  AgentCommand command{{"/bin/sh", "-c", std::string(pager) + " \"$@\"", "mitten-pager"}, {}};
-  const auto executable = std::filesystem::path(pager.substr(0, pager.find_first_of(" \t"))).filename();
-  if (link.line && executable == "less") command.argv.push_back("+" + std::to_string(*link.line));
+  AgentCommand command;
+  std::string_view executable;
+  if (pager_args.empty()) {
+    const auto* configured = std::getenv("PAGER");
+    std::string_view pager = configured ? configured : "";
+    const auto start = pager.find_first_not_of(" \t");
+    pager = start == std::string_view::npos ? "less" : pager.substr(start);
+    executable = pager.substr(0, pager.find_first_of(" \t"));
+    command.argv = {"/bin/sh", "-c", std::string(pager) + " \"$@\"", "mitten-pager"};
+  } else {
+    executable = pager_args.front();
+    command.argv.assign(pager_args.begin(), pager_args.end());
+  }
+  if (link.line && std::filesystem::path(executable).filename() == "less") {
+    command.argv.push_back("+" + std::to_string(*link.line));
+  }
   command.argv.push_back(file.string());
   return run_interactive_command(std::move(command), "Pager");
 }
@@ -55,7 +65,7 @@ void Tui::handle_links(const ftxui::Event& event) {
     const auto& link = links[browser.selected];
     std::expected<void, std::string> opened;
     const auto cwd = client_.cwd();
-    screen_.WithRestoredIO([&] { opened = open_in_pager(cwd, link); })();
+    screen_.WithRestoredIO([&] { opened = open_in_pager(cwd, link, settings_.pager); })();
     browser.error = opened ? std::string{} : std::move(opened.error());
   }
 }

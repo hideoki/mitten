@@ -69,8 +69,8 @@ int main(int argc, char** argv) {
 
   mitten::AppSettings settings;
   if (const auto directory = mitten::agent_config_directory()) {
-    if (const auto loaded = mitten::load_app_settings(*directory)) {
-      settings = *loaded;
+    if (auto loaded = mitten::load_app_settings(*directory)) {
+      settings = std::move(*loaded);
     } else {
       std::cerr << "mitten: " << loaded.error() << '\n';
     }
@@ -106,5 +106,5 @@ int main(int argc, char** argv) {
   }
 
   return mitten::run_tui(std::move(*command), std::move(load_command), cwd.string(), std::move(args.resume.value()),
-                         std::move(args.protocol_log.value()), settings);
+                         std::move(args.protocol_log.value()), std::move(settings));
 }
