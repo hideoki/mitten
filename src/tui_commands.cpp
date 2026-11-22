@@ -99,7 +99,7 @@ Element Tui::render_help(int width) {
 }
 
 void Tui::attach(std::string_view file) {
-  if (client_.state() != State::Ready) {
+  if (!client_.can_submit()) {
     say("Wait until the agent is ready to attach a file.");
     return;
   }

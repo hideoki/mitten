@@ -110,8 +110,12 @@ std::optional<std::string> url_host(std::string_view url) {
 
 using namespace wire;
 
+bool Client::can_submit() const {
+  return state_ == State::Ready || (use_v2_ && (state_ == State::Running || state_ == State::Cancelling));
+}
+
 bool Client::submit(std::string prompt, std::span<const Content> attachments) {
-  if (state_ != State::Ready) {
+  if (!can_submit()) {
     report("Agent is not ready for a prompt");
     return false;
   }
@@ -125,7 +129,8 @@ bool Client::submit(std::string prompt, std::span<const Content> attachments) {
     params.prompt.push_back(Content{"text", prompt, {}});
   }
   for (const auto& attachment : attachments) params.prompt.push_back(attachment);
-  if (!request("session/prompt", params)) {
+  std::optional<rpc::Id> prompt_id;
+  if (!request("session/prompt", params, use_v2_ ? prompt_id : pending_)) {
     report("Could not send prompt. Agent connection is closed or the message exceeds the transport limit.");
     return false;
   }
@@ -134,7 +139,7 @@ bool Client::submit(std::string prompt, std::span<const Content> attachments) {
     prompt += "[Attached: " + attachment.name.value_or(attachment.mime_type.value_or(attachment.type)) + "]";
   }
   if (use_v2_) {
-    track_v2_prompt(std::move(prompt));
+    track_v2_prompt(std::move(*prompt_id), std::move(prompt));
     return true;
   }
   turn_tools_.clear();

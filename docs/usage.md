@@ -44,6 +44,15 @@ sessions, editing session settings, and attaching files. It also displays
 reported context usage, plans, and agent commands. Use v1 for preset session
 options, sign-in, and tool interactions.
 
+With ACP v2, press Enter to send follow-up prompts while the agent is working.
+The agent can insert a follow-up immediately or hold it and insert it later
+in arrival order. The indicator next to the prompt counts submissions still
+awaiting an acceptance response. A prompt appears in the conversation when
+the agent reports its insertion. Press C-g to cancel foreground work and
+withdraw prompts that the agent received before cancellation and has yet to
+insert. If the connection drops, Mitten displays unanswered prompts so you
+can check the session before trying again.
+
 Use `M-x auth` to list the agent's sign-in methods and `M-x auth ID` to select
 one. If the agent offers no method, sign in with the agent directly and use
 `M-x restart-agent`.

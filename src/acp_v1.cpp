@@ -506,6 +506,7 @@ void Client::clear_session_data() {
   v2_stop_reason_.clear();
   v2_cancelling_ = false;
   v2_waiting_for_work_ = false;
+  v2_prompts_.clear();
 }
 
 void Client::session_setup_failed(std::string error) {
@@ -910,10 +911,10 @@ void Client::on_response(const rpc::Incoming& message) {
 void Client::transport_error() { disconnected("Could not send a JSON-RPC message to the agent"); }
 
 void Client::disconnected(std::string reason) {
-  if (v2_pending_prompt_) {
-    report("The agent may have received this prompt. Check its session before retrying:\n" + *v2_pending_prompt_);
-    v2_pending_prompt_.reset();
+  for (const auto& [id, prompt] : v2_prompts_) {
+    report("The agent may have received this prompt. Check its session before retrying:\n" + prompt.text);
   }
+  v2_prompts_.clear();
   state_ = State::Failed;
   status_ = "Disconnected";
   pending_.reset();

@@ -204,7 +204,9 @@ public:
   void start_v1_fallback();
   int protocol_version() const { return use_v2_ ? 2 : 1; }
   std::optional<std::string> reconnect_after_terminal_authentication();
+  bool can_submit() const;
   bool submit(std::string prompt, std::span<const Content> attachments = {});
+  std::size_t pending_prompt_count() const { return v2_prompts_.size(); }
   void cancel();
   void authenticate(std::string_view method);
   void logout();
@@ -290,9 +292,10 @@ private:
   void open_v2_session();
   void receive_v2(std::string_view line);
   void on_v2_response(const rpc::Incoming& message);
+  bool on_v2_prompt_response(const rpc::Incoming& message);
   void on_v2_session_setup(const rpc::Incoming& message);
   void on_v2_update(const SessionUpdate& update, bool replaying = false);
-  void track_v2_prompt(std::string prompt);
+  void track_v2_prompt(rpc::Id id, std::string prompt);
   void cancel_v2();
   void refresh_v2_turn_state();
   void on_prompt_response(std::string_view payload);
@@ -352,7 +355,12 @@ private:
   bool v1_fallback_requested_ = false;
   enum class Foreground { Idle, Running, RequiresAction, Unknown };
   Foreground foreground_ = Foreground::Idle;
-  std::optional<std::string> v2_pending_prompt_;
+  struct PendingPrompt {
+    std::string text;
+    bool awaiting_activity;
+    bool cancel_requested = false;
+  };
+  std::map<rpc::Id, PendingPrompt> v2_prompts_;
   bool v2_waiting_for_work_ = false;
   bool v2_cancelling_ = false;
   std::string v2_stop_reason_;

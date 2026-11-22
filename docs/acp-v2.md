@@ -51,7 +51,10 @@ identifies the inserted message with `messageId`. The echo, output, and final
 by RPC ID, display the agent's user message once by `(sessionId, messageId)`,
 and drive foreground activity from `state_update`. A pre-insertion rejection
 comes through the prompt response. A failure after insertion is reported with
-the idle state. Keep the first UI limited to one outstanding local submission.
+the idle state. Allow multiple outstanding submissions during foreground work.
+The agent decides when each follow-up is inserted. Track cancellation against
+the requests sent before `session/cancel` while processing later submissions
+independently.
 [Current turn handler](../src/acp_v1_turn.cpp), [v2 prompt lifecycle](https://agentclientprotocol.com/protocol/v2/prompt-lifecycle).
 
 Use session-scoped message and tool IDs to find earlier transcript entries

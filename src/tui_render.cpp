@@ -472,6 +472,9 @@ std::string Tui::view_hint(bool palette) {
     if (!hint.empty()) hint += " · ";
     hint += detail;
   };
+  if (const auto pending = client_.pending_prompt_count(); pending > 0) {
+    append(std::format("{} awaiting acceptance", pending));
+  }
   if (!attachments_.empty()) append(std::format("{} attached", attachments_.size()));
   if (!transcript_.following()) append("M-> follow new output");
   return hint;

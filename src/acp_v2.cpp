@@ -246,13 +246,13 @@ void Client::receive_v2(std::string_view line) {
                     .error = std::move(envelope->error)});
   } else if (valid_version && envelope->id.str == "null" && envelope->error && !has_result) {
     report(error_text(*envelope->error));
-  } else if (id && pending_ == *id) {
+  } else if (id && (pending_ == *id || v2_prompts_.contains(*id))) {
     disconnected("Invalid ACP v2 JSON-RPC response.");
   }
 }
 
 void Client::on_v2_response(const rpc::Incoming& message) {
-  if (on_recent_sessions_response(message)) return;
+  if (on_recent_sessions_response(message) || on_v2_prompt_response(message)) return;
   if (!pending_ || message.id != pending_) return;
   pending_.reset();
 
@@ -317,28 +317,35 @@ void Client::on_v2_response(const rpc::Incoming& message) {
   }
   if (state_ == State::SettingConfig) {
     on_config_response(message);
-    return;
   }
+}
+
+bool Client::on_v2_prompt_response(const rpc::Incoming& message) {
+  if (!message.id) return false;
+  const auto pending = v2_prompts_.find(*message.id);
+  if (pending == v2_prompts_.end()) return false;
+  const auto& prompt = pending->second;
 
   if (message.error) {
-    v2_waiting_for_work_ = false;
-    if (message.error->code == -32800 && (v2_cancelling_ || v2_stop_reason_ == "cancelled")) {
+    if (message.error->code == -32800 && prompt.cancel_requested) {
       if (foreground_ == Foreground::Idle && v2_stop_reason_.empty()) v2_stop_reason_ = "cancelled";
     } else {
-      auto error = error_text(*message.error);
-      if (v2_pending_prompt_) error += "\nRejected prompt:\n" + *v2_pending_prompt_;
-      report(std::move(error));
+      report(error_text(*message.error) + "\nRejected prompt:\n" + prompt.text);
     }
-    if (foreground_ == Foreground::Idle) v2_cancelling_ = false;
   } else if (const auto result = rpc::read<v2::PromptResult>(message.result.str);
              !result || result->message_id.empty()) {
     disconnected("Invalid session/prompt response");
-    return;
-  } else if (foreground_ == Foreground::Idle && !v2_waiting_for_work_) {
+    return true;
+  } else if (prompt.awaiting_activity && !prompt.cancel_requested) {
+    v2_waiting_for_work_ = true;
+  }
+  v2_prompts_.erase(pending);
+  if (v2_cancelling_ && foreground_ == Foreground::Idle &&
+      std::ranges::none_of(v2_prompts_, [](const auto& entry) { return entry.second.cancel_requested; })) {
     v2_cancelling_ = false;
   }
-  v2_pending_prompt_.reset();
   refresh_v2_turn_state();
+  return true;
 }
 
 void Client::on_v2_session_setup(const rpc::Incoming& message) {
@@ -404,21 +411,26 @@ void Client::replace_v2_commands(const std::vector<rpc::Raw>& commands) {
   }
 }
 
-void Client::track_v2_prompt(std::string prompt) {
-  v2_pending_prompt_ = std::move(prompt);
-  v2_stop_reason_.clear();
-  // The acceptance response can arrive before the first foreground state update.
-  v2_waiting_for_work_ = true;
+void Client::track_v2_prompt(rpc::Id id, std::string prompt) {
+  const bool idle = foreground_ == Foreground::Idle;
+  // An accepted prompt sent while idle can precede the first foreground update.
+  v2_prompts_.emplace(std::move(id), PendingPrompt{std::move(prompt), idle});
+  if (idle && !v2_cancelling_) v2_stop_reason_.clear();
   refresh_v2_turn_state();
 }
 
 void Client::cancel_v2() {
-  if (state_ != State::Running) return;
+  const bool new_input = v2_waiting_for_work_ || std::ranges::any_of(v2_prompts_, [](const auto& entry) {
+                           return !entry.second.cancel_requested;
+                         });
+  if (state_ != State::Running && !(state_ == State::Cancelling && new_input)) return;
   if (!send(rpc::Request<wire::SessionId>{.id = {}, .method = "session/cancel", .params = {session_id_}})) {
     transport_error();
     return;
   }
-  v2_cancelling_ = true;
+  for (auto& [id, prompt] : v2_prompts_) prompt.cancel_requested = true;
+  v2_waiting_for_work_ = false;
+  v2_cancelling_ = foreground_ != Foreground::Idle || !v2_prompts_.empty();
   refresh_v2_turn_state();
 }
 
@@ -426,11 +438,11 @@ void Client::refresh_v2_turn_state() {
   if (v2_cancelling_) {
     state_ = State::Cancelling;
     status_ = "Cancelling";
-  } else if (foreground_ != Foreground::Idle || v2_waiting_for_work_ || v2_pending_prompt_) {
+  } else if (foreground_ != Foreground::Idle || v2_waiting_for_work_ || !v2_prompts_.empty()) {
     state_ = State::Running;
     switch (foreground_) {
       case Foreground::Idle:
-        status_ = v2_pending_prompt_ ? "Submitting prompt" : "Waiting for agent";
+        status_ = v2_prompts_.empty() ? "Waiting for agent" : "Submitting prompt";
         break;
       case Foreground::Running:
         status_ = "Running";
@@ -483,6 +495,7 @@ void Client::on_v2_update(const SessionUpdate& update, bool replaying) {
                     : state->state == "requires_action" ? Foreground::RequiresAction
                                                         : Foreground::Unknown;
       v2_waiting_for_work_ = false;
+      for (auto& [id, prompt] : v2_prompts_) prompt.awaiting_activity = false;
     }
     if (state_ == State::Ready || state_ == State::Running || state_ == State::Cancelling) {
       refresh_v2_turn_state();

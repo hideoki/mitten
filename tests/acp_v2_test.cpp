@@ -167,15 +167,20 @@ TEST_F(AcpV2, AdoptsReplayedHistoryAndPostReplayForegroundStateTogether) {
   update(R"({"sessionUpdate":"state_update","state":"running"})", "past");
   EXPECT_EQ(client.session_id(), "session");
   EXPECT_TRUE(client.take_events().empty());
+  EXPECT_FALSE(client.can_submit());
   reply("{}");
 
   EXPECT_EQ(client.session_id(), "past");
   EXPECT_EQ(client.cwd(), "/old");
   EXPECT_EQ(client.session_metadata().title, "Earlier");
   EXPECT_EQ(client.state(), State::Running);
-  EXPECT_FALSE(client.submit("Too early"));
+  ASSERT_TRUE(client.submit("Follow up on reopened work"));
+  const auto prompt = rpc::parse(sent.back());
+  ASSERT_TRUE(prompt);
+  EXPECT_EQ(prompt->method, "session/prompt");
+  EXPECT_TRUE(prompt->params.str.contains(R"("sessionId":"past")"));
   const auto events = client.take_events();
-  ASSERT_EQ(events.size(), 3);
+  ASSERT_EQ(events.size(), 2);
   EXPECT_EQ(std::get<Message>(events[0]).text, "Archived prompt");
   EXPECT_EQ(std::get<Message>(events[1]).text, "Archived reply");
 }
@@ -330,7 +335,7 @@ TEST_F(AcpV2, KeepsWaitingWhenAcceptancePrecedesForegroundWork) {
   reply(R"({"messageId":"user-1"})");
   state_update("idle");
   EXPECT_EQ(client.state(), State::Running);
-  EXPECT_FALSE(client.submit("second"));
+  EXPECT_TRUE(client.can_submit());
   state_update("running");
   EXPECT_EQ(client.state(), State::Running);
   state_update("idle");
@@ -412,6 +417,51 @@ TEST_F(AcpV2, SeparatesPromptErrorsFromForegroundCompletion) {
   EXPECT_EQ(client.state(), State::Ready);
 }
 
+TEST_F(AcpV2, TracksFollowUpResponsesByIdWhileWorkingAndWaitingForAction) {
+  ready_v2();
+  ASSERT_TRUE(client.submit("Start working"));
+  state_update("running");
+  reply(R"({"messageId":"first"})");
+
+  ASSERT_TRUE(client.submit("Held follow-up"));
+  const auto held = rpc::parse(sent.back());
+  ASSERT_TRUE(held && held->id);
+  state_update("requires_action");
+  ASSERT_TRUE(client.submit("Inserted follow-up"));
+  const auto inserted = rpc::parse(sent.back());
+  ASSERT_TRUE(inserted && inserted->id);
+  EXPECT_NE(held->id, inserted->id);
+  EXPECT_EQ(client.pending_prompt_count(), 2u);
+  EXPECT_EQ(client.status(), "Waiting for action");
+
+  reply_to(*inserted->id, R"({"messageId":"second"})");
+  update(R"({"sessionUpdate":"user_message","messageId":"second","content":[{"type":"text","text":"Agent echo"}]})");
+  state_update("idle");
+  EXPECT_EQ(client.pending_prompt_count(), 1u);
+  EXPECT_EQ(client.state(), State::Running);
+  error_reply_to(*held->id, {-32602, "Rejected follow-up"});
+  EXPECT_EQ(client.pending_prompt_count(), 0u);
+  EXPECT_EQ(client.state(), State::Ready);
+  const auto events = client.take_events();
+  ASSERT_EQ(events.size(), 2);
+  EXPECT_EQ(std::get<Message>(events[0]).text, "Agent echo");
+  EXPECT_EQ(std::get<Message>(events[1]).text,
+            "Agent error -32602: Rejected follow-up\nRejected prompt:\nHeld follow-up");
+}
+
+TEST_F(AcpV2, ARejectedFollowUpDoesNotClearAnEarlierAcceptance) {
+  ready_v2();
+  ASSERT_TRUE(client.submit("Start working"));
+  reply(R"({"messageId":"first"})");
+  ASSERT_TRUE(client.submit("Reject this"));
+  error_reply(-32602, "Invalid prompt");
+  EXPECT_EQ(client.state(), State::Running);
+  EXPECT_EQ(client.status(), "Waiting for agent");
+  state_update("running");
+  state_update("idle");
+  EXPECT_EQ(client.state(), State::Ready);
+}
+
 TEST_F(AcpV2, ReportsPostAcceptanceErrorsOnceAndOnlyForTheActiveSession) {
   ready_v2();
   EXPECT_TRUE(client.submit("Execute"));
@@ -476,6 +526,58 @@ TEST_F(AcpV2, HandlesAnUninsertedPromptCancellationAfterForegroundWorkStops) {
   EXPECT_TRUE(client.take_events().empty());
 }
 
+TEST_F(AcpV2, CancelsOnlyPromptsSentBeforeTheCancellationNotification) {
+  ready_v2();
+  state_update("running");
+  ASSERT_TRUE(client.submit("First held prompt"));
+  const auto first = rpc::parse(sent.back());
+  ASSERT_TRUE(first && first->id);
+  ASSERT_TRUE(client.submit("Second held prompt"));
+  const auto second = rpc::parse(sent.back());
+  ASSERT_TRUE(second && second->id);
+  client.cancel();
+  ASSERT_EQ(client.state(), State::Cancelling);
+  ASSERT_TRUE(client.submit("Send after cancellation"));
+  const auto after = rpc::parse(sent.back());
+  ASSERT_TRUE(after && after->id);
+  ASSERT_TRUE(client.submit("Another later prompt"));
+  const auto later = rpc::parse(sent.back());
+  ASSERT_TRUE(later && later->id);
+
+  error_reply_to(*first->id, {-32800, "Request cancelled"});
+  EXPECT_EQ(client.state(), State::Cancelling);
+  update(R"({"sessionUpdate":"state_update","state":"idle","stopReason":"cancelled"})");
+  error_reply_to(*second->id, {-32800, "Request cancelled"});
+  EXPECT_EQ(client.pending_prompt_count(), 2u);
+  EXPECT_TRUE(client.take_events().empty());
+  error_reply_to(*later->id, {-32800, "Cancelled by the agent"});
+  const auto events = client.take_events();
+  ASSERT_EQ(events.size(), 1);
+  EXPECT_TRUE(std::get<Message>(events.front()).text.ends_with("Another later prompt"));
+  reply_to(*after->id, R"({"messageId":"after"})");
+  state_update("running");
+  state_update("idle");
+  EXPECT_EQ(client.state(), State::Ready);
+  EXPECT_EQ(client.pending_prompt_count(), 0u);
+}
+
+TEST_F(AcpV2, WaitsForEachCancelledPromptWhenForegroundWorkHasNotStarted) {
+  ready_v2();
+  ASSERT_TRUE(client.submit("First"));
+  const auto first = rpc::parse(sent.back());
+  ASSERT_TRUE(first && first->id);
+  ASSERT_TRUE(client.submit("Second"));
+  const auto second = rpc::parse(sent.back());
+  ASSERT_TRUE(second && second->id);
+  client.cancel();
+  error_reply_to(*second->id, {-32800, "Request cancelled"});
+  EXPECT_EQ(client.state(), State::Cancelling);
+  error_reply_to(*first->id, {-32800, "Request cancelled"});
+  EXPECT_EQ(client.state(), State::Ready);
+  EXPECT_EQ(client.status(), "Ready · cancelled");
+  EXPECT_TRUE(client.take_events().empty());
+}
+
 TEST_F(AcpV2, TreatsAnUnrecognizedForegroundStateAsBusy) {
   ready_v2();
   state_update("_future");
@@ -487,13 +589,18 @@ TEST_F(AcpV2, TreatsAnUnrecognizedForegroundStateAsBusy) {
 
 TEST_F(AcpV2, ShowsUnansweredPromptAfterDisconnectionWithoutResending) {
   ready_v2();
+  ASSERT_TRUE(client.submit("Acknowledged input"));
+  reply(R"({"messageId":"first"})");
   EXPECT_TRUE(client.submit("Unanswered input"));
+  EXPECT_TRUE(client.submit("Another unanswered input"));
   client.disconnected("Agent exited");
   EXPECT_EQ(client.state(), State::Failed);
-  EXPECT_EQ(sent.size(), 3);
+  EXPECT_EQ(sent.size(), 5);
+  EXPECT_EQ(client.pending_prompt_count(), 0u);
   const auto events = client.take_events();
-  ASSERT_EQ(events.size(), 2);
+  ASSERT_EQ(events.size(), 3);
   EXPECT_NE(std::get<Message>(events.front()).text.find("Unanswered input"), std::string::npos);
+  EXPECT_NE(std::get<Message>(events[1]).text.find("Another unanswered input"), std::string::npos);
 }
 
 TEST_F(AcpV2, PreservesUncertaintyWhenThePromptResponseIsMalformed) {
