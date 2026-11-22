@@ -21,6 +21,7 @@ struct TranscriptLinks {
 class Transcript {
 public:
   void add(acp_v1::Event event);
+  bool empty() const { return entries_.empty(); }
   void scroll(int lines);
   void follow();
   bool following() const;

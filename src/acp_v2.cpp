@@ -252,6 +252,7 @@ void Client::receive_v2(std::string_view line) {
 }
 
 void Client::on_v2_response(const rpc::Incoming& message) {
+  if (on_recent_sessions_response(message)) return;
   if (!pending_ || message.id != pending_) return;
   pending_.reset();
 

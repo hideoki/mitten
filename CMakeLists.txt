@@ -100,6 +100,7 @@ add_executable(${PROJECT_NAME}
     src/tui_links.cpp
     src/tui_render.cpp
     src/tui_transcript.cpp
+    src/tui_welcome.cpp
 )
 
 set(MITTEN_COMPILER_NAME "${CMAKE_CXX_COMPILER_ID}")

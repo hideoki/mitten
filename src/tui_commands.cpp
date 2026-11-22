@@ -242,6 +242,7 @@ std::optional<std::string_view> Tui::snippet_prefix() const {
 }
 
 void Tui::open_palette(std::string query) {
+  if (welcome_) welcome_->selected.reset();
   palette_query_ = std::move(query);
   palette_cursor_ = static_cast<int>(palette_query_.size());
   palette_selected_ = 0;

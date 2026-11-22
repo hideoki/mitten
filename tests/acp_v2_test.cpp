@@ -130,6 +130,29 @@ TEST_F(AcpV2, ListsSessionsAndPassesOpaqueCursors) {
   EXPECT_EQ(client.state(), State::Ready);
 }
 
+TEST_F(AcpV2, KeepsTheRecentAndInteractiveSessionListsSeparate) {
+  ready_v2();
+  ASSERT_TRUE(client.list_recent_sessions());
+  const auto recent = rpc::parse(sent.back());
+  ASSERT_TRUE(recent && recent->id);
+  ASSERT_TRUE(client.list_sessions(true));
+
+  reply_to(*recent->id, R"({"sessions":[{"sessionId":"recent","cwd":"/workspace"}]})");
+  EXPECT_EQ(client.state(), State::ListingSessions);
+  const auto result = client.take_recent_sessions();
+  ASSERT_TRUE(result);
+  ASSERT_EQ(result->size(), 1);
+  EXPECT_EQ(result->front().session_id, "recent");
+  EXPECT_FALSE(client.take_session_page());
+
+  reply(R"({"sessions":[{"sessionId":"listed","cwd":"/elsewhere"}]})");
+  const auto page = client.take_session_page();
+  ASSERT_TRUE(page);
+  ASSERT_EQ(page->sessions.size(), 1);
+  EXPECT_EQ(page->sessions.front().session_id, "listed");
+  EXPECT_EQ(client.state(), State::Ready);
+}
+
 TEST_F(AcpV2, AdoptsReplayedHistoryAndPostReplayForegroundStateTogether) {
   ready_v2();
   ASSERT_TRUE(client.load_session({"past", "/old", "Earlier", {}}));

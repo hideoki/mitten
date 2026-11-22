@@ -374,6 +374,7 @@ Element Tui::render() {
                      : tool_browser_    ? render_tools(width)
                      : link_browser_    ? render_links(width)
                      : help_view_       ? render_help(width)
+                     : welcome_         ? render_welcome(width)
                                         : transcript_.render(width, pane_height_));
   }
   if (divider_height) layout.push_back(separator());
@@ -461,6 +462,10 @@ std::string Tui::view_hint(bool palette) {
                                       : "Esc / C-g close · Tab agent commands · ↑/↓ scroll";
   }
   if (palette) return "↑/↓ select · Tab complete · Enter run · Esc close";
+  if (welcome_ && !welcome_->sessions.empty() && client_.state() == State::Ready && draft_.empty() &&
+      attachments_.empty()) {
+    return "↑/↓ select session · Enter reopen · Esc back to prompt";
+  }
 
   auto hint = plan_summary();
   const auto append = [&hint](std::string_view detail) {

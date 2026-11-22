@@ -209,6 +209,8 @@ public:
   void authenticate(std::string_view method);
   void logout();
   bool list_sessions(bool all, const std::optional<std::string>& cursor = {});
+  bool list_recent_sessions();
+  std::optional<std::vector<SessionInfo>> take_recent_sessions();
   bool new_session();
   bool close_session();
   bool delete_session(std::string_view session_id);
@@ -256,11 +258,16 @@ private:
 
   template <class Params>
   bool request(std::string_view method, const Params& params) {
+    return request(method, params, pending_);
+  }
+
+  template <class Params>
+  bool request(std::string_view method, const Params& params, std::optional<rpc::Id>& pending) {
     const rpc::Id id = ++next_id_;
     if (!send(rpc::Request<Params>{.id = id, .method = method, .params = params})) {
       return false;
     }
-    pending_ = id;
+    pending = id;
     return true;
   }
 
@@ -275,6 +282,7 @@ private:
   void replace_config(const std::vector<rpc::Raw>& options);
   void replace_v2_commands(const std::vector<rpc::Raw>& commands);
   void on_response(const rpc::Incoming& message);
+  bool on_recent_sessions_response(const rpc::Incoming& message);
   void on_session_list_response(const rpc::Incoming& message);
   void on_session_end_response(const rpc::Incoming& message);
   void on_config_response(const rpc::Incoming& message);
@@ -329,6 +337,7 @@ private:
   SessionOptions options_;
   std::optional<SessionInfo> load_target_;
   std::optional<SessionPage> session_page_;
+  std::optional<std::vector<SessionInfo>> recent_sessions_;
   bool can_load_sessions_ = false;
   bool can_resume_sessions_ = false;
   bool can_list_sessions_ = false;
@@ -359,6 +368,7 @@ private:
   std::uint64_t permission_sequence_ = 0;
   std::uint64_t next_elicitation_sequence_ = 0;
   std::optional<rpc::Id> pending_;
+  std::optional<rpc::Id> pending_recent_sessions_;
   std::vector<AuthMethod> auth_methods_;
   std::vector<Command> commands_;
   std::vector<ConfigOption> config_options_;

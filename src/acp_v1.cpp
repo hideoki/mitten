@@ -372,6 +372,13 @@ bool Client::list_sessions(bool all, const std::optional<std::string>& cursor) {
 
 std::optional<SessionPage> Client::take_session_page() { return std::exchange(session_page_, {}); }
 
+bool Client::list_recent_sessions() {
+  if (state_ != State::Ready || !can_list_sessions_ || !can_reopen_sessions() || pending_recent_sessions_) return false;
+  return request("session/list", ListSessionsParams{cwd_, {}}, pending_recent_sessions_);
+}
+
+std::optional<std::vector<SessionInfo>> Client::take_recent_sessions() { return std::exchange(recent_sessions_, {}); }
+
 bool Client::set_config(std::string_view id, const ConfigValue& value) {
   if (state_ != State::Ready) {
     report("Wait until the agent is ready to change settings.");
@@ -619,6 +626,39 @@ void Client::receive(std::string_view line) {
   }
 }
 
+namespace {
+
+std::optional<SessionPage> read_session_page(std::string_view payload, bool use_v2) {
+  std::optional<SessionPage> page;
+  if (use_v2) {
+    if (auto result = rpc::read<ListSessionsResult<rpc::Raw>>(payload); result && result->sessions) {
+      page.emplace(SessionPage{{}, std::move(result->next_cursor)});
+      for (const auto& item : *result->sessions) {
+        if (auto entry = rpc::read<SessionInfo>(item.str)) page->sessions.push_back(std::move(*entry));
+      }
+    }
+  } else if (auto result = rpc::read<ListSessionsResult<SessionInfo>>(payload); result && result->sessions) {
+    page = SessionPage{std::move(*result->sessions), std::move(result->next_cursor)};
+  }
+  if (page) {
+    std::erase_if(page->sessions, [](const SessionInfo& entry) {
+      return entry.session_id.empty() || !entry.cwd.starts_with('/') || entry.cwd.contains('\0');
+    });
+  }
+  return page;
+}
+
+}  // namespace
+
+bool Client::on_recent_sessions_response(const rpc::Incoming& message) {
+  if (!pending_recent_sessions_ || message.id != pending_recent_sessions_) return false;
+  pending_recent_sessions_.reset();
+  if (!message.error) {
+    if (auto page = read_session_page(message.result.str, use_v2_)) recent_sessions_ = std::move(page->sessions);
+  }
+  return true;
+}
+
 void Client::on_session_list_response(const rpc::Incoming& message) {
   restore_idle_state();
   if (message.error) {
@@ -626,25 +666,8 @@ void Client::on_session_list_response(const rpc::Incoming& message) {
     report("Agent error " + std::to_string(message.error->code) + ": " + message.error->message);
     return;
   }
-  std::optional<SessionPage> page;
-  if (use_v2_) {
-    if (auto result = rpc::read<ListSessionsResult<rpc::Raw>>(message.result.str); result && result->sessions) {
-      page.emplace(SessionPage{{}, std::move(result->next_cursor)});
-      for (const auto& item : *result->sessions) {
-        if (auto entry = rpc::read<SessionInfo>(item.str)) page->sessions.push_back(std::move(*entry));
-      }
-    }
-  } else if (auto result = rpc::read<ListSessionsResult<SessionInfo>>(message.result.str); result && result->sessions) {
-    page = SessionPage{std::move(*result->sessions), std::move(result->next_cursor)};
-  }
-  if (!page) {
-    report("Invalid session/list response");
-    return;
-  }
-  std::erase_if(page->sessions, [](const SessionInfo& entry) {
-    return entry.session_id.empty() || !entry.cwd.starts_with('/') || entry.cwd.contains('\0');
-  });
-  session_page_ = std::move(page);
+  session_page_ = read_session_page(message.result.str, use_v2_);
+  if (!session_page_) report("Invalid session/list response");
 }
 
 void Client::on_session_end_response(const rpc::Incoming& message) {
@@ -687,6 +710,7 @@ void Client::on_config_response(const rpc::Incoming& message) {
 }
 
 void Client::on_response(const rpc::Incoming& message) {
+  if (on_recent_sessions_response(message)) return;
   if (!pending_ || message.id != pending_) {
     return;
   }
@@ -893,6 +917,8 @@ void Client::disconnected(std::string reason) {
   state_ = State::Failed;
   status_ = "Disconnected";
   pending_.reset();
+  pending_recent_sessions_.reset();
+  recent_sessions_.reset();
   permissions_.clear();
   elicitations_.clear();
   accepted_urls_.clear();

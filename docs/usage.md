@@ -159,6 +159,12 @@ attachments when the new session opens. If there is no session to reopen,
 
 ## Resume a session
 
+The welcome screen shows the quit and help shortcuts. If the agent supports
+listing and reopening sessions, it loads up to five recent sessions from the
+first page for the current directory. With an empty prompt, press Up or Down
+to select a session and Enter to reopen it. Escape clears the selection.
+You can type and send a prompt while the list loads.
+
 Use `M-x sessions` while the agent is idle to browse conversations for the current
 directory. Use Up or Down to select a conversation and Enter to reopen it. Press
 Tab to switch between the current directory and all directories, `n` to fetch

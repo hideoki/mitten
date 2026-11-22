@@ -126,6 +126,7 @@ void Tui::update() {
   const bool started_fresh = restarted && restart_session_->empty();
   if (restarted) restart_session_.reset();
   if (!restart_session_ && (started_fresh || active_session_ != session_id)) {
+    if (!active_session_.empty()) welcome_.reset();
     active_session_ = session_id;
     transcript_ = Transcript{};
     tool_browser_.reset();
@@ -165,6 +166,7 @@ void Tui::update() {
   for (auto& event : client_.take_events()) {
     transcript_.add(std::move(event));
   }
+  update_welcome();
   const auto sequence = client_.permission_sequence();
   if (sequence != permission_sequence_) {
     permission_sequence_ = sequence;

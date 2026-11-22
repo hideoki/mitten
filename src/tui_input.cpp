@@ -44,6 +44,7 @@ void Tui::submit() {
     return;
   }
   prompt_history_.submitted(empty_prompt ? std::string_view{} : std::string_view(draft_));
+  welcome_.reset();
   attachments_.clear();
   transcript_.follow();
   draft_.clear();
@@ -296,6 +297,7 @@ bool Tui::handle(Event event) {
     handle_tools(event, 0);
     return true;
   }
+  if (handle_welcome(event)) return true;
 
   if (event == Event::Special("\x1b>")) {
     transcript_.follow();

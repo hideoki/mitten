@@ -37,6 +37,12 @@ public:
   int run();
 
 private:
+  struct WelcomeView {
+    bool requested = false;
+    std::vector<acp_v1::SessionInfo> sessions;
+    std::optional<int> selected;
+  };
+
   struct SessionBrowser {
     bool all = false;
     bool waiting = true;
@@ -120,6 +126,7 @@ private:
   void start_transport();
   void restart_agent(std::string_view argument);
   void update();
+  void update_welcome();
   void say(std::string text);
   std::string agent_name() const;
   std::string context_label(bool detailed = false) const;
@@ -142,6 +149,7 @@ private:
   void edit_prompt();
   void insert_draft(std::string_view text);
   bool handle(ftxui::Event event);
+  bool handle_welcome(const ftxui::Event& event);
   bool handle_keybinding(const ftxui::Event& event, bool local_allowed);
   static int move_selection(const ftxui::Event& event, int selected, int count, int page_size);
   void move_choice(int step);
@@ -160,6 +168,7 @@ private:
   void handle_url(const ftxui::Event& event, const acp_v1::UrlElicitation& request);
 
   ftxui::Element render();
+  ftxui::Element render_welcome(int width) const;
   ftxui::Element render_status_line(int width, int margin, bool attention);
   std::string view_hint(bool palette);
   ftxui::Element render_permission(const acp_v1::PermissionRequest& request, int width);
@@ -180,6 +189,7 @@ private:
   acp_v1::Client client_;
   std::optional<std::string> restart_session_;
   Transcript transcript_;
+  std::optional<WelcomeView> welcome_{std::in_place};
   std::string active_session_;
   std::optional<SessionBrowser> session_browser_;
   std::optional<ConfigBrowser> config_browser_;

@@ -25,6 +25,7 @@ queued attachments, permission requests, and form answers are held in memory.
 | `tui_input`, `tui_commands`, `tui_form` | Route keyboard input in the active view and handle local commands, prompt editing, and form answers. |
 | `tui_render`, `tui_transcript` | Lay out the terminal views, merge transcript events, and display tool details and diffs. |
 | `tui_links` | Browse transcript links and hand the terminal to the pager for the selected file. |
+| `tui_welcome` | Show startup shortcuts and offer recently active sessions while the prompt remains available. |
 
 The transport starts the agent directly with `posix_spawnp`. Each command-line
 argument reaches the agent as a separate argument. Preset environment values
