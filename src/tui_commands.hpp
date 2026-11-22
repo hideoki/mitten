@@ -22,6 +22,7 @@ inline constexpr std::array LOCAL_COMMANDS{
     CommandSuggestion{"close-session", "Close the current session and keep its history"},
     CommandSuggestion{"config", "Change model, mode and session settings"},
     CommandSuggestion{"tools", "Inspect tool calls, output and diffs"},
+    CommandSuggestion{"background", "Inspect and stop background work"},
     CommandSuggestion{"toggle-details", "Expand or collapse the last detail section in view"},
     CommandSuggestion{"links", "Open files linked in the conversation"},
     CommandSuggestion{"plan", "Show the agent's execution plan"},

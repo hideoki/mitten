@@ -45,6 +45,13 @@ reported context usage, plans, agent commands, and live tool details. Use
 `M-x tools` to inspect streamed output and structured file changes. Use v1
 for preset session options, sign-in, and tool permission prompts.
 
+When an ACP v2 agent reports background work, the status hint shows its count.
+Use `M-x background` to browse that work or `M-x tools` to inspect the full
+activity history. Press Enter to see details. Press `x` on an item that the
+agent allows you to stop. The displayed status updates when the agent reports
+the outcome. Terminal output is shown as plain text, with up to 256 KiB kept
+per terminal. `C-g` continues to cancel foreground work.
+
 With ACP v2, press Enter to send follow-up prompts while the agent is working.
 The agent can insert a follow-up immediately or hold it and insert it later
 in arrival order. The indicator next to the prompt counts submissions still

@@ -134,6 +134,7 @@ void Tui::update() {
     attachments_.clear();
   } else if (restarted && client_.replays_session_history()) {
     transcript_ = Transcript{};
+    tool_browser_.reset();
     link_browser_.reset();
   }
   const auto deleted = client_.take_deleted_session();

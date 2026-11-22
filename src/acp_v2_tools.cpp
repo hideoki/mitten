@@ -1,4 +1,7 @@
+#include <algorithm>
+
 #include "acp_v1.hpp"
+#include "acp_v1_wire.hpp"
 
 namespace mitten::acp_v2::wire {
 
@@ -11,15 +14,89 @@ struct ToolUpdate {
   rpc::Raw content;
   rpc::Raw raw_input;
   rpc::Raw raw_output;
+  rpc::Raw capabilities;
+};
+
+struct Capability {};
+
+struct CancelCapabilities {
+  std::optional<Capability> cancel;
+};
+
+struct BackgroundItem {
+  std::string type;
+  std::string tool_call_id;
+  std::string terminal_id;
+  std::string session_id;
+};
+
+struct TerminalUpdate {
+  std::string terminal_id;
+  rpc::Raw command;
+  rpc::Raw cwd;
+  rpc::Raw output;
+  rpc::Raw exit_status;
+  rpc::Raw capabilities;
+};
+
+struct TerminalChunk {
+  std::string terminal_id;
+  std::optional<std::string> data;
+};
+
+struct Output {
+  std::optional<std::string> data;
+};
+
+struct ExitStatus {
+  std::optional<int> exit_code;
+  std::optional<std::string> signal;
+};
+
+struct SubagentUpdate {
+  std::string session_id;
+  rpc::Raw title;
+  rpc::Raw state;
+  rpc::Raw capabilities;
+};
+
+struct SubagentState {
+  std::string state;
+};
+
+struct CancelTool {
+  std::string_view session_id;
+  std::string_view tool_call_id;
+};
+
+struct CancelTerminal {
+  std::string_view session_id;
+  std::string_view terminal_id;
 };
 
 }  // namespace mitten::acp_v2::wire
 
 template <>
 struct glz::meta<mitten::acp_v2::wire::ToolUpdate> : glz::camel_case {};
+template <>
+struct glz::meta<mitten::acp_v2::wire::BackgroundItem> : glz::camel_case {};
+template <>
+struct glz::meta<mitten::acp_v2::wire::TerminalUpdate> : glz::camel_case {};
+template <>
+struct glz::meta<mitten::acp_v2::wire::TerminalChunk> : glz::camel_case {};
+template <>
+struct glz::meta<mitten::acp_v2::wire::ExitStatus> : glz::camel_case {};
+template <>
+struct glz::meta<mitten::acp_v2::wire::SubagentUpdate> : glz::camel_case {};
+template <>
+struct glz::meta<mitten::acp_v2::wire::CancelTool> : glz::camel_case {};
+template <>
+struct glz::meta<mitten::acp_v2::wire::CancelTerminal> : glz::camel_case {};
 
 namespace mitten::acp_v1 {
 namespace {
+
+namespace v2 = acp_v2::wire;
 
 template <class T>
 void apply_patch(std::optional<T>& field, const rpc::Raw& patch) {
@@ -30,17 +107,41 @@ void apply_patch(std::optional<T>& field, const rpc::Raw& patch) {
   }
 }
 
+void patch_cancel(bool& cancellable, const rpc::Raw& patch) {
+  if (patch.str == "null") {
+    cancellable = false;
+  } else if (const auto caps = rpc::read<v2::CancelCapabilities>(patch.str)) {
+    cancellable = caps->cancel.has_value();
+  }
+}
+
+std::optional<std::string> terminal_bytes(std::string_view encoded) {
+  if (encoded.size() % 4 != 0) return {};
+  auto digits = encoded;
+  if (digits.ends_with('=')) digits.remove_suffix(digits.ends_with("==") ? 2 : 1);
+  if (digits.find_first_not_of(glz::base64_chars) != digits.npos) return {};
+  return glz::read_base64(digits);
+}
+
 }  // namespace
 
+Client::Activity& Client::activity(const ActivityId& id) {
+  auto [entry, inserted] = activities_.try_emplace(id);
+  if (inserted) {
+    entry->second.tool.tool_call_id = id.id;
+    entry->second.tool.source = id.kind;
+  }
+  return entry->second;
+}
+
 void Client::on_v2_tool_update(std::string_view kind, std::string_view payload) {
-  auto update = rpc::read<acp_v2::wire::ToolUpdate>(payload);
+  auto update = rpc::read<v2::ToolUpdate>(payload);
   if (!update || update->tool_call_id.empty()) return;
 
   if (kind == "tool_call_content_chunk") {
     auto content = rpc::read<ToolContent>(update->content.str);
     if (!content || content->type.empty()) return;
-    auto& tool = turn_tools_[update->tool_call_id];
-    tool.tool_call_id = update->tool_call_id;
+    auto& tool = activity({ActivityKind::Tool, update->tool_call_id}).tool;
     tool.join_content_text = true;
     if (!tool.content) tool.content.emplace();
     tool.content->push_back(*content);
@@ -48,8 +149,8 @@ void Client::on_v2_tool_update(std::string_view kind, std::string_view payload) 
     return;
   }
 
-  auto& tool = turn_tools_[update->tool_call_id];
-  tool.tool_call_id = std::move(update->tool_call_id);
+  auto& item = activity({ActivityKind::Tool, std::move(update->tool_call_id)});
+  auto& tool = item.tool;
   tool.join_content_text = true;
   apply_patch(tool.title, update->title);
   apply_patch(tool.kind, update->kind);
@@ -58,7 +159,187 @@ void Client::on_v2_tool_update(std::string_view kind, std::string_view payload) 
   apply_patch(tool.content, update->content);
   apply_patch(tool.raw_input, update->raw_input);
   apply_patch(tool.raw_output, update->raw_output);
+  patch_cancel(item.cancellable, update->capabilities);
   events_.emplace_back(tool);
+}
+
+// Keep the escape parser across output chunks. A replacement snapshot starts over.
+std::string Client::Activity::terminal_text(std::string_view bytes) {
+  std::string text;
+  for (const unsigned char byte : bytes) {
+    switch (escape) {
+      case Escape::Text:
+        if (byte == 0x1b)
+          escape = Escape::Initial;
+        else if (byte == '\n' || byte == '\t' || (byte >= 32 && byte != 127))
+          text += static_cast<char>(byte);
+        break;
+      case Escape::Initial:
+        if (byte == '[')
+          escape = Escape::Csi;
+        else if (byte == ']' || byte == 'P' || byte == '^' || byte == '_' || byte == 'X')
+          escape = Escape::String;
+        else if (byte >= 0x20 && byte <= 0x2f)
+          escape = Escape::Intermediate;
+        else if (byte != 0x1b)
+          escape = Escape::Text;
+        break;
+      case Escape::Intermediate:
+      case Escape::Csi:
+        if (byte == 0x1b)
+          escape = Escape::Initial;
+        else if (byte >= (escape == Escape::Csi ? 0x40 : 0x30) && byte <= 0x7e)
+          escape = Escape::Text;
+        break;
+      case Escape::String:
+        if (byte == 0x07)
+          escape = Escape::Text;
+        else if (byte == 0x1b)
+          escape = Escape::StringEnd;
+        break;
+      case Escape::StringEnd:
+        if (byte == '\\' || byte == 0x07)
+          escape = Escape::Text;
+        else if (byte != 0x1b)
+          escape = Escape::String;
+        break;
+    }
+  }
+  return text;
+}
+
+void Client::on_v2_terminal_update(std::string_view kind, std::string_view payload) {
+  if (kind == "terminal_output_chunk") {
+    const auto chunk = rpc::read<v2::TerminalChunk>(payload);
+    if (!chunk || chunk->terminal_id.empty() || !chunk->data) return;
+    if (const auto bytes = terminal_bytes(*chunk->data)) {
+      auto& terminal = activity({ActivityKind::Terminal, chunk->terminal_id});
+      events_.emplace_back(TerminalOutputChunk{chunk->terminal_id, terminal.terminal_text(*bytes)});
+    }
+    return;
+  }
+
+  const auto update = rpc::read<v2::TerminalUpdate>(payload);
+  if (!update || update->terminal_id.empty()) return;
+  auto& terminal = activity({ActivityKind::Terminal, update->terminal_id});
+  auto& tool = terminal.tool;
+  apply_patch(tool.title, update->command);
+  if (update->cwd.str == "null")
+    tool.locations.reset();
+  else if (auto directory = rpc::read<std::string>(update->cwd.str)) {
+    tool.locations = std::vector{Location{std::move(*directory), {}}};
+  }
+  if (update->exit_status.str == "null") {
+    tool.status.reset();
+  } else if (const auto exit = rpc::read<v2::ExitStatus>(update->exit_status.str)) {
+    tool.status = "exited";
+    if (exit->exit_code) *tool.status += " (" + std::to_string(*exit->exit_code) + ")";
+    if (exit->signal) *tool.status += " " + *exit->signal;
+  }
+  patch_cancel(terminal.cancellable, update->capabilities);
+  auto event = tool;
+  if (update->output.str == "null") {
+    terminal.escape = Activity::Escape::Text;
+    event.terminal_output.emplace();
+  } else if (const auto output = rpc::read<v2::Output>(update->output.str); output && output->data) {
+    if (const auto bytes = terminal_bytes(*output->data)) {
+      terminal.escape = Activity::Escape::Text;
+      event.terminal_output = terminal.terminal_text(*bytes);
+    }
+  }
+  events_.emplace_back(std::move(event));
+}
+
+void Client::on_v2_subagent_update(std::string_view payload, bool replaying) {
+  const auto update = rpc::read<v2::SubagentUpdate>(payload);
+  if (!update || update->session_id.empty() || update->session_id == session_id_) return;
+  auto& child = activity({ActivityKind::Subagent, update->session_id});
+  apply_patch(child.tool.title, update->title);
+  if (!replaying) {
+    patch_cancel(child.cancellable, update->capabilities);
+    if (update->state.str == "null") {
+      child.tool.status.reset();
+    } else if (const auto state = rpc::read<v2::SubagentState>(update->state.str); state && !state->state.empty()) {
+      child.tool.status = state->state;
+    }
+  }
+  events_.emplace_back(child.tool);
+}
+
+void Client::on_v2_subagent_state(std::string_view session_id, std::string_view payload) {
+  const auto child = activities_.find({ActivityKind::Subagent, std::string(session_id)});
+  if (child == activities_.end()) return;
+  if (const auto state = rpc::read<v2::SubagentState>(payload); state && !state->state.empty()) {
+    child->second.tool.status = state->state;
+    events_.emplace_back(child->second.tool);
+  }
+}
+
+void Client::on_v2_background(const rpc::Raw& background) {
+  const auto items = rpc::read<std::vector<rpc::Raw>>(background.str);
+  if (!items) {
+    background_.reset();
+    return;
+  }
+  auto& activity = background_.emplace();
+  activity.reserve(items->size());
+  for (const auto& raw : *items) {
+    const auto item = rpc::read<v2::BackgroundItem>(raw.str);
+    if (!item || item->type.empty()) continue;
+    if (item->type == "tool_call")
+      activity.push_back({ActivityKind::Tool, item->tool_call_id});
+    else if (item->type == "terminal")
+      activity.push_back({ActivityKind::Terminal, item->terminal_id});
+    else if (item->type == "subagent")
+      activity.push_back({ActivityKind::Subagent, item->session_id});
+    else
+      activity.push_back({ActivityKind::Unknown, item->type});
+  }
+}
+
+bool Client::can_cancel_activity(const ActivityId& id) const {
+  if (!use_v2_ || !can_submit() || session_id_.empty()) return false;
+  const auto entry = activities_.find(id);
+  if (entry == activities_.end() || !entry->second.cancellable) return false;
+  const auto& status = entry->second.tool.status;
+  if (id.kind == ActivityKind::Terminal) {
+    if (status) return false;
+  } else if (id.kind == ActivityKind::Tool) {
+    if (status == "completed" || status == "failed" || status == "cancelled") return false;
+  }
+  return std::ranges::none_of(cancelling_activities_, [&](const auto& request) { return request.second == id; });
+}
+
+bool Client::cancel_activity(const ActivityId& id) {
+  if (!can_cancel_activity(id)) return false;
+  std::optional<rpc::Id> pending;
+  bool sent = false;
+  switch (id.kind) {
+    case ActivityKind::Tool:
+      sent = request("tool_call/cancel", v2::CancelTool{session_id_, id.id}, pending);
+      break;
+    case ActivityKind::Terminal:
+      sent = request("terminal/cancel", v2::CancelTerminal{session_id_, id.id}, pending);
+      break;
+    case ActivityKind::Subagent:
+      sent = send(rpc::Request<wire::SessionId>{.id = {}, .method = "session/cancel", .params = {id.id}});
+      break;
+    case ActivityKind::Unknown:
+      return false;
+  }
+  if (pending) cancelling_activities_.emplace(std::move(*pending), id);
+  if (!sent) transport_error();
+  return sent;
+}
+
+bool Client::on_v2_activity_response(const rpc::Incoming& message) {
+  if (!message.id || cancelling_activities_.erase(*message.id) == 0) return false;
+  if (message.error) {
+    report("Stop failed: " + message.error->message);
+  } else if (!rpc::read<v2::Capability>(message.result.str)) {
+    report("Invalid stop response from the agent.");
+  }
+  return true;
 }
 
 }  // namespace mitten::acp_v1

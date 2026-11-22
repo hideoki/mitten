@@ -61,7 +61,9 @@ private:
 
   struct ToolBrowser {
     int selected = 0;
-    bool details = false;
+    bool background_only = false;
+    std::optional<acp_v1::ActivityId> selection;
+    std::optional<acp_v1::ActivityId> details;
     int top = 0;
     int bottom = 0;
   };
@@ -156,6 +158,7 @@ private:
   void handle_sessions(const ftxui::Event& event);
   void handle_config(const ftxui::Event& event);
   void handle_tools(const ftxui::Event& event, int scroll);
+  std::vector<acp_v1::ActivityId> tool_choices() const;
   void handle_links(const ftxui::Event& event);
   void handle_help(const ftxui::Event& event, int scroll);
 

@@ -507,6 +507,9 @@ void Client::clear_session_data() {
   v2_cancelling_ = false;
   v2_waiting_for_work_ = false;
   v2_prompts_.clear();
+  activities_.clear();
+  background_.reset();
+  cancelling_activities_.clear();
 }
 
 void Client::session_setup_failed(std::string error) {
@@ -915,6 +918,8 @@ void Client::disconnected(std::string reason) {
     report("The agent may have received this prompt. Check its session before retrying:\n" + prompt.text);
   }
   v2_prompts_.clear();
+  background_.reset();
+  cancelling_activities_.clear();
   state_ = State::Failed;
   status_ = "Disconnected";
   pending_.reset();

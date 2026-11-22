@@ -11,6 +11,7 @@ namespace mitten::tui {
 
 using namespace ftxui;
 
+using acp_v1::ActivityKind;
 using acp_v1::Message;
 using acp_v1::ToolCall;
 
@@ -22,7 +23,7 @@ bool has_details(const acp_v1::Event& event) {
   }
   if (const auto* tool = std::get_if<ToolCall>(&event)) {
     return tool->kind || tool->raw_input || tool->raw_output || (tool->locations && !tool->locations->empty()) ||
-           (tool->content && !tool->content->empty());
+           (tool->content && !tool->content->empty()) || (tool->terminal_output && !tool->terminal_output->empty());
   }
   if (const auto* compaction = std::get_if<acp_v1::Compaction>(&event)) {
     return compaction->summary && !compaction->summary->empty();
@@ -74,7 +75,32 @@ void describe_file_changes(std::vector<Row>& rows, const acp_v1::ToolContent& di
   if (diff.patch && diff.patch->format == "git_patch") wrap(rows, diff.patch->text, width);
 }
 
+void keep_terminal_tail(std::string& text) {
+  constexpr auto MAX_OUTPUT = 256 * 1024;
+  if (text.size() > MAX_OUTPUT) text.erase(0, text.size() - MAX_OUTPUT);
+}
+
 }  // namespace
+
+std::string_view activity_label(ActivityKind kind) {
+  switch (kind) {
+    case ActivityKind::Tool:
+      return "Tool";
+    case ActivityKind::Terminal:
+      return "Terminal";
+    case ActivityKind::Subagent:
+      return "Subagent";
+    case ActivityKind::Unknown:
+      return "Activity";
+  }
+  return "Activity";
+}
+
+std::string activity_status(const ToolCall& tool) {
+  if (tool.status) return *tool.status;
+  if (tool.source == ActivityKind::Tool) return "pending";
+  return tool.source == ActivityKind::Terminal ? "running" : "unknown";
+}
 
 void describe_tool(std::vector<Row>& rows, const ToolCall& tool, int width) {
   if (tool.kind) {
@@ -94,16 +120,18 @@ void describe_tool(std::vector<Row>& rows, const ToolCall& tool, int width) {
     const auto text = rpc::read<std::string>(tool.raw_output->str);
     wrap(rows, text ? *text : tool.raw_output->str, width);
   }
+  if (tool.terminal_output && !tool.terminal_output->empty()) wrap(rows, *tool.terminal_output, width);
   if (tool.content) {
     for (auto next = tool.content->begin(); next != tool.content->end();) {
       const auto& item = *next++;
       if (item.path) {
         wrap(rows, *item.path, width);
       }
+      if (item.type == "terminal" && item.terminal_id) wrap(rows, "Terminal  " + *item.terminal_id, width, MUTED);
       if (item.content && item.content->text) {
         auto text = *item.content->text;
-        while (tool.join_content_text && next != tool.content->end() && next->type == "content" &&
-               next->content && next->content->type == "text" && next->content->text) {
+        while (tool.join_content_text && next != tool.content->end() && next->type == "content" && next->content &&
+               next->content->type == "text" && next->content->text) {
           text += *next++->content->text;
         }
         wrap(rows, text, width);
@@ -119,8 +147,22 @@ void describe_tool(std::vector<Row>& rows, const ToolCall& tool, int width) {
 }
 
 void Transcript::add(acp_v1::Event event) {
+  if (auto* chunk = std::get_if<acp_v1::TerminalOutputChunk>(&event)) {
+    const auto [entry, inserted] =
+        tools_.try_emplace(acp_v1::ActivityId{ActivityKind::Terminal, chunk->terminal_id}, entries_.size());
+    if (inserted) {
+      entries_.emplace_back(ToolCall{.tool_call_id = std::move(chunk->terminal_id), .source = ActivityKind::Terminal});
+    }
+    auto& output = std::get<ToolCall>(entries_[entry->second]).terminal_output;
+    if (!output) output.emplace();
+    *output += chunk->text;
+    keep_terminal_tail(*output);
+    invalidate(entry->second);
+    return;
+  }
   if (auto* chunk = std::get_if<acp_v1::ToolContentChunk>(&event)) {
-    const auto [entry, inserted] = tools_.try_emplace(chunk->tool_call_id, entries_.size());
+    const auto [entry, inserted] =
+        tools_.try_emplace(acp_v1::ActivityId{ActivityKind::Tool, chunk->tool_call_id}, entries_.size());
     if (inserted) entries_.emplace_back(ToolCall{.tool_call_id = chunk->tool_call_id, .join_content_text = true});
     auto& tool = std::get<ToolCall>(entries_[entry->second]);
     if (!tool.content) tool.content.emplace();
@@ -153,8 +195,12 @@ void Transcript::add(acp_v1::Event event) {
     return;
   }
   if (auto* tool = std::get_if<ToolCall>(&event)) {
-    const auto [entry, inserted] = tools_.try_emplace(tool->tool_call_id, entries_.size());
+    if (tool->terminal_output) keep_terminal_tail(*tool->terminal_output);
+    const auto [entry, inserted] = tools_.try_emplace(tool->activity_id(), entries_.size());
     if (!inserted) {
+      if (tool->source == ActivityKind::Terminal && !tool->terminal_output) {
+        tool->terminal_output = std::move(std::get<ToolCall>(entries_[entry->second]).terminal_output);
+      }
       entries_[entry->second] = std::move(event);
       invalidate(entry->second);
       return;
@@ -202,12 +248,17 @@ void Transcript::toggle_details(DetailsHeading heading) {
   invalidate(heading.entry);
 }
 
-std::vector<const ToolCall*> Transcript::tools() const {
-  std::vector<const ToolCall*> result;
+std::vector<acp_v1::ActivityId> Transcript::tools() const {
+  std::vector<acp_v1::ActivityId> result;
   for (const auto& event : entries_) {
-    if (const auto* tool = std::get_if<ToolCall>(&event)) result.push_back(tool);
+    if (const auto* tool = std::get_if<ToolCall>(&event)) result.push_back(tool->activity_id());
   }
   return result;
+}
+
+const ToolCall* Transcript::tool(const acp_v1::ActivityId& id) const {
+  const auto entry = tools_.find(id);
+  return entry == tools_.end() ? nullptr : &std::get<ToolCall>(entries_[entry->second]);
 }
 
 TranscriptLinks Transcript::file_links() const {
@@ -275,8 +326,9 @@ Element Transcript::render(int width, int height) {
     if (const auto* message = std::get_if<Message>(&entries_[index])) {
       render_message(*message, width, arrow, expanded);
     } else if (const auto* tool = std::get_if<ToolCall>(&entries_[index])) {
-      const auto status = tool->status.value_or("pending");
-      wrap(rows_, "Tool · " + status + " · " + tool->title.value_or(tool->tool_call_id), width, ATTENTION, true, arrow);
+      const auto label = std::string(activity_label(tool->source));
+      wrap(rows_, label + " · " + activity_status(*tool) + " · " + tool->title.value_or(tool->tool_call_id), width,
+           ATTENTION, true, arrow);
       if (expanded) describe_tool(rows_, *tool, width);
     } else if (const auto* notice = std::get_if<acp_v1::Notice>(&entries_[index])) {
       const bool error = notice->severity == "error";

@@ -86,6 +86,7 @@ struct StateUpdate {
   std::string state;
   std::optional<std::string> stop_reason;
   std::optional<rpc::Error> error;
+  rpc::Raw background;
 };
 
 struct MessageUpdate {
@@ -246,13 +247,15 @@ void Client::receive_v2(std::string_view line) {
                     .error = std::move(envelope->error)});
   } else if (valid_version && envelope->id.str == "null" && envelope->error && !has_result) {
     report(error_text(*envelope->error));
-  } else if (id && (pending_ == *id || v2_prompts_.contains(*id))) {
+  } else if (id && (pending_ == *id || v2_prompts_.contains(*id) || cancelling_activities_.contains(*id))) {
     disconnected("Invalid ACP v2 JSON-RPC response.");
   }
 }
 
 void Client::on_v2_response(const rpc::Incoming& message) {
-  if (on_recent_sessions_response(message) || on_v2_prompt_response(message)) return;
+  if (on_recent_sessions_response(message) || on_v2_prompt_response(message) || on_v2_activity_response(message)) {
+    return;
+  }
   if (!pending_ || message.id != pending_) return;
   pending_.reset();
 
@@ -461,9 +464,15 @@ void Client::refresh_v2_turn_state() {
 }
 
 void Client::on_v2_update(const SessionUpdate& update, bool replaying) {
-  if (session_id_.empty() || update.session_id != session_id_) return;
+  if (session_id_.empty()) return;
   const auto kind = rpc::read<v2::UpdateKind>(update.update.str);
   if (!kind) return;
+  if (update.session_id != session_id_) {
+    if (!replaying && kind->session_update == "state_update") {
+      on_v2_subagent_state(update.session_id, update.update.str);
+    }
+    return;
+  }
 
   if (kind->session_update == "available_commands_update") {
     if (const auto commands = rpc::read<v2::CommandsUpdate>(update.update.str)) {
@@ -473,6 +482,14 @@ void Client::on_v2_update(const SessionUpdate& update, bool replaying) {
   }
   if (kind->session_update == "tool_call_update" || kind->session_update == "tool_call_content_chunk") {
     on_v2_tool_update(kind->session_update, update.update.str);
+    return;
+  }
+  if (kind->session_update == "terminal_update" || kind->session_update == "terminal_output_chunk") {
+    on_v2_terminal_update(kind->session_update, update.update.str);
+    return;
+  }
+  if (kind->session_update == "subagent_update") {
+    on_v2_subagent_update(update.update.str, replaying);
     return;
   }
   constexpr std::string_view shared_updates[] = {
@@ -487,6 +504,7 @@ void Client::on_v2_update(const SessionUpdate& update, bool replaying) {
     if (replaying) return;
     const auto state = rpc::read<v2::StateUpdate>(update.update.str);
     if (!state || state->state.empty()) return;
+    on_v2_background(state->background);
     if (state->state == "idle") {
       if (foreground_ != Foreground::Idle) {
         foreground_ = Foreground::Idle;

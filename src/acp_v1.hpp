@@ -42,11 +42,21 @@ struct ToolContent {
   std::optional<std::string> new_text;
   std::optional<std::vector<FileChange>> changes{};
   std::optional<ToolPatch> patch{};
+  std::optional<std::string> terminal_id{};
 };
 
 struct Location {
   std::string path;
   std::optional<int> line;
+};
+
+enum class ActivityKind { Tool, Terminal, Subagent, Unknown };
+
+struct ActivityId {
+  ActivityKind kind;
+  std::string id;
+
+  auto operator<=>(const ActivityId&) const = default;
 };
 
 struct ToolCall {
@@ -59,11 +69,20 @@ struct ToolCall {
   std::optional<rpc::Raw> raw_input;
   std::optional<rpc::Raw> raw_output;
   bool join_content_text = false;
+  ActivityKind source = ActivityKind::Tool;
+  std::optional<std::string> terminal_output{};
+
+  ActivityId activity_id() const { return {source, tool_call_id}; }
 };
 
 struct ToolContentChunk {
   std::string tool_call_id;
   ToolContent content;
+};
+
+struct TerminalOutputChunk {
+  std::string terminal_id;
+  std::string text;
 };
 
 struct CommandInput {
@@ -122,7 +141,7 @@ struct Compaction {
   void apply(Compaction update);
 };
 
-using Event = std::variant<Message, ToolCall, ToolContentChunk, Notice, Compaction>;
+using Event = std::variant<Message, ToolCall, ToolContentChunk, TerminalOutputChunk, Notice, Compaction>;
 
 struct SessionUpdate {
   std::string session_id;
@@ -228,6 +247,9 @@ public:
   bool submit(std::string prompt, std::span<const Content> attachments = {});
   std::size_t pending_prompt_count() const { return v2_prompts_.size(); }
   void cancel();
+  const std::optional<std::vector<ActivityId>>& background() const { return background_; }
+  bool can_cancel_activity(const ActivityId& activity) const;
+  bool cancel_activity(const ActivityId& activity);
   void authenticate(std::string_view method);
   void logout();
   bool list_sessions(bool all, const std::optional<std::string>& cursor = {});
@@ -316,6 +338,11 @@ private:
   void on_v2_session_setup(const rpc::Incoming& message);
   void on_v2_update(const SessionUpdate& update, bool replaying = false);
   void on_v2_tool_update(std::string_view kind, std::string_view payload);
+  void on_v2_terminal_update(std::string_view kind, std::string_view payload);
+  void on_v2_subagent_update(std::string_view payload, bool replaying);
+  void on_v2_subagent_state(std::string_view session_id, std::string_view state);
+  void on_v2_background(const rpc::Raw& background);
+  bool on_v2_activity_response(const rpc::Incoming& message);
   void track_v2_prompt(rpc::Id id, std::string prompt);
   void cancel_v2();
   void refresh_v2_turn_state();
@@ -385,6 +412,18 @@ private:
   bool v2_waiting_for_work_ = false;
   bool v2_cancelling_ = false;
   std::string v2_stop_reason_;
+  struct Activity {
+    enum class Escape { Text, Initial, Intermediate, Csi, String, StringEnd };
+    ToolCall tool;
+    bool cancellable = false;
+    Escape escape = Escape::Text;
+
+    std::string terminal_text(std::string_view bytes);
+  };
+  Activity& activity(const ActivityId& id);
+  std::map<ActivityId, Activity> activities_;
+  std::optional<std::vector<ActivityId>> background_;
+  std::map<rpc::Id, ActivityId> cancelling_activities_;
   std::optional<std::string> deleting_session_;
   std::optional<std::string> deleted_session_;
   bool supports_images_ = false;

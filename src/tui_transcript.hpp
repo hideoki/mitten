@@ -10,6 +10,8 @@
 namespace mitten::tui {
 
 void describe_tool(std::vector<Row>& rows, const acp_v1::ToolCall& tool, int width);
+std::string_view activity_label(acp_v1::ActivityKind kind);
+std::string activity_status(const acp_v1::ToolCall& tool);
 
 struct TranscriptLinks {
   std::vector<MarkdownFileLink> entries;
@@ -27,7 +29,8 @@ public:
   bool following() const;
   bool toggle_visible_details();
   bool toggle_details_at(int x, int y);
-  std::vector<const acp_v1::ToolCall*> tools() const;
+  std::vector<acp_v1::ActivityId> tools() const;
+  const acp_v1::ToolCall* tool(const acp_v1::ActivityId& id) const;
   TranscriptLinks file_links() const;
   ftxui::Element render(int width, int height);
 
@@ -44,7 +47,7 @@ private:
   std::size_t heading_row(std::size_t index) const;
 
   std::vector<acp_v1::Event> entries_;
-  std::map<std::string, std::size_t, std::less<>> tools_;
+  std::map<acp_v1::ActivityId, std::size_t> tools_;
   std::map<std::string, std::size_t, std::less<>> compactions_;
   std::map<std::pair<acp_v1::Message::Role, std::string>, std::size_t> messages_;
   std::vector<Row> rows_;

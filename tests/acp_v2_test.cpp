@@ -138,6 +138,82 @@ TEST_F(AcpV2, AppliesToolPatchesAndStreamsStructuredContentWhileIdle) {
   EXPECT_EQ(client.state(), State::Ready);
 }
 
+TEST_F(AcpV2, TracksBackgroundItemsAndCancelsOnlyTheSelectedActivity) {
+  using acp_v1::ActivityId;
+  using acp_v1::ActivityKind;
+  ready_v2();
+  update(R"({"sessionUpdate":"terminal_update","terminalId":"job","command":"tests","capabilities":{"cancel":{}}})");
+  update(R"({"sessionUpdate":"tool_call_update","toolCallId":"job","status":"paused","capabilities":{"cancel":{}}})");
+  update(R"({"sessionUpdate":"subagent_update","sessionId":"child","title":"Investigate","capabilities":{"cancel":{}}})");
+  update(R"({"sessionUpdate":"state_update","state":"running"})", "child");
+  update(R"({"sessionUpdate":"state_update","state":"idle","background":[{"type":"terminal","terminalId":"job"},)"
+         R"({"type":"tool_call","toolCallId":"job"},{"type":"subagent","sessionId":"child"},{"type":"_future"}]})");
+  const ActivityId terminal{ActivityKind::Terminal, "job"};
+  const ActivityId tool{ActivityKind::Tool, "job"};
+  const ActivityId child{ActivityKind::Subagent, "child"};
+  ASSERT_TRUE(client.background());
+  EXPECT_EQ(*client.background(), (std::vector{terminal, tool, child, ActivityId{ActivityKind::Unknown, "_future"}}));
+  EXPECT_EQ(client.state(), State::Ready);
+  EXPECT_FALSE(client.cancel_activity({ActivityKind::Tool, "missing"}));
+
+  ASSERT_TRUE(client.cancel_activity(terminal));
+  ASSERT_FALSE(client.cancel_activity(terminal));
+  auto request = rpc::parse(sent.back());
+  ASSERT_TRUE(request && request->id);
+  EXPECT_EQ(request->method, "terminal/cancel");
+  EXPECT_EQ(request->params.str, R"({"sessionId":"session","terminalId":"job"})");
+  const auto terminal_request = *request->id;
+  ASSERT_TRUE(client.cancel_activity(tool));
+  request = rpc::parse(sent.back());
+  ASSERT_TRUE(request && request->id);
+  EXPECT_EQ(request->method, "tool_call/cancel");
+  EXPECT_EQ(request->params.str, R"({"sessionId":"session","toolCallId":"job"})");
+  const auto tool_request = *request->id;
+  ASSERT_TRUE(client.cancel_activity(child));
+  request = rpc::parse(sent.back());
+  ASSERT_TRUE(request);
+  EXPECT_FALSE(request->id);
+  EXPECT_EQ(request->method, "session/cancel");
+  EXPECT_EQ(request->params.str, R"({"sessionId":"child"})");
+
+  ASSERT_TRUE(client.submit("continue"));
+  const auto prompt = rpc::parse(sent.back());
+  ASSERT_TRUE(prompt && prompt->id);
+  reply_to(terminal_request, "{}");
+  error_reply_to(tool_request, {-32602, "Tool has stopped"});
+  EXPECT_EQ(client.pending_prompt_count(), 1);
+  state_update("running");
+  EXPECT_FALSE(client.background());
+  reply_to(*prompt->id, R"({"messageId":"user"})");
+  update(R"({"sessionUpdate":"terminal_update","terminalId":"job","exitStatus":{"exitCode":0}})");
+  update(R"({"sessionUpdate":"tool_call_update","toolCallId":"job","capabilities":null})");
+  update(R"({"sessionUpdate":"state_update","state":"idle","background":[]})");
+  EXPECT_FALSE(client.can_cancel_activity(terminal));
+  EXPECT_FALSE(client.can_cancel_activity(tool));
+  ASSERT_TRUE(client.background());
+  EXPECT_TRUE(client.background()->empty());
+  EXPECT_EQ(client.state(), State::Ready);
+}
+
+TEST_F(AcpV2, DecodesTerminalSnapshotsAndFiltersEscapeSequencesAcrossChunks) {
+  ready_v2();
+  update(R"({"sessionUpdate":"terminal_update","terminalId":"term","output":{"data":"aW5pdBtdNTI7Yzs="}})");
+  update(R"({"sessionUpdate":"terminal_output_chunk","terminalId":"term","data":"UFJJVkFURQcbWzMxbeaXpeacrBtbMG0NCg=="})");
+  update(R"({"sessionUpdate":"terminal_output_chunk","terminalId":"term","data":"@@@@"})");
+  update(R"({"sessionUpdate":"terminal_update","terminalId":"term","output":{"data":"cmVwbGFjZW1lbnQK"}})");
+  update(R"({"sessionUpdate":"terminal_update","terminalId":"term","exitStatus":{"signal":"SIGTERM"}})");
+  update(R"({"sessionUpdate":"terminal_output_chunk","terminalId":"term","data":"YWZ0ZXIK"})");
+  const auto events = client.take_events();
+  ASSERT_EQ(events.size(), 5);
+  EXPECT_EQ(std::get<acp_v1::ToolCall>(events[0]).terminal_output, "init");
+  EXPECT_EQ(std::get<acp_v1::TerminalOutputChunk>(events[1]).text, "日本\n");
+  EXPECT_EQ(std::get<acp_v1::ToolCall>(events[2]).terminal_output, "replacement\n");
+  const auto& exit = std::get<acp_v1::ToolCall>(events[3]);
+  EXPECT_EQ(exit.status, "exited SIGTERM");
+  EXPECT_FALSE(exit.terminal_output);
+  EXPECT_EQ(std::get<acp_v1::TerminalOutputChunk>(events[4]).text, "after\n");
+}
+
 TEST_F(AcpV2, ListsSessionsAndPassesOpaqueCursors) {
   ready_v2();
   ASSERT_TRUE(client.list_sessions(false));

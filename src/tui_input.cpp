@@ -142,19 +142,38 @@ void Tui::handle_tools(const Event& event, int scroll) {
   auto& browser = *tool_browser_;
   if (event == Event::Escape) {
     if (browser.details) {
-      browser.details = false;
+      browser.details.reset();
     } else {
       tool_browser_.reset();
     }
-  } else if (browser.details) {
+    return;
+  }
+  if (event == Event::Character('x')) {
+    const auto& target = browser.details ? browser.details : browser.selection;
+    if (target && (!browser.background_only ||
+                   (client_.background() && std::ranges::contains(*client_.background(), *target))) &&
+        client_.cancel_activity(*target)) {
+      binding_notice_ = "Stop requested";
+    }
+    return;
+  }
+  if (browser.details) {
     browser.top = std::clamp(browser.top + scroll, 0, browser.bottom);
-  } else {
-    const auto count = static_cast<int>(transcript_.tools().size());
-    browser.selected = move_selection(event, browser.selected, count, std::max(1, pane_height_ - 1));
-    if (event == Event::Return) {
-      browser.details = true;
+  } else if (event == Event::Return) {
+    if (browser.selection && transcript_.tool(*browser.selection)) {
+      browser.details = browser.selection;
       browser.top = 0;
     }
+  } else {
+    const auto tools = tool_choices();
+    const auto count = static_cast<int>(tools.size());
+    if (!count) return;
+    if (browser.selection) {
+      const auto selected = std::ranges::find(tools, *browser.selection);
+      if (selected != tools.end()) browser.selected = static_cast<int>(selected - tools.begin());
+    }
+    browser.selected = move_selection(event, browser.selected, count, std::max(1, pane_height_ - 1));
+    browser.selection = tools[browser.selected];
   }
 }
 

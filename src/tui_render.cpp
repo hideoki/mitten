@@ -320,22 +320,45 @@ Element Tui::render_config() const {
   return render_menu(rows, pane_height_, browser.selected + 1);
 }
 
+std::vector<acp_v1::ActivityId> Tui::tool_choices() const {
+  if (!tool_browser_->background_only) return transcript_.tools();
+  return client_.background().value_or(std::vector<acp_v1::ActivityId>{});
+}
+
 Element Tui::render_tools(int width) {
   auto& browser = *tool_browser_;
-  const auto tools = transcript_.tools();
   std::vector<Row> rows;
-  if (!browser.details) {
-    rows.push_back({"Tool calls", ACCENT, true});
-    for (const auto* tool : tools) {
-      rows.push_back(
-          {display_text(tool->status.value_or("pending") + "  " + tool->title.value_or(tool->tool_call_id), false)});
+  const auto* tool = browser.details ? transcript_.tool(*browser.details) : nullptr;
+  if (!tool) {
+    browser.details.reset();
+    const auto tools = tool_choices();
+    rows.push_back({browser.background_only ? "Background work" : "Tool calls", ACCENT, true});
+    if (tools.empty()) {
+      browser.selection.reset();
+      const auto message = !browser.background_only ? "No tool calls in this conversation."
+                           : client_.background()   ? "No background work."
+                                                    : "The agent has not reported background work.";
+      rows.push_back({message, MUTED});
+      return render_rows(rows, 0, pane_height_);
+    }
+    if (browser.selection) {
+      const auto selected = std::ranges::find(tools, *browser.selection);
+      if (selected != tools.end()) browser.selected = static_cast<int>(selected - tools.begin());
+    }
+    browser.selected = std::clamp(browser.selected, 0, static_cast<int>(tools.size()) - 1);
+    browser.selection = tools[browser.selected];
+    for (const auto& id : tools) {
+      const auto* entry = transcript_.tool(id);
+      auto label = std::string(activity_label(id.kind));
+      if (entry) label += " · " + activity_status(*entry) + " · " + entry->title.value_or(id.id);
+      else label += " · " + id.id;
+      rows.push_back({display_text(label, false)});
     }
     return render_menu(rows, pane_height_, browser.selected + 1);
   }
-  const auto& tool = *tools[browser.selected];
-  wrap(rows, tool.title.value_or(tool.tool_call_id), width, ACCENT, true);
-  wrap(rows, tool.status.value_or("pending"), width, MUTED);
-  describe_tool(rows, tool, width);
+  wrap(rows, tool->title.value_or(tool->tool_call_id), width, ACCENT, true);
+  wrap(rows, activity_status(*tool), width, MUTED);
+  describe_tool(rows, *tool, width);
   browser.bottom = last_page(rows.size(), pane_height_);
   browser.top = std::clamp(browser.top, 0, browser.bottom);
   return render_rows(rows, browser.top, pane_height_);
@@ -454,7 +477,13 @@ std::string Tui::view_hint(bool palette) {
   }
   if (config_browser_) return "↑/↓ select · Enter confirm · Esc back · C-g close";
   if (tool_browser_) {
-    return tool_browser_->details ? "PgUp/PgDn scroll · Esc back" : "↑/↓ select · Enter inspect · Esc close";
+    const auto& browser = *tool_browser_;
+    const auto& target = browser.details ? browser.details : browser.selection;
+    const bool stoppable = target && client_.can_cancel_activity(*target) &&
+                           (!browser.background_only ||
+                            (client_.background() && std::ranges::contains(*client_.background(), *target)));
+    return std::string(browser.details ? "PgUp/PgDn scroll · Esc back" : "↑/↓ select · Enter inspect · Esc close") +
+           (stoppable ? " · x stop" : "");
   }
   if (link_browser_) return "↑/↓ select · Enter open in pager · Tab scope · Esc back";
   if (help_view_) {
@@ -474,6 +503,9 @@ std::string Tui::view_hint(bool palette) {
   };
   if (const auto pending = client_.pending_prompt_count(); pending > 0) {
     append(std::format("{} awaiting acceptance", pending));
+  }
+  if (const auto& work = client_.background(); work && !work->empty()) {
+    append(std::format("{} background · M-x background", work->size()));
   }
   if (!attachments_.empty()) append(std::format("{} attached", attachments_.size()));
   if (!transcript_.following()) append("M-> follow new output");

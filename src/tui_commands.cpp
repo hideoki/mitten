@@ -169,6 +169,12 @@ void Tui::run_local_command(std::string_view command, std::string_view argument)
     } else {
       tool_browser_.emplace();
     }
+  } else if (command == "background") {
+    if (client_.protocol_version() == 2) {
+      tool_browser_ = ToolBrowser{.background_only = true, .selection = {}, .details = {}};
+    } else {
+      say("Background work is reported by ACP v2 agents.");
+    }
   } else if (command == "toggle-details") {
     if (!transcript_.toggle_visible_details()) binding_notice_ = "No detail section in view";
   } else if (command == "links") {
