@@ -11,6 +11,17 @@
 namespace mitten {
 namespace {
 
+TEST(AgentCommandTest, DeterminesTerminalAuthEligibilityFromTheExecutable) {
+  AgentCommand command;
+  EXPECT_FALSE(command.allows_terminal_auth());
+  for (const auto* executable : {"/bin/sh", "/usr/bin/env", "python3.12"}) {
+    command.argv = {executable, "agent"};
+    EXPECT_FALSE(command.allows_terminal_auth()) << executable;
+  }
+  command.argv = {"/opt/agents/sh-agent", "python3"};
+  EXPECT_TRUE(command.allows_terminal_auth());
+}
+
 class AgentConfig : public testing::Test {
 protected:
   void SetUp() override {

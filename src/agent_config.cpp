@@ -205,6 +205,17 @@ std::expected<AgentCommand, std::string> make_agent_command(config::Preset prese
 
 }  // namespace
 
+bool AgentCommand::allows_terminal_auth() const {
+  if (argv.empty()) return false;
+  const auto program = std::filesystem::path(argv.front()).filename().string();
+  constexpr std::string_view wrappers[] = {"ash",  "bash",   "busybox",    "csh",   "dash",  "doas", "docker",
+                                           "env",  "fish",   "ksh",        "login", "mosh",  "node", "nu",
+                                           "perl", "podman", "powershell", "pwsh",  "rsh",   "ruby", "sh",
+                                           "ssh",  "su",     "sudo",       "tcsh",  "xargs", "zsh"};
+  return !std::ranges::contains(wrappers, program) &&
+         !program.starts_with("python");
+}
+
 std::expected<std::filesystem::path, std::string> agent_config_directory() {
   if (const auto* xdg = std::getenv("XDG_CONFIG_HOME"); xdg && std::filesystem::path(xdg).is_absolute()) {
     return std::filesystem::path(xdg) / "mitten";

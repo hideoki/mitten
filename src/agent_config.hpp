@@ -40,6 +40,8 @@ struct AgentCommand {
   SessionOptions session{};
   std::optional<std::string> preset_name{};
   ConnectionMode connection_mode = ConnectionMode::Shared;
+
+  bool allows_terminal_auth() const;
 };
 
 enum class SpinnerType { Braille, Line, Circle };

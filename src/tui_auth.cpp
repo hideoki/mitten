@@ -25,14 +25,7 @@ std::string json_string(const std::string& value) { return glz::write_json(value
 }  // namespace
 
 bool Tui::terminal_auth_available(const AgentCommand& command) {
-  if (command.argv.empty()) return false;
-  const auto program = std::filesystem::path(command.argv.front()).filename().string();
-  constexpr std::string_view wrappers[] = {"ash",  "bash",   "busybox",    "csh",   "dash",  "doas", "docker",
-                                           "env",  "fish",   "ksh",        "login", "mosh",  "node", "nu",
-                                           "perl", "podman", "powershell", "pwsh",  "rsh",   "ruby", "sh",
-                                           "ssh",  "su",     "sudo",       "tcsh",  "xargs", "zsh"};
-  return isatty(STDIN_FILENO) && isatty(STDOUT_FILENO) && !std::ranges::contains(wrappers, program) &&
-         !program.starts_with("python");
+  return isatty(STDIN_FILENO) && isatty(STDOUT_FILENO) && command.allows_terminal_auth();
 }
 
 void Tui::authenticate(std::string_view id) {
