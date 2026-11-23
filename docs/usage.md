@@ -253,6 +253,7 @@ between entries and Enter to switch buffers or load a saved session.
 Press `n` for the next page when available.
 
 Open buffers show their activity and questions that need attention.
+New sessions appear as `(new session)` until you send a prompt.
 `Ready · unseen` marks a turn that finished while another buffer was
 selected. Switching to that buffer clears the marker. Each buffer keeps
 its draft, queued attachments, scroll position, and unfinished answers.

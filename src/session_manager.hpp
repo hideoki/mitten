@@ -24,6 +24,7 @@ public:
   std::uint64_t revision() const { return revision_; }
   acp_v1::Session::State state() const { return state_; }
   std::uint64_t completed_turns() const { return completed_turns_; }
+  bool awaiting_first_prompt() const { return awaiting_first_prompt_; }
   std::string_view status() const { return status_; }
   std::string_view cwd() const { return cwd_; }
   std::string_view agent() const { return agent_; }
@@ -70,6 +71,7 @@ private:
   std::uint64_t revision_ = 0;
   acp_v1::Session::State state_ = acp_v1::Session::State::Closed;
   std::uint64_t completed_turns_ = 0;
+  bool awaiting_first_prompt_ = false;
   std::string status_;
   std::string cwd_;
   std::string agent_;

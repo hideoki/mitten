@@ -660,6 +660,11 @@ def combined_switcher(executable, version):
             tty.wait("Ready")
             tty.cmd("new-session ../second folder")
             tty.wait("/second folder")
+            tty.send(b"\x18b")
+            frame = tty.wait("Saved sessions").split(b"\0")[-2]
+            assert frame.count(b"(new session)  Ready") == 2, frame
+            tty.send(b"\x1b")
+            tty.wait("Type a prompt")
             tty.send(b"Background work\r")
             tty.wait("Job B started")
             running = watch(root, "session/prompt", lambda e: e["params"]["sessionId"] == "B")
@@ -672,7 +677,10 @@ def combined_switcher(executable, version):
             tty.send(b"n")
             frame = tty.wait("Saved workspace").split(b"\0")[-2]
             assert frame.find(b"Open buffers") < frame.find(b"Saved sessions") < frame.find(b"Saved workspace"), frame
-            assert frame.count(b"First workspace") == 1 and frame.count(b"Second workspace") == 1, frame
+            assert frame.count(b"(new session)") == 1 and frame.count(b"Second workspace") == 1, frame
+            lines = re.sub(rb"\x1b\[[0-9;?]*[A-Za-z]", b"", frame).splitlines()
+            saved_heading = next(i for i, line in enumerate(lines) if b"Saved sessions" in line)
+            assert not lines[saved_heading - 1].strip(), frame
             assert b"Second workspace  Running" in frame, frame
             assert b"Ready \xc2\xb7 unseen" not in frame, frame
 
@@ -692,6 +700,8 @@ def combined_switcher(executable, version):
             assert load["pid"] == running["pid"], load
             assert load["params"]["sessionId"] == "C" and load["params"]["cwd"] == str(root / SAVED), load
             assert not any(e.get("method") == "session/close" for e in records(root))
+            tty.send(b"\x18b")
+            tty.wait("Saved workspace  Ready")
             tty.close()
         finally:
             tty.cleanup()

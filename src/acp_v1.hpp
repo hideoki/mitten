@@ -109,6 +109,7 @@ public:
 
   State state() const { return state_; }
   std::uint64_t completed_turns() const { return completed_turns_; }
+  bool awaiting_first_prompt() const { return awaiting_first_prompt_; }
   std::string_view status() const { return status_; }
   std::string_view agent() const { return connection_->agent(); }
   std::string_view cwd() const { return cwd_; }
@@ -147,7 +148,10 @@ private:
   template <class Params>
   std::optional<rpc::Id> request_prompt(const Params& params) {
     auto result = connection_->request_checked("session/prompt", params, handle_);
-    if (result) return *result;
+    if (result) {
+      awaiting_first_prompt_ = false;
+      return *result;
+    }
     report("Could not send prompt. " + std::string(result.error()));
     return {};
   }
@@ -276,6 +280,7 @@ private:
   std::optional<std::string> deleted_session_;
   State state_ = State::Starting;
   std::uint64_t completed_turns_ = 0;
+  bool awaiting_first_prompt_ = true;
   std::string status_ = "Initializing ACP v1";
   std::string session_id_;
   SessionMetadata session_metadata_;

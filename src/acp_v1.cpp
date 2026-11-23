@@ -532,6 +532,7 @@ bool Session::delete_session(std::string_view session_id) {
 std::optional<std::string> Session::take_deleted_session() { return std::exchange(deleted_session_, {}); }
 
 void Session::clear_session_data() {
+  awaiting_first_prompt_ = true;
   session_metadata_ = {};
   commands_.clear();
   turn_tools_.clear();
@@ -808,6 +809,7 @@ void Session::on_load_success(const rpc::Incoming& message) {
     clear_transcript();
   }
   clear_session_data();
+  awaiting_first_prompt_ = false;
   session_metadata_ = {std::move(target->title), std::move(target->updated_at)};
   session_ready(std::move(target->session_id));
   if (result->config_options) replace_config(*result->config_options);

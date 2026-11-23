@@ -353,9 +353,9 @@ ftxui::Element Tui::render_buffers(int width) {
     if (index == selected_choice) selected = static_cast<int>(rows.size());
     const auto& snapshot = *view.snapshot;
     const auto& title = snapshot.session_metadata().title;
-    const auto name = title && !title->empty()        ? *title
-                      : snapshot.session_id().empty() ? std::string("New session")
-                                                      : std::string(snapshot.session_id());
+    const auto name = snapshot.awaiting_first_prompt() ? std::string("(new session)")
+                      : title && !title->empty()       ? *title
+                                                       : std::string(snapshot.session_id());
     const bool question = snapshot.permission() || snapshot.form() || snapshot.url_elicitation() ||
                           snapshot.state() == State::AuthenticationRequired;
     const bool unseen = snapshot.state() == State::Ready && snapshot.completed_turns() > view.seen_turns;
@@ -371,6 +371,7 @@ ftxui::Element Tui::render_buffers(int width) {
     rows.push_back({fit_head(display_text(snapshot.cwd(), false), width), MUTED});
   }
   if (rows.size() == 1) rows.push_back({"No open sessions", MUTED});
+  rows.push_back({});
   rows.push_back({"Saved sessions", ACCENT, true});
   int selection_height = 2;
   const bool has_saved_choices = index < static_cast<int>(choices.size());
