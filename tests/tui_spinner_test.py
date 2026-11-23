@@ -103,7 +103,7 @@ def test(executable, spinner):
             check_frame(fd, b"Ready")
             os.write(fd, b"probe\r")
             check_frame(fd, b"Running")
-            check_animation(fd, 22, 3, glyphs)
+            check_animation(fd, 22, 1, glyphs)
 
             set_size(fd, 17, 50)
             check_frame(fd, b"Running")

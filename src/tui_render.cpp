@@ -114,7 +114,7 @@ void Tui::draw_spinner() {
   drawn_spinner_ = frame;
 }
 
-Element Tui::render_status_line(int width, int margin, bool attention) {
+Element Tui::render_status_line(int width, bool attention) {
   const bool use_colors = Terminal::ColorSupport() >= Terminal::Palette256;
   const auto state = client_.state();
   const bool waiting_for_user = client_.permission() || client_.url_elicitation() || client_.form();
@@ -165,8 +165,7 @@ Element Tui::render_status_line(int width, int margin, bool attention) {
   bar.push_back(std::move(status_text));
   if (show_context) bar.push_back(text("  " + context));
 
-  const std::string padding(margin, ' ');
-  return style_status_line(hbox({text(padding), hbox(std::move(bar)) | xflex, text(padding)}), use_colors);
+  return style_status_line(hbox(std::move(bar)) | xflex, use_colors);
 }
 
 Element Tui::render_permission(const acp_v1::PermissionRequest& request, int width) {
@@ -300,8 +299,7 @@ Element Tui::render_tools(int width) {
 Element Tui::render() {
   update();
   const auto [columns, lines] = Terminal::Size();
-  const int margin = columns >= 60 ? 2 : 0;
-  const int width = std::max(1, columns - 2 * margin);
+  const int width = std::max(1, columns);
   const auto* permission = client_.permission();
   const auto* url = client_.url_elicitation();
   const auto* editor = active_form_editor();
@@ -368,11 +366,10 @@ Element Tui::render() {
                      size(HEIGHT, EQUAL, input_height));
   }
 
-  const std::string padding(margin, ' ');
   const bool attention = permission || url || editor || auth_review_ || client_.state() == State::Failed;
-  auto status = render_status_line(width, margin, attention);
+  auto status = render_status_line(width, attention);
   if (layout.empty()) return status;
-  return vbox({hbox({text(padding), vbox(std::move(layout)) | flex, text(padding)}), std::move(status)});
+  return vbox({vbox(std::move(layout)), std::move(status)});
 }
 
 std::string Tui::view_hint(bool palette) {

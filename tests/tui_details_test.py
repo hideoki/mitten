@@ -52,20 +52,24 @@ def frame_with(fd, marker):
 
 
 def click_heading(fd, frame, heading):
-    y = next(i for i, line in enumerate(frame.split("\n"), 1) if line.lstrip().startswith(heading))
-    os.write(fd, f"\x1b[<0;3;{y}M\x1b[<0;3;{y}m".encode())
+    y = next(i for i, line in enumerate(frame.split("\n"), 1) if line.startswith(heading))
+    os.write(fd, f"\x1b[<0;1;{y}M\x1b[<0;1;{y}m".encode())
 
 
 def test(executable):
+    columns = 89
     with TemporaryDirectory(prefix="mitten-details-") as directory:
         child, fd = pty.fork()
         if child == 0:
             os.chdir(directory)
-            set_size(0, 24, 89)
+            set_size(0, 24, columns)
             command = [executable, "--acp-version", "1", "--", sys.executable, __file__, "--agent"]
             os.execve(executable, command, dict(os.environ, TERM="xterm-256color", XDG_CONFIG_HOME=directory))
         try:
-            frame_with(fd, "Ready")
+            frame = frame_with(fd, "Ready")
+            lines = frame.splitlines()
+            assert "─" * columns in lines, frame
+            assert lines[-1].endswith("Ctx —"), frame
             os.write(fd, b"probe\r")
             frame = frame_with(fd, "▸ ctest")
             assert "▸ Thinking(2)  Inspect tests" in frame and "Check the build" not in frame, frame

@@ -183,7 +183,7 @@ private:
 
   ftxui::Element render();
   ftxui::Element render_welcome(int width) const;
-  ftxui::Element render_status_line(int width, int margin, bool attention);
+  ftxui::Element render_status_line(int width, bool attention);
   void draw_spinner();
   void wake_ui();
   void with_external_terminal(const ftxui::Closure& command);
