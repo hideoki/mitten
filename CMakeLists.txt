@@ -62,6 +62,7 @@ FetchContent_Declare(
 )
 
 FetchContent_MakeAvailable(ftxui glaze cli20)
+include(cmake/FtxuiSynchronizedOutput.cmake)
 
 # ------------------------------------------------------------------------------
 # Application

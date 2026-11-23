@@ -108,7 +108,8 @@ void Tui::draw_spinner() {
   Screen glyph(string_width(frame), 1);
   Render(glyph, style_status_line(text(std::string(frame)), Terminal::ColorSupport() >= Terminal::Palette256));
   // Save and restore the terminal cursor around the single-cell update.
-  std::cout << std::format("\0337\033[{};{}H{}\0338", spinner_box_.y_min + 1, spinner_box_.x_min + 1, glyph.ToString())
+  std::cout << std::format("\033[?2026h\0337\033[{};{}H{}\0338\033[?2026l", spinner_box_.y_min + 1,
+                           spinner_box_.x_min + 1, glyph.ToString())
             << std::flush;
   drawn_spinner_ = frame;
 }

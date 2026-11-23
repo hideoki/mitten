@@ -13,6 +13,11 @@ import termios
 from tempfile import TemporaryDirectory
 import time
 
+SYNC_BEGIN = b"\x1b[?2026h"
+SYNC_END = b"\x1b[?2026l"
+HIDE_CURSOR = b"\x1b[?25l"
+SHOW_CURSOR = b"\x1b[?25h"
+
 
 def agent():
     for line in sys.stdin:
@@ -59,12 +64,23 @@ def get_output(fd, duration, marker=None):
     return bytes(output)
 
 
+def check_frame(fd, marker):
+    output = get_output(fd, 4, marker)
+    frame = next(part for part in output.split(b"\0") if marker in part)
+    prefix, begin, payload = frame.rpartition(SYNC_BEGIN)
+    assert begin and prefix.count(SYNC_BEGIN) == prefix.count(SYNC_END), frame
+    assert payload.startswith(HIDE_CURSOR) and payload.endswith(SYNC_END), frame
+    assert marker in payload and SHOW_CURSOR in payload, frame
+    assert payload.count(SYNC_END) == 1, frame
+
+
 def check_animation(fd, row, column, glyphs):
     output = get_output(fd, 0.5)
     sgr = rb"(?:\x1b\[[0-9;]+m)*"
     glyph = b"(" + b"|".join(re.escape(char.encode()) for char in glyphs) + b")"
     position = re.escape(f"\x1b[{row};{column}H".encode())
-    update = re.compile(rb"\x1b7" + position + sgr + glyph + sgr + rb"\x1b8")
+    update = re.compile(re.escape(SYNC_BEGIN) + rb"\x1b7" + position + sgr + glyph + sgr + rb"\x1b8"
+                        + re.escape(SYNC_END))
     matches = list(update.finditer(output))
     assert output == b"".join(match[0] for match in matches), output
     assert len({match[1] for match in matches}) >= 2, output
@@ -83,21 +99,21 @@ def test(executable, spinner):
             command = [executable, "--acp-version", "1", "--", sys.executable, __file__, "--agent"]
             os.execve(executable, command, dict(os.environ, TERM="xterm-256color", XDG_CONFIG_HOME=directory))
         try:
-            get_output(fd, 4, b"Ready")
+            check_frame(fd, b"Ready")
             os.write(fd, b"probe\r")
-            get_output(fd, 4, b"Running")
+            check_frame(fd, b"Running")
             check_animation(fd, 22, 3, glyphs)
 
             set_size(fd, 17, 50)
-            get_output(fd, 4, b"Running")
+            check_frame(fd, b"Running")
             check_animation(fd, 17, 1, glyphs)
 
             os.write(fd, b"next draft")
-            get_output(fd, 4, b"next draft")
+            check_frame(fd, b"next draft")
             os.write(fd, b"\x03")
-            get_output(fd, 4, b"Cancelling")
+            check_frame(fd, b"Cancelling")
             check_animation(fd, 17, 1, glyphs)
-            get_output(fd, 4, b"Ready")
+            check_frame(fd, b"Ready")
             assert get_output(fd, 0.3) == b""
 
             os.write(fd, b"\x18\x03")
