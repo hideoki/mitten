@@ -199,60 +199,6 @@ Element Tui::render_permission(const acp_v1::PermissionRequest& request, int wid
   return render_rows(rows, active_view().permission_top, pane_height_, start, end);
 }
 
-Element Tui::render_sessions(int width) const {
-  const auto& browser = *session_browser_;
-  std::vector<Row> rows;
-  if (browser.confirm_delete) {
-    const auto& target = browser.entries[browser.selected];
-    wrap(rows, "Remove this session from the session list?", width, ATTENTION, true);
-    if (target.title) wrap(rows, *target.title, width);
-    wrap(rows, "Session  " + target.session_id, width);
-    wrap(rows, target.cwd, width, MUTED);
-    return render_menu(rows, pane_height_, -1);
-  }
-  if (browser.snapshot() && browser.snapshot()->catalog_only()) {
-    if (browser.snapshot()->state() == State::AuthenticationRequired) {
-      rows.push_back({"Sign in to list sessions", ACCENT, true});
-      if (!browser.error.empty()) wrap(rows, browser.error, width, ATTENTION);
-      const int first = static_cast<int>(rows.size());
-      const auto methods = catalog_auth_methods();
-      for (const auto* method : methods) {
-        auto label = method->name;
-        if (method->type == "terminal") label += " (terminal)";
-        rows.push_back({fit_head(display_text(label, false), width)});
-      }
-      if (methods.empty()) {
-        rows.push_back({"No sign-in methods available", MUTED});
-        return render_menu(rows, pane_height_, -1);
-      }
-      return render_menu(rows, pane_height_, first + browser.auth_selected);
-    }
-    if (browser.snapshot()->state() == State::Authenticating) {
-      rows.push_back({"Signing in…", ACCENT, true});
-      return render_menu(rows, pane_height_, -1);
-    }
-  }
-  rows.push_back({browser.all ? "Sessions · all directories" : "Sessions · current directory", ACCENT, true});
-  if (!browser.error.empty()) {
-    wrap(rows, browser.error, width, ATTENTION);
-  } else if (browser.entries.empty()) {
-    rows.push_back({browser.waiting ? "Loading sessions…" : "No sessions found", MUTED});
-  }
-  const int first = static_cast<int>(rows.size());
-  const auto& metadata = active_session().session_metadata();
-  for (const auto& entry : browser.entries) {
-    const bool active = entry.session_id == active_session().session_id();
-    const auto& title = active && metadata.title ? metadata.title : entry.title;
-    const auto& timestamp = active && metadata.updated_at ? metadata.updated_at : entry.updated_at;
-    rows.push_back({display_text(title && !title->empty() ? *title : entry.session_id, false)});
-    auto details = display_text(entry.cwd, false);
-    if (timestamp && !timestamp->empty()) details += "  " + display_text(*timestamp, false);
-    rows.push_back({fit_tail(std::move(details), width), MUTED});
-  }
-  const int selected = browser.entries.empty() ? -1 : first + browser.selected * 2;
-  return render_menu(rows, pane_height_, selected, 2);
-}
-
 Element Tui::render_config() const {
   const auto& browser = *active_view().config_browser;
   std::vector<Row> rows;

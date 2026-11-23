@@ -100,62 +100,6 @@ void Tui::move_choice(int step) {
   }
 }
 
-void Tui::handle_sessions(const Event& event) {
-  auto& browser = *session_browser_;
-  if (browser.confirm_delete) {
-    if (event == Event::Character('y')) {
-      browser.confirm_delete = false;
-      auto result = manager_.delete_history(browser.target, browser.entries[browser.selected].session_id);
-      browser.deleting = result.value_or(false);
-      if (!result) say(std::move(result.error()));
-    } else if (event == Event::Escape || event == Event::CtrlC || event == Event::Character('n')) {
-      browser.confirm_delete = false;
-    }
-    return;
-  }
-  if (event == Event::Escape || event == Event::CtrlC) {
-    dismiss_catalog();
-    return;
-  }
-  if (const auto methods = catalog_auth_methods(); !methods.empty()) {
-    browser.auth_selected = move_selection(event, browser.auth_selected, static_cast<int>(methods.size()),
-                                           std::max(1, pane_height_ - 2));
-    if (event == Event::Return) authenticate(methods[browser.auth_selected]->id);
-    return;
-  }
-  if (browser.deleting) return;
-  if (event == Event::Tab && browser.requested) {
-    const bool all = !browser.all;
-    if (query_catalog(all)) {
-      browser.all = all;
-      browser.entries.clear();
-      browser.next_cursor.reset();
-      browser.selected = 0;
-      browser.waiting = true;
-    }
-    return;
-  }
-  if (browser.waiting) return;
-  if (event == Event::Character('n') && browser.next_cursor) {
-    browser.waiting = query_catalog(browser.all, browser.next_cursor);
-    return;
-  }
-  if (browser.entries.empty()) {
-    return;
-  }
-  browser.selected =
-      move_selection(event, browser.selected, static_cast<int>(browser.entries.size()), std::max(1, pane_height_ / 2));
-  if (event == Event::Return) {
-    const auto all = browser.all;
-    auto saved = browser.entries[browser.selected];
-    dismiss_catalog();
-    open_saved(std::move(saved), all);
-  } else if ((browser.snapshot() && browser.snapshot()->can_delete_sessions()) &&
-             (event == Event::Character('d') || event == Event::Delete)) {
-    browser.confirm_delete = true;
-  }
-}
-
 void Tui::update_config_browser() {
   if (!active_view().config_browser) return;
   if (active_session().state() != State::Ready && active_session().state() != State::SettingConfig) {

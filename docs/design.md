@@ -16,7 +16,8 @@ A preset can use a dedicated process per session when its agent requires it.
 | `session_manager_lifecycle` | Manage close, detach, reopen, catalog lifetimes, restart, and sign-in reconnect. |
 | `acp_v1`, `acp_v2` | Apply protocol operations to each session. Store effective settings, transcript content, activity, usage, questions, and prompt delivery state. |
 | `transcript_content` | Merge message chunks, activity updates, notices, and compaction summaries without a terminal dependency. |
-| `tui`, `tui_sessions` | Select a buffer, display open buffers and the saved catalog, and manage drafts, attachments, and questions by handle. |
+| `tui`, `tui_sessions` | Select a buffer, display open buffers, and manage drafts, attachments, and questions by handle. |
+| `tui_catalog` | Query, navigate, and display the saved session catalog. |
 | `tui_render`, `tui_transcript` | Wrap transcript rows and render the conversation, menus, and status. |
 | `tui_auth`, `tui_links`, `tui_commands` | Handle sign-in review, pager and editor handoff, and local commands. |
 | `agent_config` | Resolve the agent command, environment, connection mode, and session options from the startup preset. |
