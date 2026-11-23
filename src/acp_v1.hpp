@@ -43,6 +43,7 @@ public:
   bool can_close_remotely() const { return connection_->capabilities().close; }
   bool opening() const { return state_ == State::CreatingSession || state_ == State::LoadingSession; }
   std::string_view opening_id() const;
+  const SessionInfo* reserved_session() const;
   bool stage_open_update(SessionUpdate update);
   void reject_open(std::string reason);
   void apply(const rpc::Incoming& message);

@@ -256,6 +256,19 @@ std::string_view Session::opening_id() const {
   return {};
 }
 
+const SessionInfo* Session::reserved_session() const {
+  if (!load_target_) return nullptr;
+  switch (state_) {
+    case State::Starting:
+    case State::LoadingSession:
+    case State::AuthenticationRequired:
+    case State::Authenticating:
+      return &*load_target_;
+    default:
+      return nullptr;
+  }
+}
+
 bool Session::stage_open_update(SessionUpdate update) {
   if (!opening()) return false;
   if (state_ == State::LoadingSession && update.session_id != opening_id()) return false;

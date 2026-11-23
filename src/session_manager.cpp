@@ -233,7 +233,7 @@ void SessionManager::apply_batch(Connection& connection, StdioTransport::Batch& 
 void SessionManager::disconnect(Connection& connection, std::string reason) {
   connection.active = false;
   connection.opening.reset();
-  connection.pending_opens.clear();
+  const auto queued = std::exchange(connection.pending_opens, {});
   connection.remote_routes.clear();
   connection.inbound_routes.clear();
   connection.detached_ids.clear();
@@ -241,7 +241,10 @@ void SessionManager::disconnect(Connection& connection, std::string reason) {
   reason = "Agent connection " + std::to_string(connection.generation) + " · " + reason;
   for (auto& [handle, buffer] : buffers_) {
     if (buffer.connection.get() != &connection) continue;
-    if (buffer.session.state() != State::Failed) buffer.session.disconnected(reason);
+    if (buffer.session.state() != State::Failed ||
+        std::ranges::any_of(queued, [handle](const Open& open) { return open.handle == handle; })) {
+      buffer.session.disconnected(reason);
+    }
     buffer.close_requested = false;
     buffer.reopening_detached_id.reset();
     buffer.inbound_requests.clear();
@@ -315,6 +318,7 @@ void SessionManager::route_response(Connection& connection, const acp_v1::AgentC
   if (session.state() == State::Failed && connection.opening == request.owner &&
       (request.method == "initialize" || connection.catalog_only ||
        connection.command.connection_mode == ConnectionMode::PerSession)) {
+    disconnect(connection, "The session could not be opened on this agent connection.");
     retire_connection(connection);
     return;
   }
@@ -469,26 +473,11 @@ std::expected<SessionHandle, std::string> SessionManager::reserve_open(const Age
                                                                        std::optional<acp_v1::SessionInfo> saved) {
   if (saved && saved->session_id.empty()) return std::unexpected("A saved session ID is required.");
   const auto agent = identity(command);
-  if (saved) {
-    for (const auto& [handle, buffer] : buffers_) {
-      if (buffer.identity != agent || buffer.connection->catalog_only) continue;
-      const auto id = buffer.session.attached_id().empty() ? buffer.session.opening_id() : buffer.session.attached_id();
-      if (id == saved->session_id && (saved->cwd.empty() || saved->cwd == buffer.session.cwd())) return handle;
-    }
-    for (const auto& [generation, candidate] : connections_) {
-      if (candidate->identity != agent) continue;
-      for (const auto& queued : candidate->pending_opens) {
-        if (queued.saved && queued.saved->session_id == saved->session_id && queued.saved->cwd == saved->cwd) {
-          return queued.handle;
-        }
-      }
-    }
-  }
   auto connection = command.connection_mode == ConnectionMode::Shared ? find_shared_connection(agent) : nullptr;
-  if (connection && connection->transition) return std::unexpected("The agent connection is changing.");
-  if (connection && saved) {
-    if (const auto* attached = find_remote(*connection, saved->session_id)) return attached->target.handle;
+  if (saved) {
+    if (const auto existing = find_saved_buffer(agent, *saved, connection.get())) return *existing;
   }
+  if (connection && connection->transition) return std::unexpected("The agent connection is changing.");
   const bool initialize = !connection;
   if (!connection) connection = make_connection(command);
   const auto handle = next_handle();
@@ -506,6 +495,31 @@ std::expected<SessionHandle, std::string> SessionManager::reserve_open(const Age
     start_next_open(*connection);
   }
   return handle;
+}
+
+std::optional<SessionHandle> SessionManager::find_saved_buffer(const AgentIdentity& agent,
+                                                              const acp_v1::SessionInfo& saved,
+                                                              const Connection* shared, SessionHandle except) const {
+  const auto matches = [&](std::string_view id, std::string_view cwd, const Connection* connection) {
+    return id == saved.session_id && (connection == shared || saved.cwd.empty() || saved.cwd == cwd);
+  };
+  for (const auto& [handle, buffer] : buffers_) {
+    const auto* connection = buffer.connection.get();
+    if (handle == except || buffer.identity != agent || connection->catalog_only || !connection->active) continue;
+    if (matches(buffer.session.attached_id(), buffer.session.cwd(), connection)) return handle;
+    const auto* reserved = buffer.session.reserved_session();
+    if (reserved && matches(reserved->session_id, reserved->cwd, connection)) return handle;
+  }
+  for (const auto& [generation, connection] : connections_) {
+    if (connection->identity != agent) continue;
+    for (const auto& queued : connection->pending_opens) {
+      if (queued.handle != except && queued.saved &&
+          matches(queued.saved->session_id, queued.saved->cwd, connection.get())) {
+        return queued.handle;
+      }
+    }
+  }
+  return {};
 }
 
 void SessionManager::start_next_open(Connection& connection) {

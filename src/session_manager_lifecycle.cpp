@@ -50,15 +50,26 @@ void SessionManager::remove_buffer(SessionHandle handle) {
   const auto found = buffers_.find(handle);
   auto& buffer = found->second;
   const auto connection = buffer.connection;
+  std::erase_if(connection->pending_opens, [handle](const Open& open) { return open.handle == handle; });
   if (!buffer.remote_id.empty()) {
     if (connection->active) connection->detached_ids.insert(buffer.remote_id);
     connection->remote_routes.erase(buffer.remote_id);
   }
   for (const auto& request : buffer.inbound_requests) connection->inbound_routes.erase(request);
+  // AuthenticationRequired follows a completed handshake response. Other abandoned handshakes
+  // keep their reservation until the outstanding response arrives.
+  if (connection->opening == handle && buffer.session.state() == State::AuthenticationRequired) {
+    connection->opening.reset();
+  }
+  if (buffer.reopening_detached_id && connection->active) {
+    connection->detached_ids.insert(*buffer.reopening_detached_id);
+  }
   if (connection->opening != handle) connection->protocol.clear_pending(handle);
   buffers_.erase(found);
   if (connection->catalog_only || connection->command.connection_mode == ConnectionMode::PerSession) {
     retire_connection(*connection);
+  } else {
+    start_next_open(*connection);
   }
   {
     std::lock_guard lock(publication_mutex_);
@@ -86,8 +97,9 @@ std::expected<void, std::string> SessionManager::close(SessionTarget target) {
 std::expected<bool, std::string> SessionManager::delete_history(SessionTarget target, std::string id) {
   auto reply = execute(target, [this, id = std::move(id)](Buffer& buffer) -> std::expected<bool, std::string> {
     for (const auto& [handle, candidate] : buffers_) {
+      const auto* reserved = candidate.session.reserved_session();
       if (candidate.identity == buffer.identity &&
-          (candidate.session.session_id() == id || candidate.session.opening_id() == id)) {
+          (candidate.session.session_id() == id || (reserved && reserved->session_id == id))) {
         return std::unexpected("Close this open buffer before deleting its saved history.");
       }
     }
@@ -175,11 +187,11 @@ std::expected<void, std::string> SessionManager::reopen(SessionTarget target, bo
     auto saved = saved_info(buffer.session);
     auto connection =
         command.connection_mode == ConnectionMode::Shared ? find_shared_connection(buffer.identity) : nullptr;
+    if (find_saved_buffer(buffer.identity, saved, connection.get(), buffer.target.handle)) {
+      return std::unexpected("This saved session is already open or opening in another buffer.");
+    }
     if (connection) {
       if (connection->transition) return std::unexpected("The agent connection is changing.");
-      if (auto* attached = find_remote(*connection, saved.session_id); attached && attached != &buffer) {
-        return std::unexpected("This saved session is already open in another buffer.");
-      }
       bind_buffer(buffer, connection);
       connection->pending_opens.push_back({buffer.target.handle, std::move(saved), true});
       start_next_open(*connection);

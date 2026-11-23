@@ -257,6 +257,8 @@ private:
   void start_next_open(Connection& connection);
   std::expected<SessionHandle, std::string> reserve_open(const AgentCommand& command, std::string cwd,
                                                          std::optional<acp_v1::SessionInfo> saved);
+  std::optional<SessionHandle> find_saved_buffer(const AgentIdentity& agent, const acp_v1::SessionInfo& saved,
+                                                const Connection* shared, SessionHandle except = 0) const;
   void disconnect(Connection& connection, std::string reason);
   void remove_buffer(SessionHandle handle);
   std::optional<std::string> busy_buffer(const Buffer& invoking) const;

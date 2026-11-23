@@ -249,10 +249,13 @@ TEST(SessionManager, AbandonsOverflowingReplayWithoutAdoptingALateResponse) {
       printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"b","update":{}}}'
       i=$((i+1))
     done
+    IFS= read -r prompt
+    case "$prompt" in *'"method":"session/prompt"'*) ;; *) exit 2 ;; esac
     printf '%s\n' '{"jsonrpc":"2.0","id":3,"result":{}}'
+    printf '%s\n' '{"jsonrpc":"2.0","id":4,"result":{"stopReason":"end_turn"}}'
     IFS= read -r next
-    case "$next" in *'"method":"session/new"'*) ;; *) exit 2 ;; esac
-    printf '%s\n' '{"jsonrpc":"2.0","id":4,"result":{"sessionId":"c"}}'
+    case "$next" in *'"method":"session/new"'*) ;; *) exit 3 ;; esac
+    printf '%s\n' '{"jsonrpc":"2.0","id":5,"result":{"sessionId":"c"}}'
     while IFS= read -r line; do :; done
   )";
   SessionManager manager({{"/bin/sh", "-c", script}, {}}, "/workspace", {}, {}, false);
@@ -263,14 +266,166 @@ TEST(SessionManager, AbandonsOverflowingReplayWithoutAdoptingALateResponse) {
   ASSERT_TRUE(b);
   const auto c = manager.open(a->target(), "/workspace");
   ASSERT_TRUE(c);
-  ASSERT_TRUE(wait_for_snapshot(manager, [](const auto& snapshot) { return snapshot.state() == State::Ready; }, *c));
+  ASSERT_TRUE(wait_for_snapshot(manager, [](const auto& snapshot) { return snapshot.state() == State::Failed; }, *b));
   const auto rejected = manager.read(*b);
   EXPECT_EQ(rejected.snapshot->state(), State::Failed);
   EXPECT_TRUE(rejected.snapshot->session_id().empty());
   ASSERT_EQ(rejected.events.size(), 1u);
   EXPECT_NE(std::get<Message>(rejected.events[0]).text.find("buffer limit"), std::string::npos);
+  ASSERT_TRUE(manager.close(rejected.snapshot->target()));
+  EXPECT_FALSE(manager.snapshot(*b));
+  ASSERT_TRUE(manager.command(a->target(), [](auto& session) { return session.submit("Release"); }).value_or(false));
+  ASSERT_TRUE(wait_for_snapshot(manager, [](const auto& snapshot) { return snapshot.state() == State::Ready; }, *c));
   EXPECT_EQ(manager.snapshot()->session_id(), "a");
   EXPECT_EQ(manager.snapshot(*c)->session_id(), "c");
+}
+
+TEST(SessionManager, ClosingAnAuthenticationRequiredOpenReleasesTheSharedHandshake) {
+  const std::string script = R"(
+    IFS= read -r init
+    printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"authMethods":[{"id":"login","name":"Login"}]}}'
+    IFS= read -r first
+    printf '%s\n' '{"jsonrpc":"2.0","id":2,"error":{"code":-32000,"message":"Sign in first"}}'
+    IFS= read -r next
+    case "$next" in *'"method":"session/new"'*'"cwd":"/next"'*) ;; *) exit 2 ;; esac
+    printf '%s\n' '{"jsonrpc":"2.0","id":3,"result":{"sessionId":"next"}}'
+    while IFS= read -r line; do :; done
+  )";
+  for (bool queued : {false, true}) {
+    SCOPED_TRACE(queued);
+    SessionManager manager({{"/bin/sh", "-c", script}, {}}, "/workspace", {}, {}, false);
+    manager.start(false);
+    const auto first = wait_for_snapshot(manager, [](const auto& s) { return s.state() == State::AuthenticationRequired; });
+    ASSERT_TRUE(first);
+    std::expected<SessionHandle, std::string> next;
+    if (queued) {
+      next = manager.open(first->target(), "/next");
+      ASSERT_TRUE(next);
+      EXPECT_EQ(manager.snapshot(*next)->state(), State::Starting);
+    }
+    ASSERT_TRUE(manager.close(first->target()));
+    EXPECT_FALSE(manager.snapshot(first->target().handle));
+    if (!queued) {
+      EXPECT_TRUE(manager.read_all().empty());
+      next = manager.open({}, "/next");
+      ASSERT_TRUE(next);
+    }
+    const auto opened = wait_for_snapshot(manager, [](const auto& s) { return s.state() == State::Ready; }, *next);
+    ASSERT_TRUE(opened);
+    EXPECT_EQ(opened->target().generation, first->target().generation);
+    EXPECT_EQ(opened->session_id(), "next");
+  }
+}
+
+TEST(SessionManager, FailedInitializationFailsQueuedOpensAndAllowsAnotherChild) {
+  const std::string script = R"(
+    IFS= read -r init
+    printf '%s\n' '{"jsonrpc":"2.0","id":"init-question","method":"elicitation/create","params":{"requestId":1,"mode":"form","message":"Initialize?","requestedSchema":{"type":"object"}}}'
+    IFS= read -r answer
+    case "$answer" in
+      *'"action":"decline"'*) printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":99}}' ;;
+      *'"action":"accept"'*)
+        printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}'
+        IFS= read -r open
+        printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"fresh"}}' ;;
+      *) exit 2 ;;
+    esac
+    while IFS= read -r line; do :; done
+  )";
+  SessionManager manager({{"/bin/sh", "-c", script}, {}}, "/workspace", {}, {}, false);
+  manager.start(false);
+  const auto asking = [](const auto& s) { return s.form() != nullptr; };
+  const auto failed = [](const auto& s) { return s.state() == State::Failed; };
+  const auto first = wait_for_snapshot(manager, asking);
+  ASSERT_TRUE(first && first->elicitation_sequence());
+  const auto queued = manager.open(first->target(), "/queued");
+  ASSERT_TRUE(queued);
+  EXPECT_EQ(manager.snapshot(*queued)->target().generation, first->target().generation);
+  ASSERT_TRUE(manager.answer_elicitation(first->target(), *first->elicitation_sequence(), acp_v1::FormAction::Decline,
+                                         acp_v1::FormValues{}));
+  for (const auto handle : {first->target().handle, *queued}) {
+    ASSERT_TRUE(wait_for_snapshot(manager, failed, handle));
+    const auto publication = manager.read(handle);
+    ASSERT_FALSE(publication.events.empty());
+    EXPECT_TRUE(manager.close(publication.snapshot->target()));
+  }
+  const auto next = manager.open({}, "/next");
+  ASSERT_TRUE(next);
+  const auto fresh = wait_for_snapshot(manager, asking, *next);
+  ASSERT_TRUE(fresh && fresh->elicitation_sequence());
+  EXPECT_NE(fresh->target().generation, first->target().generation);
+  ASSERT_TRUE(manager.answer_elicitation(fresh->target(), *fresh->elicitation_sequence(), acp_v1::FormAction::Accept,
+                                         acp_v1::FormValues{}));
+  ASSERT_TRUE(wait_for_snapshot(manager, [](const auto& s) { return s.session_id() == "fresh"; }, *next));
+}
+
+TEST(SessionManager, ReservesDedicatedLoadsThroughInitializationAuthenticationAndReplay) {
+  const std::string script = R"(
+    IFS= read -r init
+    printf '%s\n' '{"jsonrpc":"2.0","id":"init-question","method":"elicitation/create","params":{"requestId":1,"mode":"form","message":"Initialize?","requestedSchema":{"type":"object"}}}'
+    IFS= read -r answer
+    printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true},"authMethods":[{"id":"login","name":"Login"}]}}'
+    IFS= read -r load
+    case "$load" in *'"method":"session/load"'*'"sessionId":"saved"'*'"cwd":"/saved"'*) ;; *) exit 2 ;; esac
+    printf '%s\n' '{"jsonrpc":"2.0","id":2,"error":{"code":-32000,"message":"Sign in first"}}'
+    IFS= read -r auth
+    case "$auth" in *'"method":"authenticate"'*) ;; *) exit 3 ;; esac
+    printf '%s\n' '{"jsonrpc":"2.0","id":3,"result":{}}'
+    IFS= read -r retry
+    case "$retry" in *'"method":"session/load"'*'"sessionId":"saved"'*) ;; *) exit 4 ;; esac
+    printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"saved","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Saved history"}}}}'
+    printf '%s\n' '{"jsonrpc":"2.0","id":"replay-question","method":"elicitation/create","params":{"requestId":4,"mode":"form","message":"Load?","requestedSchema":{"type":"object"}}}'
+    IFS= read -r answer
+    case "$answer" in
+      *'"id":"replay-question"'*'"action":"decline"'*) printf '%s\n' '{"jsonrpc":"2.0","id":4,"error":{"code":-32603,"message":"Load rejected"}}' ;;
+      *'"id":"replay-question"'*'"action":"accept"'*) printf '%s\n' '{"jsonrpc":"2.0","id":4,"result":{}}' ;;
+      *) exit 5 ;;
+    esac
+    while IFS= read -r extra; do exit 6; done
+  )";
+  const AgentCommand command{{"/bin/sh", "-c", script}, {}, {}, "fixture", ConnectionMode::PerSession};
+  const acp_v1::SessionInfo saved{"saved", "/saved", {}, {}};
+  SessionManager manager(command, saved.cwd, saved.session_id, {}, false);
+  manager.start(false);
+  const auto asking = [](const auto& s) { return s.form() != nullptr; };
+  const auto initial = wait_for_snapshot(manager, asking);
+  ASSERT_TRUE(initial);
+  const auto open_saved = [&] { return manager.open({}, saved.cwd, saved); };
+  SessionHandle handle = initial->target().handle;
+  for (bool retry : {false, true}) {
+    SCOPED_TRACE(retry);
+    if (retry) {
+      const auto next = open_saved();
+      ASSERT_TRUE(next);
+      EXPECT_NE(*next, handle);
+      handle = *next;
+    }
+    const auto starting = wait_for_snapshot(manager, asking, handle);
+    ASSERT_TRUE(starting && starting->elicitation_sequence());
+    EXPECT_EQ(open_saved(), handle);
+    ASSERT_TRUE(manager.answer_elicitation(starting->target(), *starting->elicitation_sequence(),
+                                           acp_v1::FormAction::Accept, acp_v1::FormValues{}));
+    const auto auth =
+        wait_for_snapshot(manager, [](const auto& s) { return s.state() == State::AuthenticationRequired; }, handle);
+    ASSERT_TRUE(auth);
+    EXPECT_EQ(open_saved(), handle);
+    ASSERT_TRUE(manager.command(auth->target(), [](auto& s) { s.authenticate("login"); }));
+    const auto loading = wait_for_snapshot(manager, asking, handle);
+    ASSERT_TRUE(loading && loading->elicitation_sequence());
+    EXPECT_EQ(loading->form()->message, "Load?");
+    EXPECT_EQ(open_saved(), handle);
+    ASSERT_TRUE(manager.answer_elicitation(loading->target(), *loading->elicitation_sequence(),
+                                           retry ? acp_v1::FormAction::Accept : acp_v1::FormAction::Decline,
+                                           acp_v1::FormValues{}));
+    const auto final = wait_for_snapshot(
+        manager, [retry](const auto& s) { return s.state() == (retry ? State::Ready : State::Failed); }, handle);
+    ASSERT_TRUE(final);
+    if (retry) {
+      EXPECT_EQ(final->session_id(), saved.session_id);
+      EXPECT_EQ(open_saved(), handle);
+    }
+  }
+  EXPECT_EQ(manager.read_all().size(), 2u);
 }
 
 TEST(SessionManager, OpensV1ResumeWithoutReplay) {
@@ -515,6 +670,54 @@ TEST(SessionManager, BlocksDisruptiveActionsOnAWhileBIsBusyAndReopensOnlyAAfterR
   const auto retained = manager.command(reopened_b->target(), [](auto& s) { return s.transcript(); });
   ASSERT_TRUE(retained);
   EXPECT_EQ(retained->entries().size(), transcript->entries().size());
+}
+
+TEST(SessionManager, ClosingAQueuedManualReopenCancelsItsReservation) {
+  const std::string original = R"(
+    IFS= read -r init
+    printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true}}}'
+    IFS= read -r first
+    printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"s"}}'
+    IFS= read -r open
+    printf '%s\n' '{"jsonrpc":"2.0","id":3,"result":{"sessionId":"b"}}'
+    while IFS= read -r line; do :; done
+  )";
+  const std::string replacement = R"(
+    IFS= read -r init
+    printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true}}}'
+    IFS= read -r load
+    case "$load" in *'"method":"session/load"'*'"sessionId":"s"'*) ;; *) exit 2 ;; esac
+    printf '%s\n' '{"jsonrpc":"2.0","id":"reopen-a","method":"elicitation/create","params":{"requestId":2,"mode":"form","message":"Restore A?","requestedSchema":{"type":"object"}}}'
+    IFS= read -r answer
+    printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{}}'
+    IFS= read -r next
+    case "$next" in *'"method":"session/new"'*'"cwd":"/c"'*) ;; *) exit 3 ;; esac
+    printf '%s\n' '{"jsonrpc":"2.0","id":3,"result":{"sessionId":"c"}}'
+    while IFS= read -r line; do :; done
+  )";
+  SessionManager manager({{"/bin/sh", "-c", original}, {}, {}, "fixture"}, "/a", {}, {}, false);
+  manager.start(false);
+  const auto ready = [](const auto& s) { return s.state() == State::Ready; };
+  const auto a = wait_for_snapshot(manager, ready);
+  ASSERT_TRUE(a);
+  const auto b_handle = manager.open(a->target(), "/b");
+  ASSERT_TRUE(b_handle && wait_for_snapshot(manager, ready, *b_handle));
+  ASSERT_TRUE(manager.restart(a->target(), {{"/bin/sh", "-c", replacement}, {}, {}, "fixture"}, "s", false));
+  const auto asking = wait_for_snapshot(manager, [](const auto& s) { return s.form() != nullptr; });
+  ASSERT_TRUE(asking && asking->elicitation_sequence());
+  ASSERT_TRUE(manager.reopen(manager.snapshot(*b_handle)->target()));
+  const auto b = manager.snapshot(*b_handle);
+  ASSERT_TRUE(b);
+  EXPECT_EQ(b->target().generation, asking->target().generation);
+  EXPECT_EQ(manager.open(asking->target(), "/b", acp_v1::SessionInfo{"b", "/b", {}, {}}), b_handle);
+  ASSERT_TRUE(manager.close(b->target()));
+  EXPECT_FALSE(manager.snapshot(*b_handle));
+  ASSERT_TRUE(manager.answer_elicitation(asking->target(), *asking->elicitation_sequence(), acp_v1::FormAction::Accept,
+                                         acp_v1::FormValues{}));
+  const auto restored = wait_for_snapshot(manager, ready);
+  ASSERT_TRUE(restored);
+  const auto c = manager.open(restored->target(), "/c");
+  ASSERT_TRUE(c && wait_for_snapshot(manager, ready, *c));
 }
 
 TEST(SessionManager, PreservesAnUncertainV1SubmissionUntilAnExplicitRetry) {
