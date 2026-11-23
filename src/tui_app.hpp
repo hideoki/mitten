@@ -58,8 +58,8 @@ private:
 
   struct ConfigBrowser {
     std::vector<acp_v1::ConfigOption> options;
-    std::optional<int> option;
     int selected = 0;
+    std::optional<int> choice = std::nullopt;
     bool direct = false;
   };
 
@@ -133,6 +133,7 @@ private:
   void start_transport();
   void restart_agent(std::string_view argument);
   void update();
+  void update_config_browser();
   void update_welcome();
   void say(std::string text);
   std::string agent_name() const;

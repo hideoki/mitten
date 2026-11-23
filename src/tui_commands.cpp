@@ -202,7 +202,7 @@ void Tui::run_local_command(std::string_view command, std::string_view argument)
     } else if (client_.config_options().empty()) {
       say("The agent did not provide session settings.");
     } else {
-      config_browser_ = ConfigBrowser{client_.config_options(), {}};
+      config_browser_ = ConfigBrowser{client_.config_options()};
     }
   } else if (command == "tools") {
     if (transcript_.tools().empty()) {

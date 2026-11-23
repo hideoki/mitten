@@ -231,8 +231,8 @@ Element Tui::render_sessions(int width) const {
 Element Tui::render_config() const {
   const auto& browser = *config_browser_;
   std::vector<Row> rows;
-  if (browser.option) {
-    const auto& option = browser.options[*browser.option];
+  if (browser.choice) {
+    const auto& option = browser.options[browser.selected];
     rows.push_back({display_text(option.name, false), ACCENT, true});
     for (const auto& choice : option.choices) {
       auto name = display_text(choice.name, false);
@@ -242,6 +242,7 @@ Element Tui::render_config() const {
     }
   } else {
     rows.push_back({"Session settings", ACCENT, true});
+    if (browser.options.empty()) rows.push_back({"No session settings available", MUTED});
     for (const auto& option : browser.options) {
       auto line = display_text(option.name, false);
       const auto selected = std::ranges::find(option.choices, option.current, &acp_v1::ConfigChoice::value);
@@ -249,7 +250,7 @@ Element Tui::render_config() const {
       rows.push_back({std::move(line)});
     }
   }
-  return render_menu(rows, pane_height_, browser.selected + 1);
+  return render_menu(rows, pane_height_, browser.options.empty() ? -1 : browser.choice.value_or(browser.selected) + 1);
 }
 
 std::vector<acp_v1::ActivityId> Tui::tool_choices() const {
@@ -415,7 +416,15 @@ std::string Tui::view_hint(bool palette) {
     return std::string("↑/↓ select · Enter open · Tab scope") + (browser.next_cursor ? " · n more" : "") +
            (can_delete ? " · d remove" : "") + " · Esc close";
   }
-  if (config_browser_) return std::format("↑/↓ select · Enter confirm · {} back", escape);
+  if (config_browser_) {
+    if (config_browser_->choice) {
+      return std::format("↑/↓ select · Enter apply · {} {}", escape, config_browser_->direct ? "close" : "back");
+    }
+    if (client_.state() == State::SettingConfig || config_browser_->options.empty()) {
+      return std::format("{} close", escape);
+    }
+    return std::format("↑/↓ select · Enter open · {} close", escape);
+  }
   if (tool_browser_) {
     const auto& browser = *tool_browser_;
     const auto& target = browser.details ? browser.details : browser.selection;

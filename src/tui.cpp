@@ -147,6 +147,7 @@ void Tui::update() {
     client_.disconnected(std::move(batch.disconnect_reason));
     if (pending_key_ == TURN_CANCEL_PREFIX) pending_key_.clear();
   }
+  if (!batch.messages.empty() || client_.state() == State::Failed) update_config_browser();
   git_branch_status_.set_directory(client_.cwd());
   if (auth_review_ && !client_.can_authenticate()) auth_review_.reset();
   const auto session_id = client_.session_id();

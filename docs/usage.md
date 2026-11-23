@@ -297,7 +297,10 @@ conversation view.
 Use `M-x session-settings` or `C-x c` while the agent is idle to see the
 settings it provides, such as the model, reasoning level, or operating mode.
 Press Enter to open a setting and Enter again to apply the selected value.
-Escape goes back.
+After you apply a value, the settings list stays open and shows the agent's
+updated values and choices. When you switch models, you can check the new
+model's reasoning effort and fast mode here if the agent provides them.
+Escape goes back from a setting's choices and closes the settings list.
 
 ## Tool details
 
@@ -498,7 +501,8 @@ as M-b and M-f. C-l redraws the active view and keeps the draft and
 conversation position.
 
 From the prompt, Shift-Tab cycles the choices in the agent's `mode` setting.
-M-p opens the `model` choices in the session settings picker. Both work
+M-p opens the `model` choices directly. Press Enter to apply the selected model
+and open the settings list, or Escape to close the picker. Both shortcuts work
 while the agent is ready and advertises the corresponding ACP configuration
 category. If the agent advertises multiple options in a category, the shortcut
 uses the first one. All advertised settings are available with C-x c.

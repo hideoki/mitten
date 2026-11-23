@@ -38,9 +38,11 @@ def agent():
 
 
 def settings_agent(version):
+    id_key = "id" if version == 1 else "configId"
+
     def selector(option_id, name, category, values):
         return {
-            "id" if version == 1 else "configId": option_id,
+            id_key: option_id,
             "type": "select",
             "name": name,
             "category": category,
@@ -48,11 +50,15 @@ def settings_agent(version):
             "options": [{"value": value, "name": label} for value, label in values],
         }
 
-    options = [
+    policies = [
         selector("policy", "Action policy", "mode", [("a", "Observe"), ("b", "Assist")]),
         selector("other-policy", "Secondary policy", "mode", [("x", "First"), ("y", "Second")]),
-        selector("engine", "Choose an engine", "model", [("m1", "Quartz"), ("m2", "Garnet")]),
     ]
+    engine = selector("engine", "Choose an engine", "model", [("m1", "Quartz"), ("m2", "Garnet")])
+    effort = selector("reasoning_effort", "Reasoning effort", "thought_level",
+                      [("standard", "Standard"), ("deep", "Deep"), ("max", "Maximum")])
+    speed = {id_key: "fast-mode", "type": "boolean", "name": "Fast mode", "currentValue": False}
+    options = [*policies, engine]
     changes = []
     pending_prompt = None
     pending_permission = False
@@ -71,11 +77,18 @@ def settings_agent(version):
         elif method == "session/set_config_option":
             params = request["params"]
             assert params["sessionId"] == "settings-test", params
-            assert params.get("type") == ("id" if version == 2 else None), params
+            option = next(option for option in options if option[id_key] == params["configId"])
+            expected_type = "boolean" if option is speed else "id" if version == 2 else None
+            assert params.get("type") == expected_type, params
             changes.append([params["configId"], params["value"]])
             Path("changes.json").write_text(json.dumps(changes), encoding="utf-8")
-            option = next(option for option in options if option.get("id", option.get("configId")) == params["configId"])
+            if option is effort and params["value"] == "max":
+                print(json.dumps({"jsonrpc": "2.0", "id": request["id"],
+                                  "error": {"code": -32602, "message": "Maximum effort unavailable"}}), flush=True)
+                continue
             option["currentValue"] = params["value"]
+            if option is engine:
+                options = [engine, effort, speed, *policies] if option["currentValue"] == "m2" else [*policies, engine]
             result = {"configOptions": options}
         elif method == "session/prompt" and version == 1:
             pending_prompt = request["id"]
@@ -217,18 +230,30 @@ def test_settings(executable, version):
             send(b"\x1bp", b"Quartz (current)")
             send(b"\x1b[Z", b"Quartz (current)")
             send(b"\x07", b"saved draft")
-            send(b"\x1bp", b"Quartz (current)")
-            output = send(b"\x1b[B\r", b"saved draft")
-            draft_frame = next(frame for frame in output.split(b"\0") if b"saved draft" in frame)
-            if b"Garnet" not in draft_frame:
-                assert b"saved draft" in get_output(fd, 4, b"Garnet")
-            assert json.loads(Path(directory, "changes.json").read_text(encoding="utf-8")) == [
-                ["policy", "b"], ["policy", "a"], ["engine", "m2"],
-            ]
-            send(b"\x1bp", b"Garnet (current)")
-            send(b"\x07", b"saved draft")
             send(b"\x18c", b"Session settings")
+            send(b"\x1b[B\x1b[B\r", b"Quartz (current)")
+            send(b"\x1b[B\r", b"Reasoning effort  Standard")
+            send(b"\x1b[B\r", b"Standard (current)")
+            send(b"\x1b[B\x1b[B\r", b"setting failed")
+            send(b"\r", b"Standard (current)")
+            send(b"\x1b[B\r", b"Reasoning effort  Deep")
+            send(b"\x1b[B\r", b"Off (current)")
+            send(b"\x1b[A\r", b"Fast mode  On")
+            send(b"\r", b"On (current)")
+            send(b"\x07", b"Session settings")
             send(b"\x07", b"saved draft")
+
+            send(b"\x1bp", b"Garnet (current)")
+            output = send(b"\x1b[A\r", b"Choose an engine  Quartz")
+            frame = next(frame for frame in output.split(b"\0") if b"Choose an engine  Quartz" in frame)
+            assert b"Fast mode" not in frame and b"Reasoning effort" not in frame, frame
+            send(b"\r", b"Quartz (current)")
+            send(b"\r", b"Session settings")
+            send(b"\x07", b"saved draft")
+            assert json.loads(Path(directory, "changes.json").read_text(encoding="utf-8")) == [
+                ["policy", "b"], ["policy", "a"], ["engine", "m2"], ["reasoning_effort", "max"],
+                ["reasoning_effort", "deep"], ["fast-mode", True], ["engine", "m1"],
+            ]
 
 
 if __name__ == "__main__":

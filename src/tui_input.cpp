@@ -142,37 +142,67 @@ void Tui::handle_sessions(const Event& event) {
   }
 }
 
+void Tui::update_config_browser() {
+  if (!config_browser_) return;
+  if (client_.state() != State::Ready && client_.state() != State::SettingConfig) {
+    config_browser_.reset();
+    return;
+  }
+  auto& browser = *config_browser_;
+  const auto& options = client_.config_options();
+  const auto selected = browser.options.empty() ? options.end()
+                                                : std::ranges::find(options, browser.options[browser.selected].id,
+                                                                    &acp_v1::ConfigOption::id);
+  if (selected == options.end()) {
+    browser.selected = std::min(browser.selected, std::max(0, static_cast<int>(options.size()) - 1));
+    browser.choice.reset();
+  } else {
+    if (browser.choice) {
+      const auto& value = browser.options[browser.selected].choices[*browser.choice].value;
+      const auto choice = std::ranges::find(selected->choices, value, &acp_v1::ConfigChoice::value);
+      if (choice != selected->choices.end()) {
+        browser.choice = static_cast<int>(choice - selected->choices.begin());
+      } else {
+        browser.choice.reset();
+      }
+    }
+    browser.selected = static_cast<int>(selected - options.begin());
+  }
+  browser.options = options;
+}
+
 void Tui::handle_config(const Event& event) {
   auto& browser = *config_browser_;
-  if (event == Event::CtrlC || (event == Event::Escape && (browser.direct || !browser.option))) {
+  if (event == Event::CtrlC || (event == Event::Escape && (browser.direct || !browser.choice))) {
     config_browser_.reset();
     return;
   }
   if (event == Event::Escape) {
-    browser.selected = *browser.option;
-    browser.option.reset();
+    browser.choice.reset();
     return;
   }
-  const auto* option = browser.option ? &browser.options[*browser.option] : nullptr;
-  const auto count = option ? option->choices.size() : browser.options.size();
-  browser.selected = move_selection(event, browser.selected, static_cast<int>(count), std::max(1, pane_height_ - 1));
-  if (event != Event::Return) {
+  if (client_.state() != State::Ready || browser.options.empty()) return;
+  const int page = std::max(1, pane_height_ - 1);
+  if (browser.choice) {
+    const auto& option = browser.options[browser.selected];
+    browser.choice = move_selection(event, *browser.choice, static_cast<int>(option.choices.size()), page);
+    if (event == Event::Return) {
+      client_.set_config(option.id, option.choices[*browser.choice].value);
+      browser.choice.reset();
+      browser.direct = false;
+    }
     return;
   }
-  if (option) {
-    client_.set_config(option->id, option->choices[browser.selected].value);
-    config_browser_.reset();
-    return;
-  }
-  select_config_option(browser.selected);
+  browser.selected = move_selection(event, browser.selected, static_cast<int>(browser.options.size()), page);
+  if (event == Event::Return) select_config_option(browser.selected);
 }
 
 void Tui::select_config_option(int index) {
   auto& browser = *config_browser_;
-  browser.option = index;
+  browser.selected = index;
   const auto& selected = browser.options[index];
   const auto current = std::ranges::find(selected.choices, selected.current, &acp_v1::ConfigChoice::value);
-  browser.selected = current == selected.choices.end() ? 0 : static_cast<int>(current - selected.choices.begin());
+  browser.choice = current == selected.choices.end() ? 0 : static_cast<int>(current - selected.choices.begin());
 }
 
 void Tui::handle_agent_setting_shortcut(bool cycle_mode) {
@@ -190,7 +220,7 @@ void Tui::handle_agent_setting_shortcut(bool cycle_mode) {
     return;
   }
   if (!cycle_mode) {
-    config_browser_ = ConfigBrowser{options, {}, 0, true};
+    config_browser_ = ConfigBrowser{.options = options, .direct = true};
     select_config_option(static_cast<int>(option - options.begin()));
     return;
   }
