@@ -40,23 +40,22 @@ std::optional<std::pair<std::time_t, std::string_view>> activity_time(const acp_
 
 }  // namespace
 
-void Tui::update_welcome() {
-  auto sessions = client_.take_recent_sessions();
+void Tui::update_welcome(std::optional<std::vector<acp_v1::SessionInfo>> sessions) {
   if (!welcome_) return;
   if (!transcript_.empty()) {
     welcome_.reset();
     return;
   }
-  if (!welcome_->requested && client_.state() == State::Ready) {
+  if (!welcome_->requested && client_->state() == State::Ready) {
     welcome_->requested = true;
-    client_.list_recent_sessions();
+    session_command<&acp_v1::Session::list_recent_sessions>();
   }
   if (!sessions) return;
 
   std::stable_sort(sessions->begin(), sessions->end(),
                    [](const auto& left, const auto& right) { return activity_time(left) > activity_time(right); });
   for (auto& session : *sessions) {
-    if (session.session_id == client_.session_id() ||
+    if (session.session_id == client_->session_id() ||
         std::ranges::contains(welcome_->sessions, session.session_id, &acp_v1::SessionInfo::session_id)) {
       continue;
     }
@@ -67,7 +66,7 @@ void Tui::update_welcome() {
 
 bool Tui::handle_welcome(const ftxui::Event& event) {
   using ftxui::Event;
-  if (!welcome_ || welcome_->sessions.empty() || client_.state() != State::Ready || !draft_.empty() ||
+  if (!welcome_ || welcome_->sessions.empty() || client_->state() != State::Ready || !draft_.empty() ||
       !attachments_.empty() || event.is_mouse()) {
     return false;
   }
@@ -80,7 +79,7 @@ bool Tui::handle_welcome(const ftxui::Event& event) {
   const auto selected = std::exchange(view.selected, std::nullopt);
   if (!selected) return false;
   if (event == Event::Return) {
-    client_.load_session(view.sessions[*selected]);
+    session_command<&acp_v1::Session::load_session>(view.sessions[*selected]);
     return true;
   }
   return event == Event::Escape;

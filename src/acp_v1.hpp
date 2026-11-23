@@ -96,6 +96,7 @@ public:
   const PermissionRequest* permission() const;
   std::optional<std::uint64_t> permission_sequence() const;
   std::vector<Event> take_events();
+  std::uint64_t transcript_epoch() const { return transcript_epoch_; }
   const TranscriptContent& transcript() const { return transcript_; }
 
 private:
@@ -245,6 +246,7 @@ private:
   std::deque<PendingElicitation> elicitations_;
   std::set<std::string, std::less<>> accepted_urls_;
   TranscriptContent transcript_;
+  std::uint64_t transcript_epoch_ = 0;
   std::vector<Event> events_;
 };
 

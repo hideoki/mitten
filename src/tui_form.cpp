@@ -4,8 +4,8 @@
 #include <unistd.h>
 
 #include <algorithm>
-#include <cerrno>
 #include <cctype>
+#include <cerrno>
 #include <format>
 #include <ftxui/component/component.hpp>
 #include <ranges>
@@ -131,12 +131,12 @@ Tui::FormEditor* Tui::active_form_editor() {
 }
 
 const ElicitationForm& Tui::active_form() const {
-  return form_editor_ ? *client_.form() : snippet_editor_->snippet.form;
+  return form_editor_ ? *client_->form() : snippet_editor_->snippet.form;
 }
 
 void Tui::finish_form(FormEditor& editor, FormAction action) {
   if (form_editor_) {
-    if (const auto result = client_.answer_form(action, editor.values); !result) editor.error = result.error();
+    if (const auto result = answer_elicitation(action, editor.values); !result) editor.error = result.error();
     return;
   }
   if (action == FormAction::Accept) {
@@ -224,7 +224,7 @@ void Tui::handle_url(const Event& event, const acp_v1::UrlElicitation& request) 
     action = FormAction::Accept;
   }
   if (action) {
-    if (const auto result = client_.answer_url(*action); !result) say(result.error());
+    if (const auto result = answer_elicitation(*action, std::nullopt); !result) say(result.error());
   }
 }
 

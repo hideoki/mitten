@@ -28,7 +28,8 @@ public:
   explicit AgentConnection(bool prefer_v2 = false);
   AgentConnection(Send send, bool prefer_v2 = false);
   void replace_transport(const AgentCommand& command, std::function<void()> notify, const std::string& log_path);
-  StdioTransport::Batch drain();
+  StdioTransport::Batch drain(std::size_t limit);
+  StdioTransport::Batch stop_transport();
 
   template <class T>
   bool send(const T& message) {

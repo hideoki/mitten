@@ -2,6 +2,7 @@
 
 #include <deque>
 #include <functional>
+#include <limits>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -11,20 +12,22 @@
 namespace mitten {
 
 std::expected<void, std::string> run_interactive_command(AgentCommand command, std::string_view action,
-                                                        const std::function<void()>& on_wait = {});
+                                                         const std::function<void()>& on_wait = {});
 
 class StdioTransport {
 public:
   struct Batch {
     std::deque<std::string> messages;
     std::string disconnect_reason;
+    bool more = false;
   };
 
   StdioTransport(AgentCommand command, std::function<void()> wake_ui, std::string protocol_log_path = {});
   ~StdioTransport();
 
   bool send(std::string message);
-  Batch drain();
+  Batch drain(std::size_t limit = std::numeric_limits<std::size_t>::max());
+  void stop();
 
 private:
   void run(std::stop_token stop, AgentCommand command, const std::string& protocol_log_path);

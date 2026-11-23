@@ -209,7 +209,17 @@ void AgentConnection::replace_transport(const AgentCommand& command, std::functi
   transport_.emplace(AgentCommand{command.argv, command.env}, std::move(notify), log_path);
 }
 
-StdioTransport::Batch AgentConnection::drain() { return transport_ ? transport_->drain() : StdioTransport::Batch{}; }
+StdioTransport::Batch AgentConnection::drain(std::size_t limit) {
+  return transport_ ? transport_->drain(limit) : StdioTransport::Batch{};
+}
+
+StdioTransport::Batch AgentConnection::stop_transport() {
+  if (!transport_) return {};
+  transport_->stop();
+  auto remaining = transport_->drain();
+  transport_.reset();
+  return remaining;
+}
 
 AgentConnection::Decoded AgentConnection::decode(std::string_view line) {
   if (use_v2_) return decode_v2(line);

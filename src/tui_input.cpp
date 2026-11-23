@@ -64,8 +64,9 @@ int Tui::move_selection(const Event& event, int selected, int count, int page_si
 
 void Tui::submit() {
   const bool empty_prompt = draft_.find_first_not_of(" \r\n\t") == std::string::npos;
-  const bool starts_turn = client_.state() == State::Ready;
-  if ((empty_prompt && attachments_.empty()) || !client_.submit(empty_prompt ? "" : draft_, attachments_)) {
+  const bool starts_turn = client_->state() == State::Ready;
+  if ((empty_prompt && attachments_.empty()) ||
+      !session_command<&acp_v1::Session::submit>(empty_prompt ? "" : draft_, attachments_)) {
     return;
   }
   prompt_history_.submitted(empty_prompt ? std::string_view{} : std::string_view(draft_));
@@ -90,7 +91,7 @@ void Tui::kill_draft(std::size_t begin, std::size_t end) {
 }
 
 void Tui::move_choice(int step) {
-  const auto* request = client_.permission();
+  const auto* request = client_->permission();
   if (request) {
     const int size = static_cast<int>(request->options.size());
     const int current = permission_choice_.value_or(step > 0 ? -1 : size);
@@ -104,7 +105,8 @@ void Tui::handle_sessions(const Event& event) {
   if (browser.confirm_delete) {
     if (event == Event::Character('y')) {
       browser.confirm_delete = false;
-      browser.deleting = client_.delete_session(browser.entries[browser.selected].session_id);
+      browser.deleting =
+          session_command<&acp_v1::Session::delete_session>(browser.entries[browser.selected].session_id);
     } else if (event == Event::Escape || event == Event::CtrlC || event == Event::Character('n')) {
       browser.confirm_delete = false;
     }
@@ -119,14 +121,14 @@ void Tui::handle_sessions(const Event& event) {
   }
   if (event == Event::Tab) {
     const bool all = !browser.all;
-    if (client_.list_sessions(all)) {
+    if (session_command<&acp_v1::Session::list_sessions>(all, std::nullopt)) {
       session_browser_.emplace();
       session_browser_->all = all;
     }
     return;
   }
   if (event == Event::Character('n') && browser.next_cursor) {
-    browser.waiting = client_.list_sessions(browser.all, browser.next_cursor);
+    browser.waiting = session_command<&acp_v1::Session::list_sessions>(browser.all, browser.next_cursor);
     return;
   }
   if (browser.entries.empty()) {
@@ -135,21 +137,21 @@ void Tui::handle_sessions(const Event& event) {
   browser.selected =
       move_selection(event, browser.selected, static_cast<int>(browser.entries.size()), std::max(1, pane_height_ / 2));
   if (event == Event::Return) {
-    client_.load_session(browser.entries[browser.selected]);
+    session_command<&acp_v1::Session::load_session>(browser.entries[browser.selected]);
     session_browser_.reset();
-  } else if (client_.can_delete_sessions() && (event == Event::Character('d') || event == Event::Delete)) {
+  } else if (client_->can_delete_sessions() && (event == Event::Character('d') || event == Event::Delete)) {
     browser.confirm_delete = true;
   }
 }
 
 void Tui::update_config_browser() {
   if (!config_browser_) return;
-  if (client_.state() != State::Ready && client_.state() != State::SettingConfig) {
+  if (client_->state() != State::Ready && client_->state() != State::SettingConfig) {
     config_browser_.reset();
     return;
   }
   auto& browser = *config_browser_;
-  const auto& options = client_.config_options();
+  const auto& options = client_->config_options();
   const auto selected = browser.options.empty() ? options.end()
                                                 : std::ranges::find(options, browser.options[browser.selected].id,
                                                                     &acp_v1::ConfigOption::id);
@@ -181,13 +183,13 @@ void Tui::handle_config(const Event& event) {
     browser.choice.reset();
     return;
   }
-  if (client_.state() != State::Ready || browser.options.empty()) return;
+  if (client_->state() != State::Ready || browser.options.empty()) return;
   const int page = std::max(1, pane_height_ - 1);
   if (browser.choice) {
     const auto& option = browser.options[browser.selected];
     browser.choice = move_selection(event, *browser.choice, static_cast<int>(option.choices.size()), page);
     if (event == Event::Return) {
-      client_.set_config(option.id, option.choices[*browser.choice].value);
+      session_command<&acp_v1::Session::set_config>(option.id, option.choices[*browser.choice].value);
       browser.choice.reset();
       browser.direct = false;
     }
@@ -206,11 +208,11 @@ void Tui::select_config_option(int index) {
 }
 
 void Tui::handle_agent_setting_shortcut(bool cycle_mode) {
-  if (client_.state() != State::Ready) {
+  if (client_->state() != State::Ready) {
     binding_notice_ = "Wait until the agent is ready to change settings";
     return;
   }
-  const auto& options = client_.config_options();
+  const auto& options = client_->config_options();
   const std::string_view category = cycle_mode ? "mode" : "model";
   const auto option =
       std::ranges::find_if(options, [category](const auto& entry) { return entry.category == category; });
@@ -227,7 +229,7 @@ void Tui::handle_agent_setting_shortcut(bool cycle_mode) {
   const auto& choices = option->choices;
   const auto current = std::ranges::find(choices, option->current, &acp_v1::ConfigChoice::value);
   const auto next = current == choices.end() || current + 1 == choices.end() ? choices.begin() : current + 1;
-  client_.set_config(option->id, next->value);
+  session_command<&acp_v1::Session::set_config>(option->id, next->value);
 }
 
 void Tui::handle_tools(const Event& event, int scroll) {
@@ -242,9 +244,10 @@ void Tui::handle_tools(const Event& event, int scroll) {
   }
   if (event == Event::Character('x')) {
     const auto& target = browser.details ? browser.details : browser.selection;
-    if (target && (!browser.background_only ||
-                   (client_.background() && std::ranges::contains(*client_.background(), *target))) &&
-        client_.cancel_activity(*target)) {
+    if (target &&
+        (!browser.background_only ||
+         (client_->background() && std::ranges::contains(*client_->background(), *target))) &&
+        session_command<&acp_v1::Session::cancel_activity>(*target)) {
       binding_notice_ = "Stop requested";
     }
     return;
@@ -324,7 +327,7 @@ bool Tui::handle_keybinding(Event& event, bool local_allowed, bool escape_allowe
   const auto available = [this, local_allowed, escape_allowed, prompt_allowed](const auto& binding) {
     const auto& [sequence, command] = binding;
     if (sequence == TURN_CANCEL_SEQUENCE && command == "cancel") {
-      return (local_allowed || client_.permission()) && client_.can_cancel();
+      return (local_allowed || client_->permission()) && client_->can_cancel();
     }
     if (command == REDRAW_BINDING) return true;
     if (command == HISTORY_SEARCH_BINDING) return prompt_allowed;
@@ -377,15 +380,22 @@ bool Tui::handle_keybinding(Event& event, bool local_allowed, bool escape_allowe
 }
 
 bool Tui::handle(Event event) {
+  const auto drawn = client_;
   update();
   if (event == Event::Custom) return true;
+  const bool had_question = drawn->permission_sequence() || drawn->elicitation_sequence();
+  if (had_question &&
+      (drawn->target() != client_->target() || drawn->permission_sequence() != client_->permission_sequence() ||
+       drawn->elicitation_sequence() != client_->elicitation_sequence())) {
+    return true;
+  }
   const auto& input = event.input();
   const bool newline =
       event == Event::CtrlJ || input == "\x1b[13;2u" || input == "\x1b[27;2;13~" || input == "\x1b[106;5u";
   // Keep the original Return stroke for custom two-key sequences.
   if (event == Event::CtrlM || input == "\x1b[13u" || input == "\x1b[13;1u") event = Event::Return;
-  const auto* permission = client_.permission();
-  const auto* url = client_.url_elicitation();
+  const auto* permission = client_->permission();
+  const auto* url = client_->url_elicitation();
   auto* editor = active_form_editor();
   const bool modal = permission || url || editor || auth_review_ || session_browser_ || config_browser_ ||
                      tool_browser_ || link_browser_ || help_view_;
@@ -452,13 +462,13 @@ bool Tui::handle(Event event) {
   if (event == Event::PageDown || event == Event::CtrlV) scroll = page;
   if (event.is_mouse() && event.mouse().button == Mouse::WheelUp) scroll = -3;
   if (event.is_mouse() && event.mouse().button == Mouse::WheelDown) scroll = 3;
-  if (help_view_ && !client_.permission()) {
+  if (help_view_ && !client_->permission()) {
     handle_help(event, scroll);
     return true;
   }
   if (event == Event::CtrlG || event == Event::CtrlC) return true;
   if (scroll != 0) {
-    if (client_.permission()) {
+    if (client_->permission()) {
       permission_top_ = std::clamp(permission_top_ + scroll, 0, permission_bottom_);
     } else if (tool_browser_) {
       handle_tools(event, scroll);
@@ -468,7 +478,7 @@ bool Tui::handle(Event event) {
     return true;
   }
 
-  if (client_.permission()) {
+  if (client_->permission()) {
     if (event == Event::Escape) {
       permission_choice_.reset();
       reveal_choice_ = false;
@@ -476,7 +486,7 @@ bool Tui::handle(Event event) {
     if (event == Event::ArrowUp || event == Event::CtrlP) move_choice(-1);
     if (event == Event::ArrowDown || event == Event::CtrlN || event == Event::Tab) move_choice(1);
     if (event == Event::Return && permission_choice_) {
-      client_.choose_permission(static_cast<std::size_t>(*permission_choice_));
+      choose_permission(static_cast<std::size_t>(*permission_choice_));
       permission_choice_.reset();
       permission_top_ = 0;
     }

@@ -58,7 +58,7 @@ std::vector<CommandSuggestion> Tui::agent_suggestions() const {
     return matches;
   }
   const auto prefix = std::string_view(draft_).substr(1);
-  for (const auto& command : client_.commands()) {
+  for (const auto& command : client_->commands()) {
     if (!command.name.empty() && command.name.starts_with(prefix)) {
       matches.push_back({command.name, command.description, command.input.has_value()});
     }
@@ -71,9 +71,9 @@ Element Tui::render_help(int width) {
   std::vector<Row> rows;
   if (view.agent_commands) {
     rows.push_back({"Agent commands", ACCENT, true});
-    if (client_.commands().empty()) rows.push_back({"The agent has not advertised any commands.", MUTED});
+    if (client_->commands().empty()) rows.push_back({"The agent has not advertised any commands.", MUTED});
     const int indent = std::min(24, width / 2);
-    for (const auto& command : client_.commands()) {
+    for (const auto& command : client_->commands()) {
       if (command.name.empty()) continue;
       auto name = "/" + display_text(command.name, false);
       if (command.input && !command.input->hint.empty()) name += " " + display_text(command.input->hint, false);
@@ -108,12 +108,12 @@ Element Tui::render_help(int width) {
 }
 
 void Tui::attach(std::string_view file) {
-  if (!client_.can_submit()) {
+  if (!client_->can_submit()) {
     say("Wait until the agent is ready to attach a file.");
     return;
   }
   const std::filesystem::path path(file);
-  auto attachment = prepare_attachment(client_.cwd(), path, client_.supports_images());
+  auto attachment = prepare_attachment(client_->cwd(), path, client_->supports_images());
   if (!attachment) {
     say(attachment.error());
     return;
@@ -138,16 +138,16 @@ void Tui::retry_prompt(std::string_view argument) {
   if (!argument.empty()) {
     std::uint64_t number{};
     const auto [end, error] = std::from_chars(argument.data(), argument.data() + argument.size(), number);
-    const bool starts_turn = client_.state() == State::Ready;
+    const bool starts_turn = client_->state() == State::Ready;
     if (error != std::errc{} || end != argument.data() + argument.size() || !number) {
       say("Use M-x retry-prompt to review the list, or M-x retry-prompt NUMBER to resend one prompt.");
-    } else if (client_.retry_prompt(number)) {
+    } else if (session_command<&acp_v1::Session::retry_prompt>(number)) {
       if (starts_turn) transcript_.await_prompt();
       say("Retrying prompt " + std::to_string(number) + ".");
     }
     return;
   }
-  const auto& prompts = client_.unanswered_prompts();
+  const auto& prompts = client_->unanswered_prompts();
   if (prompts.empty()) {
     say("No unanswered ACP v2 prompts.");
     return;
@@ -156,9 +156,10 @@ void Tui::retry_prompt(std::string_view argument) {
   for (const auto& prompt : prompts) {
     text += std::format("\n\n{}  Session {}\n{}", prompt.number, prompt.session_id, prompt.text);
   }
-  if (client_.state() == State::Failed) text += "\n\nUse M-x restart-agent to reconnect.";
-  text += "\n\nUse M-x retry-prompt NUMBER in its original session. "
-          "If the agent forgot the original key, it may run the prompt again.";
+  if (client_->state() == State::Failed) text += "\n\nUse M-x restart-agent to reconnect.";
+  text +=
+      "\n\nUse M-x retry-prompt NUMBER in its original session. "
+      "If the agent forgot the original key, it may run the prompt again.";
   say(std::move(text));
 }
 
@@ -171,16 +172,16 @@ void Tui::run_local_command(std::string_view command, std::string_view argument)
   } else if (command == "build-info") {
     say(std::string(build_info()));
   } else if (command == "status") {
-    const auto& metadata = client_.session_metadata();
+    const auto& metadata = client_->session_metadata();
     std::string session;
-    if (!client_.session_id().empty()) session = "\nSession  " + std::string(client_.session_id());
+    if (!client_->session_id().empty()) session = "\nSession  " + std::string(client_->session_id());
     if (metadata.title && !metadata.title->empty()) session += "\nTitle  " + display_text(*metadata.title, false);
     if (metadata.updated_at && !metadata.updated_at->empty()) {
       session += "\nUpdated  " + display_text(*metadata.updated_at, false);
     }
-    auto details = std::format("ACP v{} · {}\n{}{}\n{}", client_.protocol_version(), agent_name(), client_.status(),
+    auto details = std::format("ACP v{} · {}\n{}{}\n{}", client_->protocol_version(), agent_name(), client_->status(),
                                session, context_label(true));
-    if (const auto& cost = client_.session_cost()) {
+    if (const auto& cost = client_->session_cost()) {
       details += std::format("\nSession cost  {} {}", cost->amount, display_text(cost->currency, false));
     }
     say(std::move(details));
@@ -189,20 +190,20 @@ void Tui::run_local_command(std::string_view command, std::string_view argument)
   } else if (command == "retry-prompt") {
     retry_prompt(argument);
   } else if (command == "new-session") {
-    client_.new_session();
+    session_command<&acp_v1::Session::new_session>();
   } else if (command == "close-session") {
-    client_.close_session();
+    session_command<&acp_v1::Session::close_session>();
   } else if (command == "sessions") {
-    if (client_.list_sessions(false)) {
+    if (session_command<&acp_v1::Session::list_sessions>(false, std::nullopt)) {
       session_browser_.emplace();
     }
   } else if (command == SESSION_SETTINGS_COMMAND) {
-    if (client_.state() != State::Ready) {
+    if (client_->state() != State::Ready) {
       say("Wait until the agent is ready to change settings.");
-    } else if (client_.config_options().empty()) {
+    } else if (client_->config_options().empty()) {
       say("The agent did not provide session settings.");
     } else {
-      config_browser_ = ConfigBrowser{client_.config_options()};
+      config_browser_ = ConfigBrowser{client_->config_options()};
     }
   } else if (command == "tools") {
     if (transcript_.tools().empty()) {
@@ -211,7 +212,7 @@ void Tui::run_local_command(std::string_view command, std::string_view argument)
       tool_browser_.emplace();
     }
   } else if (command == "background") {
-    if (client_.protocol_version() == 2) {
+    if (client_->protocol_version() == 2) {
       tool_browser_ = ToolBrowser{.background_only = true, .selection = {}, .details = {}};
     } else {
       say("Background work is reported by ACP v2 agents.");
@@ -222,7 +223,7 @@ void Tui::run_local_command(std::string_view command, std::string_view argument)
     link_browser_ = LinkBrowser{.links = transcript_.file_links()};
   } else if (command == "plan") {
     std::string summary;
-    for (const auto& plan : client_.plans()) {
+    for (const auto& plan : client_->plans()) {
       if (!summary.empty()) summary += '\n';
       if (!plan.id.empty()) summary += "Plan " + plan.id + '\n';
       if (const auto* entries = std::get_if<std::vector<acp_v1::PlanEntry>>(&plan.content)) {
@@ -248,9 +249,9 @@ void Tui::run_local_command(std::string_view command, std::string_view argument)
   } else if (command == "detach") {
     attachments_.clear();
   } else if (command == "cancel") {
-    client_.cancel();
+    session_command<&acp_v1::Session::cancel>();
   } else if (command == "logout") {
-    client_.logout();
+    session_command<&acp_v1::Session::logout>();
   } else if (command == "auth") {
     authenticate(argument.substr(0, argument.find_last_not_of(" \t") + 1));
   }
@@ -269,7 +270,7 @@ void Tui::open_snippet(const std::filesystem::path& path) {
 
 void Tui::edit_prompt() {
   std::expected<std::string, std::string> edited;
-  with_external_terminal([&] { edited = edit_prompt_in_editor(draft_, settings_.editor, [this] { update(); }); });
+  with_external_terminal([&] { edited = edit_prompt_in_editor(draft_, settings_.editor); });
   if (!edited) {
     say(std::move(edited.error()));
     return;
@@ -373,11 +374,11 @@ void Tui::handle_palette(Event event) {
 }
 
 std::string Tui::agent_name() const {
-  return client_.agent().empty() ? command_.argv.front() : std::string(client_.agent());
+  return client_->agent().empty() ? command_.argv.front() : std::string(client_->agent());
 }
 
 std::string Tui::context_label(bool detailed) const {
-  const auto& usage = client_.context_usage();
+  const auto& usage = client_->context_usage();
   if (!usage) {
     return detailed ? "Context usage unavailable" : "Ctx —";
   }

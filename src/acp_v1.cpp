@@ -852,6 +852,7 @@ void Session::emit(Event event) {
 }
 
 void Session::clear_transcript() {
+  ++transcript_epoch_;
   transcript_ = {};
   events_.clear();
 }

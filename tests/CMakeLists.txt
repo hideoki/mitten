@@ -10,6 +10,7 @@ add_executable(mitten_tests
     prompt_editor_test.cpp
     prompt_history_test.cpp
     prompt_snippet_test.cpp
+    session_manager_test.cpp
     stdio_transport_test.cpp
     working_directory_test.cpp
 )

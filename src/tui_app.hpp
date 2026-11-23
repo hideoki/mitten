@@ -12,10 +12,10 @@
 #include <string_view>
 #include <utility>
 
-#include "acp_v1.hpp"
 #include "keybindings.hpp"
 #include "prompt_history.hpp"
 #include "prompt_snippet.hpp"
+#include "session_manager.hpp"
 #include "tui.hpp"
 #include "tui_commands.hpp"
 #include "tui_transcript.hpp"
@@ -127,13 +127,23 @@ private:
     bool reviewed = false;
   };
 
-  acp_v1::Session make_client(std::string cwd, std::string session_id, SessionOptions options,
-                              std::vector<acp_v1::UnansweredPrompt> unanswered = {});
-  void start_transport();
+  template <auto Method, class... Args>
+  auto session_command(Args&&... args) {
+    auto result = manager_.command(client_->target(), [&](acp_v1::Session& session) {
+      return std::invoke(Method, session, std::forward<Args>(args)...);
+    });
+    if (!result) say(result.error());
+    if constexpr (std::is_same_v<typename decltype(result)::value_type, bool>) {
+      return result.value_or(false);
+    }
+  }
+
+  void choose_permission(std::size_t index);
+  std::expected<void, std::string> answer_elicitation(FormAction action, std::optional<acp_v1::FormValues> values);
   void restart_agent(std::string_view argument);
   void update();
   void update_config_browser();
-  void update_welcome();
+  void update_welcome(std::optional<std::vector<acp_v1::SessionInfo>> sessions);
   void say(std::string text);
   std::string agent_name() const;
   std::string context_label(bool detailed = false) const;
@@ -148,7 +158,7 @@ private:
   void open_palette(std::string query = {});
   std::optional<std::string_view> snippet_prefix() const;
   void handle_palette(ftxui::Event event);
-  bool terminal_auth_available() const;
+  static bool terminal_auth_available(const AgentCommand& command);
   void authenticate(std::string_view method);
   void handle_auth_review(const ftxui::Event& event);
   ftxui::Element render_auth_review(int width);
@@ -200,12 +210,11 @@ private:
   ftxui::App screen_ = ftxui::App::Fullscreen();
   LoadAgentCommand load_command_;
   AgentCommand command_;
-  const std::string protocol_log_path_;
   const AppSettings settings_;
   std::atomic_bool external_terminal_ = false;
   GitBranchStatus git_branch_status_{[this] { wake_ui(); }};
-  acp_v1::AgentConnection connection_;
-  acp_v1::Session client_;
+  SessionManager manager_;
+  std::shared_ptr<const SessionSnapshot> client_;
   std::optional<std::string> restart_session_;
   Transcript transcript_;
   std::optional<WelcomeView> welcome_{std::in_place};

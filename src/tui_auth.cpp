@@ -23,8 +23,8 @@ std::string json_string(const std::string& value) { return glz::write_json(value
 
 }  // namespace
 
-bool Tui::terminal_auth_available() const {
-  const auto program = std::filesystem::path(command_.argv.front()).filename().string();
+bool Tui::terminal_auth_available(const AgentCommand& command) {
+  const auto program = std::filesystem::path(command.argv.front()).filename().string();
   constexpr std::string_view wrappers[] = {"ash",  "bash",   "busybox",    "csh",   "dash",  "doas", "docker",
                                            "env",  "fish",   "ksh",        "login", "mosh",  "node", "nu",
                                            "perl", "podman", "powershell", "pwsh",  "rsh",   "ruby", "sh",
@@ -34,7 +34,7 @@ bool Tui::terminal_auth_available() const {
 }
 
 void Tui::authenticate(std::string_view id) {
-  const auto& methods = client_.auth_methods();
+  const auto& methods = client_->auth_methods();
   if (id.empty()) {
     std::string text;
     for (const auto& method : methods) {
@@ -49,8 +49,8 @@ void Tui::authenticate(std::string_view id) {
   }
 
   const auto method = std::ranges::find(methods, id, &acp_v1::AuthMethod::id);
-  if (method == methods.end() || method->type != "terminal" || !client_.can_authenticate()) {
-    client_.authenticate(id);
+  if (method == methods.end() || method->type != "terminal" || !client_->can_authenticate()) {
+    session_command<&acp_v1::Session::authenticate>(id);
   } else if (!valid_terminal_method(*method)) {
     say("The agent provided invalid terminal sign-in arguments or environment variables.");
   } else {
@@ -80,13 +80,18 @@ void Tui::handle_auth_review(const ftxui::Event& event) {
   auth_review_.reset();
 
   std::expected<void, std::string> result;
-  screen_.WithRestoredIO([&] { result = run_interactive_command(std::move(command), "Terminal sign-in"); })();
+  const auto target = client_->target();
+  with_external_terminal([&] { result = run_interactive_command(std::move(command), "Terminal sign-in"); });
   if (!result) {
     say(result.error());
     return;
   }
-  start_transport();
-  restart_session_ = client_.reconnect_after_terminal_authentication();
+  auto reopened = manager_.reconnect_after_terminal_auth(target);
+  if (!reopened) {
+    say(reopened.error());
+    return;
+  }
+  restart_session_ = std::move(*reopened);
   say("Terminal sign-in completed. Reconnecting to the agent.");
 }
 

@@ -159,7 +159,7 @@ void remember_interrupt(int) { interactive_interrupted.store(true, std::memory_o
 class InteractiveSignal {
 public:
   explicit InteractiveSignal(int signum) : signum_(signum) {
-    struct sigaction action {};
+    struct sigaction action{};
     action.sa_handler = remember_interrupt;
     sigemptyset(&action.sa_mask);
     check_syscall(sigaction(signum, &action, &previous_), "Handle interactive command interruption");
@@ -170,7 +170,7 @@ public:
 
 private:
   int signum_;
-  struct sigaction previous_ {};
+  struct sigaction previous_{};
 };
 
 void make_nonblocking(const FileDescriptor& fd) {
@@ -244,7 +244,7 @@ std::string process_status(int status) {
 }  // namespace
 
 std::expected<void, std::string> run_interactive_command(AgentCommand command, std::string_view action,
-                                                        const std::function<void()>& on_wait) {
+                                                         const std::function<void()>& on_wait) {
   try {
     SpawnOptions options;
     for (const int fd : {STDIN_FILENO, STDOUT_FILENO, STDERR_FILENO}) {
@@ -310,10 +310,25 @@ bool StdioTransport::send(std::string message) {
   return true;
 }
 
-StdioTransport::Batch StdioTransport::drain() {
+StdioTransport::Batch StdioTransport::drain(std::size_t limit) {
   std::lock_guard lock(mutex_);
-  incoming_bytes_ = 0;
-  return std::exchange(incoming_, {});
+  if (incoming_.messages.size() <= limit) {
+    incoming_bytes_ = 0;
+    return std::exchange(incoming_, {});
+  }
+  Batch batch{.messages = {}, .disconnect_reason = {}, .more = true};
+  while (batch.messages.size() < limit) {
+    incoming_bytes_ -= incoming_.messages.front().size();
+    batch.messages.push_back(std::move(incoming_.messages.front()));
+    incoming_.messages.pop_front();
+  }
+  return batch;
+}
+
+void StdioTransport::stop() {
+  if (!worker_.joinable()) return;
+  worker_.request_stop();
+  worker_.join();
 }
 
 bool StdioTransport::receive(std::string_view bytes, std::string& partial, int protocol_log) {
@@ -432,14 +447,19 @@ void StdioTransport::run(std::stop_token stop, AgentCommand command, const std::
       if (shutdown_deadline == Clock::time_point::max()) {
         shutdown_deadline = Clock::now() + 100ms;
       }
-      if (frame.empty() || Clock::now() >= shutdown_deadline) {
-        break;
+      if (input.write_end.get() >= 0 && (frame.empty() || Clock::now() >= shutdown_deadline)) {
+        stop_sending();
+        input.write_end.reset();
+        frame.clear();
+        output_deadline = Clock::now() + 100ms;
       }
     }
 
     // Apply backpressure between reads. One completed frame and the rest of this read can exceed the threshold.
     const bool read_paused = receive_queue_full();
-    if (read_paused && input.write_end.get() == -1) output_deadline = Clock::now() + FINAL_OUTPUT_IDLE_TIMEOUT;
+    if (read_paused && input.write_end.get() == -1 && !stop.stop_requested()) {
+      output_deadline = Clock::now() + FINAL_OUTPUT_IDLE_TIMEOUT;
+    }
     std::array<pollfd, 3> fds{{
         {read_paused ? -1 : output.read_end.get(), POLLIN, 0},
         {errors.read_end.get(), POLLIN, 0},
@@ -460,7 +480,9 @@ void StdioTransport::run(std::stop_token stop, AgentCommand command, const std::
     if (fds[0].revents) {
       const auto count = read(output.read_end.get(), buffer.data(), buffer.size());
       if (count > 0) {
-        if (input.write_end.get() == -1) output_deadline = Clock::now() + FINAL_OUTPUT_IDLE_TIMEOUT;
+        if (input.write_end.get() == -1 && !stop.stop_requested()) {
+          output_deadline = Clock::now() + FINAL_OUTPUT_IDLE_TIMEOUT;
+        }
         if (!receive({buffer.data(), static_cast<std::size_t>(count)}, partial, protocol_log.get())) {
           failure = "Agent message exceeded its size limit";
           break;
