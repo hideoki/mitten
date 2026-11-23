@@ -267,6 +267,7 @@ void Session::on_v2_session_setup(const rpc::Incoming& message) {
   }
   session_id_ = std::move(session_id);
   session_closed_ = false;
+  restoring_ = false;
   restore_idle_state();
   const auto updates = std::exchange(early_updates_, {});
   for (std::size_t index = 0; index < updates.updates.size(); ++index) {
@@ -296,9 +297,13 @@ std::optional<rpc::Id> Session::send_v2_prompt(const UnansweredPrompt& prompt) {
   return pending;
 }
 
-bool Session::submit_v2(std::vector<Content> content, std::string text) {
+std::uint64_t Session::next_prompt_number() {
   static std::atomic<std::uint64_t> sequence{0};
-  const auto number = ++sequence;
+  return ++sequence;
+}
+
+bool Session::submit_v2(std::vector<Content> content, std::string text) {
+  const auto number = next_prompt_number();
   UnansweredPrompt submission{number,          session_id_,       cwd_, connection_->agent_name(), prompt_key(number),
                               std::move(text), std::move(content)};
   auto pending = send_v2_prompt(submission);
@@ -310,8 +315,9 @@ bool Session::submit_v2(std::vector<Content> content, std::string text) {
 std::vector<UnansweredPrompt> Session::take_unanswered_prompts() { return std::exchange(unanswered_prompts_, {}); }
 
 bool Session::retry_prompt(std::uint64_t number) {
-  if (!use_v2() || !can_submit()) {
-    report("Reopen the original ACP v2 session before retrying the prompt.");
+  if (!can_submit()) {
+    report(use_v2() ? "Reopen the original ACP v2 session before retrying the prompt."
+                    : "Reopen the original ACP v1 session before retrying the prompt.");
     return false;
   }
   const auto submission = std::ranges::find(unanswered_prompts_, number, &UnansweredPrompt::number);
@@ -319,18 +325,23 @@ bool Session::retry_prompt(std::uint64_t number) {
     report("No unanswered prompt has that number. Use M-x retry-prompt to review the list.");
     return false;
   }
-  if (submission->agent_name != connection_->agent_name() || submission->session_id != session_id_ ||
-      submission->cwd != cwd_) {
-    report("Reopen the original ACP v2 session before retrying the prompt.");
+  if (submission->protocol_version != protocol_version() || submission->agent_name != connection_->agent_name() ||
+      submission->session_id != session_id_ || submission->cwd != cwd_) {
+    report(use_v2() ? "Reopen the original ACP v2 session before retrying the prompt."
+                    : "Reopen the original ACP v1 session before retrying the prompt.");
     return false;
   }
   if (!connection_->capabilities().images && std::ranges::contains(submission->content, "image", &Content::type)) {
     report("The reconnected agent does not accept the original image attachment.");
     return false;
   }
-  auto pending = send_v2_prompt(*submission);
-  if (!pending) return false;
-  track_v2_prompt(std::move(*pending), std::move(*submission), true);
+  if (use_v2()) {
+    auto pending = send_v2_prompt(*submission);
+    if (!pending) return false;
+    track_v2_prompt(std::move(*pending), std::move(*submission), true);
+  } else if (!start_v1_prompt(*submission)) {
+    return false;
+  }
   unanswered_prompts_.erase(submission);
   return true;
 }

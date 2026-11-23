@@ -227,6 +227,30 @@ void Session::begin_open(std::optional<SessionInfo> target) {
   if (validate_open()) open_session();
 }
 
+void Session::prepare_reopen(AgentConnection& connection, const SessionInfo& saved, SessionOptions options) {
+  connection_ = &connection;
+  load_target_ = saved;
+  options_ = std::move(options);
+  restoring_ = true;
+  session_closed_ = false;
+  retry_session_setup_ = false;
+  state_ = State::Starting;
+  status_ = "Reopening session";
+}
+
+std::string_view Session::attached_id() const {
+  if (restoring_ || session_closed_ || state_ == State::Failed) return {};
+  return session_id_;
+}
+
+bool Session::has_pending_work() const {
+  if (!permissions_.empty() || !elicitations_.empty() || !v2_prompts_.empty() || v1_prompt_ ||
+      !initial_settings_.empty() || (background_ && !background_->empty()) || !cancelling_activities_.empty())
+    return true;
+  return state_ != State::Ready && state_ != State::Closed && state_ != State::Failed &&
+         state_ != State::AuthenticationRequired;
+}
+
 std::string_view Session::opening_id() const {
   if (state_ == State::LoadingSession && load_target_) return load_target_->session_id;
   return {};
@@ -263,8 +287,12 @@ std::optional<std::string> Session::reconnect_after_terminal_authentication() {
   }
   if (retry_session_setup_) session_closed_ = false;
   retry_session_setup_ = false;
-  session_id_.clear();
-  clear_session_data();
+  if (load_target_ && !session_id_.empty()) {
+    restoring_ = true;
+  } else {
+    session_id_.clear();
+    clear_session_data();
+  }
   permissions_.clear();
   elicitations_.clear();
   accepted_urls_.clear();
@@ -496,12 +524,19 @@ void Session::clear_session_data() {
   v2_cancelling_ = false;
   v2_waiting_for_work_ = false;
   v2_prompts_.clear();
+  v1_prompt_.reset();
   activities_.clear();
   background_.reset();
   cancelling_activities_.clear();
 }
 
 void Session::session_setup_failed(std::string error) {
+  if (restoring_) {
+    load_target_.reset();
+    if (!cancel_elicitations({}, true)) return;
+    disconnected(std::move(error));
+    return;
+  }
   if (session_id_.empty() && !session_closed_) {
     disconnected(std::move(error));
     return;
@@ -534,6 +569,7 @@ void Session::EarlyUpdates::add(SessionUpdate update) {
 void Session::session_ready(std::string session_id) {
   const bool replaying = state_ == State::LoadingSession && connection_->capabilities().load;
   session_closed_ = false;
+  restoring_ = false;
   session_id_ = std::move(session_id);
   for (const auto& update : std::exchange(early_updates_, {}).updates) {
     on_session_update(update, replaying);
@@ -721,6 +757,7 @@ void Session::on_response(const rpc::Incoming& message) {
   if (!pending_ || message.id != pending_) {
     return;
   }
+  if (state_ == State::Running || state_ == State::Cancelling) v1_prompt_.reset();
   if (!cancel_elicitations(message.id, state_ == State::Running || state_ == State::Cancelling)) {
     return;
   }
@@ -795,7 +832,7 @@ void Session::on_response(const rpc::Incoming& message) {
     } else {
       auto description = "Agent error " + std::to_string(error.code) + ": " + error.message;
       if ((state_ == State::LoadingSession || state_ == State::CreatingSession) &&
-          (!session_id_.empty() || session_closed_)) {
+          (!session_id_.empty() || session_closed_ || restoring_)) {
         session_setup_failed(std::move(description));
       } else {
         state_ = in_turn ? State::Ready : State::Failed;
@@ -843,10 +880,12 @@ void Session::on_response(const rpc::Incoming& message) {
         session_setup_failed("Invalid " + std::string(reopen_method()) + " response");
         return;
       }
-      if (!session_id_.empty() && !cancel_elicitations({}, true)) return;
+      if (!session_id_.empty() && !restoring_ && !cancel_elicitations({}, true)) return;
       auto target = std::exchange(load_target_, {});
       cwd_ = std::move(target->cwd);
-      if (!session_id_.empty() || session_closed_) clear_transcript();
+      if ((!session_id_.empty() || session_closed_) && (!restoring_ || connection_->capabilities().load)) {
+        clear_transcript();
+      }
       clear_session_data();
       session_metadata_ = {std::move(target->title), std::move(target->updated_at)};
       session_ready(std::move(target->session_id));
@@ -865,12 +904,8 @@ void Session::on_response(const rpc::Incoming& message) {
 void Session::transport_error() { disconnected("Could not send a JSON-RPC message to the agent"); }
 
 void Session::disconnected(std::string reason) {
-  for (auto& [id, prompt] : v2_prompts_) {
-    auto& submission = prompt.submission;
-    report("The agent may have received this prompt. Reopen the session and use M-x retry-prompt to review it:\n" +
-           submission.text);
-    unanswered_prompts_.push_back(std::move(submission));
-  }
+  if (v1_prompt_) mark_uncertain(std::move(*std::exchange(v1_prompt_, {})));
+  for (auto& [id, prompt] : v2_prompts_) mark_uncertain(std::move(prompt.submission));
   v2_prompts_.clear();
   background_.reset();
   cancelling_activities_.clear();
@@ -886,6 +921,12 @@ void Session::disconnected(std::string reason) {
   accepted_urls_.clear();
   early_updates_ = {};
   report(std::move(reason));
+}
+
+void Session::mark_uncertain(UnansweredPrompt prompt) {
+  report("The agent may have received this prompt. Reopen the session and use M-x retry-prompt to review it:\n" +
+         prompt.text);
+  unanswered_prompts_.push_back(std::move(prompt));
 }
 
 void Session::report(std::string text) { emit(Message{Message::Role::System, std::move(text)}); }

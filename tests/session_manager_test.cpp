@@ -337,5 +337,226 @@ TEST(SessionManager, OpensV2ReplayWithItsRunningForegroundAndRoutesAQuestion) {
   ASSERT_TRUE(wait_for_snapshot(manager, [](const auto& snapshot) { return snapshot.state() == State::Ready; }, *b));
 }
 
+TEST(SessionManager, AppliesRemoteCloseSuccessAbsenceAndFailureWithoutDeletingHistory) {
+  const std::string script = R"(
+    IFS= read -r init
+    printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{"sessionCapabilities":{"close":{},"delete":{}}}}}'
+    IFS= read -r first
+    printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"a"}}'
+    IFS= read -r second
+    printf '%s\n' '{"jsonrpc":"2.0","id":3,"result":{"sessionId":"b"}}'
+    IFS= read -r third
+    printf '%s\n' '{"jsonrpc":"2.0","id":4,"result":{"sessionId":"c"}}'
+    IFS= read -r a
+    case "$a" in *'"method":"session/close"'*'"sessionId":"a"'*) ;; *) exit 2;; esac
+    printf '%s\n' '{"jsonrpc":"2.0","id":5,"result":{}}'
+    IFS= read -r b
+    case "$b" in *'"method":"session/close"'*'"sessionId":"b"'*) ;; *) exit 3;; esac
+    printf '%s\n' '{"jsonrpc":"2.0","id":6,"error":{"code":-32002,"message":"Already absent"}}'
+    IFS= read -r c
+    case "$c" in *'"method":"session/close"'*'"sessionId":"c"'*) ;; *) exit 4;; esac
+    printf '%s\n' '{"jsonrpc":"2.0","id":7,"error":{"code":-32010,"message":"Close refused"}}'
+    while IFS= read -r line; do :; done
+  )";
+  SessionManager manager({{"/bin/sh", "-c", script}, {}}, "/workspace", {}, {}, false);
+  manager.start(false);
+  const auto ready = [](const SessionSnapshot& s) { return s.state() == State::Ready; };
+  const auto a = wait_for_snapshot(manager, ready);
+  ASSERT_TRUE(a);
+  const auto b_handle = manager.open(a->target(), "/workspace/b");
+  const auto c_handle = manager.open(a->target(), "/workspace/c");
+  ASSERT_TRUE(b_handle && c_handle);
+  const auto b = wait_for_snapshot(manager, ready, *b_handle);
+  const auto c = wait_for_snapshot(manager, ready, *c_handle);
+  ASSERT_TRUE(b && c);
+  EXPECT_FALSE(manager.delete_history(a->target(), "b"));
+
+  EXPECT_TRUE(manager.close(a->target()));
+  EXPECT_TRUE(manager.close(b->target()));
+  EXPECT_TRUE(manager.close(c->target()));
+  const auto failed_close = wait_for_snapshot(
+      manager, [&](const auto& s) { return s.revision() > c->revision() && s.state() == State::Ready; }, *c_handle);
+  ASSERT_TRUE(failed_close);
+  EXPECT_FALSE(manager.snapshot(a->target().handle));
+  EXPECT_FALSE(manager.snapshot(*b_handle));
+  EXPECT_EQ(failed_close->session_id(), "c");
+  const auto events = manager.read(*c_handle).events;
+  ASSERT_EQ(events.size(), 1u);
+  EXPECT_NE(std::get<Message>(events[0]).text.find("Close refused"), std::string::npos);
+}
+
+TEST(SessionManager, RejectsRequestsToALocallyDetachedIdAndRestoresItsRouteOnlyAfterReopen) {
+  const std::string script = R"(
+    IFS= read -r init
+    printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true}}}'
+    IFS= read -r first
+    printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"a"}}'
+    IFS= read -r second
+    printf '%s\n' '{"jsonrpc":"2.0","id":3,"result":{"sessionId":"b"}}'
+    IFS= read -r third
+    case "$third" in *'"method":"session/new"'*) ;; *) exit 2;; esac
+    printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"b","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Detached output"}}}}'
+    printf '%s\n' '{"jsonrpc":"2.0","id":"late","method":"elicitation/create","params":{"sessionId":"b","mode":"form","message":"Too late","requestedSchema":{"type":"object"}}}'
+    IFS= read -r rejection
+    case "$rejection" in *'"id":"late"'*'"code":-32800'*) ;; *) exit 3;; esac
+    printf '%s\n' '{"jsonrpc":"2.0","id":4,"result":{"sessionId":"c"}}'
+    IFS= read -r load
+    case "$load" in *'"method":"session/load"'*'"sessionId":"b"'*) ;; *) exit 4;; esac
+    printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"b","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Saved B"}}}}'
+    printf '%s\n' '{"jsonrpc":"2.0","id":5,"result":{}}'
+    while IFS= read -r line; do :; done
+  )";
+  SessionManager manager({{"/bin/sh", "-c", script}, {}}, "/workspace", {}, {}, false);
+  manager.start(false);
+  const auto ready = [](const SessionSnapshot& s) { return s.state() == State::Ready; };
+  const auto a = wait_for_snapshot(manager, ready);
+  ASSERT_TRUE(a);
+  const auto b_handle = manager.open(a->target(), "/workspace/b");
+  ASSERT_TRUE(b_handle);
+  const auto b = wait_for_snapshot(manager, ready, *b_handle);
+  ASSERT_TRUE(b);
+  ASSERT_TRUE(manager.close(b->target()));
+  EXPECT_FALSE(manager.snapshot(*b_handle));
+
+  const auto c = manager.open(a->target(), "/workspace/c");
+  ASSERT_TRUE(c);
+  ASSERT_TRUE(wait_for_snapshot(manager, ready, *c));
+  const auto reopened = manager.open(a->target(), "/workspace/b", acp_v1::SessionInfo{"b", "/workspace/b", {}, {}});
+  ASSERT_TRUE(reopened);
+  ASSERT_TRUE(wait_for_snapshot(manager, ready, *reopened));
+  const auto reopened_view = manager.read(*reopened);
+  EXPECT_EQ(reopened_view.snapshot->session_id(), "b");
+  ASSERT_EQ(reopened_view.events.size(), 1u);
+  EXPECT_EQ(std::get<Message>(reopened_view.events[0]).text, "Saved B");
+}
+
+TEST(SessionManager, BlocksDisruptiveActionsOnAWhileBIsBusyAndReopensOnlyAAfterRestart) {
+  const std::string script = R"(
+    IFS= read -r init
+    printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{"sessionCapabilities":{"resume":{}}}}}'
+    IFS= read -r first
+    printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"a"}}'
+    IFS= read -r second
+    printf '%s\n' '{"jsonrpc":"2.0","id":3,"result":{"sessionId":"b"}}'
+    IFS= read -r prompt
+    printf '%s\n' '{"jsonrpc":"2.0","id":"running","method":"elicitation/create","params":{"sessionId":"b","mode":"form","message":"Finish turn","requestedSchema":{"type":"object"}}}'
+    IFS= read -r done
+    printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"b","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Local history B"}}}}'
+    printf '%s\n' '{"jsonrpc":"2.0","id":4,"result":{"stopReason":"end_turn"}}'
+    printf '%s\n' '{"jsonrpc":"2.0","id":"idle","method":"elicitation/create","params":{"sessionId":"b","mode":"form","message":"Idle question","requestedSchema":{"type":"object"}}}'
+    IFS= read -r idle
+    while IFS= read -r line; do :; done
+  )";
+  const AgentCommand original{{"/bin/sh", "-c", script}, {}, {}, "fixture"};
+  const AgentCommand replacement{{"/bin/sh", "-c", R"(
+    IFS= read -r init
+    printf '%s\n' '{"jsonrpc":"2.0","id":4,"result":{"stopReason":"stale"}}'
+    printf '%s\n' '{"jsonrpc":"2.0","id":5,"result":{"protocolVersion":1,"agentCapabilities":{"sessionCapabilities":{"resume":{}}}}}'
+    IFS= read -r resume_a
+    case "$resume_a" in *'"method":"session/resume"'*'"sessionId":"a"'*) ;; *) exit 2;; esac
+    printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"b","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Wrong generation"}}}}'
+    printf '%s\n' '{"jsonrpc":"2.0","id":6,"result":{}}'
+    IFS= read -r resume_b
+    case "$resume_b" in *'"method":"session/resume"'*'"sessionId":"b"'*'"cwd":"/workspace/b"'*) ;; *) exit 3;; esac
+    printf '%s\n' '{"jsonrpc":"2.0","id":7,"result":{}}'
+    while IFS= read -r line; do :; done
+  )"},
+                                 {},
+                                 {},
+                                 "fixture"};
+  SessionManager manager(original, "/workspace", {}, {}, false);
+  manager.start(false);
+  const auto ready = [](const SessionSnapshot& s) { return s.state() == State::Ready; };
+  const auto a = wait_for_snapshot(manager, ready);
+  ASSERT_TRUE(a);
+  const auto b_handle = manager.open(a->target(), "/workspace/b");
+  ASSERT_TRUE(b_handle);
+  const auto b = wait_for_snapshot(manager, ready, *b_handle);
+  ASSERT_TRUE(b);
+  EXPECT_FALSE(manager.restart(a->target(), AgentCommand{}, "a", false));
+  EXPECT_EQ(manager.snapshot()->target(), a->target());
+  ASSERT_TRUE(manager.command(b->target(), [](auto& session) { return session.submit("B prompt"); }).value_or(false));
+  auto question =
+      wait_for_snapshot(manager, [](const auto& s) { return s.state() == State::Running && s.form(); }, *b_handle);
+  ASSERT_TRUE(question && question->elicitation_sequence());
+
+  const auto blocked = manager.restart(a->target(), replacement, "a", false);
+  ASSERT_FALSE(blocked);
+  EXPECT_NE(blocked.error().find("'b'"), std::string::npos);
+  EXPECT_FALSE(manager.logout(a->target()));
+  EXPECT_FALSE(manager.begin_terminal_auth(a->target()));
+  ASSERT_TRUE(manager.answer_elicitation(question->target(), *question->elicitation_sequence(),
+                                         acp_v1::FormAction::Accept, acp_v1::FormValues{}));
+  question = wait_for_snapshot(manager, [](const auto& s) { return s.state() == State::Ready && s.form(); }, *b_handle);
+  ASSERT_TRUE(question && question->elicitation_sequence());
+  EXPECT_FALSE(manager.restart(a->target(), replacement, "a", false));
+  ASSERT_TRUE(manager.answer_elicitation(question->target(), *question->elicitation_sequence(),
+                                         acp_v1::FormAction::Accept, acp_v1::FormValues{}));
+
+  EXPECT_EQ(manager.restart(a->target(), replacement, "a", false), a->target().handle);
+  const auto reopened_a = wait_for_snapshot(manager, ready);
+  ASSERT_TRUE(reopened_a);
+  EXPECT_NE(reopened_a->target().generation, a->target().generation);
+  EXPECT_FALSE(manager.command(a->target(), [](auto& session) { session.cancel(); }));
+  auto detached_b = manager.snapshot(*b_handle);
+  ASSERT_TRUE(detached_b);
+  EXPECT_EQ(detached_b->state(), State::Failed);
+  EXPECT_EQ(detached_b->session_id(), "b");
+  EXPECT_EQ(detached_b->cwd(), "/workspace/b");
+  const auto transcript = manager.command(detached_b->target(), [](auto& s) { return s.transcript(); });
+  ASSERT_TRUE(transcript);
+  ASSERT_EQ(transcript->entries().size(), 3u);
+  EXPECT_EQ(std::get<Message>(transcript->entries()[1]).text, "Local history B");
+  ASSERT_TRUE(manager.reopen(detached_b->target()));
+  const auto reopened_b = wait_for_snapshot(manager, ready, *b_handle);
+  ASSERT_TRUE(reopened_b);
+  EXPECT_EQ(reopened_b->target().generation, reopened_a->target().generation);
+  const auto retained = manager.command(reopened_b->target(), [](auto& s) { return s.transcript(); });
+  ASSERT_TRUE(retained);
+  EXPECT_EQ(retained->entries().size(), transcript->entries().size());
+}
+
+TEST(SessionManager, PreservesAnUncertainV1SubmissionUntilAnExplicitRetry) {
+  const auto script = std::string(STARTUP) + R"(
+    IFS= read -r prompt || exit 2
+    case "$prompt" in *'"method":"session/prompt"'*'"text":"Uncertain input"'*) ;; *) exit 3;; esac
+  )";
+  SessionManager manager({{"/bin/sh", "-c", script}, {}, {}, "fixture"}, "/workspace", {}, {}, false);
+  manager.start(false);
+  const auto ready = [](const SessionSnapshot& s) { return s.state() == State::Ready; };
+  const auto started = wait_for_snapshot(manager, ready);
+  ASSERT_TRUE(started);
+  ASSERT_TRUE(manager.command(started->target(), [](auto& session) { return session.submit("Uncertain input"); })
+                  .value_or(false));
+  const auto failed = wait_for_snapshot(manager, [](const auto& s) { return s.state() == State::Failed; });
+  ASSERT_TRUE(failed);
+  ASSERT_EQ(failed->unanswered_prompts().size(), 1u);
+  const auto pending = failed->unanswered_prompts()[0].number;
+  const AgentCommand replacement{{"/bin/sh", "-c", R"(
+    IFS= read -r init
+    printf '%s\n' '{"jsonrpc":"2.0","id":4,"result":{"protocolVersion":1,"agentCapabilities":{"sessionCapabilities":{"resume":{}}}}}'
+    IFS= read -r resume
+    case "$resume" in *'"method":"session/resume"'*) ;; *) exit 2;; esac
+    printf '%s\n' '{"jsonrpc":"2.0","id":5,"result":{}}'
+    IFS= read -r retry
+    case "$retry" in *'"method":"session/prompt"'*'"text":"Uncertain input"'*) ;; *) exit 3;; esac
+    printf '%s\n' '{"jsonrpc":"2.0","id":6,"result":{"stopReason":"max_turn_requests"}}'
+    while IFS= read -r line; do :; done
+  )"},
+                                 {},
+                                 {},
+                                 "fixture"};
+  ASSERT_TRUE(manager.restart(failed->target(), replacement, "s", false));
+  const auto reopened = wait_for_snapshot(manager, ready);
+  ASSERT_TRUE(reopened);
+  ASSERT_EQ(reopened->unanswered_prompts().size(), 1u);
+  EXPECT_EQ(reopened->unanswered_prompts()[0].number, pending);
+  EXPECT_EQ(reopened->status(), "Ready");
+  ASSERT_TRUE(
+      manager.command(reopened->target(), [pending](auto& s) { return s.retry_prompt(pending); }).value_or(false));
+  ASSERT_TRUE(wait_for_snapshot(manager, [](const auto& s) { return s.status() == "Ready · max_turn_requests"; }));
+  EXPECT_TRUE(manager.snapshot()->unanswered_prompts().empty());
+}
+
 }  // namespace
 }  // namespace mitten

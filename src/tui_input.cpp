@@ -105,8 +105,9 @@ void Tui::handle_sessions(const Event& event) {
   if (browser.confirm_delete) {
     if (event == Event::Character('y')) {
       browser.confirm_delete = false;
-      browser.deleting =
-          session_command<&acp_v1::Session::delete_session>(browser.entries[browser.selected].session_id);
+      auto result = manager_.delete_history(client_->target(), browser.entries[browser.selected].session_id);
+      browser.deleting = result.value_or(false);
+      if (!result) say(std::move(result.error()));
     } else if (event == Event::Escape || event == Event::CtrlC || event == Event::Character('n')) {
       browser.confirm_delete = false;
     }

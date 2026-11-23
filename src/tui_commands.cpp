@@ -149,10 +149,10 @@ void Tui::retry_prompt(std::string_view argument) {
   }
   const auto& prompts = client_->unanswered_prompts();
   if (prompts.empty()) {
-    say("No unanswered ACP v2 prompts.");
+    say("No unanswered prompts.");
     return;
   }
-  std::string text = "Unanswered ACP v2 prompts";
+  std::string text = "Unanswered prompts";
   for (const auto& prompt : prompts) {
     text += std::format("\n\n{}  Session {}\n{}", prompt.number, prompt.session_id, prompt.text);
   }
@@ -251,7 +251,7 @@ void Tui::run_local_command(std::string_view command, std::string_view argument)
   } else if (command == "cancel") {
     session_command<&acp_v1::Session::cancel>();
   } else if (command == "logout") {
-    session_command<&acp_v1::Session::logout>();
+    if (auto result = manager_.logout(client_->target()); !result) say(std::move(result.error()));
   } else if (command == "auth") {
     authenticate(argument.substr(0, argument.find_last_not_of(" \t") + 1));
   }

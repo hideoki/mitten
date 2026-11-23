@@ -7,20 +7,21 @@
 #include "acp_v1_wire.hpp"
 
 namespace mitten {
-namespace {
 
-using acp_v1::Session;
-using State = Session::State;
+ConnectionGeneration SessionManager::next_generation() {
+  static std::atomic<ConnectionGeneration> sequence{0};
+  return ++sequence;
+}
 
-SessionHandle next_handle() {
+SessionHandle SessionManager::next_handle() {
   static std::atomic<SessionHandle> sequence{0};
   return ++sequence;
 }
 
-ConnectionGeneration next_generation() {
-  static std::atomic<ConnectionGeneration> sequence{0};
-  return ++sequence;
-}
+namespace {
+
+using acp_v1::Session;
+using State = Session::State;
 
 template <class T>
 std::optional<T> copy_question(const T* question) {
@@ -71,9 +72,10 @@ SessionSnapshot::SessionSnapshot(SessionTarget target, std::uint64_t revision, c
 }
 
 SessionManager::Buffer::Buffer(SessionTarget target, acp_v1::AgentConnection& connection, std::string cwd,
-                               std::string resume_id, SessionOptions options)
+                               std::string resume_id, const AgentCommand& command)
     : target(target),
-      session(connection, std::move(cwd), std::move(resume_id), std::move(options), {}, target.handle) {}
+      session(connection, std::move(cwd), std::move(resume_id), command.session, {}, target.handle),
+      identity(SessionManager::identity(command)) {}
 
 SessionManager::SessionManager(AgentCommand command, std::string cwd, std::string resume_id,
                                std::string protocol_log_path, bool prefer_v2)
@@ -84,7 +86,7 @@ SessionManager::SessionManager(AgentCommand command, std::string cwd, std::strin
       generation_(next_generation()),
       connection_(prefer_v2_) {
   buffers_.try_emplace(primary_handle_, SessionTarget{primary_handle_, generation_}, connection_, std::move(cwd),
-                       std::move(resume_id), command_.session);
+                       std::move(resume_id), command_);
   publish(primary());
   executor_ = std::thread([this] { run(); });
 }
@@ -153,10 +155,11 @@ void SessionManager::apply_batch(StdioTransport::Batch& batch) {
     if (connection_.needs_v1_fallback() && connected_) {
       connection_.stop_transport();
       generation_ = next_generation();
-      primary().target.generation = generation_;
+      auto& buffer = buffers_.at(*opening_);
+      buffer.target.generation = generation_;
       start_transport();
-      primary().session.start_v1_fallback();
-      changed_.insert(primary_handle_);
+      buffer.session.start_v1_fallback();
+      changed_.insert(buffer.target.handle);
       batch.more = false;
       batch.disconnect_reason.clear();
       break;
@@ -172,8 +175,13 @@ void SessionManager::disconnect(std::string reason) {
   pending_opens_.clear();
   remote_routes_.clear();
   inbound_routes_.clear();
+  detached_ids_.clear();
+  if (transition_ && transition_->kind == TransitionKind::Logout) transition_.reset();
   for (auto& [handle, buffer] : buffers_) {
-    buffer.session.disconnected(reason);
+    if (buffer.target.generation != generation_) continue;
+    if (buffer.session.state() != State::Failed) buffer.session.disconnected(reason);
+    buffer.close_requested = false;
+    buffer.reopening_detached_id.reset();
     buffer.inbound_requests.clear();
     buffer.remote_id.clear();
     changed_.insert(handle);
@@ -187,8 +195,7 @@ void SessionManager::route(std::string_view line) {
     return;
   }
   if (!frame.diagnostic.empty()) {
-    primary().session.report(std::move(frame.diagnostic));
-    changed_.insert(primary_handle_);
+    report_connection(std::move(frame.diagnostic));
   }
   if (!frame.message) return;
   const auto& message = *frame.message;
@@ -210,7 +217,13 @@ SessionManager::Buffer* SessionManager::find_remote(std::string_view id) {
 
 void SessionManager::route_response(const acp_v1::AgentConnection::PendingRpc& request, const rpc::Incoming& message) {
   const auto found = buffers_.find(request.owner);
-  if (found == buffers_.end()) return;
+  if (found == buffers_.end()) {
+    if (opening_ == request.owner) {
+      opening_.reset();
+      start_next_open();
+    }
+    return;
+  }
   auto& buffer = found->second;
   auto& session = buffer.session;
   if (!message.error && request.method == "session/new" && session.opening()) {
@@ -220,6 +233,18 @@ void SessionManager::route_response(const acp_v1::AgentConnection::PendingRpc& r
     }
   }
   session.apply(message);
+  if (buffer.close_requested && request.method == "session/close") {
+    buffer.close_requested = false;
+    if (session.state() == State::Closed) {
+      remove_buffer(request.owner);
+      return;
+    }
+  }
+  if (request.method == "logout" && transition_ && transition_->owner == request.owner) transition_.reset();
+  if (buffer.reopening_detached_id && !session.opening() && session.state() != State::AuthenticationRequired) {
+    if (session.attached_id().empty()) detached_ids_.insert(*buffer.reopening_detached_id);
+    buffer.reopening_detached_id.reset();
+  }
   update_routes(buffer);
   changed_.insert(request.owner);
   if (opening_ == request.owner && !session.opening() && session.state() != State::Authenticating &&
@@ -233,29 +258,30 @@ void SessionManager::route_update(const rpc::Incoming& message) {
   auto update = rpc::read<acp_v1::SessionUpdate>(message.params.str);
   if (!update || update->session_id.empty() || update->update.str.empty()) {
     if (!connection_.use_v2()) {
-      primary().session.report("Invalid session/update notification");
-      changed_.insert(primary_handle_);
+      report_connection("Invalid session/update notification");
     }
     return;
   }
+  if (detached_ids_.contains(update->session_id)) return;
   if (auto* buffer = find_remote(update->session_id)) {
     buffer->session.apply_update(*update);
     changed_.insert(buffer->target.handle);
     return;
   }
   for (auto& [handle, buffer] : buffers_) {
-    if (buffer.session.owns_subagent(update->session_id)) {
+    if (buffer.target.generation == generation_ && !buffer.remote_id.empty() &&
+        buffer.session.owns_subagent(update->session_id)) {
       buffer.session.apply_update(*update);
       changed_.insert(handle);
       return;
     }
   }
-  if (opening_) {
-    auto& buffer = buffers_.at(*opening_);
-    if (buffer.session.opening() && !buffer.session.stage_open_update(std::move(*update))) {
-      update_routes(buffer);
-      changed_.insert(*opening_);
-    }
+  if (!opening_) return;
+  const auto candidate = buffers_.find(*opening_);
+  if (candidate != buffers_.end() && candidate->second.session.opening() &&
+      !candidate->second.session.stage_open_update(std::move(*update))) {
+    update_routes(candidate->second);
+    changed_.insert(candidate->first);
   }
 }
 
@@ -267,9 +293,10 @@ void SessionManager::route_request(const rpc::Incoming& message) {
   if (address && address->session_id) {
     buffer = find_remote(*address->session_id);
     if (!buffer && opening_) {
-      auto& candidate = buffers_.at(*opening_);
-      if (!candidate.session.opening_id().empty() && candidate.session.opening_id() == *address->session_id) {
-        buffer = &candidate;
+      const auto candidate = buffers_.find(*opening_);
+      if (candidate != buffers_.end() && !address->session_id->empty() &&
+          candidate->second.session.opening_id() == *address->session_id) {
+        buffer = &candidate->second;
       }
     }
   } else if (address && address->request_id && message.method == "elicitation/create") {
@@ -280,8 +307,10 @@ void SessionManager::route_request(const rpc::Incoming& message) {
   }
   if (!buffer) {
     const bool recognized = message.method == "session/request_permission" || message.method == "elicitation/create";
-    const auto error = recognized ? rpc::Error{-32602, "Invalid session or request scope"}
-                                  : rpc::Error{-32601, "Method not supported"};
+    const bool detached = address && address->session_id && detached_ids_.contains(*address->session_id);
+    const auto error = detached && recognized ? rpc::Error{-32800, "The session is detached"}
+                       : recognized           ? rpc::Error{-32602, "Invalid session or request scope"}
+                                              : rpc::Error{-32601, "Method not supported"};
     if (!connection_.send(rpc::ErrorResponse{.id = id, .error = error})) {
       disconnect("Could not send a JSON-RPC message to the agent");
     }
@@ -317,7 +346,7 @@ void SessionManager::route_notification(const rpc::Incoming& message) {
 
 void SessionManager::update_routes(Buffer& buffer) {
   const auto handle = buffer.target.handle;
-  const auto id = buffer.session.session_id();
+  const auto id = buffer.session.attached_id();
   if (id != buffer.remote_id) {
     if (!buffer.remote_id.empty()) remote_routes_.erase(buffer.remote_id);
     buffer.remote_id = id;
@@ -341,36 +370,39 @@ void SessionManager::command_applied(SessionHandle handle) {
 }
 
 void SessionManager::publish_changed() {
-  for (const auto handle : std::exchange(changed_, {})) publish(buffers_.at(handle));
+  for (const auto handle : std::exchange(changed_, {})) {
+    if (auto buffer = buffers_.find(handle); buffer != buffers_.end()) publish(buffer->second);
+  }
 }
 
 std::expected<SessionHandle, std::string> SessionManager::open(SessionTarget invoking, std::string cwd,
                                                                std::optional<acp_v1::SessionInfo> saved) {
-  auto reply = execute(invoking,
-                       [this, cwd = std::move(cwd),
-                        saved = std::move(saved)](Buffer&) mutable -> std::expected<SessionHandle, std::string> {
-                         if (!connected_) return std::unexpected("The agent is disconnected.");
-                         if (saved && saved->session_id.empty())
-                           return std::unexpected("A saved session ID is required.");
-                         if (saved) {
-                           if (const auto* attached = find_remote(saved->session_id)) return attached->target.handle;
-                           if (opening_) {
-                             const auto& candidate = buffers_.at(*opening_);
-                             if (candidate.session.opening_id() == saved->session_id) return candidate.target.handle;
-                           }
-                           for (const auto& queued : pending_opens_) {
-                             if (queued.saved && queued.saved->session_id == saved->session_id) return queued.handle;
-                           }
-                         }
-                         const auto handle = next_handle();
-                         auto [entry, inserted] =
-                             buffers_.try_emplace(handle, SessionTarget{handle, generation_}, connection_,
-                                                  std::move(cwd), std::string{}, command_.session);
-                         pending_opens_.push_back({handle, std::move(saved)});
-                         publish(entry->second);
-                         start_next_open();
-                         return handle;
-                       });
+  auto reply =
+      execute(invoking,
+              [this, cwd = std::move(cwd),
+               saved = std::move(saved)](Buffer&) mutable -> std::expected<SessionHandle, std::string> {
+                if (!connected_) return std::unexpected("The agent is disconnected.");
+                if (saved && saved->session_id.empty()) return std::unexpected("A saved session ID is required.");
+                if (saved) {
+                  if (const auto* attached = find_remote(saved->session_id)) return attached->target.handle;
+                  if (opening_) {
+                    const auto candidate = buffers_.find(*opening_);
+                    if (candidate != buffers_.end() && candidate->second.session.opening_id() == saved->session_id) {
+                      return candidate->first;
+                    }
+                  }
+                  for (const auto& queued : pending_opens_) {
+                    if (queued.saved && queued.saved->session_id == saved->session_id) return queued.handle;
+                  }
+                }
+                const auto handle = next_handle();
+                auto [entry, inserted] = buffers_.try_emplace(handle, SessionTarget{handle, generation_}, connection_,
+                                                              std::move(cwd), std::string{}, command_);
+                pending_opens_.push_back({handle, std::move(saved)});
+                publish(entry->second);
+                start_next_open();
+                return handle;
+              });
   if (!reply) return std::unexpected(std::move(reply.error()));
   return std::move(*reply);
 }
@@ -380,8 +412,16 @@ void SessionManager::start_next_open() {
     auto open = std::move(pending_opens_.front());
     pending_opens_.pop_front();
     auto& buffer = buffers_.at(open.handle);
+    if (open.saved && detached_ids_.erase(open.saved->session_id))
+      buffer.reopening_detached_id = open.saved->session_id;
+    if (open.retaining_buffer) buffer.session.prepare_reopen(connection_, *open.saved, command_.session);
     buffer.session.begin_open(std::move(open.saved));
-    if (buffer.session.opening()) opening_ = open.handle;
+    if (buffer.session.opening()) {
+      opening_ = open.handle;
+    } else if (buffer.reopening_detached_id) {
+      detached_ids_.insert(*buffer.reopening_detached_id);
+      buffer.reopening_detached_id.reset();
+    }
     publish(buffer);
   }
 }
@@ -461,63 +501,6 @@ std::shared_ptr<const SessionSnapshot> SessionManager::snapshot(SessionHandle ha
   std::lock_guard lock(publication_mutex_);
   const auto entry = publications_.find(handle ? handle : primary_handle_);
   return entry == publications_.end() ? nullptr : entry->second.snapshot;
-}
-
-std::expected<std::string, std::string> SessionManager::restart(SessionTarget target, AgentCommand command,
-                                                                std::string resume_id, bool terminal_auth) {
-  auto reply = execute(
-      target,
-      [this, command = std::move(command), resume_id = std::move(resume_id),
-       terminal_auth](Buffer& buffer) mutable -> std::expected<std::string, std::string> {
-        const auto state = buffer.session.state();
-        if (state != State::Ready && state != State::Closed && state != State::Failed &&
-            state != State::AuthenticationRequired) {
-          return std::unexpected("Wait until the agent is idle to restart it.");
-        }
-        if (state == State::Ready && !resume_id.empty() && !buffer.session.can_reopen_sessions()) {
-          return std::unexpected(
-              "This agent does not support reopening sessions. Use M-x restart-agent new to start a new conversation.");
-        }
-        const auto cwd = std::string(buffer.session.cwd());
-        stop_transport();
-        opening_ = buffer.target.handle;
-        remote_routes_.clear();
-        inbound_routes_.clear();
-        buffer.inbound_requests.clear();
-        buffer.remote_id.clear();
-        command_ = std::move(command);
-        buffer.target.generation = generation_ = next_generation();
-        connection_.select_protocol(prefer_v2_);
-        buffer.reset_after_open = resume_id.empty();
-        buffer.session = Session(connection_, cwd, resume_id, command_.session,
-                                 buffer.session.take_unanswered_prompts(), buffer.target.handle);
-        buffer.transcript_epoch = 0;
-        start_transport();
-        buffer.session.start(terminal_auth);
-        return resume_id;
-      });
-  if (!reply) return std::unexpected(std::move(reply.error()));
-  return std::move(*reply);
-}
-
-std::expected<std::optional<std::string>, std::string> SessionManager::reconnect_after_terminal_auth(
-    SessionTarget target) {
-  auto reply = execute(target, [this](Buffer& buffer) -> std::expected<std::optional<std::string>, std::string> {
-    if (!buffer.session.can_authenticate()) return std::unexpected("Wait until the agent is idle to sign in.");
-    stop_transport();
-    opening_ = buffer.target.handle;
-    remote_routes_.clear();
-    inbound_routes_.clear();
-    buffer.inbound_requests.clear();
-    buffer.remote_id.clear();
-    buffer.target.generation = generation_ = next_generation();
-    start_transport();
-    auto reopen = buffer.session.reconnect_after_terminal_authentication();
-    if (reopen) buffer.reset_after_open = reopen->empty();
-    return reopen;
-  });
-  if (!reply) return std::unexpected(std::move(reply.error()));
-  return std::move(*reply);
 }
 
 }  // namespace mitten

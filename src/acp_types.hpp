@@ -217,6 +217,7 @@ struct UnansweredPrompt {
   std::string key;
   std::string text;
   std::vector<Content> content;
+  int protocol_version = 2;
 };
 
 }  // namespace mitten::acp_v1

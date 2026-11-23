@@ -214,6 +214,7 @@ private:
   std::atomic_bool external_terminal_ = false;
   GitBranchStatus git_branch_status_{[this] { wake_ui(); }};
   SessionManager manager_;
+  SessionHandle active_handle_ = 0;
   std::shared_ptr<const SessionSnapshot> client_;
   std::optional<std::string> restart_session_;
   Transcript transcript_;

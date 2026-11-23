@@ -67,7 +67,7 @@ int Tui::run() {
   manager_.subscribe({});
   session_command<&acp_v1::Session::cancel>();
   manager_.shutdown();
-  return manager_.snapshot()->state() == State::Failed ? 1 : 0;
+  return manager_.snapshot(active_handle_)->state() == State::Failed ? 1 : 0;
 }
 
 void Tui::wake_ui() {
@@ -112,7 +112,8 @@ void Tui::restart_agent(std::string_view argument) {
     say(restarted.error());
     return;
   }
-  restart_session_ = *restarted;
+  active_handle_ = *restarted;
+  restart_session_ = resume_id;
   command_ = std::move(*command);
   permission_sequence_.reset();
   permission_choice_.reset();
@@ -124,7 +125,7 @@ void Tui::restart_agent(std::string_view argument) {
 }
 
 void Tui::update() {
-  auto publication = manager_.read();
+  auto publication = manager_.read(active_handle_);
   if (publication.snapshot->revision() == client_->revision()) return;
   const bool generation_changed = publication.snapshot->target() != client_->target();
   const bool cancel_changed = publication.snapshot->can_cancel() != client_->can_cancel();
@@ -200,28 +201,16 @@ void Tui::update() {
 }
 
 void Tui::choose_permission(std::size_t index) {
-  const auto sequence = client_->permission_sequence();
-  auto reply = manager_.command(client_->target(), [=](acp_v1::Session& session) {
-    if (!sequence || sequence != session.permission_sequence()) return false;
-    session.choose_permission(index);
-    return true;
-  });
-  if (!reply || !*reply) say("This permission request is no longer pending.");
+  if (const auto sequence = client_->permission_sequence()) {
+    auto result = manager_.choose_permission(client_->target(), *sequence, index);
+    if (!result) say(std::move(result.error()));
+  }
 }
 
 std::expected<void, std::string> Tui::answer_elicitation(FormAction action, std::optional<acp_v1::FormValues> values) {
   const auto sequence = client_->elicitation_sequence();
-  auto reply =
-      manager_.command(client_->target(),
-                       [sequence, action, values = std::move(values)](
-                           acp_v1::Session& session) mutable -> std::expected<void, std::string> {
-                         if (!sequence || sequence != session.elicitation_sequence()) {
-                           return std::unexpected("This question is no longer pending.");
-                         }
-                         return values ? session.answer_form(action, std::move(*values)) : session.answer_url(action);
-                       });
-  if (!reply) return std::unexpected(std::move(reply.error()));
-  return std::move(*reply);
+  if (!sequence) return std::unexpected("This question is no longer pending.");
+  return manager_.answer_elicitation(client_->target(), *sequence, action, std::move(values));
 }
 
 void Tui::say(std::string text) {

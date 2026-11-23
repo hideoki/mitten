@@ -118,10 +118,6 @@ bool Session::submit(std::string prompt, std::span<const Content> attachments) {
     params.prompt.push_back(Content{"text", prompt, {}});
   }
   for (const auto& attachment : attachments) params.prompt.push_back(attachment);
-  if (!use_v2() && !request("session/prompt", params)) {
-    report("Could not send prompt. Agent connection is closed or the message exceeds the transport limit.");
-    return false;
-  }
   for (const auto& attachment : attachments) {
     if (!prompt.empty()) prompt += '\n';
     prompt += "[Attached: " + attachment.name.value_or(attachment.mime_type.value_or(attachment.type)) + "]";
@@ -129,10 +125,26 @@ bool Session::submit(std::string prompt, std::span<const Content> attachments) {
   if (use_v2()) {
     return submit_v2(std::move(params.prompt), std::move(prompt));
   }
+  return start_v1_prompt({next_prompt_number(),
+                          session_id_,
+                          cwd_,
+                          connection_->agent_name(),
+                          {},
+                          std::move(prompt),
+                          std::move(params.prompt),
+                          1});
+}
+
+bool Session::start_v1_prompt(UnansweredPrompt prompt) {
+  if (!request("session/prompt", PromptParams{session_id_, prompt.content})) {
+    report("Could not send prompt. Agent connection is closed or the message exceeds the transport limit.");
+    return false;
+  }
   turn_tools_.clear();
   state_ = State::Running;
   status_ = "Running";
-  emit(Message{Message::Role::User, std::move(prompt)});
+  emit(Message{Message::Role::User, prompt.text});
+  v1_prompt_ = std::move(prompt);
   return true;
 }
 

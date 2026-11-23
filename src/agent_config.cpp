@@ -189,7 +189,8 @@ std::expected<AgentCommand, std::string> make_agent_command(config::Preset prese
   return AgentCommand{std::move(argv),
                       std::move(preset.env),
                       {std::move(preset.mcp_servers), std::move(preset.system_prompt),
-                       std::move(preset.additional_directories), std::move(preset.agent_settings)}};
+                       std::move(preset.additional_directories), std::move(preset.agent_settings)},
+                      std::string(name)};
 }
 
 }  // namespace

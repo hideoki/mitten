@@ -3,6 +3,7 @@
 #include <expected>
 #include <filesystem>
 #include <map>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <variant>
@@ -35,6 +36,7 @@ struct AgentCommand {
   std::vector<std::string> argv;
   NamedValues env;
   SessionOptions session{};
+  std::optional<std::string> preset_name{};
 };
 
 enum class SpinnerType { Braille, Line, Circle };

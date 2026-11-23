@@ -119,18 +119,42 @@ public:
                    [operation = std::move(operation)](Buffer& buffer) mutable { return operation(buffer.session); });
   }
 
-  std::expected<std::string, std::string> restart(SessionTarget target, AgentCommand command, std::string resume_id,
-                                                  bool terminal_auth);
-  std::expected<std::optional<std::string>, std::string> reconnect_after_terminal_auth(SessionTarget target);
+  std::expected<SessionHandle, std::string> restart(SessionTarget target, AgentCommand command, std::string resume_id,
+                                                    bool terminal_auth);
+  std::expected<void, std::string> close(SessionTarget target);
+  std::expected<bool, std::string> delete_history(SessionTarget target, std::string id);
+  std::expected<void, std::string> reopen(SessionTarget target, bool terminal_auth = false);
+  std::expected<void, std::string> begin_terminal_auth(SessionTarget target);
+  std::expected<std::optional<std::string>, std::string> finish_terminal_auth(SessionTarget target, bool success);
+  std::expected<void, std::string> logout(SessionTarget target);
+  std::expected<void, std::string> choose_permission(SessionTarget target, std::uint64_t sequence, std::size_t option);
+  std::expected<void, std::string> answer_elicitation(SessionTarget target, std::uint64_t sequence,
+                                                      acp_v1::FormAction action,
+                                                      std::optional<acp_v1::FormValues> values);
 
 private:
+  static SessionHandle next_handle();
+  static ConnectionGeneration next_generation();
+  using AgentIdentity = std::variant<std::string, std::vector<std::string>>;
+  static AgentIdentity identity(const AgentCommand& command);
+  static acp_v1::SessionInfo saved_info(const acp_v1::Session& session);
+
+  enum class TransitionKind { TerminalAuth, Logout };
+  struct Transition {
+    SessionHandle owner;
+    TransitionKind kind;
+  };
+
   struct Buffer {
     Buffer(SessionTarget target, acp_v1::AgentConnection& connection, std::string cwd, std::string resume_id,
-           SessionOptions options);
+           const AgentCommand& command);
 
     SessionTarget target;
     acp_v1::Session session;
     std::uint64_t transcript_epoch = 0;
+    AgentIdentity identity;
+    bool close_requested = false;
+    std::optional<std::string> reopening_detached_id;
     std::optional<bool> reset_after_open;
     std::string remote_id;
     std::vector<rpc::Id> inbound_requests;
@@ -139,17 +163,22 @@ private:
   struct Open {
     SessionHandle handle;
     std::optional<acp_v1::SessionInfo> saved;
+    bool retaining_buffer = false;
   };
 
   template <class F>
-  auto execute(SessionTarget target, F operation) -> std::expected<std::invoke_result_t<F, Buffer&>, std::string> {
+  auto execute(SessionTarget target, F operation, bool transition_command = false)
+      -> std::expected<std::invoke_result_t<F, Buffer&>, std::string> {
     using Result = std::invoke_result_t<F, Buffer&>;
     using Reply = std::expected<Result, std::string>;
     auto task = std::make_shared<std::packaged_task<Reply()>>(
-        [this, target, operation = std::move(operation)]() mutable -> Reply {
+        [this, target, operation = std::move(operation), transition_command]() mutable -> Reply {
           auto entry = buffers_.find(target.handle);
           if (entry == buffers_.end() || target != entry->second.target) {
             return std::unexpected("The session connection changed.");
+          }
+          if (transition_ && (!transition_command || transition_->owner != target.handle)) {
+            return std::unexpected("The agent connection is changing.");
           }
           auto& buffer = entry->second;
           if constexpr (std::is_void_v<Result>) {
@@ -188,6 +217,10 @@ private:
   void publish_changed();
   void start_next_open();
   void disconnect(std::string reason);
+  void remove_buffer(SessionHandle handle);
+  std::optional<std::string> busy_buffer(SessionHandle invoking) const;
+  void report_connection(std::string text);
+  void reset_connection(Buffer& buffer);
   Buffer* find_remote(std::string_view id);
   Buffer& primary() { return buffers_.at(primary_handle_); }
 
@@ -200,6 +233,8 @@ private:
   std::map<SessionHandle, Buffer> buffers_;
   std::map<std::string, SessionHandle, std::less<>> remote_routes_;
   std::map<rpc::Id, SessionHandle> inbound_routes_;
+  std::set<std::string, std::less<>> detached_ids_;
+  std::optional<Transition> transition_;
   std::set<SessionHandle> changed_;
   std::deque<Open> pending_opens_;
   std::optional<SessionHandle> opening_;

@@ -79,14 +79,18 @@ void Tui::handle_auth_review(const ftxui::Event& event) {
   }
   auth_review_.reset();
 
-  std::expected<void, std::string> result;
   const auto target = client_->target();
+  if (auto reserved = manager_.begin_terminal_auth(target); !reserved) {
+    say(std::move(reserved.error()));
+    return;
+  }
+  std::expected<void, std::string> result;
   with_external_terminal([&] { result = run_interactive_command(std::move(command), "Terminal sign-in"); });
+  auto reopened = manager_.finish_terminal_auth(target, result.has_value());
   if (!result) {
     say(result.error());
     return;
   }
-  auto reopened = manager_.reconnect_after_terminal_auth(target);
   if (!reopened) {
     say(reopened.error());
     return;

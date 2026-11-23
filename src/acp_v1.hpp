@@ -37,6 +37,10 @@ public:
   Session(AgentConnection& connection, std::string cwd, std::string resume_id = {}, SessionOptions options = {},
           std::vector<UnansweredPrompt> unanswered = {}, SessionHandle handle = 0);
   void begin_open(std::optional<SessionInfo> target);
+  void prepare_reopen(AgentConnection& connection, const SessionInfo& saved, SessionOptions options);
+  std::string_view attached_id() const;
+  bool has_pending_work() const;
+  bool can_close_remotely() const { return connection_->capabilities().close; }
   bool opening() const { return state_ == State::CreatingSession || state_ == State::LoadingSession; }
   std::string_view opening_id() const;
   bool stage_open_update(SessionUpdate update);
@@ -159,6 +163,9 @@ private:
   void on_v2_subagent_state(std::string_view session_id, std::string_view state);
   void on_v2_background(const rpc::Raw& background);
   bool on_v2_activity_response(const rpc::Incoming& message);
+  static std::uint64_t next_prompt_number();
+  bool start_v1_prompt(UnansweredPrompt prompt);
+  void mark_uncertain(UnansweredPrompt prompt);
   bool submit_v2(std::vector<Content> content, std::string text);
   std::optional<rpc::Id> send_v2_prompt(const UnansweredPrompt& prompt);
   void track_v2_prompt(rpc::Id id, UnansweredPrompt prompt, bool retrying);
@@ -210,6 +217,7 @@ private:
   std::optional<SessionPage> session_page_;
   std::optional<std::vector<SessionInfo>> recent_sessions_;
   bool session_closed_ = false;
+  bool restoring_ = false;
   bool retry_session_setup_ = false;
   bool authentication_was_required_ = false;
   enum class Foreground { Idle, Running, RequiresAction, Unknown };
@@ -221,6 +229,7 @@ private:
   };
   std::map<rpc::Id, PendingPrompt> v2_prompts_;
   std::vector<UnansweredPrompt> unanswered_prompts_;
+  std::optional<UnansweredPrompt> v1_prompt_;
   bool v2_waiting_for_work_ = false;
   bool v2_cancelling_ = false;
   std::string v2_stop_reason_;

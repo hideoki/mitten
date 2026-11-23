@@ -339,6 +339,7 @@ std::expected<void, std::string> AgentConnection::negotiate(const rpc::Incoming&
   if (result->agent_info) {
     const auto& info = *result->agent_info;
     agent_ = info.title.value_or(info.name);
+    agent_name_ = info.name;
   }
   auth_methods_ = read_auth_methods(result->auth_methods, terminal_auth_);
   const auto capabilities = result->agent_capabilities.value_or(AgentCapabilities{});
