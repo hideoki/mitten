@@ -18,7 +18,7 @@ namespace {
 
 constexpr std::array KEY_HELP{
     CommandSuggestion{"Enter", "Send the prompt"},
-    CommandSuggestion{"@", "Attach a file from the prompt (ACP v1)"},
+    CommandSuggestion{"@", "Attach a file from the prompt"},
     CommandSuggestion{"C-o / C-j / Shift-Enter", "Insert a newline (Shift-Enter depends on your terminal)"},
     CommandSuggestion{"?", "Open help from an empty prompt"},
     CommandSuggestion{"C-a / C-e", "Move to the start or end of the line"},

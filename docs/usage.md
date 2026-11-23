@@ -410,7 +410,7 @@ also shows the session title and last activity time when the agent supplies them
 
 ## Attach files
 
-In an idle ACP v1 session, type `@` at the start of the prompt or after
+When you can send a prompt, type `@` at the start of the prompt or after
 whitespace to open the attachment field. It suggests paths relative to the
 active session's working directory. Type part of a path to narrow the list,
 use Up or Down to select a match, and press Tab to complete it. Completing a

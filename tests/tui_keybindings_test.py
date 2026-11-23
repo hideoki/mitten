@@ -12,15 +12,24 @@ sys.dont_write_bytecode = True
 from tui_spinner_test import get_output, set_size
 
 
-def agent():
+def agent(version):
+    def update(kind, **fields):
+        print(json.dumps({"jsonrpc": "2.0", "method": "session/update", "params": {
+            "sessionId": "keybindings-test", "update": {"sessionUpdate": kind, **fields},
+        }}))
+
     prompts = []
     for line in sys.stdin:
         request = json.loads(line)
         method = request["method"]
         if method == "initialize":
-            result = {"protocolVersion": 1}
+            result = {"protocolVersion": version}
+            if version == 2:
+                result.update(info={"name": "Fixture", "version": "1"}, capabilities={"session": {}})
         elif method == "session/new":
             result = {"sessionId": "keybindings-test"}
+        elif method == "session/list":
+            result = {"sessions": []}
         elif method == "session/prompt":
             prompt = request["params"]["prompt"]
             prompts.append(prompt)
@@ -28,10 +37,17 @@ def agent():
             reply = f"Received prompt {len(prompts)}"
             if len(prompt) == 1 and prompt[0].get("text") == "scroll fixture":
                 reply += "\n" + "\n".join(f"scroll-marker-{i:03}" for i in range(60))
-            update = {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": reply}}
-            print(json.dumps({"jsonrpc": "2.0", "method": "session/update",
-                              "params": {"sessionId": "keybindings-test", "update": update}}))
-            result = {"stopReason": "end_turn"}
+            content = {"type": "text", "text": reply}
+            if version == 2:
+                message_id = f"user-{len(prompts)}"
+                update("state_update", state="running")
+                update("user_message", messageId=message_id, content=prompt)
+                update("agent_message", messageId=f"agent-{len(prompts)}", content=[content])
+                update("state_update", state="idle", stopReason="end_turn")
+                result = {"messageId": message_id}
+            else:
+                update("agent_message_chunk", content=content)
+                result = {"stopReason": "end_turn"}
         else:
             raise AssertionError(method)
         print(json.dumps({"jsonrpc": "2.0", "id": request["id"], "result": result}), flush=True)
@@ -209,14 +225,14 @@ def test(executable):
             assert markers(before) and markers(before) == markers(after), (before, after)
 
 
-def test_attachment(executable):
+def test_attachment(executable, version):
     with TemporaryDirectory(prefix="mitten-attachment-keys-") as directory:
         folder = Path(directory, "project notes")
         folder.mkdir()
         (folder / "notes first.txt").write_text("other attachment", encoding="utf-8")
         fixture = folder / "notes with spaces.txt"
         fixture.write_text("attachment", encoding="utf-8")
-        with running_mitten(executable, directory) as fd:
+        with running_mitten(executable, directory, version, ("--agent", str(version))) as fd:
             def send(keys, marker):
                 os.write(fd, keys)
                 return get_output(fd, 4, marker)
@@ -296,11 +312,11 @@ def test_settings(executable, version):
 
 if __name__ == "__main__":
     if sys.argv[1] == "--agent":
-        agent()
+        agent(int(sys.argv[2]) if len(sys.argv) > 2 else 1)
     elif sys.argv[1] == "--settings-agent":
         settings_agent(int(sys.argv[2]))
-    elif sys.argv[2:] == ["--attachment"]:
-        test_attachment(sys.argv[1])
+    elif len(sys.argv) > 2 and sys.argv[2] == "--attachment":
+        test_attachment(sys.argv[1], int(sys.argv[3]))
     elif len(sys.argv) > 2:
         test_settings(sys.argv[1], int(sys.argv[2]))
     else:

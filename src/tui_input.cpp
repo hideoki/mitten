@@ -482,7 +482,7 @@ bool Tui::handle(Event event) {
     run_local_command("help", {});
     return true;
   }
-  if (event == Event::Character('@') && active_session().protocol_version() == 1 && active_session().can_submit() &&
+  if (event == Event::Character('@') && active_session().can_submit() &&
       (cursor_ == 0 || std::string_view(" \t\r\n").contains(draft_[cursor_ - 1]))) {
     open_palette({}, PaletteMode::Attachment);
     return true;
