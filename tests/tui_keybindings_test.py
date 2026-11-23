@@ -211,7 +211,10 @@ def test(executable):
 
 def test_attachment(executable):
     with TemporaryDirectory(prefix="mitten-attachment-keys-") as directory:
-        fixture = Path(directory, "notes with spaces.txt")
+        folder = Path(directory, "project notes")
+        folder.mkdir()
+        (folder / "notes first.txt").write_text("other attachment", encoding="utf-8")
+        fixture = folder / "notes with spaces.txt"
         fixture.write_text("attachment", encoding="utf-8")
         with running_mitten(executable, directory) as fd:
             def send(keys, marker):
@@ -224,8 +227,9 @@ def test_attachment(executable):
             output = send(b"missing.txt\r", b"Could not find a regular file")
             assert b"@ File path" in output, output
             send(b"\x1b", b"@literal user@example.test")
-            send(b"@", b"@ File path")
-            send(fixture.name.encode() + b"\r", b"1 attached")
+            send(b"@", b"project notes/")
+            send(b"pro\t", b"project notes/notes with spaces.txt")
+            send(b"notes\x1b[B\t\r", b"1 attached")
             send(b"read this\r", b"Received prompt 1")
 
         prompts = json.loads(Path(directory, "prompts.json").read_text(encoding="utf-8"))

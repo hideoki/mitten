@@ -252,6 +252,7 @@ private:
   void open_snippet(const std::filesystem::path& path);
   enum class PaletteMode { Commands, Attachment };
   void open_palette(std::string query = {}, PaletteMode mode = PaletteMode::Commands);
+  void update_attachment_matches();
   std::optional<std::string_view> snippet_prefix() const;
   void handle_palette(ftxui::Event event);
   static bool terminal_auth_available(const AgentCommand& command);
@@ -329,6 +330,7 @@ private:
   PaletteMode palette_mode_ = PaletteMode::Commands;
   std::string palette_query_;
   std::string palette_placeholder_;
+  std::vector<std::string> attachment_matches_;
   int palette_cursor_ = 0;
   int palette_selected_ = 0;
   ftxui::Component palette_input_;

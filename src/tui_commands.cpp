@@ -32,7 +32,7 @@ constexpr std::array KEY_HELP{
     CommandSuggestion{"M->", "Follow new output"},
     CommandSuggestion{"C-x t", "Select a heading with Up or Down, then press Enter to toggle it"},
     CommandSuggestion{"M-x", "Open local commands"},
-    CommandSuggestion{"Tab", "Complete a command"},
+    CommandSuggestion{"Tab", "Complete a command or attachment path"},
 };
 
 void help_row(std::vector<Row>& rows, std::string label, std::string_view description, int width, int indent,
@@ -312,6 +312,12 @@ void Tui::open_palette(std::string query, PaletteMode mode) {
   palette_mode_ = mode;
   palette_placeholder_ = mode == PaletteMode::Commands ? "Local command" : "";
   palette_open_ = true;
+  if (mode == PaletteMode::Attachment) update_attachment_matches();
+}
+
+void Tui::update_attachment_matches() {
+  attachment_matches_ = complete_attachment_path(active_session().cwd(), palette_query_);
+  palette_selected_ = 0;
 }
 
 std::vector<CommandSuggestion> Tui::local_suggestions() {
@@ -348,22 +354,30 @@ void Tui::handle_palette(Event event) {
     palette_open_ = false;
     return;
   }
+  const bool selecting =
+      event == Event::ArrowUp || event == Event::CtrlP || event == Event::ArrowDown || event == Event::CtrlN;
   if (palette_mode_ == PaletteMode::Attachment) {
     if (event == Event::Return) {
       if (!palette_query_.empty() && attach(palette_query_)) palette_open_ = false;
-    } else if (palette_query_.empty() && event == Event::Character('@')) {
+      return;
+    }
+    if (palette_query_.empty() && event == Event::Character('@')) {
       insert_draft("@");
       palette_open_ = false;
-    } else {
-      if (event == Event::CtrlH) event = Event::Backspace;
-      if (event == Event::CtrlD) event = Event::Delete;
-      palette_input_->OnEvent(event);
+      return;
     }
-    return;
-  }
-  const bool selecting =
-      event == Event::ArrowUp || event == Event::CtrlP || event == Event::ArrowDown || event == Event::CtrlN;
-  if (selecting || event == Event::Tab || event == Event::Return) {
+    if (selecting || event == Event::Tab) {
+      if (attachment_matches_.empty()) return;
+      if (selecting) {
+        palette_selected_ = move_selection(event, palette_selected_, static_cast<int>(attachment_matches_.size()), 1);
+      } else {
+        palette_query_ = attachment_matches_[palette_selected_];
+        palette_cursor_ = static_cast<int>(palette_query_.size());
+        update_attachment_matches();
+      }
+      return;
+    }
+  } else if (selecting || event == Event::Tab || event == Event::Return) {
     const auto matches = local_suggestions();
     if (matches.empty()) return;
     if (selecting) {
@@ -399,7 +413,13 @@ void Tui::handle_palette(Event event) {
   if (event == Event::CtrlH) event = Event::Backspace;
   if (event == Event::CtrlD) event = Event::Delete;
   palette_input_->OnEvent(event);
-  if (palette_query_ != previous) palette_selected_ = 0;
+  if (palette_query_ != previous) {
+    if (palette_mode_ == PaletteMode::Attachment) {
+      update_attachment_matches();
+    } else {
+      palette_selected_ = 0;
+    }
+  }
 }
 
 std::string Tui::agent_name(const SessionSnapshot& snapshot) const {

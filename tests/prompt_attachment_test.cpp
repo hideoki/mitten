@@ -24,6 +24,22 @@ protected:
   std::filesystem::path directory;
 };
 
+TEST_F(PromptAttachment, CompletesPathsRelativeToTheSessionDirectory) {
+  const auto nested = directory / "project notes";
+  std::filesystem::create_directory(nested);
+  std::ofstream(nested / "meeting notes.md") << "Notes";
+  std::ofstream(nested / ".hidden.md") << "Hidden notes";
+  std::ofstream(directory / "README.md") << "Read me";
+
+  EXPECT_EQ(complete_attachment_path(directory, ""), (std::vector<std::string>{"README.md", "project notes/"}));
+  EXPECT_EQ(complete_attachment_path(directory, "project notes/me"),
+            (std::vector<std::string>{"project notes/meeting notes.md"}));
+  EXPECT_EQ(complete_attachment_path(directory, "./project notes/."),
+            (std::vector<std::string>{"./project notes/.hidden.md"}));
+  EXPECT_EQ(complete_attachment_path(nested, "../READ"), (std::vector<std::string>{"../README.md"}));
+  EXPECT_TRUE(complete_attachment_path(directory, "README.md/").empty());
+}
+
 TEST_F(PromptAttachment, EncodesResourceUrisAndPreservesTheUserVisibleName) {
   std::ofstream(directory / "a file#.txt") << "Contents";
   const auto resource = prepare_attachment(directory, "a file#.txt", true);

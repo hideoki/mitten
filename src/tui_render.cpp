@@ -294,9 +294,11 @@ Element Tui::render() {
   const int input_height = modal || lines < 3 ? 0 : palette ? 1 : draft_height;
   const int hint_height = !hint.empty() && lines > input_height + 2 ? 1 : 0;
   const int divider_height = input_height > 0 && lines > input_height + hint_height + 2 ? 1 : 0;
-  const int matches_height =
-      std::min(palette && !attach && matches.empty() ? 1 : static_cast<int>(matches.size()),
-               std::clamp(lines - input_height - hint_height - divider_height - 2, 0, std::min(lines / 6, 5)));
+  const int match_count = attach                       ? static_cast<int>(attachment_matches_.size())
+                          : palette && matches.empty() ? 1
+                                                       : static_cast<int>(matches.size());
+  const int matches_height = std::min(
+      match_count, std::clamp(lines - input_height - hint_height - divider_height - 2, 0, std::min(lines / 6, 5)));
   pane_height_ = std::max(1, lines - 1 - input_height - matches_height - hint_height - divider_height);
   const bool working = active_session().state() == State::Running || active_session().state() == State::Cancelling;
   Elements layout;
@@ -318,6 +320,13 @@ Element Tui::render() {
   if (divider_height) layout.push_back(separator());
   if (hint_height) layout.push_back(text(fit_head(hint, width)) | color(MUTED));
   if (attach && input_height) {
+    if (matches_height > 0) {
+      std::vector<Row> rows;
+      for (const auto& match : attachment_matches_) {
+        rows.push_back({fit_tail(display_text(match, false), width), MUTED});
+      }
+      layout.push_back(render_menu(rows, matches_height, palette_selected_));
+    }
     layout.push_back(hbox({text("@ File path ") | color(ACCENT) | bold, palette_input_->Render() | flex}));
   } else if (palette && input_height) {
     std::vector<Row> rows;
@@ -438,7 +447,9 @@ std::string Tui::view_hint(bool palette) {
     return std::format("{} close · Tab {} · ↑/↓ scroll", escape,
                        help_view_->agent_commands ? "local help" : "agent commands");
   }
-  if (palette && palette_mode_ == PaletteMode::Attachment) return "Enter attach · Esc cancel · @@ insert @";
+  if (palette && palette_mode_ == PaletteMode::Attachment) {
+    return "↑/↓ select · Tab complete · Enter attach · Esc cancel · @@ insert @";
+  }
   if (palette) return "↑/↓ select · Tab complete · Enter run · Esc close";
   if (active_view().transcript.selecting_details())
     return std::format("↑/↓ select · Enter/Space toggle · {} back to prompt", escape);
