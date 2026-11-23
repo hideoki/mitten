@@ -174,15 +174,11 @@ void Session::cancel() {
       emit(tool);
     }
   }
-  cancel_permissions();
-  cancel_elicitations(pending_, true);
+  if (cancel_permissions()) cancel_elicitations(pending_, true);
 }
 
 void Session::on_prompt_response(std::string_view payload) {
-  cancel_permissions();
-  if (state_ == State::Failed) {
-    return;
-  }
+  if (!cancel_permissions()) return;
   const auto result = rpc::read<PromptResult>(payload);
   state_ = State::Ready;
   if (!result || result->stop_reason.empty()) {
@@ -396,14 +392,15 @@ void Session::on_cancel_request(std::string_view params) {
   }
 }
 
-void Session::cancel_permissions() {
+bool Session::cancel_permissions() {
   while (!permissions_.empty()) {
     if (!answer_permission(permissions_.front().id, {})) {
       transport_error();
-      return;
+      return false;
     }
     permissions_.pop_front();
   }
+  return true;
 }
 
 bool Session::cancel_elicitations(const std::optional<rpc::Id>& request_id, bool include_session) {

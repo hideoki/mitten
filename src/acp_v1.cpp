@@ -281,13 +281,10 @@ bool Session::stage_open_update(SessionUpdate update) {
 }
 
 void Session::reject_open(std::string reason) {
-  if (pending_) {
-    cancel_permissions();
-    if (!pending_ || !cancel_elicitations(pending_, restoring_ || session_id_.empty())) return;
-  }
-  // The manager still needs the wire response to release the opening slot.
-  pending_.reset();
   if (restoring_ || (session_id_.empty() && !session_closed_)) {
+    if (!cancel_open_interactions()) return;
+    // The manager still needs the wire response to release the opening slot.
+    pending_.reset();
     early_updates_ = {};
     state_ = State::Failed;
     status_ = "Setup failed";
@@ -554,13 +551,14 @@ void Session::clear_session_data() {
   cancelling_activities_.clear();
 }
 
+bool Session::cancel_open_interactions() {
+  return cancel_permissions() && cancel_elicitations(pending_, restoring_ || session_id_.empty());
+}
+
 void Session::session_setup_failed(std::string error) {
-  if (restoring_) {
-    if (!cancel_elicitations({}, true)) return;
-    disconnected(std::move(error));
-    return;
-  }
-  if (session_id_.empty() && !session_closed_) {
+  if (!cancel_open_interactions()) return;
+  pending_.reset();
+  if (restoring_ || (session_id_.empty() && !session_closed_)) {
     disconnected(std::move(error));
     return;
   }
@@ -788,8 +786,9 @@ void Session::on_response(const rpc::Incoming& message) {
   if (!pending_ || message.id != pending_) {
     return;
   }
-  if (state_ == State::Running || state_ == State::Cancelling) v1_prompt_.reset();
-  if (!cancel_elicitations(message.id, state_ == State::Running || state_ == State::Cancelling)) {
+  const bool in_turn = state_ == State::Running || state_ == State::Cancelling;
+  if (in_turn) v1_prompt_.reset();
+  if (!cancel_elicitations(message.id, in_turn)) {
     return;
   }
   pending_.reset();
@@ -817,12 +816,11 @@ void Session::on_response(const rpc::Incoming& message) {
     return;
   }
 
-  const bool in_turn = state_ == State::Running || state_ == State::Cancelling;
   if (message.error && message.error->code == AUTH_REQUIRED && state_ != State::Starting &&
       state_ != State::Authenticating) {
-    if (in_turn) cancel_permissions();
-    if (state_ == State::Failed) return;
-    retry_session_setup_ = state_ == State::CreatingSession || state_ == State::LoadingSession;
+    const bool retry_open = opening();
+    if ((in_turn && !cancel_permissions()) || (retry_open && !cancel_open_interactions())) return;
+    retry_session_setup_ = retry_open;
     early_updates_ = {};
     deleting_session_.reset();
     report_authentication_required("Agent: " + message.error->message);
@@ -847,20 +845,18 @@ void Session::on_response(const rpc::Incoming& message) {
       return;
     }
 
-    if (in_turn) {
-      cancel_permissions();
-      if (state_ == State::Failed) {
-        return;
-      }
-    }
+    if (in_turn && !cancel_permissions()) return;
 
     if (state_ == State::Authenticating) {
       authentication_failed("Sign-in failed: " + error.message);
     } else {
       auto description = "Agent error " + std::to_string(error.code) + ": " + error.message;
-      if ((state_ == State::LoadingSession || state_ == State::CreatingSession) &&
-          (!session_id_.empty() || session_closed_ || restoring_)) {
-        session_setup_failed(std::move(description));
+      if (opening()) {
+        if (restoring_) {
+          session_setup_failed(std::move(description));
+        } else {
+          reject_open(std::move(description));
+        }
       } else {
         state_ = in_turn ? State::Ready : State::Failed;
         status_ = in_turn ? "Ready · prompt failed" : "Setup failed";

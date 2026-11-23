@@ -903,9 +903,14 @@ TEST_F(AcpV1Resume, RetriesTheSameLoadAfterAuthentication) {
   initialize(
       R"({"protocolVersion":1,"agentCapabilities":{"loadSession":true},"authMethods":[{"id":"agent","name":"Agent"}]})");
   ASSERT_EQ(client.state(), State::LoadingSession);
+  permission(R"("auth-replay-permission")");
+  ASSERT_TRUE(client.permission());
   update(R"({"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"Incomplete history"}})");
   client.receive(R"({"jsonrpc":"2.0","id":2,"error":{"code":-32000,"message":"Sign in"}})");
   ASSERT_EQ(client.state(), State::AuthenticationRequired);
+  EXPECT_FALSE(client.has_pending_work());
+  EXPECT_EQ(sent.back(),
+            R"({"jsonrpc":"2.0","id":"auth-replay-permission","result":{"outcome":{"outcome":"cancelled"}}})");
   client.take_events();
   client.authenticate("agent");
   ASSERT_EQ(client.state(), State::Authenticating);
@@ -921,6 +926,21 @@ TEST_F(AcpV1Resume, RetriesTheSameLoadAfterAuthentication) {
   const auto events = client.take_events();
   ASSERT_EQ(events.size(), 1);
   EXPECT_EQ(std::get<Message>(events.front()).text, "Replayed history");
+}
+
+TEST_F(AcpV1Resume, CancelsReplayInteractionsAfterAnInvalidLoadReply) {
+  begin_loading();
+  permission("7");
+  client.receive(
+      R"({"jsonrpc":"2.0","id":"replay-question","method":"elicitation/create","params":{"sessionId":"session","mode":"form","message":"Confirm replay?","requestedSchema":{"type":"object"}}})");
+  ASSERT_TRUE(client.permission() && client.form());
+
+  reply(R"({"configOptions":false})");
+  EXPECT_EQ(client.state(), State::Failed);
+  EXPECT_FALSE(client.has_pending_work());
+  ASSERT_EQ(sent.size(), 4u);
+  EXPECT_EQ(sent[2], R"({"jsonrpc":"2.0","id":7,"result":{"outcome":{"outcome":"cancelled"}}})");
+  EXPECT_EQ(sent[3], R"({"jsonrpc":"2.0","id":"replay-question","result":{"action":"cancel"}})");
 }
 
 TEST_F(AcpV1Resume, DiscardsHistoryAndFailsWhenTheAgentRejectsTheLoad) {

@@ -150,6 +150,7 @@ private:
   std::string_view reopen_method() const;
   void session_ready(std::string session_id);
   void clear_session_data();
+  bool cancel_open_interactions();
   void session_setup_failed(std::string error);
   void restore_idle_state();
   void report_authentication_required(std::string reason);
@@ -191,7 +192,7 @@ private:
   void on_cancel_request(std::string_view params);
   void on_session_update(const SessionUpdate& update, bool replaying = false);
   void update_tool(const ToolCall& tool, bool initial = false);
-  void cancel_permissions();
+  bool cancel_permissions();
   bool cancel_elicitations(const std::optional<rpc::Id>& request_id, bool include_session);
   bool send_elicitation_answer(const rpc::Id& id, FormAction action, std::optional<FormValues> values = {});
   bool answer_permission(const rpc::Id& id, std::optional<std::string> option);

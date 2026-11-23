@@ -202,6 +202,7 @@ def agent():
                         send({"id": request["id"], "error": {"code": -32000, "message": "Sign in first"}})
                     elif method == "session/load" and session == "A" and (root / "refuse-startup").exists():
                         (root / "refuse-startup").unlink()
+                        question("startup-load-permission", "Startup replay permission")
                         send({"id": request["id"], "error": {"code": -32603, "message": "Startup A refused"}})
                     elif method == "session/new" and session == "B" and (root / "refuse-new-b").exists():
                         (root / "refuse-new-b").unlink()
@@ -798,6 +799,32 @@ def restart_owns_saved_target(executable):
             tty.cleanup()
 
 
+def close_rejected_startup_load(executable):
+    with TemporaryDirectory(prefix="mitten-rejected-startup-") as temporary:
+        root = Path(temporary).resolve()
+        setup(root)
+        (root / "refuse-startup").touch()
+        tty = Terminal(executable, root, resume=True)
+        try:
+            tty.wait("Startup A refused")
+            initial = watch(root, "session/load")
+            assert initial["params"]["sessionId"] == "A", initial
+            tty.send(b"\x18k")
+            tty.wait("No open sessions")
+            tty.cmd("new-session")
+            tty.wait("Ready")
+            opened = watch(root, "session/new")
+            assert opened["pid"] == initial["pid"], opened
+            assert opened["params"]["cwd"] == str(root / FIRST), opened
+            tty.close()
+
+            replies = [e for e in records(root) if e.get("id") == "startup-load-permission"]
+            assert len(replies) == 1 and replies[0]["pid"] == initial["pid"], replies
+            assert replies[0]["result"] == {"outcome": {"outcome": "cancelled"}}, replies
+        finally:
+            tty.cleanup()
+
+
 def pending_close(executable):
     with TemporaryDirectory(prefix="mitten-pending-close-") as temporary:
         root = Path(temporary).resolve()
@@ -952,6 +979,8 @@ if __name__ == "__main__":
         welcome_restart(sys.argv[1])
     elif len(sys.argv) > 2 and sys.argv[2] == "restart-saved-target":
         restart_owns_saved_target(sys.argv[1])
+    elif len(sys.argv) > 2 and sys.argv[2] == "close-rejected-startup-load":
+        close_rejected_startup_load(sys.argv[1])
     elif len(sys.argv) > 2 and sys.argv[2] == "pending-close":
         pending_close(sys.argv[1])
     else:

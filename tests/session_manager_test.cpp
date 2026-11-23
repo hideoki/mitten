@@ -386,6 +386,48 @@ TEST(SessionManager, SettlesLaterOpensAfterAManualReopenExceedsTheReplayLimit) {
   }
 }
 
+TEST(SessionManager, CancelsPermissionAfterRejectedStartupLoadAndReusesTheConnection) {
+  const std::string script = R"(
+    IFS= read -r init
+    printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true}}}'
+    IFS= read -r load
+    case "$load" in *'"method":"session/load"'*'"sessionId":"saved"'*) ;; *) exit 2 ;; esac
+    printf '%s\n' '{"jsonrpc":"2.0","id":"startup-permission","method":"session/request_permission","params":{"sessionId":"saved","toolCall":{"toolCallId":"startup-tool","title":"Replay permission"},"options":[{"optionId":"allow","name":"Allow","kind":"allow_once"}]}}'
+    printf '%s\n' '{"jsonrpc":"2.0","id":"confirm-rejection","method":"elicitation/create","params":{"requestId":2,"mode":"form","message":"Release load reply?","requestedSchema":{"type":"object"}}}'
+    IFS= read -r answer
+    case "$answer" in *'"id":"confirm-rejection"'*'"action":"accept"'*) ;; *) exit 3 ;; esac
+    printf '%s\n' '{"jsonrpc":"2.0","id":2,"error":{"code":-32603,"message":"Startup load rejected"}}'
+    IFS= read -r cancelled
+    case "$cancelled" in *'"id":"startup-permission"'*'"outcome":{"outcome":"cancelled"}'*) ;; *) exit 4 ;; esac
+    IFS= read -r next
+    case "$next" in *'"method":"session/new"'*'"cwd":"/next"'*) ;; *) exit 5 ;; esac
+    printf '%s\n' '{"jsonrpc":"2.0","id":3,"result":{"sessionId":"next"}}'
+    while IFS= read -r line; do :; done
+  )";
+  SessionManager manager({{"/bin/sh", "-c", script}, {}}, "/workspace", "saved", {}, false);
+  manager.start(false);
+  const auto opening = wait_for_snapshot(manager, [](const auto& s) { return s.form() && s.permission(); });
+  ASSERT_TRUE(opening && opening->elicitation_sequence() && opening->permission_sequence());
+  ASSERT_EQ(opening->state(), State::LoadingSession);
+  ASSERT_TRUE(manager.answer_elicitation(opening->target(), *opening->elicitation_sequence(),
+                                         acp_v1::FormAction::Accept, acp_v1::FormValues{}));
+  const auto failed = wait_for_snapshot(manager, [](const auto& s) { return s.state() == State::Failed; });
+  ASSERT_TRUE(failed);
+  EXPECT_FALSE(failed->permission());
+  const auto stale = manager.choose_permission(failed->target(), *opening->permission_sequence(), 0);
+  ASSERT_FALSE(stale);
+  EXPECT_EQ(stale.error(), "This permission request is no longer pending.");
+  ASSERT_TRUE(manager.close(failed->target()));
+  EXPECT_TRUE(manager.read_all().empty());
+
+  const auto next = manager.open({}, "/next");
+  ASSERT_TRUE(next);
+  const auto opened = wait_for_snapshot(manager, [](const auto& s) { return s.state() == State::Ready; }, *next);
+  ASSERT_TRUE(opened);
+  EXPECT_EQ(opened->target().generation, opening->target().generation);
+  EXPECT_EQ(opened->session_id(), "next");
+}
+
 TEST(SessionManager, ClosingAnAuthenticationRequiredOpenReleasesTheSharedHandshake) {
   const std::string script = R"(
     IFS= read -r init
