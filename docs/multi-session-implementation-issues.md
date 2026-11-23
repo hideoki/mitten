@@ -88,3 +88,13 @@ Rebuilt `cmake-build-multi-session-final` and ran CTest on macOS. All 230 tests 
 **Evidence.** In ACP v2 PTY, leave a turn form pending on A. Open the saved catalog and have the same child ask a request-scoped form before it replies to `session/list`. The picker stays at `Loading sessions`, Enter cannot submit the catalog form, and Escape dismisses the picker and sends a cancellation for the catalog question. `has_catalog_question()` inspects only the front of the session queue, which belongs to the turn. See [question selection](../src/acp_v1.hpp#L80) and [picker interaction routing](../src/tui_sessions.cpp#L305).
 
 **Acceptance.** Allow the catalog question to be answered while the turn question remains pending, or let the user handle the blocking question and return to the same query. Verify the exact request IDs and preserve any unfinished turn-form input.
+
+## Re-review at `ee1e51f`
+
+Rebuilt the macOS executable and ran all 234 registered CTest cases successfully. The regression cases cover issues 9–12: advancement of shared opens after an overflowing manual reopen receives its late reply, buffer-local restart IDs and directories, rejection of restart into an owned or reserved session, and independent turn and catalog answers with retained form edits. An additional ACP v1 manager test exposed the following failure.
+
+### 13. A failed manual reopen leaves an agent permission actionable (high)
+
+**Evidence.** During B's manual reopen on a shared child, the mock sent `session/request_permission` for B before exceeding the replay limit. Once B entered Failed, its published snapshot still contained the permission and the manager rejected a close of B. The request handler admits permissions addressed to the known opening ID. The overflow path cancels elicitations and retains the pending load response for routing, but leaves the permission queue intact. A user can still select an option for the abandoned operation. See [open rejection](../src/acp_v1.cpp#L283), [permission handling](../src/acp_v1_turn.cpp#L269) and [close eligibility](../src/session_manager_lifecycle.cpp#L81).
+
+**Acceptance.** Repeat the overflow regression with an outstanding permission. Verify that the agent receives one cancellation for that inbound request, the stale choice is rejected, B can be closed, and the delayed load response still releases the shared opening slot for C.
