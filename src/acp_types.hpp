@@ -1,5 +1,6 @@
 #pragma once
 
+#include <expected>
 #include <vector>
 
 #include "agent_config.hpp"
@@ -158,6 +159,11 @@ struct SessionMetadata {
 struct SessionPage {
   std::vector<SessionInfo> sessions;
   std::optional<std::string> next_cursor;
+};
+
+struct CatalogReply {
+  rpc::Id query;
+  std::expected<SessionPage, std::string> result;
 };
 
 using ConfigValue = AgentSettingValue;

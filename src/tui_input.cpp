@@ -117,10 +117,8 @@ void Tui::handle_sessions(const Event& event) {
     dismiss_catalog();
     return;
   }
-  if (browser.waiting || browser.deleting) {
-    return;
-  }
-  if (event == Event::Tab) {
+  if (browser.deleting) return;
+  if (event == Event::Tab && browser.requested) {
     const bool all = !browser.all;
     if (query_catalog(all)) {
       browser.all = all;
@@ -131,6 +129,7 @@ void Tui::handle_sessions(const Event& event) {
     }
     return;
   }
+  if (browser.waiting) return;
   if (event == Event::Character('n') && browser.next_cursor) {
     browser.waiting = query_catalog(browser.all, browser.next_cursor);
     return;

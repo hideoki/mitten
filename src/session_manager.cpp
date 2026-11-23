@@ -44,7 +44,6 @@ SessionSnapshot::SessionSnapshot(SessionTarget target, std::uint64_t revision, c
       session_id_(session.session_id()),
       protocol_version_(session.protocol_version()),
       catalog_only_(catalog_only),
-      catalog_pending_(session.catalog_pending()),
       can_submit_(session.can_submit()),
       can_cancel_(session.can_cancel()),
       can_delete_sessions_(session.can_delete_sessions()),
@@ -578,7 +577,7 @@ void SessionManager::publish(Buffer& buffer) {
                    .events = buffer.session.take_events(),
                    .reset_transcript = std::exchange(buffer.transcript_epoch, buffer.session.transcript_epoch()) !=
                                        buffer.session.transcript_epoch(),
-                   .session_page = buffer.session.take_session_page(),
+                   .catalog_reply = buffer.session.take_catalog_reply(),
                    .recent_sessions = buffer.session.take_recent_sessions(),
                    .deleted_session = buffer.session.take_deleted_session()};
   if (buffer.reset_after_open && !buffer.session.session_id().empty()) {
@@ -594,7 +593,7 @@ void SessionManager::publish(Buffer& buffer) {
   }
   publication.events.insert(publication.events.end(), std::make_move_iterator(next.events.begin()),
                             std::make_move_iterator(next.events.end()));
-  if (next.session_page) publication.session_page = std::move(next.session_page);
+  if (next.catalog_reply) publication.catalog_reply = std::move(next.catalog_reply);
   if (next.recent_sessions) publication.recent_sessions = std::move(next.recent_sessions);
   if (next.deleted_session) publication.deleted_session = std::move(next.deleted_session);
   notify_subscriber();

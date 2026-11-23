@@ -247,10 +247,17 @@ std::expected<SessionTarget, std::string> SessionManager::open_catalog(SessionTa
   return std::move(*reply);
 }
 
-void SessionManager::close_catalog(SessionTarget target) {
-  post([this, target] {
+void SessionManager::close_catalog(SessionTarget target, std::optional<rpc::Id> query) {
+  post([this, target, query = std::move(query)] {
     const auto found = buffers_.find(target.handle);
-    if (found != buffers_.end() && found->second.connection->catalog_only) remove_buffer(target.handle);
+    if (found == buffers_.end()) return;
+    auto& buffer = found->second;
+    if (query && buffer.target == target) buffer.session.cancel_catalog(*query);
+    if (buffer.connection->catalog_only) {
+      remove_buffer(target.handle);
+    } else if (query && buffer.target == target) {
+      command_applied(target.handle);
+    }
   });
 }
 

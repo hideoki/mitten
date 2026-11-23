@@ -70,6 +70,7 @@ public:
 
   const PendingRpc* pending(const rpc::Id& id) const;
   void clear_pending(SessionHandle owner);
+  void forget_request(const rpc::Id& id) { pending_.erase(id); }
   std::optional<rpc::Id> initialize(bool terminal_auth, SessionHandle owner);
   std::expected<void, std::string> negotiate(const rpc::Incoming& response);
   bool needs_v1_fallback() const { return fallback_; }

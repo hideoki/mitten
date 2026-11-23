@@ -228,7 +228,7 @@ void Tui::show_catalog() {
 
 void Tui::dismiss_catalog() {
   if (session_browser_) {
-    manager_.close_catalog(session_browser_->target);
+    manager_.close_catalog(session_browser_->target, session_browser_->query);
     session_browser_.reset();
   }
 }
@@ -238,9 +238,10 @@ bool Tui::query_catalog(bool all, const std::optional<std::string>& cursor) {
   const auto result = manager_.command(
       browser.target, [&](acp_v1::Session& session) { return session.list_sessions(all, cursor, browser.cwd); });
   if (!result || !*result) {
-    browser.error = result ? "The agent could not list sessions." : result.error();
+    browser.error = result ? result->error() : result.error();
     return false;
   }
+  browser.query = **result;
   browser.error.clear();
   return true;
 }
@@ -269,8 +270,10 @@ void Tui::update_session_browser(SessionManager::Publication& publication) {
     }
     browser.deleting = false;
   }
-  if (!browser.waiting || publication.snapshot->catalog_pending()) return;
-  if (auto& page = publication.session_page) {
+  auto& reply = publication.catalog_reply;
+  if (!browser.query || !reply || reply->query != *browser.query) return;
+  browser.query.reset();
+  if (auto& page = reply->result) {
     for (auto& entry : page->sessions) {
       if (std::ranges::none_of(browser.entries, [&](const auto& existing) {
             return existing.session_id == entry.session_id && existing.cwd == entry.cwd;
@@ -279,8 +282,8 @@ void Tui::update_session_browser(SessionManager::Publication& publication) {
       }
     }
     browser.next_cursor = std::move(page->next_cursor);
-  } else if (browser.error.empty()) {
-    browser.error = "The agent did not return a session page.";
+  } else {
+    browser.error = std::move(reply->result.error());
   }
   browser.waiting = false;
 }

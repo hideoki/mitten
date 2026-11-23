@@ -20,7 +20,6 @@ public:
     Starting,
     CreatingSession,
     LoadingSession,
-    ListingSessions,
     ClosingSession,
     DeletingSession,
     Closed,
@@ -75,9 +74,10 @@ public:
   bool cancel_activity(const ActivityId& activity);
   void authenticate(std::string_view method);
   void logout();
-  bool list_sessions(bool all, const std::optional<std::string>& cursor = {}, std::string_view directory = {});
+  std::expected<rpc::Id, std::string> list_sessions(bool all, const std::optional<std::string>& cursor = {},
+                                                  std::string_view directory = {});
+  void cancel_catalog(const rpc::Id& query);
   bool list_recent_sessions();
-  bool catalog_pending() const { return pending_catalog_.has_value(); }
   std::optional<std::vector<SessionInfo>> take_recent_sessions();
   bool new_session();
   bool close_session();
@@ -91,7 +91,7 @@ public:
   bool can_logout() const { return connection_->capabilities().logout; }
   bool can_authenticate() const;
   bool load_session(const SessionInfo& session);
-  std::optional<SessionPage> take_session_page();
+  std::optional<CatalogReply> take_catalog_reply();
   bool set_config(std::string_view id, const ConfigValue& value);
   void choose_permission(std::size_t index);
   const ElicitationForm* form() const;
@@ -221,7 +221,7 @@ private:
   std::string cwd_;
   SessionOptions options_;
   std::optional<SessionInfo> load_target_;
-  std::optional<SessionPage> session_page_;
+  std::optional<CatalogReply> catalog_reply_;
   std::optional<std::vector<SessionInfo>> recent_sessions_;
   bool session_closed_ = false;
   bool restoring_ = false;

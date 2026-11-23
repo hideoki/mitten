@@ -47,6 +47,12 @@ protected:
     client.receive(*response);
   }
 
+  std::optional<acp_v1::SessionPage> take_session_page() {
+    auto reply = client.take_catalog_reply();
+    if (!reply || !reply->result) return {};
+    return std::move(*reply->result);
+  }
+
   void update(std::string_view data, std::string_view session = "session") {
     client.receive(R"({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":")" + std::string(session) +
                    R"(","update":)" + std::string(data) + "}}");

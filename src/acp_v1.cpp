@@ -353,30 +353,33 @@ std::string_view Session::reopen_method() const {
   return connection_->capabilities().load ? "session/load" : "session/resume";
 }
 
-bool Session::list_sessions(bool all, const std::optional<std::string>& cursor, std::string_view directory) {
+std::expected<rpc::Id, std::string> Session::list_sessions(bool all, const std::optional<std::string>& cursor,
+                                                         std::string_view directory) {
   if (!connection_->capabilities().list) {
-    report("This agent does not support listing sessions.");
-    return false;
+    return std::unexpected("This agent does not support listing sessions.");
   }
-  if (pending_catalog_ ||
-      (state_ != State::Ready && state_ != State::Closed && state_ != State::Running && state_ != State::Cancelling)) {
-    report("Wait until the agent is ready to list sessions.");
-    return false;
+  if (state_ != State::Ready && state_ != State::Closed && state_ != State::Running && state_ != State::Cancelling) {
+    return std::unexpected("Wait until the agent is ready to list sessions.");
   }
+  if (pending_catalog_) cancel_catalog(*pending_catalog_);
+  if (state_ == State::Failed) return std::unexpected("Could not cancel the previous catalog query.");
   const auto cwd = all ? std::nullopt : std::optional<std::string_view>{directory.empty() ? cwd_ : directory};
   if (!request("session/list", ListSessionsParams{cwd, cursor}, pending_catalog_)) {
     transport_error();
-    return false;
+    return std::unexpected("Could not send the catalog query to the agent.");
   }
-  session_page_.reset();
-  if (state_ == State::Ready || state_ == State::Closed) {
-    state_ = State::ListingSessions;
-    status_ = "Listing sessions";
-  }
-  return true;
+  catalog_reply_.reset();
+  return *pending_catalog_;
 }
 
-std::optional<SessionPage> Session::take_session_page() { return std::exchange(session_page_, {}); }
+void Session::cancel_catalog(const rpc::Id& query) {
+  if (pending_catalog_ != query) return;
+  auto pending = std::exchange(pending_catalog_, {});
+  connection_->forget_request(*pending);
+  cancel_elicitations(pending, false);
+}
+
+std::optional<CatalogReply> Session::take_catalog_reply() { return std::exchange(catalog_reply_, {}); }
 
 bool Session::list_recent_sessions() {
   if (state_ != State::Ready || !connection_->capabilities().list || !can_reopen_sessions() || pending_recent_sessions_)
@@ -723,17 +726,16 @@ bool Session::on_session_list_response(const rpc::Incoming& message) {
   if (!pending_catalog_ || message.id != pending_catalog_) return false;
   pending_catalog_.reset();
   if (!cancel_elicitations(message.id, false)) return true;
-  if (!use_v2() && state_ == State::ListingSessions && message.error && message.error->code == AUTH_REQUIRED) {
-    report_authentication_required("Agent: " + message.error->message);
-    return true;
-  }
-  if (state_ == State::ListingSessions) restore_idle_state();
   if (message.error) {
-    if (state_ == State::Ready) status_ = "Ready · list failed";
-    report("Agent error " + std::to_string(message.error->code) + ": " + message.error->message);
+    if (!use_v2() && state_ == State::Closed && message.error->code == AUTH_REQUIRED) {
+      report_authentication_required("Agent: " + message.error->message);
+    }
+    catalog_reply_ = CatalogReply{
+        *message.id, std::unexpected("Agent error " + std::to_string(message.error->code) + ": " + message.error->message)};
+  } else if (auto page = read_session_page(message.result.str, use_v2())) {
+    catalog_reply_ = CatalogReply{*message.id, std::move(*page)};
   } else {
-    session_page_ = read_session_page(message.result.str, use_v2());
-    if (!session_page_) report("Invalid session/list response");
+    catalog_reply_ = CatalogReply{*message.id, std::unexpected("Invalid session/list response")};
   }
   return true;
 }
@@ -939,6 +941,7 @@ void Session::disconnected(std::string reason) {
   initial_settings_.clear();
   pending_recent_sessions_.reset();
   pending_catalog_.reset();
+  catalog_reply_.reset();
   recent_sessions_.reset();
   permissions_.clear();
   elicitations_.clear();

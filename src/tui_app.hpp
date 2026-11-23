@@ -50,6 +50,7 @@ private:
     std::string cwd;
     std::shared_ptr<const SessionSnapshot> snapshot{};
     bool requested = false;
+    std::optional<rpc::Id> query{};
     std::string error{};
     bool all = false;
     bool waiting = true;

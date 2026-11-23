@@ -29,7 +29,6 @@ public:
   std::string_view session_id() const { return session_id_; }
   int protocol_version() const { return protocol_version_; }
   bool catalog_only() const { return catalog_only_; }
-  bool catalog_pending() const { return catalog_pending_; }
   bool can_submit() const { return can_submit_; }
   bool can_cancel() const { return can_cancel_; }
   bool can_delete_sessions() const { return can_delete_sessions_; }
@@ -69,7 +68,6 @@ private:
   std::string session_id_;
   int protocol_version_ = 1;
   bool catalog_only_ = false;
-  bool catalog_pending_ = false;
   bool can_submit_ = false;
   bool can_cancel_ = false;
   bool can_delete_sessions_ = false;
@@ -100,7 +98,7 @@ public:
     std::shared_ptr<const SessionSnapshot> snapshot;
     std::vector<acp_v1::Event> events;
     bool reset_transcript = false;
-    std::optional<acp_v1::SessionPage> session_page{};
+    std::optional<acp_v1::CatalogReply> catalog_reply{};
     std::optional<std::vector<acp_v1::SessionInfo>> recent_sessions{};
     std::optional<std::string> deleted_session{};
   };
@@ -129,7 +127,7 @@ public:
                                                     bool terminal_auth);
   std::expected<void, std::string> close(SessionTarget target);
   std::expected<SessionTarget, std::string> open_catalog(SessionTarget invoking, std::string cwd);
-  void close_catalog(SessionTarget target);
+  void close_catalog(SessionTarget target, std::optional<rpc::Id> query);
   std::expected<AgentCommand, std::string> connection_command(SessionTarget target);
   std::expected<bool, std::string> delete_history(SessionTarget target, std::string id);
   std::expected<void, std::string> reopen(SessionTarget target, bool terminal_auth = false);

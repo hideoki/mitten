@@ -62,6 +62,7 @@ def agent():
     question_sent = False
     replacement_sent = False
     a_answered = False
+    catalog_queries = []
     received = b""
 
     def send(message):
@@ -138,8 +139,15 @@ def agent():
                         reply(request, {"protocolVersion": 2, "info": {"name": "fixture", "version": "2"},
                                         "capabilities": {"session": {}}})
                 elif method == "session/list":
-                    reply(request, {"sessions": [{"sessionId": value, "cwd": str(root / folder),
-                                                  "title": titles[value]} for folder, value in ids.items()]})
+                    if (root / "hold-catalog").exists():
+                        catalog_queries.append(request)
+                        if "cwd" not in params:
+                            for old in catalog_queries[:-1]:
+                                reply(old, {"sessions": [{"sessionId": "old", "title": "Obsolete catalog entry"}]})
+                            reply(request, {"sessions": [{"sessionId": "latest", "title": "Latest catalog entry"}]})
+                    else:
+                        reply(request, {"sessions": [{"sessionId": value, "cwd": str(root / folder),
+                                                      "title": titles[value]} for folder, value in ids.items()]})
                 elif method in {"session/new", "session/load", "session/resume"}:
                     if mode == "per-session" and sessions:
                         send({"id": request["id"], "error": {"code": -32010, "message": "One session per child"}})
@@ -536,6 +544,38 @@ def shared_rejection(executable):
             tty.cleanup()
 
 
+def catalog_isolation(executable):
+    with TemporaryDirectory(prefix="mitten-catalog-isolation-") as temporary:
+        root = Path(temporary).resolve()
+        setup(root)
+        tty = Terminal(executable, root)
+        try:
+            tty.wait("Ready")
+            recent = watch(root, "session/list")
+            (root / "hold-catalog").touch()
+            tty.send(b"\x18\x06")
+            tty.wait("Loading sessions")
+            first = watch(root, "session/list", lambda e: e["id"] > recent["id"])
+            tty.send(b"\x07Continue during catalog\r")
+            tty.wait("Job A started")
+            prompt = watch(root, "session/prompt")
+            assert prompt["id"] > first["id"] and prompt["pid"] == first["pid"], prompt
+
+            tty.send(b"\x18\x06")
+            tty.wait("Loading sessions")
+            second = watch(root, "session/list", lambda e: e["id"] > prompt["id"])
+            assert second["params"] == first["params"] == {"cwd": str(root / FIRST)}
+            tty.send(b"\t")
+            result = tty.wait("Latest catalog entry")
+            assert b"Obsolete catalog entry" not in result, result[-3500:]
+            latest = watch(root, "session/list", lambda e: e["id"] > second["id"])
+            assert latest["params"] == {}, latest
+            tty.send(b"\x07")
+            tty.close()
+        finally:
+            tty.cleanup()
+
+
 def matrix(executable, version, mode):
     with TemporaryDirectory(prefix=f"mitten-v{version}-{mode}-") as temporary:
         root = Path(temporary).resolve()
@@ -629,6 +669,8 @@ if __name__ == "__main__":
     elif len(sys.argv) > 2 and sys.argv[2] == "dedicated":
         dedicated_tui(sys.argv[1])
         shared_rejection(sys.argv[1])
+    elif len(sys.argv) > 2 and sys.argv[2] == "catalog-isolation":
+        catalog_isolation(sys.argv[1])
     else:
         shared_tui(sys.argv[1])
         overrides_and_empty(sys.argv[1])

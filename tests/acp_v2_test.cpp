@@ -249,7 +249,7 @@ TEST_F(AcpV2, ListsSessionsAndPassesOpaqueCursors) {
   EXPECT_EQ(request->params.str, R"({"cwd":"/workspace"})");
   reply(R"({"sessions":[{"sessionId":"past","cwd":"/workspace","title":"Past"},false,
                        {"sessionId":"bad","cwd":"relative"}],"nextCursor":""})");
-  const auto page = client.take_session_page();
+  const auto page = take_session_page();
   ASSERT_TRUE(page);
   ASSERT_EQ(page->sessions.size(), 1);
   EXPECT_EQ(page->sessions.front().title, "Past");
@@ -261,10 +261,10 @@ TEST_F(AcpV2, ListsSessionsAndPassesOpaqueCursors) {
   ASSERT_TRUE(request);
   EXPECT_EQ(request->params.str, R"({"cursor":""})");
   state_update("running");
-  EXPECT_EQ(client.state(), State::ListingSessions);
+  EXPECT_EQ(client.state(), State::Running);
   reply(R"({"sessions":[],"nextCursor":null})");
   EXPECT_EQ(client.state(), State::Running);
-  EXPECT_FALSE(client.take_session_page()->next_cursor);
+  EXPECT_FALSE(take_session_page()->next_cursor);
   state_update("idle");
   EXPECT_EQ(client.state(), State::Ready);
 }
@@ -277,15 +277,15 @@ TEST_F(AcpV2, KeepsTheRecentAndInteractiveSessionListsSeparate) {
   ASSERT_TRUE(client.list_sessions(true));
 
   reply_to(*recent->id, R"({"sessions":[{"sessionId":"recent","cwd":"/workspace"}]})");
-  EXPECT_EQ(client.state(), State::ListingSessions);
+  EXPECT_EQ(client.state(), State::Ready);
   const auto result = client.take_recent_sessions();
   ASSERT_TRUE(result);
   ASSERT_EQ(result->size(), 1);
   EXPECT_EQ(result->front().session_id, "recent");
-  EXPECT_FALSE(client.take_session_page());
+  EXPECT_FALSE(take_session_page());
 
   reply(R"({"sessions":[{"sessionId":"listed","cwd":"/elsewhere"}]})");
-  const auto page = client.take_session_page();
+  const auto page = take_session_page();
   ASSERT_TRUE(page);
   ASSERT_EQ(page->sessions.size(), 1);
   EXPECT_EQ(page->sessions.front().session_id, "listed");

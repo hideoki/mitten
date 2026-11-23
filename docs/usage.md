@@ -255,9 +255,11 @@ scroll position, and unfinished answers.
 
 Use `C-x C-f`, `C-x C-b`, or `M-x sessions` to browse saved sessions.
 Tab switches between the invoking directory and all directories. Press
-`n` to request the next page or Escape to leave. An entry that is already
-open selects its buffer. For a saved entry, Mitten uses the reported
-directory and asks for it when an all-directory entry omits it.
+`n` to request the next page or Escape to leave. You can return to the
+prompt while a catalog query is pending. Mitten discards replies to
+queries you dismissed or replaced. An entry that is already open
+selects its buffer. For a saved entry, Mitten uses the reported directory
+and asks for it when an all-directory entry omits it.
 
 Run `M-x status` in a buffer to see its session ID. To reopen it at startup,
 run Mitten from the session's working directory with the same agent.

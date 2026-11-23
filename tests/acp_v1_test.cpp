@@ -187,11 +187,11 @@ TEST_F(AcpV1, ListsSessionsWithScopeAndOpaqueCursor) {
   initialize(R"({"protocolVersion":1,"agentCapabilities":{"loadSession":true,"sessionCapabilities":{"list":{}}}})");
   reply(R"({"sessionId":"session"})");
   ASSERT_TRUE(client.list_sessions(false));
-  ASSERT_EQ(client.state(), State::ListingSessions);
+  ASSERT_EQ(client.state(), State::Ready);
   EXPECT_EQ(rpc::parse(sent.back())->params.str, R"({"cwd":"/workspace"})");
   reply(
       R"({"sessions":[{"sessionId":"past","cwd":"/workspace","title":"Past","updatedAt":"2026-11-19T03:00:00Z"}],"nextCursor":"opaque"})");
-  const auto page = client.take_session_page();
+  const auto page = take_session_page();
   ASSERT_TRUE(page);
   ASSERT_EQ(page->sessions.size(), 1);
   EXPECT_EQ(page->sessions[0].title, "Past");
@@ -199,19 +199,51 @@ TEST_F(AcpV1, ListsSessionsWithScopeAndOpaqueCursor) {
   ASSERT_TRUE(client.list_sessions(true, page->next_cursor));
   EXPECT_EQ(rpc::parse(sent.back())->params.str, R"({"cursor":"opaque"})");
   reply(R"({"sessions":[]})");
-  EXPECT_FALSE(client.take_session_page()->next_cursor);
+  EXPECT_FALSE(take_session_page()->next_cursor);
 }
 
 TEST_F(AcpV1, RejectsASessionPageWithAMalformedEntry) {
   initialize(R"({"protocolVersion":1,"agentCapabilities":{"sessionCapabilities":{"list":{}}}})");
   reply(R"({"sessionId":"session"})");
-  ASSERT_TRUE(client.list_sessions(false));
+  const auto query = client.list_sessions(false);
+  ASSERT_TRUE(query);
   reply(R"({"sessions":[{"sessionId":"past","cwd":"/workspace"},false]})");
   EXPECT_EQ(client.state(), State::Ready);
-  EXPECT_FALSE(client.take_session_page());
-  const auto events = client.take_events();
-  ASSERT_EQ(events.size(), 1);
-  EXPECT_EQ(std::get<Message>(events.front()).text, "Invalid session/list response");
+  const auto result = client.take_catalog_reply();
+  ASSERT_TRUE(result);
+  EXPECT_EQ(result->query, *query);
+  ASSERT_FALSE(result->result);
+  EXPECT_EQ(result->result.error(), "Invalid session/list response");
+  EXPECT_TRUE(client.take_events().empty());
+}
+
+TEST_F(AcpV1, DiscardsSupersededCatalogRepliesAndCancelsOnlyTheirQuestions) {
+  initialize(R"({"protocolVersion":1,"agentCapabilities":{"sessionCapabilities":{"list":{}}}})");
+  reply(R"({"sessionId":"session"})");
+  const auto first = client.list_sessions(false);
+  ASSERT_TRUE(first);
+  EXPECT_TRUE(client.can_submit());
+  client.receive(
+      R"({"jsonrpc":"2.0","id":"question","method":"elicitation/create","params":{"requestId":3,"mode":"form","message":"List?","requestedSchema":{"type":"object"}}})");
+  ASSERT_TRUE(client.form());
+  client.cancel_catalog(*first);
+  EXPECT_FALSE(client.form());
+  ASSERT_EQ(rpc::parse(sent.back())->id, rpc::Id("question"));
+  EXPECT_EQ(rpc::parse(sent.back())->result.str, R"({"action":"cancel"})");
+  ASSERT_TRUE(client.submit("Continue working"));
+  const auto second = client.list_sessions(false, "cursor");
+  const auto latest = client.list_sessions(true);
+  ASSERT_TRUE(second && latest);
+  reply_to(*first, R"({"sessions":[{"sessionId":"first"}]})");
+  reply_to(*second, R"({"sessions":[{"sessionId":"second"}]})");
+  EXPECT_FALSE(client.take_catalog_reply());
+  reply_to(*latest, R"({"sessions":[{"sessionId":"latest"}]})");
+  const auto result = client.take_catalog_reply();
+  ASSERT_TRUE(result && result->result);
+  EXPECT_EQ(result->query, *latest);
+  ASSERT_EQ(result->result->sessions.size(), 1u);
+  EXPECT_EQ(result->result->sessions[0].session_id, "latest");
+  EXPECT_EQ(client.state(), State::Running);
 }
 
 TEST_F(AcpV1, ReceivesRecentSessionsWithoutInterruptingAPrompt) {
@@ -232,7 +264,7 @@ TEST_F(AcpV1, ReceivesRecentSessionsWithoutInterruptingAPrompt) {
   ASSERT_TRUE(recent);
   ASSERT_EQ(recent->size(), 1);
   EXPECT_EQ(recent->front().session_id, "past");
-  EXPECT_FALSE(client.take_session_page());
+  EXPECT_FALSE(take_session_page());
   reply(R"({"stopReason":"end_turn"})");
   EXPECT_EQ(client.state(), State::Ready);
 }
@@ -625,7 +657,7 @@ TEST_F(AcpV1, CorrelatesCatalogAndPromptRepliesWhileTheTurnIsRunning) {
   EXPECT_EQ(client.state(), State::Running);
   reply(R"({"sessions":[{"sessionId":"saved"}]})");
   ASSERT_EQ(client.state(), State::Running);
-  const auto page = client.take_session_page();
+  const auto page = take_session_page();
   ASSERT_TRUE(page);
   ASSERT_EQ(page->sessions.size(), 1u);
   EXPECT_EQ(page->sessions[0].session_id, "saved");
@@ -820,7 +852,7 @@ TEST_F(AcpV1, ReopensAListedSessionThroughResumeAndKeepsTheCurrentSessionOnFailu
   reply(R"({"sessionId":"session"})");
   ASSERT_TRUE(client.list_sessions(true));
   reply(R"({"sessions":[{"sessionId":"past","cwd":"/previous","title":"Past session"}]})");
-  const auto page = client.take_session_page();
+  const auto page = take_session_page();
   ASSERT_TRUE(page);
   ASSERT_EQ(page->sessions.size(), 1);
   ASSERT_TRUE(client.load_session(page->sessions.front()));
@@ -949,7 +981,7 @@ TEST_F(AcpV1, ClosesAnIdleSessionAndCanReopenItFromTheList) {
   ASSERT_TRUE(client.list_sessions(false));
   reply(R"({"sessions":[{"sessionId":"session","cwd":"/workspace"}]})");
   EXPECT_EQ(client.state(), State::Closed);
-  const auto page = client.take_session_page();
+  const auto page = take_session_page();
   ASSERT_TRUE(page);
   ASSERT_EQ(page->sessions.size(), 1);
   ASSERT_TRUE(client.load_session(page->sessions.front()));
