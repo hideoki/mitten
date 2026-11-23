@@ -280,6 +280,89 @@ TEST(SessionManager, AbandonsOverflowingReplayWithoutAdoptingALateResponse) {
   EXPECT_EQ(manager.snapshot(*c)->session_id(), "c");
 }
 
+TEST(SessionManager, SettlesLaterOpensAfterAManualReopenExceedsTheReplayLimit) {
+  const std::string original = R"(
+    IFS= read -r init
+    printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true}}}'
+    IFS= read -r first
+    printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"a"}}'
+    IFS= read -r second
+    printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"b","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Retained history B"}}}}'
+    printf '%s\n' '{"jsonrpc":"2.0","id":3,"result":{"sessionId":"b"}}'
+    while IFS= read -r line; do :; done
+  )";
+  const AgentCommand replacement{{"/bin/sh", "-c", R"(
+    IFS= read -r init
+    printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true}}}'
+    IFS= read -r load_a
+    case "$load_a" in *'"method":"session/load"'*'"sessionId":"a"'*) ;; *) exit 2 ;; esac
+    printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{}}'
+    IFS= read -r load_b
+    case "$load_b" in *'"method":"session/load"'*'"sessionId":"b"'*) ;; *) exit 3 ;; esac
+    printf '%s\n' '{"jsonrpc":"2.0","id":"replay-b","method":"elicitation/create","params":{"requestId":3,"mode":"form","message":"Replay B?","requestedSchema":{"type":"object"}}}'
+    IFS= read -r answer
+    printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"b","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Discarded replay B"}}}}'
+    i=0
+    while [ "$i" -lt 65536 ]; do
+      printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"b","update":{}}}'
+      i=$((i+1))
+    done
+    IFS= read -r prompt
+    case "$prompt" in *'"method":"session/prompt"'*'"sessionId":"a"'*) ;; *) exit 4 ;; esac
+    printf '%s\n' '{"jsonrpc":"2.0","id":3,"result":{}}'
+    printf '%s\n' '{"jsonrpc":"2.0","id":4,"result":{"stopReason":"end_turn"}}'
+    IFS= read -r next
+    case "$next" in *'"method":"session/new"'*'"cwd":"/c"'*) ;; *) exit 5 ;; esac
+    printf '%s\n' '{"jsonrpc":"2.0","id":3,"result":{}}'
+    printf '%s\n' '{"jsonrpc":"2.0","id":5,"result":{"sessionId":"c"}}'
+    while IFS= read -r line; do :; done
+  )"}, {}, {}, "fixture"};
+  for (bool queue_before_overflow : {true, false}) {
+    SCOPED_TRACE(queue_before_overflow);
+    SessionManager manager({{"/bin/sh", "-c", original}, {}, {}, "fixture"}, "/a", {}, {}, false);
+    const auto ready = [](const auto& s) { return s.state() == State::Ready; };
+    manager.start(false);
+    const auto a = wait_for_snapshot(manager, ready);
+    ASSERT_TRUE(a);
+    const auto b = manager.open(a->target(), "/b");
+    ASSERT_TRUE(b && wait_for_snapshot(manager, ready, *b));
+    ASSERT_TRUE(manager.restart(a->target(), replacement, "a", false));
+    const auto restored = wait_for_snapshot(manager, ready);
+    ASSERT_TRUE(restored);
+    ASSERT_TRUE(manager.reopen(manager.snapshot(*b)->target()));
+    const auto asking = wait_for_snapshot(manager, [](const auto& s) { return s.form() != nullptr; }, *b);
+    ASSERT_TRUE(asking && asking->elicitation_sequence());
+
+    SessionHandle c{};
+    const auto queue_c = [&] {
+      const auto opened = manager.open(restored->target(), "/c");
+      ASSERT_TRUE(opened);
+      c = *opened;
+      EXPECT_EQ(manager.snapshot(c)->state(), State::Starting);
+    };
+    if (queue_before_overflow) queue_c();
+    ASSERT_TRUE(manager.answer_elicitation(asking->target(), *asking->elicitation_sequence(),
+                                           acp_v1::FormAction::Accept, acp_v1::FormValues{}));
+    const auto failed = wait_for_snapshot(manager, [](const auto& s) { return s.state() == State::Failed; }, *b);
+    ASSERT_TRUE(failed);
+    if (!queue_before_overflow) queue_c();
+    ASSERT_NE(c, 0u);
+    ASSERT_TRUE(manager.command(restored->target(), [](auto& s) { return s.submit("Release"); }).value_or(false));
+    const auto opened = wait_for_snapshot(manager, ready, c);
+    ASSERT_TRUE(opened);
+    EXPECT_EQ(opened->session_id(), "c");
+    EXPECT_EQ(opened->target().generation, restored->target().generation);
+    EXPECT_EQ(manager.snapshot()->session_id(), "a");
+    EXPECT_EQ(manager.snapshot(*b)->state(), State::Failed);
+    const auto history = manager.command(failed->target(), [](const auto& s) { return s.transcript(); });
+    ASSERT_TRUE(history);
+    ASSERT_FALSE(history->entries().empty());
+    EXPECT_EQ(std::get<Message>(history->entries().front()).text, "Retained history B");
+    EXPECT_EQ(std::get<Message>(history->entries().back()).text,
+              "Session updates exceeded the buffer limit before the agent confirmed the session.");
+  }
+}
+
 TEST(SessionManager, ClosingAnAuthenticationRequiredOpenReleasesTheSharedHandshake) {
   const std::string script = R"(
     IFS= read -r init

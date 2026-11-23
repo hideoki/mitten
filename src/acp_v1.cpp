@@ -281,9 +281,10 @@ bool Session::stage_open_update(SessionUpdate update) {
 }
 
 void Session::reject_open(std::string reason) {
-  if (pending_ && !cancel_elicitations(pending_, session_id_.empty())) return;
+  if (pending_ && !cancel_elicitations(pending_, restoring_ || session_id_.empty())) return;
+  // The manager still needs the wire response to release the opening slot.
   pending_.reset();
-  if (session_id_.empty() && !session_closed_) {
+  if (restoring_ || (session_id_.empty() && !session_closed_)) {
     early_updates_ = {};
     load_target_.reset();
     state_ = State::Failed;
