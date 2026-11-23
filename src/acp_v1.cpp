@@ -286,7 +286,6 @@ void Session::reject_open(std::string reason) {
   pending_.reset();
   if (restoring_ || (session_id_.empty() && !session_closed_)) {
     early_updates_ = {};
-    load_target_.reset();
     state_ = State::Failed;
     status_ = "Setup failed";
     report(std::move(reason));
@@ -554,7 +553,6 @@ void Session::clear_session_data() {
 
 void Session::session_setup_failed(std::string error) {
   if (restoring_) {
-    load_target_.reset();
     if (!cancel_elicitations({}, true)) return;
     disconnected(std::move(error));
     return;

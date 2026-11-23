@@ -126,7 +126,7 @@ void SessionManager::bind_buffer(Buffer& buffer, std::shared_ptr<Connection> con
 }
 
 std::expected<SessionHandle, std::string> SessionManager::restart(SessionTarget target, AgentCommand command,
-                                                                  std::string resume_id, bool terminal_auth) {
+                                                                  RestartMode mode, bool terminal_auth) {
   if (command.argv.empty() || command.argv.front().empty()) return std::unexpected("The agent command is empty.");
   if (!target.handle) {
     return dispatch([this, command = std::move(command), terminal_auth]() mutable {
@@ -142,21 +142,28 @@ std::expected<SessionHandle, std::string> SessionManager::restart(SessionTarget 
   }
   auto reply = execute(
       target,
-      [this, command = std::move(command), resume_id = std::move(resume_id),
+      [this, command = std::move(command), mode,
        terminal_auth](Buffer& buffer) mutable -> std::expected<SessionHandle, std::string> {
         if (auto busy = busy_buffer(buffer)) return std::unexpected(std::move(*busy));
-        if (!resume_id.empty()) {
+        auto& session = buffer.session;
+        std::optional<acp_v1::SessionInfo> saved;
+        if (mode == RestartMode::Reopen) {
+          saved = session.session_id().empty() ? session.load_target() : std::optional{saved_info(session)};
+        }
+        if (saved) {
           if (identity(command) != buffer.identity) {
             return std::unexpected("Start a new session to use a different agent identity.");
           }
-          if (buffer.session.state() == State::Ready && !buffer.session.can_reopen_sessions()) {
+          if (find_saved_buffer(buffer.identity, *saved, nullptr, buffer.target.handle)) {
+            return std::unexpected("This saved session is already open or opening in another buffer.");
+          }
+          if (session.state() == State::Ready && !session.can_reopen_sessions()) {
             return std::unexpected(
                 "This agent does not support reopening sessions. Use M-x restart-agent new to start a new "
                 "conversation.");
           }
         }
-        auto saved = saved_info(buffer.session);
-        saved.session_id = std::move(resume_id);
+        std::string cwd(session.cwd());
         const auto previous = buffer.connection;
         stop_transport(*previous);
         disconnect(*previous, "The agent connection restarted. Use M-x reopen-session to reconnect this buffer.");
@@ -164,12 +171,12 @@ std::expected<SessionHandle, std::string> SessionManager::restart(SessionTarget 
         command_ = std::move(command);
         terminal_auth_ = terminal_auth;
         auto handle = buffer.target.handle;
-        if (saved.session_id.empty()) {
-          handle = open_on_new_connection(command_, std::move(saved.cwd));
+        if (!saved) {
+          handle = open_on_new_connection(command_, std::move(cwd));
         } else {
           auto connection = make_connection(command_);
           bind_buffer(buffer, connection);
-          buffer.session.prepare_reopen(connection->protocol, saved, connection->command.session);
+          buffer.session.prepare_reopen(connection->protocol, *saved, connection->command.session);
           start_open(buffer, terminal_auth);
         }
         publish_changed();
@@ -277,17 +284,16 @@ std::expected<void, std::string> SessionManager::begin_terminal_auth(SessionTarg
   return std::move(*reply);
 }
 
-std::expected<std::optional<std::string>, std::string> SessionManager::finish_terminal_auth(SessionTarget target,
-                                                                                            bool success) {
+std::expected<void, std::string> SessionManager::finish_terminal_auth(SessionTarget target, bool success) {
   auto reply = execute(
       target,
-      [this, success](Buffer& buffer) -> std::expected<std::optional<std::string>, std::string> {
+      [this, success](Buffer& buffer) -> std::expected<void, std::string> {
         const auto previous = buffer.connection;
         if (!previous->transition || previous->transition->kind != TransitionKind::TerminalAuth) {
           return std::unexpected("Terminal sign-in is no longer pending.");
         }
         previous->transition.reset();
-        if (!success) return std::nullopt;
+        if (!success) return {};
         stop_transport(*previous);
         for (auto& [handle, other] : buffers_) {
           if (handle == buffer.target.handle || other.connection != previous) continue;
@@ -308,7 +314,7 @@ std::expected<std::optional<std::string>, std::string> SessionManager::finish_te
         auto reopen = buffer.session.reconnect_after_terminal_authentication(&connection->protocol);
         if (reopen && reopen->empty()) buffer.reset_after_open = true;
         publish_changed();
-        return reopen;
+        return {};
       },
       true);
   if (!reply) return std::unexpected(std::move(reply.error()));

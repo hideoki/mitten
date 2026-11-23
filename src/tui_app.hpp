@@ -293,7 +293,6 @@ private:
   std::optional<Navigation> navigation_;
   std::optional<SessionHandle> buffer_picker_;
   std::optional<SessionTarget> close_confirmation_;
-  std::optional<std::string> restart_session_;
   std::optional<SessionBrowser> session_browser_;
   std::optional<HelpView> help_view_;
   std::optional<std::expected<PromptSnippetFiles, std::string>> snippet_files_;

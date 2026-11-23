@@ -312,6 +312,9 @@ original argument list.
 
 On a shared connection, Mitten reopens the invoking buffer on the new
 child and keeps the other buffers readable in their disconnected state.
+If a saved session failed to open, restarting that buffer retries its
+saved ID and directory. Restarting a buffer whose new session failed
+tries to create a new session in that buffer's directory.
 Use `M-x reopen-session` inside a disconnected buffer to reconnect it.
 The buffer retains its draft and attachments. A successful replay
 replaces the transcript. ACP v1 resume without replay keeps the local

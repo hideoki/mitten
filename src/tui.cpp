@@ -17,9 +17,9 @@ Tui::Tui(AgentCommand command, LoadAgentCommand load_command, std::string cwd, s
       command_(std::move(command)),
       settings_(std::move(settings)),
       startup_cwd_(cwd),
-      manager_(command_, std::move(cwd), resume_id, std::move(protocol_log_path), settings_.acp_version == 2),
-      client_(manager_.snapshot()),
-      restart_session_(resume_id.empty() ? std::nullopt : std::optional{std::move(resume_id)}) {
+      manager_(command_, std::move(cwd), std::move(resume_id), std::move(protocol_log_path),
+               settings_.acp_version == 2),
+      client_(manager_.snapshot()) {
   active_handle_ = client_->target().handle;
   views_[0].snapshot = std::make_shared<SessionSnapshot>(startup_cwd_);
   views_[0].welcome.emplace();
@@ -118,17 +118,14 @@ void Tui::restart_agent(std::string_view argument) {
     return;
   }
 
-  const auto resume_id = !active_handle_ || argument == "new"
-                             ? std::string{}
-                             : restart_session_.value_or(std::string(client_->session_id()));
-  const auto restarted = manager_.restart(client_->target(), *command, resume_id, terminal_auth_available(*command));
+  const auto mode = argument == "new" ? SessionManager::RestartMode::NewSession : SessionManager::RestartMode::Reopen;
+  const auto restarted = manager_.restart(client_->target(), *command, mode, terminal_auth_available(*command));
   if (!restarted) {
     say(restarted.error());
     return;
   }
   ++navigation_sequence_;
   if (*restarted != active_handle_) navigation_ = Navigation{*restarted, navigation_sequence_};
-  restart_session_ = resume_id;
   command_ = std::move(*command);
 }
 

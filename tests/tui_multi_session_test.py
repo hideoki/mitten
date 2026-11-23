@@ -188,6 +188,12 @@ def agent():
                     if (root / "auth-first-open").exists():
                         (root / "auth-first-open").unlink()
                         send({"id": request["id"], "error": {"code": -32000, "message": "Sign in first"}})
+                    elif method == "session/load" and session == "A" and (root / "refuse-startup").exists():
+                        (root / "refuse-startup").unlink()
+                        send({"id": request["id"], "error": {"code": -32603, "message": "Startup A refused"}})
+                    elif method == "session/new" and session == "B" and (root / "refuse-new-b").exists():
+                        (root / "refuse-new-b").unlink()
+                        send({"id": request["id"], "error": {"code": -32603, "message": "New B refused"}})
                     elif session == "C" and (root / "fail-open").exists():
                         send({"id": request["id"], "error": {"code": -32010, "message": "Opening C refused"}})
                     elif session == "C" and (root / "delay-load").exists():
@@ -705,6 +711,41 @@ def welcome_restart(executable):
                 tty.cleanup()
 
 
+def restart_owns_saved_target(executable):
+    with TemporaryDirectory(prefix="mitten-restart-target-") as temporary:
+        root = Path(temporary).resolve()
+        setup(root)
+        (root / "refuse-startup").touch()
+        (root / "refuse-new-b").touch()
+        tty = Terminal(executable, root, resume=True)
+        try:
+            tty.wait("Startup A refused")
+            initial = watch(root, "session/load")
+            assert initial["params"]["sessionId"] == "A" and initial["params"]["cwd"] == str(root / FIRST), initial
+            tty.cmd("new-session ../second folder")
+            tty.wait("Could not open the session")
+            failed = watch(root, "session/new")
+            assert failed["params"]["cwd"] == str(root / SECOND), failed
+            tty.switch(b"\x1b[B")
+            tty.wait("New B refused")
+            tty.cmd("restart-agent")
+            tty.wait("Ready")
+            new_b = watch(root, "session/new", lambda e: e["pid"] != failed["pid"])
+            assert new_b["params"]["cwd"] == str(root / SECOND), new_b
+            assert not any(e.get("method") == "session/load" and e["pid"] == new_b["pid"] for e in records(root))
+
+            tty.switch(b"\x1b[A\x1b[A")
+            tty.wait("Startup A refused")
+            tty.cmd("restart-agent")
+            tty.wait("Replayed A")
+            retry_a = watch(root, "session/load", lambda e: e["pid"] != initial["pid"])
+            assert retry_a["params"]["sessionId"] == "A" and retry_a["params"]["cwd"] == str(root / FIRST), retry_a
+            assert retry_a["pid"] != new_b["pid"]
+            tty.close()
+        finally:
+            tty.cleanup()
+
+
 def pending_close(executable):
     with TemporaryDirectory(prefix="mitten-pending-close-") as temporary:
         root = Path(temporary).resolve()
@@ -855,6 +896,8 @@ if __name__ == "__main__":
         catalog_interactions(sys.argv[1])
     elif len(sys.argv) > 2 and sys.argv[2] == "welcome-restart":
         welcome_restart(sys.argv[1])
+    elif len(sys.argv) > 2 and sys.argv[2] == "restart-saved-target":
+        restart_owns_saved_target(sys.argv[1])
     elif len(sys.argv) > 2 and sys.argv[2] == "pending-close":
         pending_close(sys.argv[1])
     else:

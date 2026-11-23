@@ -479,6 +479,7 @@ std::expected<SessionHandle, std::string> SessionManager::reserve_open(const Age
   if (!connection) return open_on_new_connection(command, std::move(cwd), saved);
   const auto handle = next_handle();
   auto& buffer = buffers_.try_emplace(handle, handle, connection, std::move(cwd), std::string{}).first->second;
+  if (saved) buffer.session.prepare_reopen(connection->protocol, *saved, connection->command.session);
   connection->pending_opens.push_back({handle, std::move(saved)});
   publish(buffer);
   start_next_open(*connection);

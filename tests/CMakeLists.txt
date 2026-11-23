@@ -72,6 +72,11 @@ if(Python3_Interpreter_FOUND)
             "$<TARGET_FILE:mitten>" welcome-restart)
     set_tests_properties(Mitten.MultiSession.WelcomeRestart PROPERTIES TIMEOUT 30)
 
+    add_test(NAME Mitten.MultiSession.RestartSavedTarget
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_multi_session_test.py"
+            "$<TARGET_FILE:mitten>" restart-saved-target)
+    set_tests_properties(Mitten.MultiSession.RestartSavedTarget PROPERTIES TIMEOUT 30)
+
     add_test(NAME Mitten.MultiSession.PendingClose
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_multi_session_test.py"
             "$<TARGET_FILE:mitten>" pending-close)

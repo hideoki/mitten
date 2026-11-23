@@ -125,7 +125,9 @@ public:
                    [operation = std::move(operation)](Buffer& buffer) mutable { return operation(buffer.session); });
   }
 
-  std::expected<SessionHandle, std::string> restart(SessionTarget target, AgentCommand command, std::string resume_id,
+  enum class RestartMode { Reopen, NewSession };
+
+  std::expected<SessionHandle, std::string> restart(SessionTarget target, AgentCommand command, RestartMode mode,
                                                     bool terminal_auth);
   std::expected<void, std::string> close(SessionTarget target);
   std::expected<SessionTarget, std::string> open_catalog(SessionTarget invoking, std::string cwd);
@@ -134,7 +136,7 @@ public:
   std::expected<bool, std::string> delete_history(SessionTarget target, std::string id);
   std::expected<void, std::string> reopen(SessionTarget target, bool terminal_auth = false);
   std::expected<void, std::string> begin_terminal_auth(SessionTarget target);
-  std::expected<std::optional<std::string>, std::string> finish_terminal_auth(SessionTarget target, bool success);
+  std::expected<void, std::string> finish_terminal_auth(SessionTarget target, bool success);
   std::expected<void, std::string> logout(SessionTarget target);
   std::expected<void, std::string> choose_permission(SessionTarget target, std::uint64_t sequence, std::size_t option);
   std::expected<void, std::string> answer_elicitation(SessionTarget target, std::uint64_t sequence,

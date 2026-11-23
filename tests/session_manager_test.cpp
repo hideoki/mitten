@@ -11,6 +11,7 @@ namespace {
 
 using namespace std::chrono_literals;
 using acp_v1::Message;
+using RestartMode = SessionManager::RestartMode;
 using State = acp_v1::Session::State;
 
 constexpr std::string_view STARTUP = R"(
@@ -326,7 +327,7 @@ TEST(SessionManager, SettlesLaterOpensAfterAManualReopenExceedsTheReplayLimit) {
     ASSERT_TRUE(a);
     const auto b = manager.open(a->target(), "/b");
     ASSERT_TRUE(b && wait_for_snapshot(manager, ready, *b));
-    ASSERT_TRUE(manager.restart(a->target(), replacement, "a", false));
+    ASSERT_TRUE(manager.restart(a->target(), replacement, RestartMode::Reopen, false));
     const auto restored = wait_for_snapshot(manager, ready);
     ASSERT_TRUE(restored);
     ASSERT_TRUE(manager.reopen(manager.snapshot(*b)->target()));
@@ -712,14 +713,14 @@ TEST(SessionManager, BlocksDisruptiveActionsOnAWhileBIsBusyAndReopensOnlyAAfterR
   ASSERT_TRUE(b_handle);
   const auto b = wait_for_snapshot(manager, ready, *b_handle);
   ASSERT_TRUE(b);
-  EXPECT_FALSE(manager.restart(a->target(), AgentCommand{}, "a", false));
+  EXPECT_FALSE(manager.restart(a->target(), AgentCommand{}, RestartMode::Reopen, false));
   EXPECT_EQ(manager.snapshot()->target(), a->target());
   ASSERT_TRUE(manager.command(b->target(), [](auto& session) { return session.submit("B prompt"); }).value_or(false));
   auto question =
       wait_for_snapshot(manager, [](const auto& s) { return s.state() == State::Running && s.form(); }, *b_handle);
   ASSERT_TRUE(question && question->elicitation_sequence());
 
-  const auto blocked = manager.restart(a->target(), replacement, "a", false);
+  const auto blocked = manager.restart(a->target(), replacement, RestartMode::Reopen, false);
   ASSERT_FALSE(blocked);
   EXPECT_NE(blocked.error().find("'b'"), std::string::npos);
   EXPECT_FALSE(manager.logout(a->target()));
@@ -728,11 +729,11 @@ TEST(SessionManager, BlocksDisruptiveActionsOnAWhileBIsBusyAndReopensOnlyAAfterR
                                          acp_v1::FormAction::Accept, acp_v1::FormValues{}));
   question = wait_for_snapshot(manager, [](const auto& s) { return s.state() == State::Ready && s.form(); }, *b_handle);
   ASSERT_TRUE(question && question->elicitation_sequence());
-  EXPECT_FALSE(manager.restart(a->target(), replacement, "a", false));
+  EXPECT_FALSE(manager.restart(a->target(), replacement, RestartMode::Reopen, false));
   ASSERT_TRUE(manager.answer_elicitation(question->target(), *question->elicitation_sequence(),
                                          acp_v1::FormAction::Accept, acp_v1::FormValues{}));
 
-  EXPECT_EQ(manager.restart(a->target(), replacement, "a", false), a->target().handle);
+  EXPECT_EQ(manager.restart(a->target(), replacement, RestartMode::Reopen, false), a->target().handle);
   const auto reopened_a = wait_for_snapshot(manager, ready);
   ASSERT_TRUE(reopened_a);
   EXPECT_NE(reopened_a->target().generation, a->target().generation);
@@ -785,7 +786,8 @@ TEST(SessionManager, ClosingAQueuedManualReopenCancelsItsReservation) {
   ASSERT_TRUE(a);
   const auto b_handle = manager.open(a->target(), "/b");
   ASSERT_TRUE(b_handle && wait_for_snapshot(manager, ready, *b_handle));
-  ASSERT_TRUE(manager.restart(a->target(), {{"/bin/sh", "-c", replacement}, {}, {}, "fixture"}, "s", false));
+  ASSERT_TRUE(
+      manager.restart(a->target(), {{"/bin/sh", "-c", replacement}, {}, {}, "fixture"}, RestartMode::Reopen, false));
   const auto asking = wait_for_snapshot(manager, [](const auto& s) { return s.form() != nullptr; });
   ASSERT_TRUE(asking && asking->elicitation_sequence());
   ASSERT_TRUE(manager.reopen(manager.snapshot(*b_handle)->target()));
@@ -801,6 +803,76 @@ TEST(SessionManager, ClosingAQueuedManualReopenCancelsItsReservation) {
   ASSERT_TRUE(restored);
   const auto c = manager.open(restored->target(), "/c");
   ASSERT_TRUE(c && wait_for_snapshot(manager, ready, *c));
+}
+
+TEST(SessionManager, RejectsRestartWhileAnotherGenerationOwnsTheSavedSession) {
+  const std::string original = R"(
+    IFS= read -r init
+    printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true}}}'
+    IFS= read -r first
+    printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"a"}}'
+    IFS= read -r second
+    printf '%s\n' '{"jsonrpc":"2.0","id":3,"result":{"sessionId":"b"}}'
+    while IFS= read -r line; do :; done
+  )";
+  const AgentCommand dedicated{{"/bin/sh", "-c", R"(
+    IFS= read -r init
+    printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true}}}'
+    IFS= read -r load
+    case "$load" in
+      *'"method":"session/load"'*'"sessionId":"a"'*)
+        printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{}}' ;;
+      *'"method":"session/load"'*'"sessionId":"b"'*)
+        printf '%s\n' '{"jsonrpc":"2.0","id":"load-b","method":"elicitation/create","params":{"requestId":2,"mode":"form","message":"Load B?","requestedSchema":{"type":"object"}}}'
+        IFS= read -r answer
+        case "$answer" in *'"id":"load-b"'*'"action":"accept"'*) ;; *) exit 2 ;; esac
+        printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{}}'
+        IFS= read -r prompt
+        case "$prompt" in *'"method":"session/prompt"'*'"sessionId":"b"'*) ;; *) exit 3 ;; esac
+        printf '%s\n' '{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}' ;;
+      *) exit 4 ;;
+    esac
+    while IFS= read -r line; do :; done
+  )"},
+                               {},
+                               {},
+                               "fixture",
+                               ConnectionMode::PerSession};
+  SessionManager manager({{"/bin/sh", "-c", original}, {}, {}, "fixture"}, "/a", {}, {}, false);
+  const auto ready = [](const auto& s) { return s.state() == State::Ready; };
+  manager.start(false);
+  const auto a = wait_for_snapshot(manager, ready);
+  ASSERT_TRUE(a);
+  const auto b = manager.open(a->target(), "/b");
+  ASSERT_TRUE(b && wait_for_snapshot(manager, ready, *b));
+  ASSERT_TRUE(manager.restart(a->target(), dedicated, RestartMode::Reopen, false));
+  const auto restored = wait_for_snapshot(manager, ready);
+  ASSERT_TRUE(restored);
+  const auto detached = manager.snapshot(*b);
+  ASSERT_TRUE(detached && detached->state() == State::Failed);
+  const auto owner = manager.open(restored->target(), "/b", acp_v1::SessionInfo{"b", "/b", {}, {}});
+  ASSERT_TRUE(owner && owner != b);
+  const auto opening = wait_for_snapshot(manager, [](const auto& s) { return s.form() != nullptr; }, *owner);
+  ASSERT_TRUE(opening && opening->elicitation_sequence());
+  EXPECT_NE(opening->target().generation, detached->target().generation);
+  EXPECT_NE(opening->target().generation, restored->target().generation);
+
+  for (bool attached : {false, true}) {
+    SCOPED_TRACE(attached);
+    const auto rejected = manager.restart(detached->target(), dedicated, RestartMode::Reopen, false);
+    ASSERT_FALSE(rejected);
+    EXPECT_EQ(rejected.error(), "This saved session is already open or opening in another buffer.");
+    EXPECT_EQ(manager.snapshot(*b)->target(), detached->target());
+    EXPECT_EQ(manager.snapshot(*owner)->target(), opening->target());
+    EXPECT_EQ(manager.read_all().size(), 3u);
+    if (!attached) {
+      ASSERT_TRUE(manager.answer_elicitation(opening->target(), *opening->elicitation_sequence(),
+                                             acp_v1::FormAction::Accept, acp_v1::FormValues{}));
+      ASSERT_TRUE(wait_for_snapshot(manager, ready, *owner));
+    }
+  }
+  ASSERT_TRUE(manager.command(opening->target(), [](auto& s) { return s.submit("Still usable"); }).value_or(false));
+  ASSERT_TRUE(wait_for_snapshot(manager, ready, *owner));
 }
 
 TEST(SessionManager, PreservesAnUncertainV1SubmissionUntilAnExplicitRetry) {
@@ -833,7 +905,7 @@ TEST(SessionManager, PreservesAnUncertainV1SubmissionUntilAnExplicitRetry) {
                                  {},
                                  {},
                                  "fixture"};
-  ASSERT_TRUE(manager.restart(failed->target(), replacement, "s", false));
+  ASSERT_TRUE(manager.restart(failed->target(), replacement, RestartMode::Reopen, false));
   const auto reopened = wait_for_snapshot(manager, ready);
   ASSERT_TRUE(reopened);
   ASSERT_EQ(reopened->unanswered_prompts().size(), 1u);
@@ -881,7 +953,7 @@ TEST(SessionManager, ReloadsAChangedModeForRestartAndManualReopen) {
   ASSERT_TRUE(b);
   EXPECT_EQ(b->target().generation, a->target().generation);
 
-  ASSERT_TRUE(manager.restart(a->target(), dedicated, "a", false));
+  ASSERT_TRUE(manager.restart(a->target(), dedicated, RestartMode::Reopen, false));
   const auto reopened_a = wait_for_snapshot(manager, ready);
   ASSERT_TRUE(reopened_a);
   const auto disconnected_b = manager.snapshot(*b_handle);

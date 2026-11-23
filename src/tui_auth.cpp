@@ -125,7 +125,6 @@ void Tui::handle_auth_review(const ftxui::Event& event) {
     return;
   }
   if (!session_browser_) {
-    restart_session_ = std::move(*reopened);
     say("Terminal sign-in completed. Reconnecting to the agent.");
   }
 }

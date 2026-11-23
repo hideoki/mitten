@@ -115,10 +115,6 @@ void Tui::update() {
 
   const bool changed = client_->revision() != view_->snapshot->revision();
   client_ = view_->snapshot;
-  const auto session_id = client_->session_id();
-  if (restart_session_ && !session_id.empty() && client_->state() != State::Starting &&
-      client_->state() != State::LoadingSession)
-    restart_session_.reset();
   if (changed) update_config_browser();
   git_branch_status_.set_directory(client_->cwd(), active_handle_);
 
