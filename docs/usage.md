@@ -451,6 +451,9 @@ the original draft and cursor.
 | Move to the start or end of a line | C-a, C-e |
 | Delete before or after the cursor | C-h, C-d |
 | Cut to the end of a line or paste the last cut | C-k, C-y |
+| Cut to the start of the current line | C-u |
+| Cut the previous or next word | C-w, M-d |
+| Redraw the terminal | C-l |
 | Scroll the conversation | M-v, C-v, Page Up, Page Down, or mouse wheel |
 | Follow new output | M-> or scroll to the end |
 | Open the local command palette | M-x |
@@ -484,6 +487,11 @@ to return to the same conversation and draft.
 Shift-Enter inserts a newline when the terminal sends a distinct CSI u or
 xterm modified-key sequence, or sends a line feed like C-j. If it sends the
 same carriage return as Enter, use C-j or C-o for multiline prompts.
+
+C-u, C-w, M-d, and C-k cut text from the prompt. C-y inserts the
+most recent cut at the cursor. Word cuts use the same word characters
+as M-b and M-f. C-l redraws the active view and keeps the draft and
+conversation position.
 
 By default, C-g follows Escape in views such as `M-x tools`, `M-x background`,
 and session settings. In a detail screen it goes back one level, and in the
@@ -530,8 +538,9 @@ Local commands run from the conversation, and `quit` also works in other
 views. Commands that take an argument open the palette with their name
 filled in.
 
-Use `search-history` to bind reverse prompt search. Existing custom
-bindings and chord prefixes take precedence over its default key.
+Use `search-history`, `kill-line-start`, `kill-word-backward`,
+`kill-word-forward`, or `redraw` to bind the corresponding new shortcuts.
+Existing custom bindings and chord prefixes take precedence over their default keys.
 
 Mitten reads the file at startup. If the file is invalid, mitten uses the
 defaults and shows an error above the prompt. `M-x help` lists the active

@@ -26,7 +26,7 @@ constexpr std::array KEY_HELP{
     CommandSuggestion{"Up / Down", "Move by line"},
     CommandSuggestion{"C-p / C-n", "Recall older or newer prompts from the first line"},
     CommandSuggestion{"C-h / C-d", "Delete before or after the cursor"},
-    CommandSuggestion{"C-k / C-y", "Cut to the end of the line or paste the cut"},
+    CommandSuggestion{"C-k / C-y", "Cut to the end of the line or paste the last cut"},
     CommandSuggestion{"M-v / C-v", "Scroll a page"},
     CommandSuggestion{"M->", "Follow new output"},
     CommandSuggestion{"C-x t", "Select a heading with Up or Down, then press Enter to toggle it"},

@@ -130,6 +130,7 @@ add_custom_target(mitten_build_info
     VERBATIM
 )
 target_sources(${PROJECT_NAME} PRIVATE "${MITTEN_BUILD_INFO_SOURCE}")
+target_include_directories(${PROJECT_NAME} SYSTEM PRIVATE "${ftxui_SOURCE_DIR}/src")
 add_dependencies(${PROJECT_NAME} mitten_build_info)
 
 target_link_libraries(${PROJECT_NAME}

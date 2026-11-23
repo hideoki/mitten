@@ -155,9 +155,11 @@ private:
   void submit();
   void edit_prompt();
   void insert_draft(std::string_view text);
+  void kill_draft(std::size_t begin, std::size_t end);
   bool handle(ftxui::Event event);
   bool handle_welcome(const ftxui::Event& event);
   bool handle_keybinding(ftxui::Event& event, bool local_allowed, bool escape_allowed, bool prompt_allowed);
+  void run_prompt_binding(std::string_view action);
   void handle_history_search(const ftxui::Event& event);
   static int move_selection(const ftxui::Event& event, int selected, int count, int page_size);
   void move_choice(int step);

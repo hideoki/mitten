@@ -1,9 +1,10 @@
 #include <algorithm>
 #include <array>
+#include <ftxui/screen/string_internal.hpp>
+#include <iostream>
 #include <utility>
 
 #include "tui_app.hpp"
-#include "tui_view.hpp"
 
 namespace mitten::tui {
 
@@ -27,6 +28,27 @@ std::string keybinding_stroke(const Event& event) {
     return "F" + std::to_string(key - function_keys.begin() + 1);
   }
   return {};
+}
+
+std::size_t line_start(std::string_view draft, std::size_t position) {
+  if (position == 0) return 0;
+  const auto newline = draft.rfind('\n', position - 1);
+  return newline == std::string_view::npos ? 0 : newline + 1;
+}
+
+bool is_word_glyph(std::string_view text, std::size_t position) {
+  std::uint32_t codepoint{};
+  if (!EatCodePoint(text, position, &position, &codepoint)) return false;
+  const auto property = CodepointToWordBreakProperty(codepoint);
+  return property == WordBreakProperty::ALetter || property == WordBreakProperty::Hebrew_Letter ||
+         property == WordBreakProperty::Katakana || property == WordBreakProperty::Numeric;
+}
+
+std::size_t forward_word_end(std::string_view text, std::size_t position) {
+  // Unlike FTXUI's forward motion, a cut must consider the glyph at the cursor first.
+  while (position < text.size() && !is_word_glyph(text, position)) position = GlyphNext(text, position);
+  while (position < text.size() && is_word_glyph(text, position)) position = GlyphNext(text, position);
+  return position;
 }
 
 }  // namespace
@@ -57,6 +79,13 @@ void Tui::submit() {
 void Tui::insert_draft(std::string_view text) {
   draft_.insert(static_cast<std::size_t>(cursor_), text);
   cursor_ += static_cast<int>(text.size());
+}
+
+void Tui::kill_draft(std::size_t begin, std::size_t end) {
+  if (begin == end) return;
+  kill_buffer_ = draft_.substr(begin, end - begin);
+  draft_.erase(begin, end - begin);
+  cursor_ = static_cast<int>(begin);
 }
 
 void Tui::move_choice(int step) {
@@ -206,34 +235,54 @@ void Tui::handle_history_search(const Event& event) {
     if (event.is_character()) {
       query += event.character();
     } else if (!query.empty()) {
-      while (is_utf8_continuation(query.back())) query.pop_back();
-      query.pop_back();
+      query.resize(GlyphPrevious(query, query.size()));
     }
     prompt_history_.search_edit(std::move(query), draft_, cursor_);
+  }
+}
+
+void Tui::run_prompt_binding(std::string_view action) {
+  const auto position = static_cast<std::size_t>(cursor_);
+  if (action == HISTORY_SEARCH_BINDING) {
+    if (!prompt_history_.search_previous(draft_, cursor_)) binding_notice_ = "No sent prompts to search";
+  } else if (action == KILL_LINE_START_BINDING) {
+    kill_draft(line_start(draft_, position), position);
+  } else if (action == KILL_WORD_BACKWARD_BINDING) {
+    input_->OnEvent(Event::ArrowLeftCtrl);
+    kill_draft(static_cast<std::size_t>(cursor_), position);
+  } else if (action == KILL_WORD_FORWARD_BINDING) {
+    kill_draft(position, forward_word_end(draft_, position));
   }
 }
 
 bool Tui::handle_keybinding(Event& event, bool local_allowed, bool escape_allowed, bool prompt_allowed) {
   if (event.is_mouse() || event.is_cursor_position() || event.is_cursor_shape()) return false;
   const auto stroke = keybinding_stroke(event);
-  if (!stroke.empty() || event.is_character() || event == Event::Escape) binding_notice_.clear();
-  const auto available = [local_allowed, escape_allowed, prompt_allowed](std::string_view command) {
+  const auto available = [this, local_allowed, escape_allowed, prompt_allowed](std::string_view command) {
+    if (command == REDRAW_BINDING) return true;
     if (command == HISTORY_SEARCH_BINDING) return prompt_allowed;
+    if (std::ranges::contains(CONTEXT_BINDINGS, command, &ContextBinding::action)) {
+      return prompt_allowed && !prompt_history_.searching();
+    }
     return command == ESCAPE_BINDING ? escape_allowed : local_allowed || command == "quit";
   };
   const auto first = std::exchange(pending_key_, {});
   const auto sequence = first.empty() ? stroke : first + " " + stroke;
-  if (const auto binding = keybindings_.find(sequence); binding != keybindings_.end() && available(binding->second)) {
-    if (binding->second == HISTORY_SEARCH_BINDING) {
-      if (!prompt_history_.search_previous(draft_, cursor_)) binding_notice_ = "No sent prompts to search";
-      return true;
-    }
+  const auto binding = keybindings_.find(sequence);
+  if (binding != keybindings_.end() && binding->second == REDRAW_BINDING) {
+    std::cout << "\033[0m\033[2J\033[H";
+    return true;
+  }
+  if (!stroke.empty() || event.is_character() || event == Event::Escape) binding_notice_.clear();
+  if (binding != keybindings_.end() && available(binding->second)) {
     if (binding->second == ESCAPE_BINDING) {
       event = Event::Escape;
       return false;
     }
     const auto command = std::ranges::find(LOCAL_COMMANDS, binding->second, &CommandSuggestion::name);
-    if (command->accepts_argument) {
+    if (command == LOCAL_COMMANDS.end()) {
+      run_prompt_binding(binding->second);
+    } else if (command->accepts_argument) {
       open_palette(binding->second + " ");
     } else {
       run_local_command(command->name, {});
@@ -411,14 +460,11 @@ bool Tui::handle(Event event) {
     const auto newline = draft_.find('\n', position);
     const auto end = std::min(draft_.size(), newline);
     if (event == Event::CtrlA) {
-      const auto previous = position == 0 ? std::string::npos : draft_.rfind('\n', position - 1);
-      cursor_ = previous == std::string::npos ? 0 : static_cast<int>(previous + 1);
+      cursor_ = static_cast<int>(line_start(draft_, position));
     } else if (event == Event::CtrlE) {
       cursor_ = static_cast<int>(end);
     } else {
-      const auto length = end == position && newline != std::string::npos ? 1 : end - position;
-      kill_buffer_ = draft_.substr(position, length);
-      draft_.erase(position, length);
+      kill_draft(position, end + (end == position && newline != std::string::npos ? 1 : 0));
     }
     return true;
   }

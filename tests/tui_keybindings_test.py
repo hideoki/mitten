@@ -2,6 +2,7 @@ import json
 import os
 from pathlib import Path
 import pty
+import re
 import signal
 import sys
 from tempfile import TemporaryDirectory
@@ -23,8 +24,10 @@ def agent():
             prompt = request["params"]["prompt"]
             prompts.append("".join(part["text"] for part in prompt))
             Path("prompts.json").write_text(json.dumps(prompts), encoding="utf-8")
-            update = {"sessionUpdate": "agent_message_chunk",
-                      "content": {"type": "text", "text": f"Received prompt {len(prompts)}"}}
+            reply = f"Received prompt {len(prompts)}"
+            if prompts[-1] == "scroll fixture":
+                reply += "\n" + "\n".join(f"scroll-marker-{i:03}" for i in range(60))
+            update = {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": reply}}
             print(json.dumps({"jsonrpc": "2.0", "method": "session/update",
                               "params": {"sessionId": "keybindings-test", "update": update}}))
             result = {"stopReason": "end_turn"}
@@ -78,6 +81,24 @@ def test(executable):
             send(b"help\n", b"help")
             send(b"\r", b"Local commands (M-x)")
             send(b"\x07", b"Type a prompt")
+
+            send("lost\x15kept\nnaïve foo.bar\x17!\x19\x01\x1bd\x05\na two\x01\x1bd\x05+\x19\r".encode(),
+                 b"Received prompt 5")
+            fifth = "kept\n foo.!bar\n two+a"
+            submitted([first, second, third, second, fifth])
+
+            send(b"scroll fixture\r", b"scroll-marker-059")
+            send(b"redraw draft", b"redraw draft")
+            before = send(b"\x1b[5~", b"M-> follow new output")
+            after = send(b"\x0c", b"M-> follow new output")
+            assert b"\x1b[2J\x1b[H" in after, after
+            assert b"redraw draft" in after, after
+
+            def markers(output):
+                frame = next(part for part in output.split(b"\0") if b"M-> follow new output" in part)
+                return re.findall(rb"scroll-marker-\d{3}", frame)
+
+            assert markers(before) and markers(before) == markers(after), (before, after)
             send(b"\x18\x03", b"\x1b[?1049l")
         except BaseException:
             os.kill(child, signal.SIGKILL)
