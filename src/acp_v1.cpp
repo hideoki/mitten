@@ -281,7 +281,10 @@ bool Session::stage_open_update(SessionUpdate update) {
 }
 
 void Session::reject_open(std::string reason) {
-  if (pending_ && !cancel_elicitations(pending_, restoring_ || session_id_.empty())) return;
+  if (pending_) {
+    cancel_permissions();
+    if (!pending_ || !cancel_elicitations(pending_, restoring_ || session_id_.empty())) return;
+  }
   // The manager still needs the wire response to release the opening slot.
   pending_.reset();
   if (restoring_ || (session_id_.empty() && !session_closed_)) {
@@ -925,9 +928,12 @@ void Session::on_response(const rpc::Incoming& message) {
   }
 }
 
-void Session::transport_error() { disconnected("Could not send a JSON-RPC message to the agent"); }
+void Session::transport_error() {
+  // A rejected send can still be followed by the outstanding open response.
+  disconnected("Could not send a JSON-RPC message to the agent", opening() ? pending_ : std::nullopt);
+}
 
-void Session::disconnected(std::string reason) {
+void Session::disconnected(std::string reason, std::optional<rpc::Id> keep_request) {
   if (v1_prompt_) mark_uncertain(std::move(*std::exchange(v1_prompt_, {})));
   for (auto& [id, prompt] : v2_prompts_) mark_uncertain(std::move(prompt.submission));
   v2_prompts_.clear();
@@ -936,7 +942,7 @@ void Session::disconnected(std::string reason) {
   state_ = State::Failed;
   status_ = "Disconnected";
   pending_.reset();
-  connection_->clear_pending(handle_);
+  connection_->clear_pending(handle_, keep_request);
   initial_settings_.clear();
   pending_recent_sessions_.reset();
   pending_catalog_.reset();

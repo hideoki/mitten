@@ -300,6 +300,7 @@ TEST(SessionManager, SettlesLaterOpensAfterAManualReopenExceedsTheReplayLimit) {
     printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{}}'
     IFS= read -r load_b
     case "$load_b" in *'"method":"session/load"'*'"sessionId":"b"'*) ;; *) exit 3 ;; esac
+    printf '%s\n' '{"jsonrpc":"2.0","id":"permission-b","method":"session/request_permission","params":{"sessionId":"b","toolCall":{"toolCallId":"replay-tool","title":"Replay permission"},"options":[{"optionId":"allow","name":"Allow","kind":"allow_once"}]}}'
     printf '%s\n' '{"jsonrpc":"2.0","id":"replay-b","method":"elicitation/create","params":{"requestId":3,"mode":"form","message":"Replay B?","requestedSchema":{"type":"object"}}}'
     IFS= read -r answer
     printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"b","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Discarded replay B"}}}}'
@@ -308,16 +309,21 @@ TEST(SessionManager, SettlesLaterOpensAfterAManualReopenExceedsTheReplayLimit) {
       printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"b","update":{}}}'
       i=$((i+1))
     done
+    IFS= read -r cancelled
+    case "$cancelled" in *'"id":"permission-b"'*'"outcome":{"outcome":"cancelled"}'*) ;; *) exit 4 ;; esac
     IFS= read -r prompt
-    case "$prompt" in *'"method":"session/prompt"'*'"sessionId":"a"'*) ;; *) exit 4 ;; esac
+    case "$prompt" in *'"method":"session/prompt"'*'"sessionId":"a"'*) ;; *) exit 5 ;; esac
     printf '%s\n' '{"jsonrpc":"2.0","id":3,"result":{}}'
     printf '%s\n' '{"jsonrpc":"2.0","id":4,"result":{"stopReason":"end_turn"}}'
     IFS= read -r next
-    case "$next" in *'"method":"session/new"'*'"cwd":"/c"'*) ;; *) exit 5 ;; esac
+    case "$next" in *'"method":"session/new"'*'"cwd":"/c"'*) ;; *) exit 6 ;; esac
     printf '%s\n' '{"jsonrpc":"2.0","id":3,"result":{}}'
     printf '%s\n' '{"jsonrpc":"2.0","id":5,"result":{"sessionId":"c"}}'
     while IFS= read -r line; do :; done
-  )"}, {}, {}, "fixture"};
+  )"},
+                                 {},
+                                 {},
+                                 "fixture"};
   for (bool queue_before_overflow : {true, false}) {
     SCOPED_TRACE(queue_before_overflow);
     SessionManager manager({{"/bin/sh", "-c", original}, {}, {}, "fixture"}, "/a", {}, {}, false);
@@ -333,6 +339,7 @@ TEST(SessionManager, SettlesLaterOpensAfterAManualReopenExceedsTheReplayLimit) {
     ASSERT_TRUE(manager.reopen(manager.snapshot(*b)->target()));
     const auto asking = wait_for_snapshot(manager, [](const auto& s) { return s.form() != nullptr; }, *b);
     ASSERT_TRUE(asking && asking->elicitation_sequence());
+    ASSERT_TRUE(asking->permission() && asking->permission_sequence());
 
     SessionHandle c{};
     const auto queue_c = [&] {
@@ -346,6 +353,22 @@ TEST(SessionManager, SettlesLaterOpensAfterAManualReopenExceedsTheReplayLimit) {
                                            acp_v1::FormAction::Accept, acp_v1::FormValues{}));
     const auto failed = wait_for_snapshot(manager, [](const auto& s) { return s.state() == State::Failed; }, *b);
     ASSERT_TRUE(failed);
+    EXPECT_FALSE(failed->permission());
+    EXPECT_FALSE(failed->permission_sequence());
+    const auto stale = manager.choose_permission(failed->target(), *asking->permission_sequence(), 0);
+    ASSERT_FALSE(stale);
+    EXPECT_EQ(stale.error(), "This permission request is no longer pending.");
+
+    const auto history = manager.command(failed->target(), [](const auto& s) { return s.transcript(); });
+    ASSERT_TRUE(history);
+    ASSERT_FALSE(history->entries().empty());
+    EXPECT_EQ(std::get<Message>(history->entries().front()).text, "Retained history B");
+    EXPECT_EQ(std::get<Message>(history->entries().back()).text,
+              "Session updates exceeded the buffer limit before the agent confirmed the session.");
+    if (queue_before_overflow) {
+      ASSERT_TRUE(manager.close(failed->target()));
+      EXPECT_FALSE(manager.snapshot(*b));
+    }
     if (!queue_before_overflow) queue_c();
     ASSERT_NE(c, 0u);
     ASSERT_TRUE(manager.command(restored->target(), [](auto& s) { return s.submit("Release"); }).value_or(false));
@@ -354,13 +377,12 @@ TEST(SessionManager, SettlesLaterOpensAfterAManualReopenExceedsTheReplayLimit) {
     EXPECT_EQ(opened->session_id(), "c");
     EXPECT_EQ(opened->target().generation, restored->target().generation);
     EXPECT_EQ(manager.snapshot()->session_id(), "a");
-    EXPECT_EQ(manager.snapshot(*b)->state(), State::Failed);
-    const auto history = manager.command(failed->target(), [](const auto& s) { return s.transcript(); });
-    ASSERT_TRUE(history);
-    ASSERT_FALSE(history->entries().empty());
-    EXPECT_EQ(std::get<Message>(history->entries().front()).text, "Retained history B");
-    EXPECT_EQ(std::get<Message>(history->entries().back()).text,
-              "Session updates exceeded the buffer limit before the agent confirmed the session.");
+    if (!queue_before_overflow) {
+      ASSERT_TRUE(manager.snapshot(*b));
+      EXPECT_EQ(manager.snapshot(*b)->state(), State::Failed);
+      ASSERT_TRUE(manager.close(failed->target()));
+      EXPECT_FALSE(manager.snapshot(*b));
+    }
   }
 }
 

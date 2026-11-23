@@ -295,8 +295,10 @@ const AgentConnection::PendingRpc* AgentConnection::pending(const rpc::Id& id) c
   return entry == pending_.end() ? nullptr : &entry->second;
 }
 
-void AgentConnection::clear_pending(SessionHandle owner) {
-  std::erase_if(pending_, [owner](const auto& entry) { return entry.second.owner == owner; });
+void AgentConnection::clear_pending(SessionHandle owner, const std::optional<rpc::Id>& keep_request) {
+  std::erase_if(pending_, [owner, &keep_request](const auto& entry) {
+    return entry.second.owner == owner && entry.first != keep_request;
+  });
 }
 
 std::optional<AgentConnection::PendingRpc> AgentConnection::take_response(const std::optional<rpc::Id>& id) {

@@ -105,7 +105,7 @@ public:
   std::expected<void, std::string> answer_elicitation(std::uint64_t sequence, FormAction action,
                                                       std::optional<FormValues> values);
   void receive(std::string_view line);
-  void disconnected(std::string reason);
+  void disconnected(std::string reason, std::optional<rpc::Id> keep_request = {});
 
   State state() const { return state_; }
   std::string_view status() const { return status_; }
