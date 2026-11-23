@@ -285,9 +285,10 @@ state the agent reports after replay.
 ## Close a buffer or remove saved history
 
 Use `C-x k` or `M-x close-session` to close an idle buffer. Confirm if it
-has an unsent draft or queued attachments. With remote close support the
-agent can release the live session. Otherwise Mitten detaches the buffer
-locally and the shared agent may retain it. Closing a dedicated buffer
+has an unsent draft or queued attachments. With remote close support,
+the draft is read-only while Mitten waits for the agent to close that buffer.
+Mitten detaches the buffer locally when the agent lacks remote close support,
+and the shared agent may retain the session. Closing a dedicated buffer
 also stops its child. Saved history stays available for reopening when
 the agent supports it.
 
@@ -319,7 +320,9 @@ children running.
 
 Use `M-x restart-agent new` to restart and open a fresh buffer. The existing
 buffers on the restarted connection remain readable. Changes to
-`connection-mode` apply to newly started children.
+`connection-mode` apply to newly started children. From the empty welcome
+screen, either restart command starts a fresh session in the startup
+directory using the reloaded preset.
 
 ## Session settings
 

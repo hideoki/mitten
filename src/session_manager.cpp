@@ -95,12 +95,13 @@ SessionManager::Buffer::Buffer(SessionHandle handle, std::shared_ptr<Connection>
 SessionManager::SessionManager(AgentCommand command, std::string cwd, std::string resume_id,
                                std::string protocol_log_path, bool prefer_v2)
     : command_(std::move(command)),
+      startup_cwd_(std::move(cwd)),
       protocol_log_path_(std::move(protocol_log_path)),
       prefer_v2_(prefer_v2),
       primary_handle_(next_handle()) {
   auto connection = make_connection(command_);
   const auto entry =
-      buffers_.try_emplace(primary_handle_, primary_handle_, connection, std::move(cwd), std::move(resume_id)).first;
+      buffers_.try_emplace(primary_handle_, primary_handle_, connection, startup_cwd_, std::move(resume_id)).first;
   publish(entry->second);
   executor_ = std::thread([this] { run(); });
 }
@@ -110,12 +111,9 @@ SessionManager::~SessionManager() { shutdown(); }
 void SessionManager::start(bool terminal_auth) {
   post([this, terminal_auth] {
     auto& buffer = buffers_.at(primary_handle_);
-    auto& connection = *buffer.connection;
-    if (connection.active) return;
+    if (buffer.connection->active) return;
     terminal_auth_ = terminal_auth;
-    start_transport(connection);
-    connection.opening = primary_handle_;
-    buffer.session.start(terminal_auth);
+    start_open(buffer, terminal_auth);
     publish(buffer);
   });
 }
@@ -478,22 +476,30 @@ std::expected<SessionHandle, std::string> SessionManager::reserve_open(const Age
     if (const auto existing = find_saved_buffer(agent, *saved, connection.get())) return *existing;
   }
   if (connection && connection->transition) return std::unexpected("The agent connection is changing.");
-  const bool initialize = !connection;
-  if (!connection) connection = make_connection(command);
+  if (!connection) return open_on_new_connection(command, std::move(cwd), saved);
   const auto handle = next_handle();
-  const auto entry = buffers_.try_emplace(handle, handle, connection, std::move(cwd), std::string{}).first;
-  if (initialize) {
-    auto& buffer = entry->second;
-    connection->opening = handle;
-    if (saved) buffer.session.prepare_reopen(connection->protocol, *saved, connection->command.session);
-    start_transport(*connection);
-    buffer.session.start(terminal_auth_);
-    publish(buffer);
-  } else {
-    connection->pending_opens.push_back({handle, std::move(saved)});
-    publish(entry->second);
-    start_next_open(*connection);
-  }
+  auto& buffer = buffers_.try_emplace(handle, handle, connection, std::move(cwd), std::string{}).first->second;
+  connection->pending_opens.push_back({handle, std::move(saved)});
+  publish(buffer);
+  start_next_open(*connection);
+  return handle;
+}
+
+void SessionManager::start_open(Buffer& buffer, bool terminal_auth) {
+  auto& connection = *buffer.connection;
+  connection.opening = buffer.target.handle;
+  start_transport(connection);
+  buffer.session.start(terminal_auth);
+}
+
+SessionHandle SessionManager::open_on_new_connection(const AgentCommand& command, std::string cwd,
+                                                     const std::optional<acp_v1::SessionInfo>& saved) {
+  auto connection = make_connection(command);
+  const auto handle = next_handle();
+  auto& buffer = buffers_.try_emplace(handle, handle, connection, std::move(cwd), std::string{}).first->second;
+  if (saved) buffer.session.prepare_reopen(connection->protocol, *saved, connection->command.session);
+  start_open(buffer, terminal_auth_);
+  publish(buffer);
   return handle;
 }
 

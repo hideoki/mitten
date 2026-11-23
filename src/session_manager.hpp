@@ -254,7 +254,10 @@ private:
   void update_routes(Buffer& buffer);
   void command_applied(SessionHandle handle);
   void publish_changed();
+  void start_open(Buffer& buffer, bool terminal_auth);
   void start_next_open(Connection& connection);
+  SessionHandle open_on_new_connection(const AgentCommand& command, std::string cwd,
+                                       const std::optional<acp_v1::SessionInfo>& saved = {});
   std::expected<SessionHandle, std::string> reserve_open(const AgentCommand& command, std::string cwd,
                                                          std::optional<acp_v1::SessionInfo> saved);
   std::optional<SessionHandle> find_saved_buffer(const AgentIdentity& agent, const acp_v1::SessionInfo& saved,
@@ -267,6 +270,7 @@ private:
   Buffer* find_remote(const Connection& connection, std::string_view id);
 
   AgentCommand command_;
+  const std::string startup_cwd_;
   const std::string protocol_log_path_;
   const bool prefer_v2_;
   const SessionHandle primary_handle_;

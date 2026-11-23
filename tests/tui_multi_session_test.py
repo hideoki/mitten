@@ -66,6 +66,7 @@ def agent():
     catalog_auth = None
     catalog_url = None
     catalog_signed_in = False
+    delayed_close = None
     received = b""
 
     def send(message):
@@ -184,7 +185,10 @@ def agent():
                         send({"id": request["id"], "error": {"code": -32010, "message": "One session per child"}})
                         continue
                     session = params.get("sessionId") or ids[Path(params["cwd"]).name]
-                    if session == "C" and (root / "fail-open").exists():
+                    if (root / "auth-first-open").exists():
+                        (root / "auth-first-open").unlink()
+                        send({"id": request["id"], "error": {"code": -32000, "message": "Sign in first"}})
+                    elif session == "C" and (root / "fail-open").exists():
                         send({"id": request["id"], "error": {"code": -32010, "message": "Opening C refused"}})
                     elif session == "C" and (root / "delay-load").exists():
                         load = request
@@ -204,8 +208,11 @@ def agent():
                         prompt_b = request
                         message("B", "Job B started")
                 elif method == "session/close":
-                    sessions.discard(params["sessionId"])
-                    reply(request, {})
+                    if params["sessionId"] == "A" and (root / "hold-close").exists():
+                        delayed_close = request
+                    else:
+                        sessions.discard(params["sessionId"])
+                        reply(request, {})
                 elif method == "session/cancel":
                     pass
                 else:
@@ -229,6 +236,15 @@ def agent():
             open_session(load, "C")
             record(root, {"method": "mock/loaded", "session": "C"})
             load = None
+        if delayed_close and (root / "release-close").exists():
+            (root / "release-close").unlink()
+            if (root / "reject-close").exists():
+                send({"id": delayed_close["id"], "error": {"code": -32603, "message": "Close refused"}})
+            else:
+                sessions.discard(delayed_close["params"]["sessionId"])
+                reply(delayed_close, {})
+            record(root, {"method": "mock/close-replied", "request": delayed_close["id"]})
+            delayed_close = None
 
 
 def edit(file):
@@ -646,6 +662,100 @@ def catalog_interactions(executable):
             tty.cleanup()
 
 
+def welcome_restart(executable):
+    for restart, mode in (("restart-agent", "per-session"), ("restart-agent new", "shared")):
+        with TemporaryDirectory(prefix="mitten-welcome-restart-") as temporary:
+            root = Path(temporary).resolve()
+            setup(root)
+            write_preset(root, "shared" if mode == "per-session" else "per-session")
+            if mode == "per-session":
+                (root / "auth-first-open").touch()
+            tty = Terminal(executable, root, preset=True)
+            try:
+                original = watch(root, "session/new")
+                if mode == "per-session":
+                    tty.wait("Authentication required")
+                    tty.send(b"\x18k")
+                    tty.wait("No open sessions")
+                    tty.cmd("new-session")
+                    tty.wait("Ready")
+                    reopened = watch(root, "session/new", lambda e: e["id"] > original["id"])
+                    assert reopened["pid"] == original["pid"], reopened
+                else:
+                    tty.wait("Ready")
+                tty.send(b"\x18k")
+                tty.wait("No open sessions")
+
+                (root / "mitten" / "config.yml").write_text("agents: [broken", encoding="utf-8")
+                tty.cmd(restart)
+                tty.wait("Could not reload the agent preset")
+                assert len([e for e in records(root) if e.get("method") == "initialize"]) == 1
+                write_preset(root, mode)
+                tty.cmd(restart)
+                tty.wait("Ready")
+                fresh = watch(root, "session/new", lambda e: e["pid"] != original["pid"])
+                assert fresh["params"]["cwd"] == str(root / FIRST), fresh
+                eventually(lambda: exited(original["pid"]))
+
+                tty.cmd("new-session ../second folder")
+                second = watch(root, "session/new", lambda e: e["params"]["cwd"] == str(root / SECOND))
+                assert (fresh["pid"] == second["pid"]) == (mode == "shared"), (fresh, second)
+                tty.close()
+            finally:
+                tty.cleanup()
+
+
+def pending_close(executable):
+    with TemporaryDirectory(prefix="mitten-pending-close-") as temporary:
+        root = Path(temporary).resolve()
+        setup(root)
+        (root / "hold-close").touch()
+        (root / "reject-close").touch()
+        tty = Terminal(executable, root)
+        try:
+            tty.wait("Ready")
+            tty.cmd("new-session ../second folder")
+            tty.wait("/second folder")
+            tty.switch(b"\x1b[A")
+            tty.wait("/first")
+            tty.send(b"\x18k")
+            tty.wait("Closing session")
+            first = watch(root, "session/close")
+            assert first["params"]["sessionId"] == "A", first
+            tty.send(b"blocked first draft\r")
+            tty.switch(b"\x1b[B")
+            tty.send(b"Editable B draft")
+            buffer_b = tty.wait("Editable B draft")
+            assert b"blocked first draft" not in buffer_b, buffer_b[-3500:]
+
+            (root / "release-close").touch()
+            watch(root, "mock/close-replied", lambda e: e["request"] == first["id"])
+            tty.switch(b"\x1b[A")
+            tty.wait("Close refused")
+            tty.send(b"Editable A draft")
+            buffer_a = tty.wait("Editable A draft")
+            assert b"blocked first draft" not in buffer_a, buffer_a[-3500:]
+            tty.send(b"\x01\x0b")
+            (root / "reject-close").unlink()
+            tty.send(b"\x18k")
+            tty.wait("Closing session")
+            second = watch(root, "session/close", lambda e: e["id"] > first["id"])
+            tty.send(b"blocked final draft\r")
+            tty.switch(b"\x1b[B")
+            buffer_b = tty.wait("Editable B draft")
+            assert b"blocked final draft" not in buffer_b, buffer_b[-3500:]
+
+            (root / "release-close").touch()
+            watch(root, "mock/close-replied", lambda e: e["request"] == second["id"])
+            tty.send(b"\r")
+            prompt = watch(root, "session/prompt")
+            assert prompt["params"]["sessionId"] == "B", prompt
+            assert prompt["params"]["prompt"] == [{"type": "text", "text": "Editable B draft"}], prompt
+            tty.close()
+        finally:
+            tty.cleanup()
+
+
 def matrix(executable, version, mode):
     with TemporaryDirectory(prefix=f"mitten-v{version}-{mode}-") as temporary:
         root = Path(temporary).resolve()
@@ -743,6 +853,10 @@ if __name__ == "__main__":
         catalog_isolation(sys.argv[1])
     elif len(sys.argv) > 2 and sys.argv[2] == "catalog-interactions":
         catalog_interactions(sys.argv[1])
+    elif len(sys.argv) > 2 and sys.argv[2] == "welcome-restart":
+        welcome_restart(sys.argv[1])
+    elif len(sys.argv) > 2 and sys.argv[2] == "pending-close":
+        pending_close(sys.argv[1])
     else:
         shared_tui(sys.argv[1])
         overrides_and_empty(sys.argv[1])

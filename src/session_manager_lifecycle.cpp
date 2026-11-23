@@ -127,11 +127,23 @@ void SessionManager::bind_buffer(Buffer& buffer, std::shared_ptr<Connection> con
 
 std::expected<SessionHandle, std::string> SessionManager::restart(SessionTarget target, AgentCommand command,
                                                                   std::string resume_id, bool terminal_auth) {
+  if (command.argv.empty() || command.argv.front().empty()) return std::unexpected("The agent command is empty.");
+  if (!target.handle) {
+    return dispatch([this, command = std::move(command), terminal_auth]() mutable {
+      if (const auto previous = find_shared_connection(identity(command_));
+          previous &&
+          std::ranges::none_of(buffers_, [&](const auto& entry) { return entry.second.connection == previous; })) {
+        retire_connection(*previous);
+      }
+      command_ = std::move(command);
+      terminal_auth_ = terminal_auth;
+      return open_on_new_connection(command_, startup_cwd_);
+    });
+  }
   auto reply = execute(
       target,
       [this, command = std::move(command), resume_id = std::move(resume_id),
        terminal_auth](Buffer& buffer) mutable -> std::expected<SessionHandle, std::string> {
-        if (command.argv.empty() || command.argv.front().empty()) return std::unexpected("The agent command is empty.");
         if (auto busy = busy_buffer(buffer)) return std::unexpected(std::move(*busy));
         if (!resume_id.empty()) {
           if (identity(command) != buffer.identity) {
@@ -151,20 +163,15 @@ std::expected<SessionHandle, std::string> SessionManager::restart(SessionTarget 
         retire_connection(*previous);
         command_ = std::move(command);
         terminal_auth_ = terminal_auth;
-        auto connection = make_connection(command_);
-        auto* target_buffer = &buffer;
+        auto handle = buffer.target.handle;
         if (saved.session_id.empty()) {
-          const auto handle = next_handle();
-          target_buffer = &buffers_.try_emplace(handle, handle, connection, saved.cwd, std::string{}).first->second;
+          handle = open_on_new_connection(command_, std::move(saved.cwd));
         } else {
+          auto connection = make_connection(command_);
           bind_buffer(buffer, connection);
           buffer.session.prepare_reopen(connection->protocol, saved, connection->command.session);
+          start_open(buffer, terminal_auth);
         }
-        const auto handle = target_buffer->target.handle;
-        connection->opening = handle;
-        start_transport(*connection);
-        target_buffer->session.start(terminal_auth);
-        changed_.insert(handle);
         publish_changed();
         return handle;
       });
@@ -199,9 +206,7 @@ std::expected<void, std::string> SessionManager::reopen(SessionTarget target, bo
       connection = make_connection(command);
       bind_buffer(buffer, connection);
       buffer.session.prepare_reopen(connection->protocol, saved, connection->command.session);
-      connection->opening = buffer.target.handle;
-      start_transport(*connection);
-      buffer.session.start(terminal_auth);
+      start_open(buffer, terminal_auth);
     }
     return {};
   });

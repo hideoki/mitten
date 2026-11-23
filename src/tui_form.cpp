@@ -129,7 +129,7 @@ Tui::FormEditor* Tui::active_form_editor() {
   if (auto* interaction = interaction_view(); interaction && interaction->form_editor) {
     return &*interaction->form_editor;
   }
-  if (session_browser_) return nullptr;
+  if (session_browser_ || client_->state() == State::ClosingSession) return nullptr;
   if (view_->directory_editor) return &view_->directory_editor->editor;
   return view_->snippet_editor ? &view_->snippet_editor->form : nullptr;
 }

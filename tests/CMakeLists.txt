@@ -67,6 +67,16 @@ if(Python3_Interpreter_FOUND)
             "$<TARGET_FILE:mitten>" catalog-interactions)
     set_tests_properties(Mitten.MultiSession.CatalogInteractions PROPERTIES TIMEOUT 30)
 
+    add_test(NAME Mitten.MultiSession.WelcomeRestart
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_multi_session_test.py"
+            "$<TARGET_FILE:mitten>" welcome-restart)
+    set_tests_properties(Mitten.MultiSession.WelcomeRestart PROPERTIES TIMEOUT 30)
+
+    add_test(NAME Mitten.MultiSession.PendingClose
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_multi_session_test.py"
+            "$<TARGET_FILE:mitten>" pending-close)
+    set_tests_properties(Mitten.MultiSession.PendingClose PROPERTIES TIMEOUT 30)
+
     foreach(version IN ITEMS 1 2)
         foreach(mode IN ITEMS shared per-session)
             add_test(NAME Mitten.MultiSession.Matrix.v${version}.${mode}

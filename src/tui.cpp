@@ -118,8 +118,9 @@ void Tui::restart_agent(std::string_view argument) {
     return;
   }
 
-  const auto resume_id =
-      argument == "new" ? std::string{} : restart_session_.value_or(std::string(client_->session_id()));
+  const auto resume_id = !active_handle_ || argument == "new"
+                             ? std::string{}
+                             : restart_session_.value_or(std::string(client_->session_id()));
   const auto restarted = manager_.restart(client_->target(), *command, resume_id, terminal_auth_available(*command));
   if (!restarted) {
     say(restarted.error());

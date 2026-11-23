@@ -334,7 +334,8 @@ Element Tui::render() {
   const auto* editor = active_form_editor();
   const bool auth_review = interaction && interaction->auth_review;
   const bool choosing_buffer = buffer_picker_ || close_confirmation_;
-  const bool modal = choosing_buffer || permission || url || editor || auth_review || session_browser_ ||
+  const bool closing = client_->state() == State::ClosingSession;
+  const bool modal = closing || choosing_buffer || permission || url || editor || auth_review || session_browser_ ||
                      view_->config_browser || view_->tool_browser || view_->link_browser || help_view_;
   const bool palette = palette_open_ && !modal;
   const auto matches = modal || view_->prompt_history.searching() ? std::vector<CommandSuggestion>{}
@@ -359,6 +360,7 @@ Element Tui::render() {
                      : editor                ? render_form(width, *editor)
                      : auth_review           ? render_auth_review(width)
                      : session_browser_      ? render_sessions(width)
+                     : closing               ? view_->transcript.render(width, pane_height_, false)
                      : view_->config_browser ? render_config()
                      : view_->tool_browser   ? render_tools(width)
                      : view_->link_browser   ? render_links(width)
@@ -460,6 +462,7 @@ std::string Tui::view_hint(bool palette) {
     return interaction->auth_review->reviewed ? "y run sign-in · Esc cancel · PgUp/PgDn scroll"
                                                : "PgDn review sign-in · Esc cancel";
   }
+  if (client_->state() == State::ClosingSession) return {};
   if (view_->config_browser) {
     if (view_->config_browser->choice) {
       return std::format("↑/↓ select · Enter apply · {} {}", escape, view_->config_browser->direct ? "close" : "back");

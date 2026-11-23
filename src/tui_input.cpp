@@ -416,7 +416,8 @@ bool Tui::handle(Event event) {
   const auto* url = next ? next->url_elicitation() : nullptr;
   auto* editor = active_form_editor();
   const bool auth_review = interaction && interaction->auth_review;
-  const bool modal = buffer_picker_ || close_confirmation_ || permission || url || editor || auth_review ||
+  const bool closing = client_->state() == State::ClosingSession;
+  const bool modal = closing || buffer_picker_ || close_confirmation_ || permission || url || editor || auth_review ||
                      session_browser_ || view_->config_browser || view_->tool_browser || view_->link_browser ||
                      help_view_;
   const bool prompt = !modal && !palette_open_ && !view_->transcript.selecting_details();
@@ -452,6 +453,7 @@ bool Tui::handle(Event event) {
     handle_sessions(event);
     return true;
   }
+  if (closing && !permission) return true;
   if (view_->config_browser && !permission) {
     handle_config(event);
     return true;
