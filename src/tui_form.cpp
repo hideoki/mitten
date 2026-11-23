@@ -126,19 +126,24 @@ void Tui::handle_form_edit(const Event& event, FormEditor& editor, const FormFie
 }
 
 Tui::FormEditor* Tui::active_form_editor() {
-  if (view_->form_editor) return &*view_->form_editor;
+  if (auto* interaction = interaction_view(); interaction && interaction->form_editor) {
+    return &*interaction->form_editor;
+  }
+  if (session_browser_) return nullptr;
   if (view_->directory_editor) return &view_->directory_editor->editor;
   return view_->snippet_editor ? &view_->snippet_editor->form : nullptr;
 }
 
-const ElicitationForm& Tui::active_form() const {
-  if (view_->form_editor) return *client_->form();
+const ElicitationForm& Tui::active_form() {
+  if (auto* interaction = interaction_view(); interaction && interaction->form_editor) {
+    return *interaction->snapshot->form();
+  }
   if (view_->directory_editor) return view_->directory_editor->form;
   return view_->snippet_editor->snippet.form;
 }
 
 void Tui::finish_form(FormEditor& editor, FormAction action) {
-  if (view_->form_editor) {
+  if (auto* interaction = interaction_view(); interaction && interaction->form_editor) {
     if (const auto result = answer_elicitation(action, editor.values); !result) editor.error = result.error();
     return;
   }
@@ -215,7 +220,7 @@ void Tui::handle_form(const Event& event, FormEditor& editor) {
 
 void Tui::handle_url(const Event& event, const acp_v1::UrlElicitation& request) {
   const auto page = std::max(1, pane_height_ - 1);
-  auto& review = view_->url_review;
+  auto& review = interaction_view()->url_review;
   if (event == Event::PageUp) review.top = std::max(0, review.top - page);
   if (event == Event::PageDown) review.top = std::min(review.bottom, review.top + page);
   std::optional<FormAction> action;
@@ -231,13 +236,14 @@ void Tui::handle_url(const Event& event, const acp_v1::UrlElicitation& request) 
     action = FormAction::Accept;
   }
   if (action) {
-    if (const auto result = answer_elicitation(*action, std::nullopt); !result) say(result.error());
+    if (const auto result = answer_elicitation(*action, std::nullopt); !result) review.error = result.error();
   }
 }
 
 Element Tui::render_url(int width, const acp_v1::UrlElicitation& request) {
+  auto& interaction = *interaction_view();
   std::vector<Row> rows;
-  wrap(rows, "Browser request from " + agent_name(), width, ACCENT, true);
+  wrap(rows, "Browser request from " + agent_name(*interaction.snapshot), width, ACCENT, true);
   wrap(rows, request.message, width);
   wrap(rows, request.host, width, ACCENT, true, "Host  ");
   wrap(rows, request.url, width, Color::Default, false, "URL   ");
@@ -247,7 +253,7 @@ Element Tui::render_url(int width, const acp_v1::UrlElicitation& request) {
   if (host.starts_with("xn--") || host.contains(".xn--")) {
     wrap(rows, "This hostname contains Punycode. Check the destination carefully.", width, ATTENTION);
   }
-  auto& review = view_->url_review;
+  auto& review = interaction.url_review;
   const auto height = std::max(1, pane_height_ - !review.error.empty());
   review.bottom = last_page(rows.size(), height);
   review.top = std::clamp(review.top, 0, review.bottom);
@@ -259,9 +265,10 @@ Element Tui::render_url(int width, const acp_v1::UrlElicitation& request) {
 
 Element Tui::render_form(int width, const FormEditor& editor) {
   const auto& form = active_form();
-  const bool snippet = !view_->form_editor;
+  const auto* interaction = interaction_view();
+  const bool snippet = !interaction->form_editor;
   std::vector<Row> rows;
-  wrap(rows, snippet ? "Prompt snippet" : "Question from " + agent_name(), width, ACCENT, true);
+  wrap(rows, snippet ? "Prompt snippet" : "Question from " + agent_name(*interaction->snapshot), width, ACCENT, true);
   wrap(rows, form.message, width);
   int selection = static_cast<int>(rows.size());
   const bool editing_text = editor.mode == FormEditor::Mode::Text;

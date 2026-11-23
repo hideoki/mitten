@@ -261,6 +261,10 @@ queries you dismissed or replaced. An entry that is already open
 selects its buffer. For a saved entry, Mitten uses the reported directory
 and asks for it when an all-directory entry omits it.
 
+From the empty welcome screen, Mitten starts a temporary agent to list
+saved sessions. You can answer its questions or choose a sign-in method
+in the catalog. Leaving the catalog stops the temporary agent.
+
 Run `M-x status` in a buffer to see its session ID. To reopen it at startup,
 run Mitten from the session's working directory with the same agent.
 

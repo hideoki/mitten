@@ -29,6 +29,7 @@ public:
   std::string_view session_id() const { return session_id_; }
   int protocol_version() const { return protocol_version_; }
   bool catalog_only() const { return catalog_only_; }
+  bool has_catalog_question() const { return has_catalog_question_; }
   bool can_submit() const { return can_submit_; }
   bool can_cancel() const { return can_cancel_; }
   bool can_delete_sessions() const { return can_delete_sessions_; }
@@ -68,6 +69,7 @@ private:
   std::string session_id_;
   int protocol_version_ = 1;
   bool catalog_only_ = false;
+  bool has_catalog_question_ = false;
   bool can_submit_ = false;
   bool can_cancel_ = false;
   bool can_delete_sessions_ = false;

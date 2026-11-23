@@ -77,6 +77,9 @@ public:
   std::expected<rpc::Id, std::string> list_sessions(bool all, const std::optional<std::string>& cursor = {},
                                                   std::string_view directory = {});
   void cancel_catalog(const rpc::Id& query);
+  bool has_catalog_question() const {
+    return pending_catalog_ && !elicitations_.empty() && elicitations_.front().request_scope == pending_catalog_;
+  }
   bool list_recent_sessions();
   std::optional<std::vector<SessionInfo>> take_recent_sessions();
   bool new_session();

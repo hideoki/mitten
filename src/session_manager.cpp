@@ -44,6 +44,7 @@ SessionSnapshot::SessionSnapshot(SessionTarget target, std::uint64_t revision, c
       session_id_(session.session_id()),
       protocol_version_(session.protocol_version()),
       catalog_only_(catalog_only),
+      has_catalog_question_(session.has_catalog_question()),
       can_submit_(session.can_submit()),
       can_cancel_(session.can_cancel()),
       can_delete_sessions_(session.can_delete_sessions()),

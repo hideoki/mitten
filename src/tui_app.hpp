@@ -45,22 +45,6 @@ private:
     std::optional<int> selected;
   };
 
-  struct SessionBrowser {
-    SessionTarget target;
-    std::string cwd;
-    std::shared_ptr<const SessionSnapshot> snapshot{};
-    bool requested = false;
-    std::optional<rpc::Id> query{};
-    std::string error{};
-    bool all = false;
-    bool waiting = true;
-    bool confirm_delete = false;
-    bool deleting = false;
-    std::vector<acp_v1::SessionInfo> entries{};
-    std::optional<std::string> next_cursor{};
-    int selected = 0;
-  };
-
   struct ConfigBrowser {
     std::vector<acp_v1::ConfigOption> options;
     int selected = 0;
@@ -168,6 +152,25 @@ private:
     bool reveal_choice = false;
   };
 
+  struct SessionBrowser {
+    SessionTarget target;
+    std::string cwd;
+    std::shared_ptr<const SessionSnapshot> snapshot{};
+    BufferView temporary_view{};
+    bool requested = false;
+    std::optional<rpc::Id> query{};
+    std::optional<std::string> request_cursor{};
+    std::string error{};
+    bool all = false;
+    bool waiting = true;
+    bool confirm_delete = false;
+    bool deleting = false;
+    std::vector<acp_v1::SessionInfo> entries{};
+    std::optional<std::string> next_cursor{};
+    int selected = 0;
+    int auth_selected = 0;
+  };
+
   struct Navigation {
     SessionHandle target;
     std::uint64_t sequence;
@@ -188,6 +191,8 @@ private:
   void dismiss_catalog();
   bool query_catalog(bool all, const std::optional<std::string>& cursor = {});
   void update_session_browser(SessionManager::Publication& publication);
+  BufferView* interaction_view();
+  std::vector<const acp_v1::AuthMethod*> catalog_auth_methods() const;
 
   template <auto Method, class... Args>
   auto session_command(Args&&... args) {
@@ -207,7 +212,8 @@ private:
   void update_config_browser();
   void update_welcome(std::optional<std::vector<acp_v1::SessionInfo>> sessions);
   void say(std::string text);
-  std::string agent_name() const;
+  std::string agent_name() const { return agent_name(*client_); }
+  std::string agent_name(const SessionSnapshot& snapshot) const;
   std::string context_label(bool detailed = false) const;
   std::string plan_summary() const;
 
@@ -222,6 +228,7 @@ private:
   void handle_palette(ftxui::Event event);
   static bool terminal_auth_available(const AgentCommand& command);
   void authenticate(std::string_view method);
+  void report_auth_review(std::string message);
   void handle_auth_review(const ftxui::Event& event);
   ftxui::Element render_auth_review(int width);
 
@@ -246,7 +253,7 @@ private:
   void handle_help(const ftxui::Event& event, int scroll);
 
   FormEditor* active_form_editor();
-  const ElicitationForm& active_form() const;
+  const ElicitationForm& active_form();
   void store_form_value(FormEditor& editor, const FormField& field, FormValue value);
   void handle_form_edit(const ftxui::Event& event, FormEditor& editor, const FormField& field);
   void finish_form(FormEditor& editor, FormAction action);

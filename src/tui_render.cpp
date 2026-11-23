@@ -210,13 +210,35 @@ Element Tui::render_sessions(int width) const {
     wrap(rows, target.cwd, width, MUTED);
     return render_menu(rows, pane_height_, -1);
   }
-  rows.push_back({browser.all ? "Sessions · all directories" : "Sessions · current directory", ACCENT, true});
-  if (browser.entries.empty()) {
-    rows.push_back({!browser.error.empty() ? fit_head(display_text(browser.error, false), width)
-                    : browser.waiting      ? "Loading sessions…"
-                                           : "No sessions found",
-                    MUTED});
+  if (browser.snapshot && browser.snapshot->catalog_only()) {
+    if (browser.snapshot->state() == State::AuthenticationRequired) {
+      rows.push_back({"Sign in to list sessions", ACCENT, true});
+      if (!browser.error.empty()) wrap(rows, browser.error, width, ATTENTION);
+      const int first = static_cast<int>(rows.size());
+      const auto methods = catalog_auth_methods();
+      for (const auto* method : methods) {
+        auto label = method->name;
+        if (method->type == "terminal") label += " (terminal)";
+        rows.push_back({fit_head(display_text(label, false), width)});
+      }
+      if (methods.empty()) {
+        rows.push_back({"No sign-in methods available", MUTED});
+        return render_menu(rows, pane_height_, -1);
+      }
+      return render_menu(rows, pane_height_, first + browser.auth_selected);
+    }
+    if (browser.snapshot->state() == State::Authenticating) {
+      rows.push_back({"Signing in…", ACCENT, true});
+      return render_menu(rows, pane_height_, -1);
+    }
   }
+  rows.push_back({browser.all ? "Sessions · all directories" : "Sessions · current directory", ACCENT, true});
+  if (!browser.error.empty()) {
+    wrap(rows, browser.error, width, ATTENTION);
+  } else if (browser.entries.empty()) {
+    rows.push_back({browser.waiting ? "Loading sessions…" : "No sessions found", MUTED});
+  }
+  const int first = static_cast<int>(rows.size());
   const auto& metadata = client_->session_metadata();
   for (const auto& entry : browser.entries) {
     const bool active = entry.session_id == client_->session_id();
@@ -227,7 +249,7 @@ Element Tui::render_sessions(int width) const {
     if (timestamp && !timestamp->empty()) details += "  " + display_text(*timestamp, false);
     rows.push_back({fit_tail(std::move(details), width), MUTED});
   }
-  const int selected = browser.entries.empty() ? -1 : 1 + browser.selected * 2;
+  const int selected = browser.entries.empty() ? -1 : first + browser.selected * 2;
   return render_menu(rows, pane_height_, selected, 2);
 }
 
@@ -306,11 +328,13 @@ Element Tui::render() {
   update();
   const auto [columns, lines] = Terminal::Size();
   const int width = std::max(1, columns);
-  const auto* permission = client_->permission();
-  const auto* url = client_->url_elicitation();
+  const auto* interaction = interaction_view();
+  const auto* permission = session_browser_ ? nullptr : client_->permission();
+  const auto* url = interaction ? interaction->snapshot->url_elicitation() : nullptr;
   const auto* editor = active_form_editor();
+  const bool auth_review = interaction && interaction->auth_review;
   const bool choosing_buffer = buffer_picker_ || close_confirmation_;
-  const bool modal = choosing_buffer || permission || url || editor || view_->auth_review || session_browser_ ||
+  const bool modal = choosing_buffer || permission || url || editor || auth_review || session_browser_ ||
                      view_->config_browser || view_->tool_browser || view_->link_browser || help_view_;
   const bool palette = palette_open_ && !modal;
   const auto matches = modal || view_->prompt_history.searching() ? std::vector<CommandSuggestion>{}
@@ -330,11 +354,10 @@ Element Tui::render() {
   Elements layout;
   if (lines > 1) {
     layout.push_back(choosing_buffer         ? render_buffers(width)
-                     : session_browser_      ? render_sessions(width)
                      : permission            ? render_permission(*permission, width)
                      : url                   ? render_url(width, *url)
                      : editor                ? render_form(width, *editor)
-                     : view_->auth_review    ? render_auth_review(width)
+                     : auth_review           ? render_auth_review(width)
                      : session_browser_      ? render_sessions(width)
                      : view_->config_browser ? render_config()
                      : view_->tool_browser   ? render_tools(width)
@@ -375,7 +398,7 @@ Element Tui::render() {
                      size(HEIGHT, EQUAL, input_height));
   }
 
-  const bool attention = permission || url || editor || view_->auth_review || client_->state() == State::Failed;
+  const bool attention = permission || url || editor || auth_review || client_->state() == State::Failed;
   auto status = render_status_line(width, attention);
   if (layout.empty()) return status;
   return vbox({vbox(std::move(layout)), std::move(status)});
@@ -391,31 +414,40 @@ std::string Tui::view_hint(bool palette) {
   if (!binding_notice_.empty()) return display_text(binding_notice_, false);
   if (close_confirmation_) return "y discard and close · n/Esc keep";
   if (buffer_picker_) return "↑/↓ select · Enter switch · Esc close";
-  if (session_browser_) {
+  const auto* interaction = interaction_view();
+  const auto* permission = session_browser_ ? nullptr : client_->permission();
+  const auto* url = interaction ? interaction->snapshot->url_elicitation() : nullptr;
+  const auto* editor = active_form_editor();
+  const bool auth_review = interaction && interaction->auth_review;
+  if (session_browser_ && !url && !editor && !auth_review) {
     const auto& browser = *session_browser_;
     if (browser.confirm_delete) return "y remove · n/Esc keep";
     if (browser.deleting) return "Removing session…";
+    if (browser.snapshot && browser.snapshot->catalog_only()) {
+      const auto state = browser.snapshot->state();
+      if (state == State::Authenticating) return "Esc close";
+      if (state == State::AuthenticationRequired) {
+        return catalog_auth_methods().empty() ? "Esc close" : "↑/↓ select · Enter sign in · Esc close";
+      }
+    }
     const bool can_delete =
         !browser.waiting && !browser.entries.empty() && browser.snapshot && browser.snapshot->can_delete_sessions();
     return std::string("↑/↓ select · Enter open · Tab scope") + (browser.next_cursor ? " · n more" : "") +
            (can_delete ? " · d remove" : "") + " · Esc close";
   }
-  const auto* permission = client_->permission();
-  const auto* url = client_->url_elicitation();
-  const auto* editor = active_form_editor();
   if (permission) {
     return default_turn_cancel ? "↑/↓ select · Enter confirm · C-c C-c stop turn"
                                : "↑/↓ select · Enter confirm · PgUp/PgDn scroll";
   }
   const auto escape = keybindings_.contains("C-g") ? "Esc / C-g" : "Esc";
   if (url) {
-    return view_->url_review.reviewed ? "o open in browser · d decline · Esc cancel · PgUp/PgDn scroll"
-                                      : "PgDn review URL · d decline · Esc cancel";
+    return interaction->url_review.reviewed ? "o open in browser · d decline · Esc cancel · PgUp/PgDn scroll"
+                                             : "PgDn review URL · d decline · Esc cancel";
   }
   if (editor) {
     switch (editor->mode) {
       case FormEditor::Mode::Review:
-        return (view_->form_editor || view_->directory_editor)
+        return (interaction->form_editor || view_->directory_editor)
                    ? "↑/↓ select · Enter edit or submit · Del clear · Esc cancel"
                    : "↑/↓ select · Enter edit or insert · Del clear · Esc cancel";
       case FormEditor::Mode::Text:
@@ -424,9 +456,9 @@ std::string Tui::view_hint(bool palette) {
         return "↑/↓ select · Space toggle multiple · Enter keep · Esc back";
     }
   }
-  if (view_->auth_review) {
-    return view_->auth_review->reviewed ? "y run sign-in · Esc cancel · PgUp/PgDn scroll"
-                                        : "PgDn review sign-in · Esc cancel";
+  if (auth_review) {
+    return interaction->auth_review->reviewed ? "y run sign-in · Esc cancel · PgUp/PgDn scroll"
+                                               : "PgDn review sign-in · Esc cancel";
   }
   if (view_->config_browser) {
     if (view_->config_browser->choice) {

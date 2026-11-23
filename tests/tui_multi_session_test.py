@@ -63,6 +63,9 @@ def agent():
     replacement_sent = False
     a_answered = False
     catalog_queries = []
+    catalog_auth = None
+    catalog_url = None
+    catalog_signed_in = False
     received = b""
 
     def send(message):
@@ -129,17 +132,39 @@ def agent():
                         result = request.get("result", {})
                         a_answered = (result.get("action") == "accept" or
                                       result.get("outcome", {}).get("optionId") == "allow-a")
+                    elif request["id"] == "catalog-login":
+                        assert catalog_auth and request["result"] == {"action": "accept", "content": {}}, request
+                        reply(catalog_auth, {})
+                        catalog_auth = None
+                        catalog_signed_in = True
+                    elif request["id"] == "catalog-url":
+                        assert catalog_url and request["result"] == {"action": "cancel"}, request
+                        reply(catalog_url, {"sessions": [{"sessionId": "C", "cwd": str(root / SAVED),
+                                                           "title": "Signed-in catalog entry"}]})
+                        catalog_url = None
                 elif method == "initialize":
                     assert params["protocolVersion"] == version
                     if version == 1:
-                        reply(request, {"protocolVersion": 1, "agentInfo": {"name": "fixture", "version": "1"},
-                                        "agentCapabilities": {"loadSession": True,
-                                                              "sessionCapabilities": {"list": {}, "close": {}}}})
+                        result = {"protocolVersion": 1, "agentInfo": {"name": "fixture", "version": "1"},
+                                  "agentCapabilities": {"loadSession": True,
+                                                        "sessionCapabilities": {"list": {}, "close": {}}}}
+                        if (root / "catalog-auth").exists():
+                            result["authMethods"] = [{"name": "Fixture sign-in", "id": "login"}]
+                        reply(request, result)
                     else:
                         reply(request, {"protocolVersion": 2, "info": {"name": "fixture", "version": "2"},
                                         "capabilities": {"session": {}}})
                 elif method == "session/list":
-                    if (root / "hold-catalog").exists():
+                    if (root / "catalog-auth").exists():
+                        if not catalog_signed_in:
+                            send({"id": request["id"], "error": {"code": -32000, "message": "Catalog needs login"}})
+                        else:
+                            catalog_url = request
+                            send({"id": "catalog-url", "method": "elicitation/create",
+                                  "params": {"requestId": request["id"], "mode": "url",
+                                             "message": "Review catalog link", "elicitationId": "catalog",
+                                             "url": "https://example.test/catalog"}})
+                    elif (root / "hold-catalog").exists():
                         catalog_queries.append(request)
                         if "cwd" not in params:
                             for old in catalog_queries[:-1]:
@@ -148,6 +173,12 @@ def agent():
                     else:
                         reply(request, {"sessions": [{"sessionId": value, "cwd": str(root / folder),
                                                       "title": titles[value]} for folder, value in ids.items()]})
+                elif method == "authenticate":
+                    assert params == {"methodId": "login"}, request
+                    catalog_auth = request
+                    send({"id": "catalog-login", "method": "elicitation/create",
+                          "params": {"requestId": request["id"], "mode": "form", "message": "Continue catalog login?",
+                                     "requestedSchema": {"type": "object"}}})
                 elif method in {"session/new", "session/load", "session/resume"}:
                     if mode == "per-session" and sessions:
                         send({"id": request["id"], "error": {"code": -32010, "message": "One session per child"}})
@@ -576,6 +607,45 @@ def catalog_isolation(executable):
             tty.cleanup()
 
 
+def catalog_interactions(executable):
+    with TemporaryDirectory(prefix="mitten-catalog-interactions-") as temporary:
+        root = Path(temporary).resolve()
+        setup(root)
+        tty = Terminal(executable, root)
+        try:
+            tty.wait("Ready")
+            original = watch(root, "session/new")
+            tty.send(b"\x18k")
+            tty.wait("No open sessions")
+            (root / "catalog-auth").touch()
+            tty.send(b"\x18\x06")
+            tty.wait("Fixture sign-in")
+            catalog = watch(root, "session/list", lambda e: e["pid"] != original["pid"])
+            tty.send(b"\r")
+            tty.wait("Continue catalog login?")
+            tty.send(b"\r")
+            tty.wait("Review catalog link")
+            login = watch(root, "authenticate")
+            assert login["pid"] == catalog["pid"]
+            answered = eventually(lambda: next((e for e in records(root) if e.get("id") == "catalog-login"), None))
+            assert answered["pid"] == catalog["pid"] and answered["result"]["action"] == "accept", answered
+            retry = watch(root, "session/list", lambda e: e["pid"] == catalog["pid"] and e["id"] > login["id"])
+            assert retry["params"] == catalog["params"], retry
+
+            tty.send(b"\x07")
+            tty.wait("Signed-in catalog entry")
+            canceled = eventually(lambda: next((e for e in records(root) if e.get("id") == "catalog-url"), None))
+            assert canceled["pid"] == catalog["pid"] and canceled["result"]["action"] == "cancel", canceled
+            tty.send(b"\x07")
+            tty.wait("No open sessions")
+            eventually(lambda: exited(catalog["pid"]))
+            assert not any(e["pid"] == catalog["pid"] and e.get("method") in {"session/new", "session/load"}
+                           for e in records(root))
+            tty.close()
+        finally:
+            tty.cleanup()
+
+
 def matrix(executable, version, mode):
     with TemporaryDirectory(prefix=f"mitten-v{version}-{mode}-") as temporary:
         root = Path(temporary).resolve()
@@ -671,6 +741,8 @@ if __name__ == "__main__":
         shared_rejection(sys.argv[1])
     elif len(sys.argv) > 2 and sys.argv[2] == "catalog-isolation":
         catalog_isolation(sys.argv[1])
+    elif len(sys.argv) > 2 and sys.argv[2] == "catalog-interactions":
+        catalog_interactions(sys.argv[1])
     else:
         shared_tui(sys.argv[1])
         overrides_and_empty(sys.argv[1])

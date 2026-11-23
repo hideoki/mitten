@@ -24,6 +24,7 @@ std::string json_string(const std::string& value) { return glz::write_json(value
 }  // namespace
 
 bool Tui::terminal_auth_available(const AgentCommand& command) {
+  if (command.argv.empty()) return false;
   const auto program = std::filesystem::path(command.argv.front()).filename().string();
   constexpr std::string_view wrappers[] = {"ash",  "bash",   "busybox",    "csh",   "dash",  "doas", "docker",
                                            "env",  "fish",   "ksh",        "login", "mosh",  "node", "nu",
@@ -34,7 +35,9 @@ bool Tui::terminal_auth_available(const AgentCommand& command) {
 }
 
 void Tui::authenticate(std::string_view id) {
-  const auto& methods = client_->auth_methods();
+  auto& interaction = *interaction_view();
+  const auto& snapshot = *interaction.snapshot;
+  const auto& methods = snapshot.auth_methods();
   if (id.empty()) {
     std::string text;
     for (const auto& method : methods) {
@@ -49,28 +52,49 @@ void Tui::authenticate(std::string_view id) {
   }
 
   const auto method = std::ranges::find(methods, id, &acp_v1::AuthMethod::id);
-  if (method == methods.end() || method->type != "terminal" || !client_->can_authenticate()) {
-    session_command<&acp_v1::Session::authenticate>(id);
+  if (method == methods.end() || method->type != "terminal" || !snapshot.can_authenticate()) {
+    auto result = manager_.command(snapshot.target(), [&](auto& session) { session.authenticate(id); });
+    if (!result) report_auth_review(std::move(result.error()));
   } else if (!valid_terminal_method(*method)) {
-    say("The agent provided invalid terminal sign-in arguments or environment variables.");
+    report_auth_review("The agent provided invalid terminal sign-in arguments or environment variables.");
   } else {
-    auto command = manager_.connection_command(client_->target());
+    auto command = manager_.connection_command(snapshot.target());
     if (!command || command->argv.empty()) {
-      say("The session connection changed.");
+      report_auth_review("The session connection changed.");
       return;
     }
-    view_->auth_review = AuthReview{*method, std::move(*command)};
+    interaction.auth_review = AuthReview{*method, std::move(*command)};
+  }
+}
+
+std::vector<const acp_v1::AuthMethod*> Tui::catalog_auth_methods() const {
+  const auto& snapshot = session_browser_->snapshot;
+  std::vector<const acp_v1::AuthMethod*> methods;
+  if (snapshot && snapshot->catalog_only() && snapshot->state() == State::AuthenticationRequired) {
+    for (const auto& method : snapshot->auth_methods()) {
+      if (method.type != "terminal" || valid_terminal_method(method)) methods.push_back(&method);
+    }
+  }
+  return methods;
+}
+
+void Tui::report_auth_review(std::string message) {
+  if (session_browser_) {
+    session_browser_->error = std::move(message);
+  } else {
+    say(std::move(message));
   }
 }
 
 void Tui::handle_auth_review(const ftxui::Event& event) {
   using ftxui::Event;
-  auto& review = *view_->auth_review;
+  auto& interaction = *interaction_view();
+  auto& review = *interaction.auth_review;
   const auto page = std::max(1, pane_height_ - 1);
   if (event == Event::PageUp) review.top = std::max(0, review.top - page);
   if (event == Event::PageDown) review.top = std::min(review.bottom, review.top + page);
   if (event == Event::Escape || event == Event::CtrlC || event == Event::Character('n')) {
-    view_->auth_review.reset();
+    interaction.auth_review.reset();
     return;
   }
   if (event != Event::Character('y') || !review.reviewed) return;
@@ -82,30 +106,32 @@ void Tui::handle_auth_review(const ftxui::Event& event) {
   if (review.method.env) {
     for (const auto& [name, value] : *review.method.env) command.env.insert_or_assign(name, value);
   }
-  view_->auth_review.reset();
+  interaction.auth_review.reset();
 
-  const auto target = client_->target();
+  const auto target = interaction.snapshot->target();
   if (auto reserved = manager_.begin_terminal_auth(target); !reserved) {
-    say(std::move(reserved.error()));
+    report_auth_review(std::move(reserved.error()));
     return;
   }
   std::expected<void, std::string> result;
   with_external_terminal([&] { result = run_interactive_command(std::move(command), "Terminal sign-in"); });
   auto reopened = manager_.finish_terminal_auth(target, result.has_value());
   if (!result) {
-    say(result.error());
+    report_auth_review(std::move(result.error()));
     return;
   }
   if (!reopened) {
-    say(reopened.error());
+    report_auth_review(std::move(reopened.error()));
     return;
   }
-  restart_session_ = std::move(*reopened);
-  say("Terminal sign-in completed. Reconnecting to the agent.");
+  if (!session_browser_) {
+    restart_session_ = std::move(*reopened);
+    say("Terminal sign-in completed. Reconnecting to the agent.");
+  }
 }
 
 ftxui::Element Tui::render_auth_review(int width) {
-  auto& review = *view_->auth_review;
+  auto& review = *interaction_view()->auth_review;
   std::vector<Row> rows;
   wrap(rows, "Run terminal sign-in for " + review.method.name, width, ACCENT, true);
   if (review.method.description) wrap(rows, *review.method.description, width);

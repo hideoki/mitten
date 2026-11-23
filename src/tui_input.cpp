@@ -117,6 +117,12 @@ void Tui::handle_sessions(const Event& event) {
     dismiss_catalog();
     return;
   }
+  if (const auto methods = catalog_auth_methods(); !methods.empty()) {
+    browser.auth_selected = move_selection(event, browser.auth_selected, static_cast<int>(methods.size()),
+                                           std::max(1, pane_height_ - 2));
+    if (event == Event::Return) authenticate(methods[browser.auth_selected]->id);
+    return;
+  }
   if (browser.deleting) return;
   if (event == Event::Tab && browser.requested) {
     const bool all = !browser.all;
@@ -388,23 +394,29 @@ bool Tui::handle_keybinding(Event& event, bool local_allowed, bool escape_allowe
 
 bool Tui::handle(Event event) {
   const auto drawn = client_;
+  const auto* drawn_view = interaction_view();
+  const auto drawn_interaction = drawn_view ? drawn_view->snapshot : nullptr;
   update();
   if (event == Event::Custom || drawn->target().handle != client_->target().handle) return true;
-  const bool had_question = drawn->permission_sequence() || drawn->elicitation_sequence();
-  if (had_question &&
-      (drawn->target() != client_->target() || drawn->permission_sequence() != client_->permission_sequence() ||
-       drawn->elicitation_sequence() != client_->elicitation_sequence())) {
-    return true;
+  const auto* interaction = interaction_view();
+  const auto* next = interaction ? interaction->snapshot.get() : nullptr;
+  if (drawn_interaction && (drawn_interaction->permission_sequence() || drawn_interaction->elicitation_sequence())) {
+    if (!next || drawn_interaction->target() != next->target() ||
+        drawn_interaction->permission_sequence() != next->permission_sequence() ||
+        drawn_interaction->elicitation_sequence() != next->elicitation_sequence()) {
+      return true;
+    }
   }
   const auto& input = event.input();
   const bool newline =
       event == Event::CtrlJ || input == "\x1b[13;2u" || input == "\x1b[27;2;13~" || input == "\x1b[106;5u";
   // Keep the original Return stroke for custom two-key sequences.
   if (event == Event::CtrlM || input == "\x1b[13u" || input == "\x1b[13;1u") event = Event::Return;
-  const auto* permission = client_->permission();
-  const auto* url = client_->url_elicitation();
+  const auto* permission = session_browser_ ? nullptr : client_->permission();
+  const auto* url = next ? next->url_elicitation() : nullptr;
   auto* editor = active_form_editor();
-  const bool modal = buffer_picker_ || close_confirmation_ || permission || url || editor || view_->auth_review ||
+  const bool auth_review = interaction && interaction->auth_review;
+  const bool modal = buffer_picker_ || close_confirmation_ || permission || url || editor || auth_review ||
                      session_browser_ || view_->config_browser || view_->tool_browser || view_->link_browser ||
                      help_view_;
   const bool prompt = !modal && !palette_open_ && !view_->transcript.selecting_details();
@@ -424,10 +436,6 @@ bool Tui::handle(Event event) {
     handle_history_search(event);
     return true;
   }
-  if (session_browser_) {
-    handle_sessions(event);
-    return true;
-  }
   if (url && !permission) {
     handle_url(event, *url);
     return true;
@@ -436,8 +444,12 @@ bool Tui::handle(Event event) {
     handle_form(event, *editor);
     return true;
   }
-  if (view_->auth_review && !permission) {
+  if (auth_review && !permission) {
     handle_auth_review(event);
+    return true;
+  }
+  if (session_browser_) {
+    handle_sessions(event);
     return true;
   }
   if (view_->config_browser && !permission) {

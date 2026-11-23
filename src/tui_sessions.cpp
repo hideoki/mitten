@@ -223,7 +223,7 @@ void Tui::show_catalog() {
     say(std::move(target.error()));
     return;
   }
-  session_browser_.emplace(SessionBrowser{*target, std::string(client_->cwd())});
+  session_browser_.emplace(*target, std::string(client_->cwd()));
 }
 
 void Tui::dismiss_catalog() {
@@ -242,6 +242,7 @@ bool Tui::query_catalog(bool all, const std::optional<std::string>& cursor) {
     return false;
   }
   browser.query = **result;
+  browser.request_cursor = cursor;
   browser.error.clear();
   return true;
 }
@@ -252,14 +253,26 @@ void Tui::update_session_browser(SessionManager::Publication& publication) {
   browser.target = publication.snapshot->target();
   const auto state = publication.snapshot->state();
   if (state == State::Failed || state == State::AuthenticationRequired) {
+    if (state == State::AuthenticationRequired) browser.requested = false;
+    browser.query.reset();
     browser.waiting = false;
-    browser.error = std::string(publication.snapshot->status());
+    bool diagnostic = false;
+    for (const auto& event : publication.events) {
+      if (const auto* message = std::get_if<Message>(&event); message && message->role == Message::Role::System) {
+        browser.error = message->text.substr(0, message->text.find('\n'));
+        diagnostic = true;
+      }
+    }
+    if (!diagnostic && browser.error.empty()) browser.error = std::string(publication.snapshot->status());
+  }
+  if (browser.snapshot->catalog_only()) apply_publication(browser.temporary_view, publication);
+  if (state == State::Failed || state == State::AuthenticationRequired || state == State::Authenticating ||
+      state == State::Starting || state == State::CreatingSession || state == State::LoadingSession) {
     return;
   }
   if (!browser.requested) {
-    if (state == State::Starting || state == State::CreatingSession || state == State::LoadingSession) return;
     browser.requested = true;
-    browser.waiting = query_catalog(browser.all);
+    browser.waiting = query_catalog(browser.all, browser.request_cursor);
     return;
   }
   if (browser.deleting && state != State::DeletingSession) {
@@ -273,6 +286,7 @@ void Tui::update_session_browser(SessionManager::Publication& publication) {
   auto& reply = publication.catalog_reply;
   if (!browser.query || !reply || reply->query != *browser.query) return;
   browser.query.reset();
+  browser.request_cursor.reset();
   if (auto& page = reply->result) {
     for (auto& entry : page->sessions) {
       if (std::ranges::none_of(browser.entries, [&](const auto& existing) {
@@ -286,6 +300,15 @@ void Tui::update_session_browser(SessionManager::Publication& publication) {
     browser.error = std::move(reply->result.error());
   }
   browser.waiting = false;
+}
+
+Tui::BufferView* Tui::interaction_view() {
+  if (!session_browser_) return view_;
+  auto& browser = *session_browser_;
+  if (!browser.snapshot) return nullptr;
+  if (browser.snapshot->catalog_only()) return &browser.temporary_view;
+  if (browser.snapshot->has_catalog_question()) return &views_.at(browser.target.handle);
+  return nullptr;
 }
 
 void Tui::show_buffers() {

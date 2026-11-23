@@ -385,8 +385,8 @@ void Tui::handle_palette(Event event) {
   if (palette_query_ != previous) palette_selected_ = 0;
 }
 
-std::string Tui::agent_name() const {
-  return client_->agent().empty() ? command_.argv.front() : std::string(client_->agent());
+std::string Tui::agent_name(const SessionSnapshot& snapshot) const {
+  return snapshot.agent().empty() ? command_.argv.front() : std::string(snapshot.agent());
 }
 
 std::string Tui::context_label(bool detailed) const {
