@@ -494,10 +494,6 @@ void Client::track_v2_prompt(rpc::Id id, UnansweredPrompt prompt, bool retrying)
 }
 
 void Client::cancel_v2() {
-  const bool new_input = v2_waiting_for_work_ || std::ranges::any_of(v2_prompts_, [](const auto& entry) {
-                           return !entry.second.cancel_requested;
-                         });
-  if (state_ != State::Running && !(state_ == State::Cancelling && new_input)) return;
   if (!send(rpc::Request<wire::SessionId>{.id = {}, .method = "session/cancel", .params = {session_id_}})) {
     transport_error();
     return;

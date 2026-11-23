@@ -132,6 +132,7 @@ TEST_F(AgentConfig, UsesDefaultKeybindingsWithoutAFile) {
   EXPECT_EQ(bindings->at("C-x c"), "session-settings");
   EXPECT_EQ(bindings->at("C-x C-e"), "edit-prompt");
   EXPECT_EQ(bindings->at("C-x C-c"), "quit");
+  EXPECT_EQ(bindings->at("C-c C-c"), "cancel");
   EXPECT_EQ(bindings->at("C-r"), tui::HISTORY_SEARCH_BINDING);
   EXPECT_EQ(bindings->at("Shift-Tab"), tui::CYCLE_MODE_BINDING);
   EXPECT_EQ(bindings->at("M-p"), tui::SELECT_MODEL_BINDING);
@@ -222,12 +223,28 @@ bindings:
   EXPECT_EQ(bindings->at("M-p p"), tui::SELECT_MODEL_BINDING);
 }
 
+TEST_F(AgentConfig, CustomizesControlCPrefixBindings) {
+  write(R"(
+bindings:
+  "C-c C-c": ""
+  "C-c s": status
+  "F4": cancel
+)",
+        "keybindings.yml");
+  const auto bindings = tui::load_keybindings(directory);
+  ASSERT_TRUE(bindings) << bindings.error();
+  EXPECT_FALSE(bindings->contains("C-c C-c"));
+  EXPECT_EQ(bindings->at("C-c s"), "status");
+  EXPECT_EQ(bindings->at("F4"), "cancel");
+}
+
 TEST_F(AgentConfig, RejectsInvalidKeybindingFiles) {
   for (const auto yaml : {
            "bindings: [",
            "bindings: {F2: made-up-command}",
            "bindings: {C-x: session-settings}",
            "bindings: {C-a: session-settings}",
+           "bindings: {C-c: session-settings}",
            "bindings: {C-g: session-settings}",
            "bindings: {M-x: session-settings}",
            "bindings: {'b c': session-settings}",

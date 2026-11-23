@@ -7,6 +7,8 @@
 namespace mitten::tui {
 
 inline constexpr std::string_view ESCAPE_BINDING = "escape";
+inline constexpr std::string_view TURN_CANCEL_PREFIX = "C-c";
+inline constexpr std::string_view TURN_CANCEL_SEQUENCE = "C-c C-c";
 inline constexpr std::string_view HISTORY_SEARCH_BINDING = "search-history";
 inline constexpr std::string_view KILL_LINE_START_BINDING = "kill-line-start";
 inline constexpr std::string_view KILL_WORD_BACKWARD_BINDING = "kill-word-backward";

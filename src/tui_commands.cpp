@@ -32,7 +32,6 @@ constexpr std::array KEY_HELP{
     CommandSuggestion{"C-x t", "Select a heading with Up or Down, then press Enter to toggle it"},
     CommandSuggestion{"M-x", "Open local commands"},
     CommandSuggestion{"Tab", "Complete a command"},
-    CommandSuggestion{"C-g / C-c", "Cancel the turn from the prompt or permission view"},
 };
 
 void help_row(std::vector<Row>& rows, std::string label, std::string_view description, int width, int indent,

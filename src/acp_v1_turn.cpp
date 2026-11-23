@@ -148,12 +148,17 @@ bool Client::submit(std::string prompt, std::span<const Content> attachments) {
   return true;
 }
 
+bool Client::can_cancel() const {
+  if (state_ == State::Running) return true;
+  return use_v2_ && state_ == State::Cancelling &&
+         (v2_waiting_for_work_ ||
+          std::ranges::any_of(v2_prompts_, [](const auto& entry) { return !entry.second.cancel_requested; }));
+}
+
 void Client::cancel() {
+  if (!can_cancel()) return;
   if (use_v2_) {
     cancel_v2();
-    return;
-  }
-  if (state_ != State::Running) {
     return;
   }
   if (!send(rpc::Request<SessionId>{.id = {}, .method = "session/cancel", .params = {session_id_}})) {

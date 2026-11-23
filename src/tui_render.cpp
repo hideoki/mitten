@@ -373,13 +373,19 @@ Element Tui::render() {
 }
 
 std::string Tui::view_hint(bool palette) {
+  const auto stop = keybindings_.find(TURN_CANCEL_SEQUENCE);
+  const bool default_turn_cancel = stop != keybindings_.end() && stop->second == "cancel";
+  if (pending_key_ == TURN_CANCEL_PREFIX && default_turn_cancel && client_.can_cancel()) {
+    return "C-c again stops the turn · C-g / Esc backs out";
+  }
   if (!pending_key_.empty()) return pending_key_ + " …";
   if (!binding_notice_.empty()) return display_text(binding_notice_, false);
   const auto* permission = client_.permission();
   const auto* url = client_.url_elicitation();
   const auto* editor = active_form_editor();
   if (permission) {
-    return "↑/↓ select · Enter confirm · PgUp/PgDn scroll · C-g cancel";
+    return default_turn_cancel ? "↑/↓ select · Enter confirm · C-c C-c stop turn"
+                               : "↑/↓ select · Enter confirm · PgUp/PgDn scroll";
   }
   const auto escape = keybindings_.contains("C-g") ? "Esc / C-g" : "Esc";
   if (url) {

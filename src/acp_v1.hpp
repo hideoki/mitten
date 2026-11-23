@@ -255,6 +255,7 @@ public:
   int protocol_version() const { return use_v2_ ? 2 : 1; }
   std::optional<std::string> reconnect_after_terminal_authentication();
   bool can_submit() const;
+  bool can_cancel() const;
   bool submit(std::string prompt, std::span<const Content> attachments = {});
   const std::vector<UnansweredPrompt>& unanswered_prompts() const { return unanswered_prompts_; }
   std::vector<UnansweredPrompt> take_unanswered_prompts();

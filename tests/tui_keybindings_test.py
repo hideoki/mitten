@@ -55,9 +55,11 @@ def settings_agent(version):
     ]
     changes = []
     pending_prompt = None
+    pending_permission = False
+    cancel_requested = False
     for line in sys.stdin:
         request = json.loads(line)
-        method = request["method"]
+        method = request.get("method")
         if method == "initialize":
             result = {"protocolVersion": version}
             if version == 2:
@@ -77,10 +79,29 @@ def settings_agent(version):
             result = {"configOptions": options}
         elif method == "session/prompt" and version == 1:
             pending_prompt = request["id"]
+            if request["params"]["prompt"][0]["text"] == "hold permission":
+                pending_permission = True
+                print(json.dumps({
+                    "jsonrpc": "2.0", "id": "permission", "method": "session/request_permission",
+                    "params": {
+                        "sessionId": "settings-test", "toolCall": {"toolCallId": "tool", "title": "Fixture tool"},
+                        "options": [{"optionId": "allow", "name": "Allow once", "kind": "allow_once"}],
+                    },
+                }), flush=True)
             continue
         elif method == "session/cancel" and pending_prompt is not None:
+            if pending_permission:
+                cancel_requested = True
+                continue
             request["id"] = pending_prompt
             pending_prompt = None
+            result = {"stopReason": "cancelled"}
+        elif method is None and request["id"] == "permission":
+            assert cancel_requested and request["result"]["outcome"]["outcome"] == "cancelled", request
+            request["id"] = pending_prompt
+            pending_prompt = None
+            pending_permission = False
+            cancel_requested = False
             result = {"stopReason": "cancelled"}
         else:
             raise AssertionError(method)
@@ -181,7 +202,14 @@ def test_settings(executable, version):
                 send(b"\x1b[Z", busy)
                 send(b"\x1bp", busy)
                 assert not Path(directory, "changes.json").exists()
-                send(b"\x07", b"Ready")
+                send(b"\x07", b"Running")
+                send(b"\x03\x03", b"Ready")
+
+                send(b"hold permission\r", b"Permission request")
+                send(b"\x1b[B\x07\r", b"Permission request")
+                send(b"\x03", b"C-c again stops the turn")
+                send(b"\x1b", b"Permission request")
+                send(b"\x03\x03", b"Ready")
 
             send(b"saved draft", b"saved draft")
             send(b"\x1b[Z", b"Mode Assist")

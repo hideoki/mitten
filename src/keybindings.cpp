@@ -30,13 +30,13 @@ bool valid_stroke(std::string_view stroke, bool allow_printable) {
 
 bool valid_sequence(std::string_view sequence) {
   constexpr std::string_view RESERVED_KEYS[]{
-      "C-a", "C-b", "C-c", "C-d", "C-e", "C-f", "C-g", "C-h", "C-i", "C-j", "C-k",
-      "C-m", "C-n", "C-o", "C-p", "C-v", "C-y", "C-z", "M-b", "M-f", "M-v", "M-x",
+      "C-a", "C-b", "C-d", "C-e", "C-f", "C-g", "C-h", "C-i", "C-j", "C-k", "C-m",
+      "C-n", "C-o", "C-p", "C-v", "C-y", "C-z", "M-b", "M-f", "M-v", "M-x",
   };
   const auto separator = sequence.find(' ');
   const auto first = sequence.substr(0, separator);
   if (!valid_stroke(first, false) || std::ranges::contains(RESERVED_KEYS, first)) return false;
-  if (separator == std::string_view::npos) return true;
+  if (separator == std::string_view::npos) return first != TURN_CANCEL_PREFIX;
   const auto second = sequence.substr(separator + 1);
   return second != "C-g" && second != "C-z" && valid_stroke(second, true);
 }
@@ -50,7 +50,8 @@ NamedValues local_keybindings() {
           {"C-x t", "toggle-details"},
           {"C-x c", std::string(SESSION_SETTINGS_COMMAND)},
           {"C-x C-e", "edit-prompt"},
-          {"C-x C-c", "quit"}};
+          {"C-x C-c", "quit"},
+          {std::string(TURN_CANCEL_SEQUENCE), "cancel"}};
 }
 
 void add_context_defaults(NamedValues& bindings, const NamedValues& overrides) {

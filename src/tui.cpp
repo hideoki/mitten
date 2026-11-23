@@ -134,7 +134,10 @@ void Tui::restart_agent(std::string_view argument) {
 void Tui::update() {
   auto batch = transport_->drain();
   for (const auto& message : batch.messages) {
+    const bool cancel_prefix = pending_key_ == TURN_CANCEL_PREFIX;
+    const bool cancellable = cancel_prefix && client_.can_cancel();
     client_.receive(message);
+    if (cancel_prefix && client_.can_cancel() != cancellable) pending_key_.clear();
     if (client_.needs_v1_fallback()) break;
   }
   if (client_.needs_v1_fallback()) {
@@ -142,6 +145,7 @@ void Tui::update() {
     client_.start_v1_fallback();
   } else if (!batch.disconnect_reason.empty()) {
     client_.disconnected(std::move(batch.disconnect_reason));
+    if (pending_key_ == TURN_CANCEL_PREFIX) pending_key_.clear();
   }
   git_branch_status_.set_directory(client_.cwd());
   if (auth_review_ && !client_.can_authenticate()) auth_review_.reset();

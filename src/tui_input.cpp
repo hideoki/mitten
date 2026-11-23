@@ -291,7 +291,11 @@ void Tui::run_prompt_binding(std::string_view action) {
 bool Tui::handle_keybinding(Event& event, bool local_allowed, bool escape_allowed, bool prompt_allowed) {
   if (event.is_mouse() || event.is_cursor_position() || event.is_cursor_shape()) return false;
   const auto stroke = keybinding_stroke(event);
-  const auto available = [this, local_allowed, escape_allowed, prompt_allowed](std::string_view command) {
+  const auto available = [this, local_allowed, escape_allowed, prompt_allowed](const auto& binding) {
+    const auto& [sequence, command] = binding;
+    if (sequence == TURN_CANCEL_SEQUENCE && command == "cancel") {
+      return (local_allowed || client_.permission()) && client_.can_cancel();
+    }
     if (command == REDRAW_BINDING) return true;
     if (command == HISTORY_SEARCH_BINDING) return prompt_allowed;
     if (std::ranges::contains(CONTEXT_BINDINGS, command, &ContextBinding::action)) {
@@ -307,7 +311,7 @@ bool Tui::handle_keybinding(Event& event, bool local_allowed, bool escape_allowe
     return true;
   }
   if (!stroke.empty() || event.is_character() || event == Event::Escape) binding_notice_.clear();
-  if (binding != keybindings_.end() && available(binding->second)) {
+  if (binding != keybindings_.end() && available(*binding)) {
     if (binding->second == ESCAPE_BINDING) {
       event = Event::Escape;
       return false;
@@ -334,7 +338,7 @@ bool Tui::handle_keybinding(Event& event, bool local_allowed, bool escape_allowe
   const auto prefix = stroke + " ";
   for (auto binding = keybindings_.lower_bound(prefix);
        binding != keybindings_.end() && binding->first.starts_with(prefix); ++binding) {
-    if (available(binding->second)) {
+    if (available(*binding)) {
       pending_key_ = stroke;
       return true;
     }
@@ -357,8 +361,8 @@ bool Tui::handle(Event event) {
                      tool_browser_ || link_browser_ || help_view_;
   const bool prompt = !modal && !palette_open_ && !transcript_.selecting_details();
   const bool searching = prompt_history_.searching();
-  const bool escape_allowed = !permission && (modal || palette_open_ || searching || transcript_.selecting_details() ||
-                                              (welcome_ && welcome_->selected));
+  const bool escape_allowed =
+      modal || palette_open_ || searching || transcript_.selecting_details() || (welcome_ && welcome_->selected);
   if (handle_keybinding(event, !modal && !palette_open_ && !searching, escape_allowed, prompt)) return true;
   if (newline) {
     if (prompt && !searching) {
@@ -383,7 +387,7 @@ bool Tui::handle(Event event) {
     handle_auth_review(event);
     return true;
   }
-  if (session_browser_) {
+  if (session_browser_ && !permission) {
     handle_sessions(event);
     return true;
   }
@@ -422,10 +426,7 @@ bool Tui::handle(Event event) {
     handle_help(event, scroll);
     return true;
   }
-  if (event == Event::CtrlG || event == Event::CtrlC) {
-    if (!escape_allowed || event == Event::CtrlC) client_.cancel();
-    return true;
-  }
+  if (event == Event::CtrlG || event == Event::CtrlC) return true;
   if (scroll != 0) {
     if (client_.permission()) {
       permission_top_ = std::clamp(permission_top_ + scroll, 0, permission_bottom_);
@@ -438,6 +439,10 @@ bool Tui::handle(Event event) {
   }
 
   if (client_.permission()) {
+    if (event == Event::Escape) {
+      permission_choice_.reset();
+      reveal_choice_ = false;
+    }
     if (event == Event::ArrowUp || event == Event::CtrlP) move_choice(-1);
     if (event == Event::ArrowDown || event == Event::CtrlN || event == Event::Tab) move_choice(1);
     if (event == Event::Return && permission_choice_) {

@@ -53,13 +53,13 @@ Use `M-x background` to browse that work or `M-x tools` to inspect the full
 activity history. Press Enter to see details. Press `x` on an item that the
 agent allows you to stop. The displayed status updates when the agent reports
 the outcome. Terminal output is shown as plain text, with up to 256 KiB kept
-per terminal. `C-g` continues to cancel foreground work.
+per terminal.
 
 With ACP v2, press Enter to send follow-up prompts while the agent is working.
 The agent can insert a follow-up immediately or hold it and insert it later
 in arrival order. The indicator next to the prompt counts submissions still
 awaiting an acceptance response. A prompt appears in the conversation when
-the agent reports its insertion. Press C-g to cancel foreground work and
+the agent reports its insertion. Press C-c C-c to cancel foreground work and
 withdraw prompts that the agent received before cancellation and has yet to
 insert. If the connection drops, use `M-x restart-agent` to reopen the
 session, then `M-x retry-prompt` to review unanswered prompts. To resend one,
@@ -468,7 +468,7 @@ the original draft and cursor.
 | Open the agent's model picker | M-p |
 | Complete the selected local command or first agent slash command | Tab |
 | Go back or close the active view | Esc or C-g |
-| Cancel the current turn | C-g or C-c |
+| Cancel the current turn | C-c C-c |
 | Exit and stop the agent | C-x C-c or `M-x quit` |
 
 Press M-x (typically Alt+x or Option+x) to open the local command palette.
@@ -507,8 +507,10 @@ another key or use C-x c.
 
 By default, C-g follows Escape in views such as `M-x tools`, `M-x background`,
 and session settings. In a detail screen it goes back one level, and in the
-list it closes the view. In the prompt editor or permission view, C-g and
-C-c cancel the turn. Escape or C-g clears a pending key sequence.
+list it closes the view. Escape or C-g clears a pending key sequence.
+To stop a running turn from the prompt or a tool permission request, press
+C-c C-c. The first C-c starts the key sequence and shows a hint. Press C-g
+or Escape to leave the agent running. You can also use `M-x cancel`.
 
 Use the command palette for mitten commands. For example, use `M-x quit`
 in place of the former `/quit` command. Mitten sends slash commands to the
@@ -517,8 +519,9 @@ press Tab to complete the first match.
 
 When a permission request opens, read the tool details and the agent's options.
 Use Up or Down to choose an option, then press Enter. Page Up and Page Down
-scroll long requests. No option is selected when the request opens. C-g cancels
-the turn and any pending permission requests.
+scroll long requests. No option is selected when the request opens. Escape or
+the default C-g alias clears the selection and keeps the request open. Use
+C-c C-c to cancel the turn and its pending permission requests.
 
 The transcript stays in memory until you switch conversations or exit. Tool rows
 show the most recent reported status. The status bar shows when the agent is
@@ -544,6 +547,8 @@ shortcut. A shortcut can use a Control or Meta letter (`C-t` or `M-s`),
 a function key from `F1` to `F12`, or `Shift-Tab`. A two-key sequence can
 also use a printable ASCII key as its second key. Separate the keys with
 one space.
+C-c can start a two-key sequence. By default, `"C-c C-c": cancel` stops
+the current turn from the prompt or a tool permission request.
 The `escape` action follows Escape in views that can be dismissed. Its
 default binding is `"C-g": escape`. Set `"C-g": ""` to remove that alias.
 The built-in cursor movement, newline, turn cancellation, and palette keys
