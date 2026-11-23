@@ -17,5 +17,6 @@ tmp/
 /.codex/...
 
 # Local environment / tools
+/.cache/
 .venv/
 mcp.json
