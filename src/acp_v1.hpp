@@ -159,6 +159,9 @@ private:
   void start_initial_settings();
   void apply_initial_settings();
   void replace_v2_commands(const std::vector<rpc::Raw>& commands);
+  void on_create_success(const rpc::Incoming& message);
+  void on_load_success(const rpc::Incoming& message);
+  void on_logout_response(const rpc::Incoming& message);
   void on_response(const rpc::Incoming& message);
   bool on_recent_sessions_response(const rpc::Incoming& message);
   bool on_session_list_response(const rpc::Incoming& message);

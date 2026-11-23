@@ -781,6 +781,49 @@ void Session::on_config_response(const rpc::Incoming& message) {
   apply_initial_settings();
 }
 
+void Session::on_create_success(const rpc::Incoming& message) {
+  auto result = rpc::read<NewSessionResult>(message.result.str);
+  if (!result || result->session_id.empty() || result->session_id == session_id_) {
+    session_setup_failed("Invalid session/new response");
+    return;
+  }
+  if (!cancel_elicitations({}, true)) return;
+  if (!session_id_.empty() || session_closed_) clear_transcript();
+  clear_session_data();
+  session_ready(std::move(result->session_id));
+  if (result->config_options) replace_config(*result->config_options);
+  start_initial_settings();
+}
+
+void Session::on_load_success(const rpc::Incoming& message) {
+  const auto result = rpc::read<SessionConfig>(message.result.str);
+  if (!result) {
+    session_setup_failed("Invalid " + std::string(reopen_method()) + " response");
+    return;
+  }
+  if (!session_id_.empty() && !restoring_ && !cancel_elicitations({}, true)) return;
+  auto target = std::exchange(load_target_, {});
+  cwd_ = std::move(target->cwd);
+  if ((!session_id_.empty() || session_closed_) && (!restoring_ || connection_->capabilities().load)) {
+    clear_transcript();
+  }
+  clear_session_data();
+  session_metadata_ = {std::move(target->title), std::move(target->updated_at)};
+  session_ready(std::move(target->session_id));
+  if (result->config_options) replace_config(*result->config_options);
+}
+
+void Session::on_logout_response(const rpc::Incoming& message) {
+  restore_idle_state();
+  if (message.error) {
+    report("Sign-out failed: " + message.error->message);
+  } else if (!rpc::read<EmptySessionResult>(message.result.str)) {
+    report("Invalid logout response");
+  } else {
+    report("Signed out. Use M-x auth to sign in again.");
+  }
+}
+
 void Session::on_response(const rpc::Incoming& message) {
   if (on_recent_sessions_response(message) || on_session_list_response(message)) return;
   if (!pending_ || message.id != pending_) {
@@ -805,14 +848,7 @@ void Session::on_response(const rpc::Incoming& message) {
   }
 
   if (state_ == State::LoggingOut) {
-    restore_idle_state();
-    if (message.error) {
-      report("Sign-out failed: " + message.error->message);
-    } else if (!rpc::read<EmptySessionResult>(message.result.str)) {
-      report("Invalid logout response");
-    } else {
-      report("Signed out. Use M-x auth to sign in again.");
-    }
+    on_logout_response(message);
     return;
   }
 
@@ -883,38 +919,12 @@ void Session::on_response(const rpc::Incoming& message) {
         report("Signed in.");
       }
       break;
-    case State::CreatingSession: {
-      auto result = rpc::read<NewSessionResult>(message.result.str);
-      if (!result || result->session_id.empty() || result->session_id == session_id_) {
-        session_setup_failed("Invalid session/new response");
-        return;
-      }
-      if (!cancel_elicitations({}, true)) return;
-      if (!session_id_.empty() || session_closed_) clear_transcript();
-      clear_session_data();
-      session_ready(std::move(result->session_id));
-      if (result->config_options) replace_config(*result->config_options);
-      start_initial_settings();
+    case State::CreatingSession:
+      on_create_success(message);
       break;
-    }
-    case State::LoadingSession: {
-      const auto result = rpc::read<SessionConfig>(message.result.str);
-      if (!result) {
-        session_setup_failed("Invalid " + std::string(reopen_method()) + " response");
-        return;
-      }
-      if (!session_id_.empty() && !restoring_ && !cancel_elicitations({}, true)) return;
-      auto target = std::exchange(load_target_, {});
-      cwd_ = std::move(target->cwd);
-      if ((!session_id_.empty() || session_closed_) && (!restoring_ || connection_->capabilities().load)) {
-        clear_transcript();
-      }
-      clear_session_data();
-      session_metadata_ = {std::move(target->title), std::move(target->updated_at)};
-      session_ready(std::move(target->session_id));
-      if (result->config_options) replace_config(*result->config_options);
+    case State::LoadingSession:
+      on_load_success(message);
       break;
-    }
     case State::Running:
     case State::Cancelling:
       on_prompt_response(message.result.str);
