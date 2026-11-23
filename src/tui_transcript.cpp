@@ -1,11 +1,32 @@
 #include "tui_transcript.hpp"
 
 #include <algorithm>
+#include <charconv>
 #include <ftxui/screen/string.hpp>
 #include <iterator>
 #include <utility>
 
 #include "line_diff.hpp"
+
+namespace mitten::tui::tool_detail {
+
+struct Input {
+  std::optional<std::string> command;
+  std::optional<std::string> cmd;
+};
+
+struct Output {
+  std::optional<int> exit_code;
+  std::optional<int> snake_case_exit_code;
+};
+
+}  // namespace mitten::tui::tool_detail
+
+template <>
+struct glz::meta<mitten::tui::tool_detail::Output> {
+  using T = mitten::tui::tool_detail::Output;
+  static constexpr auto value = object("exitCode", &T::exit_code, "exit_code", &T::snake_case_exit_code);
+};
 
 namespace mitten::tui {
 
@@ -18,19 +39,76 @@ using acp_v1::ToolCall;
 namespace {
 
 constexpr std::string_view REPLY_PREFIX = "* ";
+constexpr std::size_t INLINE_TOOL_LINES = 12;
 
-bool has_details(const acp_v1::Event& event) {
-  if (const auto* message = std::get_if<Message>(&event)) {
-    return message->role == Message::Role::Thought && !message->text.empty();
+struct HeadingStatus {
+  std::string text;
+  Color color;
+};
+
+HeadingStatus section_status(std::string_view status) {
+  if (status == "pending") return {"· pending", MUTED};
+  if (status == "in_progress" || status == "running") return {"… running", ATTENTION};
+  if (status == "completed") return {"✓ completed", Color::GreenLight};
+  if (status == "failed") return {"✗ failed", Color::RedLight};
+  if (status == "cancelled") return {"× cancelled", MUTED};
+  return {display_text(status, false), MUTED};
+}
+
+HeadingStatus exit_status(int code, bool failed = false) {
+  if (failed && code == 0) return {"✗ failed (exit 0)", Color::RedLight};
+  const bool success = code == 0;
+  return {(success ? "✓ exit " : "✗ exit ") + std::to_string(code), success ? Color::GreenLight : Color::RedLight};
+}
+
+HeadingStatus tool_heading_status(const ToolCall& tool) {
+  const auto status = activity_status(tool);
+  if (tool.source == ActivityKind::Terminal) {
+    // The client represents terminal exit status as "exited (code) signal", with either field optional.
+    const std::string_view value(status);
+    if (const auto close = value.find(')', 8); value.starts_with("exited (") && close != value.npos) {
+      const auto number = value.substr(8, close - 8);
+      int code = 0;
+      const auto [end, error] = std::from_chars(number.data(), number.data() + number.size(), code);
+      if (error == std::errc{} && end == number.data() + number.size()) {
+        const auto suffix = value.substr(close + 1);
+        if (suffix.empty()) return exit_status(code);
+        return {"✗ exit " + std::to_string(code) + display_text(suffix, false), Color::RedLight};
+      }
+    } else if (value.starts_with("exited ") && !value.starts_with("exited (")) {
+      return {"✗ " + display_text(value.substr(7), false), Color::RedLight};
+    }
   }
-  if (const auto* tool = std::get_if<ToolCall>(&event)) {
-    return tool->kind || tool->raw_input || tool->raw_output || (tool->locations && !tool->locations->empty()) ||
-           (tool->content && !tool->content->empty()) || (tool->terminal_output && !tool->terminal_output->empty());
+  if (tool.kind == "execute" && tool.raw_output && (status == "completed" || status == "failed")) {
+    if (const auto result = rpc::read<tool_detail::Output>(tool.raw_output->str)) {
+      const auto code = result->exit_code ? result->exit_code : result->snake_case_exit_code;
+      if (code) return exit_status(*code, status == "failed");
+    }
   }
-  if (const auto* compaction = std::get_if<acp_v1::Compaction>(&event)) {
-    return compaction->summary && !compaction->summary->empty();
+  return section_status(status);
+}
+
+std::string tool_heading_title(const ToolCall& tool) {
+  if (tool.kind == "execute" && tool.raw_input) {
+    if (const auto input = rpc::read<tool_detail::Input>(tool.raw_input->str)) {
+      if (input->command && !input->command->empty()) return *input->command;
+      if (input->cmd && !input->cmd->empty()) return *input->cmd;
+    }
   }
-  return false;
+  if (tool.title && !tool.title->empty()) return *tool.title;
+  return std::string(activity_label(tool.source)) + " " + tool.tool_call_id;
+}
+
+Row section_heading(std::string_view arrow, std::string_view title, HeadingStatus status, int width) {
+  if (width <= 2) return {std::string(arrow), status.color, true};
+  const auto prefix = std::string(arrow) + " ";
+  const int available = width - 2;
+  if (available < 5) {
+    return {prefix + fit_head(std::move(status.text), available), status.color, true};
+  }
+  const auto label = fit_head(std::move(status.text), available - 4);
+  const int title_width = available - 2 - string_width(label);
+  return {prefix + fit_head(display_text(title, false), title_width) + "  " + label, status.color, true};
 }
 
 void describe_diff(std::vector<Row>& rows, std::string_view before, std::string_view after, int width) {
@@ -152,11 +230,19 @@ void describe_tool(std::vector<Row>& rows, const ToolCall& tool, int width) {
 }
 
 void Transcript::add(acp_v1::Event event) {
+  if (auto* message = std::get_if<Message>(&event)) {
+    if (message->role == Message::Role::Thought) {
+      add_thought(std::move(*message));
+    } else {
+      add_message(std::move(*message));
+    }
+    return;
+  }
   if (auto* chunk = std::get_if<acp_v1::TerminalOutputChunk>(&event)) {
     const auto [entry, inserted] =
         tools_.try_emplace(acp_v1::ActivityId{ActivityKind::Terminal, chunk->terminal_id}, entries_.size());
     if (inserted) {
-      entries_.emplace_back(ToolCall{.tool_call_id = std::move(chunk->terminal_id), .source = ActivityKind::Terminal});
+      add_entry(ToolCall{.tool_call_id = std::move(chunk->terminal_id), .source = ActivityKind::Terminal});
     }
     auto& output = std::get<ToolCall>(entries_[entry->second]).terminal_output;
     if (!output) output.emplace();
@@ -168,32 +254,17 @@ void Transcript::add(acp_v1::Event event) {
   if (auto* chunk = std::get_if<acp_v1::ToolContentChunk>(&event)) {
     const auto [entry, inserted] =
         tools_.try_emplace(acp_v1::ActivityId{ActivityKind::Tool, chunk->tool_call_id}, entries_.size());
-    if (inserted) entries_.emplace_back(ToolCall{.tool_call_id = chunk->tool_call_id, .join_content_text = true});
+    if (inserted) add_entry(ToolCall{.tool_call_id = chunk->tool_call_id, .join_content_text = true});
     auto& tool = std::get<ToolCall>(entries_[entry->second]);
     if (!tool.content) tool.content.emplace();
     tool.content->push_back(std::move(chunk->content));
     invalidate(entry->second);
     return;
   }
-  if (auto* message = std::get_if<Message>(&event); message && message->upsert && message->id) {
-    const auto [entry, inserted] = messages_.try_emplace(std::pair{message->role, *message->id}, entries_.size());
-    if (!inserted) {
-      auto& previous = std::get<Message>(entries_[entry->second]);
-      if (message->append) {
-        append_message(entry->second, message->text);
-      } else {
-        previous.text = std::move(message->text);
-        invalidate(entry->second);
-      }
-      return;
-    }
-    entries_.push_back(std::move(event));
-    return;
-  }
   if (auto* update = std::get_if<acp_v1::Compaction>(&event)) {
     const auto [entry, inserted] = compactions_.try_emplace(update->compaction_id, entries_.size());
     if (inserted) {
-      entries_.emplace_back(acp_v1::Compaction{update->compaction_id, "in_progress", {}, {}});
+      add_entry(acp_v1::Compaction{update->compaction_id, "in_progress", {}, {}});
     }
     std::get<acp_v1::Compaction>(entries_[entry->second]).apply(std::move(*update));
     invalidate(entry->second);
@@ -206,18 +277,75 @@ void Transcript::add(acp_v1::Event event) {
       if (tool->source == ActivityKind::Terminal && !tool->terminal_output) {
         tool->terminal_output = std::move(std::get<ToolCall>(entries_[entry->second]).terminal_output);
       }
-      entries_[entry->second] = std::move(event);
+      entries_[entry->second] = std::move(*tool);
       invalidate(entry->second);
+    } else {
+      add_entry(std::move(*tool));
+    }
+  } else {
+    add_entry(std::move(std::get<acp_v1::Notice>(event)));
+  }
+}
+
+void Transcript::add_entry(Entry entry) {
+  if (!std::holds_alternative<Message>(entry) && !std::holds_alternative<acp_v1::Notice>(entry)) {
+    detail_entries_.push_back(entries_.size());
+  }
+  entries_.push_back(std::move(entry));
+}
+
+void Transcript::add_message(Message message) {
+  if (message.upsert && message.id) {
+    const auto [entry, inserted] = messages_.try_emplace(std::pair{message.role, *message.id}, entries_.size());
+    if (!inserted) {
+      if (message.append) {
+        append_message(entry->second, message.text);
+      } else {
+        std::get<Message>(entries_[entry->second]).text = std::move(message.text);
+        invalidate(entry->second);
+      }
       return;
     }
-  } else if (const auto* message = std::get_if<Message>(&event); message && message->append && !entries_.empty()) {
-    auto* previous = std::get_if<Message>(&entries_.back());
-    if (previous && previous->role == message->role && previous->id == message->id) {
-      append_message(entries_.size() - 1, message->text);
+  } else if (message.append && !entries_.empty()) {
+    const auto* previous = std::get_if<Message>(&entries_.back());
+    if (previous && previous->role == message.role && previous->id == message.id) {
+      append_message(entries_.size() - 1, message.text);
       return;
     }
   }
-  entries_.push_back(std::move(event));
+  add_entry(std::move(message));
+}
+
+void Transcript::add_thought(Message message) {
+  auto* group = entries_.empty() ? nullptr : std::get_if<ThoughtGroup>(&entries_.back());
+  const auto index = group ? entries_.size() - 1 : entries_.size();
+  if (message.upsert && message.id) {
+    const auto [entry, inserted] =
+        thoughts_.try_emplace(*message.id, ThoughtPosition{index, group ? group->messages.size() : 0});
+    if (!inserted) {
+      const auto [group_index, message_index] = entry->second;
+      auto& text = std::get<ThoughtGroup>(entries_[group_index]).messages[message_index].text;
+      if (message.append) {
+        text += message.text;
+      } else {
+        text = std::move(message.text);
+      }
+      invalidate(group_index);
+      return;
+    }
+  } else if (group && message.append && group->messages.back().id == message.id) {
+    group->messages.back().text += message.text;
+    invalidate(index);
+    return;
+  }
+  if (group) {
+    group->messages.push_back(std::move(message));
+    invalidate(index);
+  } else {
+    ThoughtGroup first;
+    first.messages.push_back(std::move(message));
+    add_entry(std::move(first));
+  }
 }
 
 void Transcript::append_message(std::size_t index, const std::string& suffix) {
@@ -237,35 +365,61 @@ void Transcript::append_message(std::size_t index, const std::string& suffix) {
 }
 
 void Transcript::scroll(int lines) {
-  const int bottom = last_page(rows_.size(), height_);
-  const int next = std::clamp(top_.value_or(bottom) + lines, 0, bottom);
-  top_ = next < bottom ? std::optional{next} : std::nullopt;
+  leave_details();
+  scroll_anchor_.reset();
+  const int next = std::clamp(top_.value_or(rendered_bottom_) + lines, 0, rendered_bottom_);
+  top_ = next < rendered_bottom_ ? std::optional{next} : std::nullopt;
 }
 
 void Transcript::follow() {
+  leave_details();
   top_.reset();
   scroll_anchor_.reset();
 }
 bool Transcript::following() const { return !top_; }
 
-bool Transcript::toggle_visible_details() {
-  if (visible_details_.empty()) return false;
-  toggle_details(visible_details_.back());
+bool Transcript::select_details() {
+  if (detail_entries_.empty()) return false;
+  if (selected_details_) return true;
+  if (visible_details_.empty()) {
+    const auto next = std::ranges::upper_bound(detail_entries_, viewport_entry_);
+    selected_details_ = next == detail_entries_.begin() ? *next : *std::prev(next);
+  } else {
+    selected_details_ = visible_details_.back().entry;
+  }
+  top_ = rendered_top_;
   return true;
+}
+
+void Transcript::move_details(int direction) {
+  if (!selected_details_) return;
+  const auto current = std::ranges::lower_bound(detail_entries_, *selected_details_);
+  const auto offset =
+      std::clamp(current - detail_entries_.begin() + direction, std::ptrdiff_t{0}, std::ssize(detail_entries_) - 1);
+  const auto target = detail_entries_[offset];
+  if (target == *selected_details_) return;
+  selected_details_ = target;
+  if (!std::ranges::contains(visible_details_, target, &DetailsHeading::entry)) scroll_anchor_.reset();
+}
+
+void Transcript::toggle_selected_details() {
+  if (selected_details_) toggle_details(*selected_details_);
 }
 
 bool Transcript::toggle_details_at(int x, int y) {
   if (!box_.Contain(x, y)) return false;
   const auto heading = std::ranges::find(visible_details_, y - box_.y_min, &DetailsHeading::row);
   if (heading == visible_details_.end() || x - box_.x_min >= heading->width) return false;
-  toggle_details(*heading);
+  if (selected_details_) selected_details_ = heading->entry;
+  toggle_details(heading->entry);
   return true;
 }
 
-void Transcript::toggle_details(DetailsHeading heading) {
-  if (expanded_.erase(heading.entry) == 0) expanded_.insert(heading.entry);
-  scroll_anchor_ = heading;
-  invalidate(heading.entry);
+void Transcript::toggle_details(std::size_t entry) {
+  if (expanded_.erase(entry) == 0) expanded_.insert(entry);
+  const auto heading = std::ranges::find(visible_details_, entry, &DetailsHeading::entry);
+  scroll_anchor_ = heading != visible_details_.end() ? *heading : DetailsHeading{entry, height_ - 1, 0};
+  invalidate(entry);
 }
 
 std::vector<acp_v1::ActivityId> Transcript::tools() const {
@@ -287,7 +441,7 @@ TranscriptLinks Transcript::file_links() const {
     const auto* message = std::get_if<Message>(&event);
     return message && message->role == Message::Role::Agent;
   };
-  const auto top = static_cast<std::size_t>(top_.value_or(last_page(rows_.size(), height_)));
+  const auto top = static_cast<std::size_t>(rendered_top_);
   const auto viewport_end = top + height_;
   std::size_t reply = entries_.size();
   auto end = rows_.size();
@@ -346,15 +500,8 @@ Element Transcript::render(int width, int height) {
     if (index != 0) {
       rows_.push_back({});
     }
-    const bool expanded = expanded_.contains(index);
-    const auto arrow = has_details(entries_[index]) ? (expanded ? "▾ " : "▸ ") : "";
     if (const auto* message = std::get_if<Message>(&entries_[index])) {
-      render_message(*message, width, arrow, expanded);
-    } else if (const auto* tool = std::get_if<ToolCall>(&entries_[index])) {
-      const auto label = std::string(activity_label(tool->source));
-      wrap(rows_, label + " · " + activity_status(*tool) + " · " + tool->title.value_or(tool->tool_call_id), width,
-           ATTENTION, true, arrow);
-      if (expanded) describe_tool(rows_, *tool, width);
+      render_message(*message, width);
     } else if (const auto* notice = std::get_if<acp_v1::Notice>(&entries_[index])) {
       const bool error = notice->severity == "error";
       const bool warning = notice->severity == "warning";
@@ -362,37 +509,39 @@ Element Transcript::render(int width, int height) {
       wrap(rows_, prefix + notice->title, width, error ? Color::RedLight : warning ? ATTENTION : ACCENT, true);
       if (notice->description) wrap(rows_, *notice->description, width);
     } else {
-      const auto& compaction = std::get<acp_v1::Compaction>(entries_[index]);
-      auto status = compaction.status == "in_progress" ? "in progress" : compaction.status;
-      wrap(rows_, "Context compaction · " + status, width, MUTED, true, arrow);
-      if (expanded && compaction.summary) {
-        for (const auto& block : *compaction.summary) wrap(rows_, block, width);
-      }
-      if (compaction.error && !compaction.error->empty()) wrap(rows_, *compaction.error, width, ATTENTION);
+      render_details(index, width);
     }
   }
 
-  if (const auto anchor = std::exchange(scroll_anchor_, std::nullopt)) {
-    const int last_heading_row = height - (expanded_.contains(anchor->entry) ? 2 : 1);
-    const int row = std::clamp(anchor->row, 0, std::max(0, last_heading_row));
-    top_ = std::max(0, static_cast<int>(heading_row(anchor->entry)) - row);
+  rendered_bottom_ = last_page(rows_.size(), height);
+  int top = std::min(top_.value_or(rendered_bottom_), rendered_bottom_);
+  if (scroll_anchor_) {
+    const auto [entry, row, _] = *scroll_anchor_;
+    const int last_heading_row = height - (expanded_.contains(entry) ? 2 : 1);
+    const int anchor_row = std::clamp(row, 0, std::max(0, last_heading_row));
+    // Allow empty space below the end so collapsing a section can keep its heading in place.
+    top = std::max(0, static_cast<int>(heading_row(entry)) - anchor_row);
   }
-  const int bottom = last_page(rows_.size(), height);
-  if (top_ && *top_ >= bottom) {
-    follow();
+  int highlighted = -1;
+  if (selected_details_) {
+    highlighted = static_cast<int>(heading_row(*selected_details_));
+    top = std::clamp(top, std::max(0, highlighted - height + 1), highlighted);
   }
-  const int top = top_.value_or(bottom);
+  top_ = selected_details_ || scroll_anchor_ || top != rendered_bottom_ ? std::optional{top} : std::nullopt;
+  rendered_top_ = top;
+
   visible_details_.clear();
   const auto after_top = std::ranges::upper_bound(row_offsets_, static_cast<std::size_t>(top));
   const auto first = after_top == row_offsets_.begin() ? after_top : std::prev(after_top);
-  for (auto offset = first; offset != row_offsets_.end(); ++offset) {
-    const auto entry = static_cast<std::size_t>(offset - row_offsets_.begin());
-    const auto heading = heading_row(entry);
+  viewport_entry_ = static_cast<std::size_t>(first - row_offsets_.begin());
+  auto entry = std::ranges::lower_bound(detail_entries_, viewport_entry_);
+  for (; entry != detail_entries_.end(); ++entry) {
+    const auto heading = heading_row(*entry);
     const int row = static_cast<int>(heading) - top;
     if (row >= height) break;
-    if (has_details(entries_[entry])) visible_details_.push_back({entry, row, string_width(rows_[heading].text)});
+    if (row >= 0) visible_details_.push_back({*entry, row, string_width(rows_[heading].text)});
   }
-  return render_rows(rows_, top, height) | reflect(box_);
+  return render_rows(rows_, top, height, highlighted, highlighted + 1) | reflect(box_);
 }
 
 std::size_t Transcript::heading_row(std::size_t index) const { return row_offsets_[index] + (index != 0); }
@@ -405,7 +554,7 @@ void Transcript::invalidate(std::size_t index) {
   }
 }
 
-void Transcript::render_message(const Message& message, int width, std::string_view arrow, bool expanded) {
+void Transcript::render_message(const Message& message, int width) {
   std::string_view prefix;
   Color color = Color::Default;
   switch (message.role) {
@@ -416,16 +565,57 @@ void Transcript::render_message(const Message& message, int width, std::string_v
       prefix = REPLY_PREFIX;
       break;
     case Message::Role::Thought:
-      wrap(rows_, "Thinking", width, MUTED, true, arrow);
-      if (!expanded) return;
-      color = MUTED;
-      break;
+      std::unreachable();
     case Message::Role::System:
       prefix = "! ";
       color = ATTENTION;
       break;
   }
   wrap(rows_, message.text, width, color, false, prefix);
+}
+
+void Transcript::render_details(std::size_t index, int width) {
+  const bool expanded = expanded_.contains(index);
+  const std::string_view arrow = expanded ? "▾" : "▸";
+  const int indent = std::min(4, std::max(0, width - 4));
+  const int inner_width = width - indent;
+  const auto heading = rows_.size();
+  if (const auto* group = std::get_if<ThoughtGroup>(&entries_[index])) {
+    std::string title = std::string(arrow) + " Thinking(" + std::to_string(group->messages.size()) + ")";
+    if (!expanded && width - string_width(title) > 2) {
+      const auto preview = display_text(group->messages.back().text, false);
+      if (!preview.empty()) title += "  " + preview;
+    }
+    rows_.push_back({width == 1 ? std::string(arrow) : fit_head(std::move(title), width), MUTED, true});
+    if (expanded) {
+      for (const auto& message : group->messages) {
+        wrap(rows_, message.text, inner_width, MUTED, false, inner_width >= 4 ? "• " : "");
+      }
+    }
+  } else if (const auto* tool = std::get_if<ToolCall>(&entries_[index])) {
+    rows_.push_back(section_heading(arrow, tool_heading_title(*tool), tool_heading_status(*tool), width));
+    if (expanded) {
+      describe_tool(rows_, *tool, inner_width);
+      const auto body = heading + 1;
+      const auto count = rows_.size() - body;
+      if (count > INLINE_TOOL_LINES) {
+        const auto omitted = count - INLINE_TOOL_LINES + 1;
+        rows_.erase(rows_.begin() + body, rows_.begin() + body + omitted - 1);
+        rows_[body] = {fit_head("… " + std::to_string(omitted) + " earlier lines · M-x tools", inner_width), MUTED};
+      }
+    }
+  } else {
+    const auto& compaction = std::get<acp_v1::Compaction>(entries_[index]);
+    rows_.push_back(section_heading(arrow, "Context compaction", section_status(compaction.status), width));
+    if (expanded && compaction.summary) {
+      for (const auto& block : *compaction.summary) wrap(rows_, block, inner_width);
+    }
+    if (expanded && compaction.error && !compaction.error->empty()) {
+      wrap(rows_, *compaction.error, inner_width, Color::RedLight);
+    }
+  }
+  if (expanded && rows_.size() == heading + 1) wrap(rows_, "No details reported", inner_width, MUTED);
+  for (auto row = heading + 1; row < rows_.size(); ++row) rows_[row].text.insert(0, indent, ' ');
 }
 
 }  // namespace mitten::tui

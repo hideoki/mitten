@@ -243,7 +243,8 @@ bool Tui::handle(Event event) {
   auto* editor = active_form_editor();
   const bool modal = permission || url || editor || auth_review_ || session_browser_ || config_browser_ ||
                      tool_browser_ || link_browser_ || help_view_;
-  const bool escape_allowed = !permission && (modal || palette_open_ || (welcome_ && welcome_->selected));
+  const bool escape_allowed =
+      !permission && (modal || palette_open_ || transcript_.selecting_details() || (welcome_ && welcome_->selected));
   if (handle_keybinding(event, !modal && !palette_open_, escape_allowed)) return true;
   if (url && !permission) {
     handle_url(event, *url);
@@ -328,6 +329,13 @@ bool Tui::handle(Event event) {
 
   if (event == Event::Special("\x1b>")) {
     transcript_.follow();
+    return true;
+  }
+  if (transcript_.selecting_details()) {
+    if (event == Event::ArrowUp || event == Event::CtrlP) transcript_.move_details(-1);
+    if (event == Event::ArrowDown || event == Event::CtrlN) transcript_.move_details(1);
+    if (event == Event::Return || event == Event::Character(' ')) transcript_.toggle_selected_details();
+    if (event == Event::Escape) transcript_.leave_details();
     return true;
   }
   if (event == Event::Return) {

@@ -309,11 +309,20 @@ final line that has no terminating newline.
 
 ## Expand conversation details
 
-Thinking text, tool details, and context compaction summaries start folded.
-Click a heading marked with `▸` or `▾` to open or close it in place. Press
-C-x t or run `M-x toggle-details` to toggle the last expandable section in
-view. The transcript keeps the heading in view when the available space
-allows it. Mitten shows the text and tool details supplied by the agent.
+Thinking, tool calls, terminal activity, and context compaction start folded.
+Adjacent thinking messages share a heading such as `Thinking(3)`. The folded
+heading previews the latest message. Opening it lists the messages in order.
+Tool and terminal headings show the reported command or title and state.
+Command headings include the exit code when the agent provides one.
+
+Click a heading marked with `▸` or `▾` to toggle it. To use the keyboard,
+press C-x t or run `M-x toggle-details`. Use Up and Down to move between
+headings and press Enter or Space to toggle the highlighted heading. Press
+Escape to return to the prompt or M-> to follow new output.
+
+Expanded details appear indented below their heading. Tool and terminal previews
+show up to 12 wrapped lines, including a marker when earlier lines are omitted.
+Use `M-x tools` to inspect the retained output, locations, and diffs.
 
 ## Open linked files
 
@@ -436,7 +445,8 @@ prompt before submitting it. The history stores prompt text in memory.
 | Open the local command palette | M-x |
 | Browse saved sessions | C-x b or C-x C-b |
 | Browse Markdown file links | C-x l |
-| Expand or collapse conversation details | C-x t |
+| Select a conversation heading | C-x t, then Up or Down |
+| Toggle the selected heading | Enter or Space |
 | Close the current session and keep its history | C-x k |
 | Open session settings | C-x c |
 | Complete the selected local command or first agent slash command | Tab |

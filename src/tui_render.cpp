@@ -425,6 +425,8 @@ std::string Tui::view_hint(bool palette) {
                        help_view_->agent_commands ? "local help" : "agent commands");
   }
   if (palette) return "↑/↓ select · Tab complete · Enter run · Esc close";
+  if (transcript_.selecting_details())
+    return std::format("↑/↓ select · Enter/Space toggle · {} back to prompt", escape);
   if (welcome_ && !welcome_->sessions.empty() && client_.state() == State::Ready && draft_.empty() &&
       attachments_.empty()) {
     return "↑/↓ select session · Enter reopen · Esc back to prompt";

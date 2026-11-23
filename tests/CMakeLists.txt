@@ -33,6 +33,10 @@ add_test(NAME Mitten.BuildInfo
 
 find_package(Python3 QUIET COMPONENTS Interpreter)
 if(Python3_Interpreter_FOUND)
+    add_test(NAME Mitten.TranscriptDetails
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_details_test.py" "$<TARGET_FILE:mitten>")
+    set_tests_properties(Mitten.TranscriptDetails PROPERTIES TIMEOUT 20)
+
     foreach(mode IN ITEMS editor pager)
         add_test(NAME Mitten.ExternalTerminal.${mode}
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_external_terminal_test.py"

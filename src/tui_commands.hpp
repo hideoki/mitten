@@ -26,7 +26,7 @@ inline constexpr std::array LOCAL_COMMANDS{
     CommandSuggestion{SESSION_SETTINGS_COMMAND, "Change settings for the current agent session"},
     CommandSuggestion{"tools", "Inspect tool calls, output and diffs"},
     CommandSuggestion{"background", "Inspect and stop background work"},
-    CommandSuggestion{"toggle-details", "Expand or collapse the last detail section in view"},
+    CommandSuggestion{"toggle-details", "Select a conversation heading to expand or collapse"},
     CommandSuggestion{"links", "Open files linked in the conversation"},
     CommandSuggestion{"plan", "Show the agent's execution plan"},
     CommandSuggestion{"edit-prompt", "Edit the draft in an external editor"},

@@ -28,6 +28,7 @@ constexpr std::array KEY_HELP{
     CommandSuggestion{"C-k / C-y", "Cut to the end of the line or paste the cut"},
     CommandSuggestion{"M-v / C-v", "Scroll a page"},
     CommandSuggestion{"M->", "Follow new output"},
+    CommandSuggestion{"C-x t", "Select a heading with Up or Down, then press Enter to toggle it"},
     CommandSuggestion{"M-x", "Open local commands"},
     CommandSuggestion{"Tab", "Complete a command"},
     CommandSuggestion{"C-g / C-c", "Cancel the turn from the prompt or permission view"},
@@ -157,6 +158,7 @@ void Tui::retry_prompt(std::string_view argument) {
 }
 
 void Tui::run_local_command(std::string_view command, std::string_view argument) {
+  if (command != "toggle-details") transcript_.leave_details();
   if (command == "quit") {
     screen_.Exit();
   } else if (command == "help" || command == "agent-commands") {
@@ -210,7 +212,7 @@ void Tui::run_local_command(std::string_view command, std::string_view argument)
       say("Background work is reported by ACP v2 agents.");
     }
   } else if (command == "toggle-details") {
-    if (!transcript_.toggle_visible_details()) binding_notice_ = "No detail section in view";
+    if (!transcript_.select_details()) binding_notice_ = "No expandable headings";
   } else if (command == "links") {
     link_browser_ = LinkBrowser{.links = transcript_.file_links()};
   } else if (command == "plan") {
@@ -281,6 +283,7 @@ std::optional<std::string_view> Tui::snippet_prefix() const {
 }
 
 void Tui::open_palette(std::string query) {
+  transcript_.leave_details();
   if (welcome_) welcome_->selected.reset();
   palette_query_ = std::move(query);
   palette_cursor_ = static_cast<int>(palette_query_.size());
