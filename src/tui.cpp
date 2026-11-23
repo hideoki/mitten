@@ -17,6 +17,7 @@ Tui::Tui(AgentCommand command, LoadAgentCommand load_command, std::string cwd, s
       command_(std::move(command)),
       protocol_log_path_(std::move(protocol_log_path)),
       settings_(std::move(settings)),
+      connection_(settings_.acp_version == 2),
       client_(make_client(std::move(cwd), resume_id, command_.session)),
       restart_session_(resume_id.empty() ? std::nullopt : std::optional{std::move(resume_id)}) {
   start_transport();
@@ -68,15 +69,13 @@ int Tui::run() {
   return client_.state() == State::Failed ? 1 : 0;
 }
 
-acp_v1::Client Tui::make_client(std::string cwd, std::string session_id, SessionOptions options,
-                               std::vector<acp_v1::UnansweredPrompt> unanswered) {
-  return {std::move(cwd), [this](std::string frame) { return transport_->send(std::move(frame)); },
-          std::move(session_id), std::move(options), settings_.acp_version == 2, std::move(unanswered)};
+acp_v1::Session Tui::make_client(std::string cwd, std::string session_id, SessionOptions options,
+                                 std::vector<acp_v1::UnansweredPrompt> unanswered) {
+  return {connection_, std::move(cwd), std::move(session_id), std::move(options), std::move(unanswered)};
 }
 
 void Tui::start_transport() {
-  transport_.emplace(AgentCommand{command_.argv, command_.env}, [this] { wake_ui(); },
-                     protocol_log_path_);
+  connection_.replace_transport(command_, [this] { wake_ui(); }, protocol_log_path_);
 }
 
 void Tui::wake_ui() {
@@ -119,6 +118,7 @@ void Tui::restart_agent(std::string_view argument) {
     restart_session_.emplace(client_.session_id());
   }
   command_ = std::move(*command);
+  connection_.select_protocol(settings_.acp_version == 2);
   start_transport();
   client_ = make_client(std::move(cwd), *restart_session_, command_.session, client_.take_unanswered_prompts());
   permission_sequence_.reset();
@@ -132,7 +132,7 @@ void Tui::restart_agent(std::string_view argument) {
 }
 
 void Tui::update() {
-  auto batch = transport_->drain();
+  auto batch = connection_.drain();
   for (const auto& message : batch.messages) {
     const bool cancel_prefix = pending_key_ == TURN_CANCEL_PREFIX;
     const bool cancellable = cancel_prefix && client_.can_cancel();

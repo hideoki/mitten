@@ -7,46 +7,9 @@
 #include "acp_v1.hpp"
 #include "acp_v1_wire.hpp"
 
-#ifndef MITTEN_VERSION
-#define MITTEN_VERSION "0.1.0"
-#endif
-
 namespace mitten::acp_v2::wire {
 
 struct Empty {};
-
-struct Implementation {
-  std::string name;
-  std::optional<std::string> title;
-  std::string version;
-};
-
-struct InitializeParams {
-  int protocol_version = 2;
-  Empty capabilities;
-  Implementation info{"mitten", "mitten", MITTEN_VERSION};
-};
-
-struct Version {
-  int protocol_version{};
-};
-
-struct PromptCapabilities {
-  std::optional<Empty> image;
-};
-
-struct SessionCapabilities {
-  std::optional<rpc::Raw> delete_;
-  std::optional<rpc::Raw> prompt;
-};
-
-struct InitializeResult {
-  Implementation info;
-  struct Capabilities {
-    std::optional<SessionCapabilities> session;
-  };
-  std::optional<Capabilities> capabilities;
-};
 
 struct NewSessionParams {
   std::string_view cwd;
@@ -103,32 +66,8 @@ struct MessageUpdate {
   rpc::Raw content;
 };
 
-struct Envelope {
-  std::string jsonrpc;
-  rpc::Raw id;
-  rpc::Raw method;
-  rpc::Raw params;
-  rpc::Raw result;
-  std::optional<rpc::Error> error;
-};
-
-struct InvalidRequestResponse {
-  std::string_view jsonrpc = "2.0";
-  rpc::Raw id{"null"};
-  rpc::Error error;
-};
-
 }  // namespace mitten::acp_v2::wire
 
-template <>
-struct glz::meta<mitten::acp_v2::wire::InitializeParams> : glz::camel_case {};
-template <>
-struct glz::meta<mitten::acp_v2::wire::Version> : glz::camel_case {};
-template <>
-struct glz::meta<mitten::acp_v2::wire::SessionCapabilities> {
-  using T = mitten::acp_v2::wire::SessionCapabilities;
-  static constexpr auto value = glz::object("delete", &T::delete_, "prompt", &T::prompt);
-};
 template <>
 struct glz::meta<mitten::acp_v2::wire::ResumeSessionParams> : glz::camel_case {};
 template <>
@@ -196,12 +135,7 @@ std::optional<std::size_t> replay_boundary(const std::vector<SessionUpdate>& upd
 
 }  // namespace
 
-void Client::start_v2() {
-  status_ = "Initializing ACP v2";
-  if (!request("initialize", v2::InitializeParams{})) transport_error();
-}
-
-void Client::open_v2_session() {
+void Session::open_v2_session() {
   if (load_target_) {
     state_ = State::LoadingSession;
     status_ = "Resuming session";
@@ -215,63 +149,20 @@ void Client::open_v2_session() {
   }
 }
 
-void Client::receive_v2(std::string_view line) {
-  auto envelope = rpc::read<v2::Envelope>(line);
-  if (!envelope) {
-    const auto position = line.find_first_not_of(" \t\r\n");
-    if (position != line.npos && line[position] == '[' && !glz::validate_json(line)) {
-      if (!send(v2::InvalidRequestResponse{.error = {-32600, "Invalid request"}})) transport_error();
-    } else {
-      report("Invalid ACP v2 JSON-RPC message.");
-    }
-    return;
-  }
-
-  const bool has_id = !envelope->id.str.empty();
-  const bool has_result = !envelope->result.str.empty();
-  const bool valid_version = envelope->jsonrpc == "2.0";
-  const auto id = rpc::read<rpc::Id>(envelope->id.str);
-  if (!envelope->method.str.empty()) {
-    const auto method = rpc::read<std::string>(envelope->method.str);
-    if (has_id && !id) {
-      if (!send(v2::InvalidRequestResponse{.error = {-32600, "Invalid request ID"}})) transport_error();
-    } else if (!valid_version || !method || method->empty() || has_result || envelope->error) {
-      if (id) {
-        respond_error(*id, -32600, "Invalid request");
-      } else if (!send(v2::InvalidRequestResponse{.error = {-32600, "Invalid request"}})) {
-        transport_error();
-      }
-    } else if (id) {
-      respond_error(*id, -32601, "Method not available in the ACP v2 preview");
-    } else if (*method == "session/update") {
-      if (auto update = rpc::read<SessionUpdate>(envelope->params.str); update && !update->session_id.empty()) {
-        const bool creating = state_ == State::CreatingSession && update->session_id != session_id_;
-        const bool resuming = state_ == State::LoadingSession && update->session_id == load_target_->session_id;
-        if (creating || resuming) {
-          early_updates_.add(std::move(*update));
-        } else {
-          on_v2_update(*update);
-        }
-      }
-    }
-    return;
-  }
-
-  if (valid_version && id && has_result != envelope->error.has_value()) {
-    on_v2_response({.jsonrpc = std::move(envelope->jsonrpc),
-                    .id = *id,
-                    .method = {},
-                    .params = {},
-                    .result = std::move(envelope->result),
-                    .error = std::move(envelope->error)});
-  } else if (valid_version && envelope->id.str == "null" && envelope->error && !has_result) {
-    report(error_text(*envelope->error));
-  } else if (id && (pending_ == *id || v2_prompts_.contains(*id) || cancelling_activities_.contains(*id))) {
-    disconnected("Invalid ACP v2 JSON-RPC response.");
+void Session::on_v2_notification(std::string_view method, std::string_view params) {
+  if (method != "session/update") return;
+  auto update = rpc::read<SessionUpdate>(params);
+  if (!update || update->session_id.empty()) return;
+  const bool creating = state_ == State::CreatingSession && update->session_id != session_id_;
+  const bool resuming = state_ == State::LoadingSession && update->session_id == load_target_->session_id;
+  if (creating || resuming) {
+    early_updates_.add(std::move(*update));
+  } else {
+    on_v2_update(*update);
   }
 }
 
-void Client::on_v2_response(const rpc::Incoming& message) {
+void Session::on_v2_response(const rpc::Incoming& message) {
   if (on_recent_sessions_response(message) || on_v2_prompt_response(message) || on_v2_activity_response(message)) {
     return;
   }
@@ -279,50 +170,7 @@ void Client::on_v2_response(const rpc::Incoming& message) {
   pending_.reset();
 
   if (state_ == State::Starting) {
-    if (message.error) {
-      disconnected(error_text(*message.error));
-      return;
-    }
-    const auto version = rpc::read<v2::Version>(message.result.str);
-    if (!version || version->protocol_version <= 0 || version->protocol_version > 65535) {
-      disconnected("Invalid initialize response");
-      return;
-    }
-    if (version->protocol_version == 1) {
-      v1_fallback_requested_ = true;
-      status_ = "Reconnecting with ACP v1";
-      return;
-    }
-    if (version->protocol_version != 2) {
-      disconnected("Agent selected unsupported ACP v" + std::to_string(version->protocol_version));
-      return;
-    }
-    const auto result = rpc::read<v2::InitializeResult>(message.result.str);
-    if (!result || result->info.name.empty() || result->info.version.empty()) {
-      disconnected("Invalid ACP v2 initialize response");
-      return;
-    }
-    agent_ = result->info.title.value_or(result->info.name);
-    v2_agent_name_ = result->info.name;
-    if (!result->capabilities || !result->capabilities->session) {
-      disconnected("The agent did not advertise ACP v2 sessions.");
-      return;
-    }
-    if (!options_.mcp_servers.empty() || !options_.system_prompt.empty() || !options_.additional_directories.empty()) {
-      disconnected("Use ACP v1 for preset MCP servers, system prompts, or additional workspace roots.");
-      return;
-    }
-    can_list_sessions_ = true;
-    can_resume_sessions_ = true;
-    can_close_sessions_ = true;
-    const auto& session = *result->capabilities->session;
-    const auto& delete_capability = session.delete_;
-    can_delete_sessions_ = delete_capability && rpc::read<v2::Empty>(delete_capability->str).has_value();
-    if (session.prompt) {
-      const auto prompt = rpc::read<v2::PromptCapabilities>(session.prompt->str);
-      supports_images_ = prompt && prompt->image.has_value();
-    }
-    open_v2_session();
+    if (finish_negotiation(message)) open_v2_session();
     return;
   }
 
@@ -343,7 +191,7 @@ void Client::on_v2_response(const rpc::Incoming& message) {
   }
 }
 
-bool Client::on_v2_prompt_response(const rpc::Incoming& message) {
+bool Session::on_v2_prompt_response(const rpc::Incoming& message) {
   if (!message.id) return false;
   const auto pending = v2_prompts_.find(*message.id);
   if (pending == v2_prompts_.end()) return false;
@@ -371,7 +219,7 @@ bool Client::on_v2_prompt_response(const rpc::Incoming& message) {
   return true;
 }
 
-void Client::on_v2_session_setup(const rpc::Incoming& message) {
+void Session::on_v2_session_setup(const rpc::Incoming& message) {
   if (message.error) {
     auto error = error_text(*message.error);
     if (message.error->code == -32000) error += "\nSign in with the agent directly and restart mitten.";
@@ -407,7 +255,7 @@ void Client::on_v2_session_setup(const rpc::Incoming& message) {
     session_id = result->session_id;
   }
 
-  if (!session_id_.empty() || session_closed_) events_.clear();
+  if (!session_id_.empty() || session_closed_) clear_transcript();
   clear_session_data();
   if (auto target = std::exchange(load_target_, {})) {
     cwd_ = std::move(target->cwd);
@@ -426,7 +274,7 @@ void Client::on_v2_session_setup(const rpc::Incoming& message) {
   if (creating) start_initial_settings();
 }
 
-void Client::replace_v2_commands(const std::vector<rpc::Raw>& commands) {
+void Session::replace_v2_commands(const std::vector<rpc::Raw>& commands) {
   commands_.clear();
   for (const auto& item : commands) {
     auto command = rpc::read<v2::CommandEntry>(item.str);
@@ -436,7 +284,7 @@ void Client::replace_v2_commands(const std::vector<rpc::Raw>& commands) {
   }
 }
 
-std::optional<rpc::Id> Client::send_v2_prompt(const UnansweredPrompt& prompt) {
+std::optional<rpc::Id> Session::send_v2_prompt(const UnansweredPrompt& prompt) {
   std::optional<rpc::Id> pending;
   if (!request("session/prompt", v2::PromptParams{session_id_, prompt.content, prompt.key}, pending)) {
     report("Could not send prompt. Agent connection is closed or the message exceeds the transport limit.");
@@ -444,23 +292,21 @@ std::optional<rpc::Id> Client::send_v2_prompt(const UnansweredPrompt& prompt) {
   return pending;
 }
 
-bool Client::submit_v2(std::vector<Content> content, std::string text) {
+bool Session::submit_v2(std::vector<Content> content, std::string text) {
   static std::atomic<std::uint64_t> sequence{0};
   const auto number = ++sequence;
-  UnansweredPrompt submission{number, session_id_, cwd_, v2_agent_name_, prompt_key(number), std::move(text),
-                              std::move(content)};
+  UnansweredPrompt submission{number,          session_id_,       cwd_, connection_->agent_name(), prompt_key(number),
+                              std::move(text), std::move(content)};
   auto pending = send_v2_prompt(submission);
   if (!pending) return false;
   track_v2_prompt(std::move(*pending), std::move(submission), false);
   return true;
 }
 
-std::vector<UnansweredPrompt> Client::take_unanswered_prompts() {
-  return std::exchange(unanswered_prompts_, {});
-}
+std::vector<UnansweredPrompt> Session::take_unanswered_prompts() { return std::exchange(unanswered_prompts_, {}); }
 
-bool Client::retry_prompt(std::uint64_t number) {
-  if (!use_v2_ || !can_submit()) {
+bool Session::retry_prompt(std::uint64_t number) {
+  if (!use_v2() || !can_submit()) {
     report("Reopen the original ACP v2 session before retrying the prompt.");
     return false;
   }
@@ -469,11 +315,12 @@ bool Client::retry_prompt(std::uint64_t number) {
     report("No unanswered prompt has that number. Use M-x retry-prompt to review the list.");
     return false;
   }
-  if (submission->agent_name != v2_agent_name_ || submission->session_id != session_id_ || submission->cwd != cwd_) {
+  if (submission->agent_name != connection_->agent_name() || submission->session_id != session_id_ ||
+      submission->cwd != cwd_) {
     report("Reopen the original ACP v2 session before retrying the prompt.");
     return false;
   }
-  if (!supports_images_ && std::ranges::contains(submission->content, "image", &Content::type)) {
+  if (!connection_->capabilities().images && std::ranges::contains(submission->content, "image", &Content::type)) {
     report("The reconnected agent does not accept the original image attachment.");
     return false;
   }
@@ -484,7 +331,7 @@ bool Client::retry_prompt(std::uint64_t number) {
   return true;
 }
 
-void Client::track_v2_prompt(rpc::Id id, UnansweredPrompt prompt, bool retrying) {
+void Session::track_v2_prompt(rpc::Id id, UnansweredPrompt prompt, bool retrying) {
   const bool idle = foreground_ == Foreground::Idle;
   // An accepted prompt sent while idle can precede the first foreground update.
   // An acknowledged retry can refer to a previous insertion and start no work.
@@ -493,7 +340,7 @@ void Client::track_v2_prompt(rpc::Id id, UnansweredPrompt prompt, bool retrying)
   refresh_v2_turn_state();
 }
 
-void Client::cancel_v2() {
+void Session::cancel_v2() {
   if (!send(rpc::Request<wire::SessionId>{.id = {}, .method = "session/cancel", .params = {session_id_}})) {
     transport_error();
     return;
@@ -504,7 +351,7 @@ void Client::cancel_v2() {
   refresh_v2_turn_state();
 }
 
-void Client::refresh_v2_turn_state() {
+void Session::refresh_v2_turn_state() {
   if (v2_cancelling_) {
     state_ = State::Cancelling;
     status_ = "Cancelling";
@@ -530,7 +377,7 @@ void Client::refresh_v2_turn_state() {
   }
 }
 
-void Client::on_v2_update(const SessionUpdate& update, bool replaying) {
+void Session::on_v2_update(const SessionUpdate& update, bool replaying) {
   if (session_id_.empty()) return;
   const auto kind = rpc::read<v2::UpdateKind>(update.update.str);
   if (!kind) return;
@@ -614,7 +461,7 @@ void Client::on_v2_update(const SessionUpdate& update, bool replaying) {
       if (block && !block->type.empty()) text += text_block(*block);
     }
   }
-  events_.emplace_back(Message{*role, std::move(text), append, std::move(message->message_id), true});
+  emit(Message{*role, std::move(text), append, std::move(message->message_id), true});
 }
 
 }  // namespace mitten::acp_v1

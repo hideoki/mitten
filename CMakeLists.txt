@@ -76,6 +76,7 @@ add_library(mitten_core STATIC
     src/acp_v2.cpp
     src/acp_v2_tools.cpp
     src/agent_config.cpp
+    src/agent_connection.cpp
     src/elicitation.cpp
     src/json_rpc.cpp
     src/keybindings.cpp
@@ -86,6 +87,7 @@ add_library(mitten_core STATIC
     src/prompt_history.cpp
     src/prompt_snippet.cpp
     src/stdio_transport.cpp
+    src/transcript_content.cpp
     src/working_directory.cpp
 )
 

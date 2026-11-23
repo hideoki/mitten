@@ -16,7 +16,6 @@
 #include "keybindings.hpp"
 #include "prompt_history.hpp"
 #include "prompt_snippet.hpp"
-#include "stdio_transport.hpp"
 #include "tui.hpp"
 #include "tui_commands.hpp"
 #include "tui_transcript.hpp"
@@ -29,7 +28,7 @@ using acp_v1::FormAction;
 using acp_v1::FormField;
 using acp_v1::FormValue;
 using acp_v1::Message;
-using State = acp_v1::Client::State;
+using State = acp_v1::Session::State;
 
 inline constexpr auto SPINNER_INTERVAL = std::chrono::milliseconds(120);
 
@@ -128,8 +127,8 @@ private:
     bool reviewed = false;
   };
 
-  acp_v1::Client make_client(std::string cwd, std::string session_id, SessionOptions options,
-                             std::vector<acp_v1::UnansweredPrompt> unanswered = {});
+  acp_v1::Session make_client(std::string cwd, std::string session_id, SessionOptions options,
+                              std::vector<acp_v1::UnansweredPrompt> unanswered = {});
   void start_transport();
   void restart_agent(std::string_view argument);
   void update();
@@ -205,8 +204,8 @@ private:
   const AppSettings settings_;
   std::atomic_bool external_terminal_ = false;
   GitBranchStatus git_branch_status_{[this] { wake_ui(); }};
-  std::optional<StdioTransport> transport_;
-  acp_v1::Client client_;
+  acp_v1::AgentConnection connection_;
+  acp_v1::Session client_;
   std::optional<std::string> restart_session_;
   Transcript transcript_;
   std::optional<WelcomeView> welcome_{std::in_place};

@@ -36,6 +36,29 @@ protected:
   }
 };
 
+TEST_F(AcpV2, RetainsInterleavedMessagesAndFinalStateWithoutARenderer) {
+  ready_v2();
+  ASSERT_TRUE(client.submit("Input"));
+  const auto prompt = rpc::parse(sent.back());
+  ASSERT_TRUE(prompt && prompt->id);
+  state_update("running");
+  update(R"({"sessionUpdate":"agent_message_chunk","messageId":"a","content":{"type":"text","text":"First "}})");
+  update(R"({"sessionUpdate":"user_message","messageId":"user","content":[{"type":"text","text":"Input"}]})");
+  update(R"({"sessionUpdate":"agent_message_chunk","messageId":"a","content":{"type":"text","text":"reply"}})");
+  reply_to(*prompt->id, R"({"messageId":"user"})");
+  EXPECT_EQ(client.state(), State::Running);
+  state_update("idle");
+
+  client.take_events();
+  const auto& transcript = client.transcript().entries();
+  ASSERT_EQ(transcript.size(), 2);
+  EXPECT_EQ(std::get<Message>(transcript[0]).text, "First reply");
+  EXPECT_EQ(std::get<Message>(transcript[1]).text, "Input");
+  EXPECT_EQ(client.permission(), nullptr);
+  EXPECT_EQ(client.form(), nullptr);
+  EXPECT_EQ(client.status(), "Ready");
+}
+
 TEST_F(AcpV2, NegotiatesWithV2FieldsAndAppliesBufferedUpdatesForTheNewSession) {
   initialize(V2_INITIALIZE, true);
   ASSERT_EQ(sent.size(), 2);
@@ -144,7 +167,8 @@ TEST_F(AcpV2, TracksBackgroundItemsAndCancelsOnlyTheSelectedActivity) {
   ready_v2();
   update(R"({"sessionUpdate":"terminal_update","terminalId":"job","command":"tests","capabilities":{"cancel":{}}})");
   update(R"({"sessionUpdate":"tool_call_update","toolCallId":"job","status":"paused","capabilities":{"cancel":{}}})");
-  update(R"({"sessionUpdate":"subagent_update","sessionId":"child","title":"Investigate","capabilities":{"cancel":{}}})");
+  update(
+      R"({"sessionUpdate":"subagent_update","sessionId":"child","title":"Investigate","capabilities":{"cancel":{}}})");
   update(R"({"sessionUpdate":"state_update","state":"running"})", "child");
   update(R"({"sessionUpdate":"state_update","state":"idle","background":[{"type":"terminal","terminalId":"job"},)"
          R"({"type":"tool_call","toolCallId":"job"},{"type":"subagent","sessionId":"child"},{"type":"_future"}]})");
@@ -198,7 +222,8 @@ TEST_F(AcpV2, TracksBackgroundItemsAndCancelsOnlyTheSelectedActivity) {
 TEST_F(AcpV2, DecodesTerminalSnapshotsAndFiltersEscapeSequencesAcrossChunks) {
   ready_v2();
   update(R"({"sessionUpdate":"terminal_update","terminalId":"term","output":{"data":"aW5pdBtdNTI7Yzs="}})");
-  update(R"({"sessionUpdate":"terminal_output_chunk","terminalId":"term","data":"UFJJVkFURQcbWzMxbeaXpeacrBtbMG0NCg=="})");
+  update(
+      R"({"sessionUpdate":"terminal_output_chunk","terminalId":"term","data":"UFJJVkFURQcbWzMxbeaXpeacrBtbMG0NCg=="})");
   update(R"({"sessionUpdate":"terminal_output_chunk","terminalId":"term","data":"@@@@"})");
   update(R"({"sessionUpdate":"terminal_update","terminalId":"term","output":{"data":"cmVwbGFjZW1lbnQK"}})");
   update(R"({"sessionUpdate":"terminal_update","terminalId":"term","exitStatus":{"signal":"SIGTERM"}})");
@@ -773,11 +798,7 @@ TEST_F(AcpV2, ResendsTheOriginalPromptAndKeyOnlyOnRequestAfterReconnecting) {
   auto unanswered = client.take_unanswered_prompts();
 
   const auto before_reconnect = sent.size();
-  client = Client("/workspace", [this](std::string frame) {
-    if (!accepting_sends) return false;
-    sent.push_back(std::move(frame));
-    return true;
-  }, "session", {}, true, std::move(unanswered));
+  client = Session(connection, "/workspace", "session", {}, std::move(unanswered));
   initialize(V2_INITIALIZE);
   update(R"({"sessionUpdate":"user_message","messageId":"original","content":[{"type":"text","text":"run"}]})");
   update(R"({"sessionUpdate":"replay_complete"})");
@@ -810,10 +831,7 @@ TEST_F(AcpV2, KeepsUnansweredPromptsScopedToTheirOriginalSession) {
   auto unanswered = client.take_unanswered_prompts();
   ASSERT_EQ(unanswered.size(), 1);
   const auto number = unanswered.front().number;
-  client = Client("/workspace", [this](std::string frame) {
-    sent.push_back(std::move(frame));
-    return true;
-  }, "different", {}, true, std::move(unanswered));
+  client = Session(connection, "/workspace", "different", {}, std::move(unanswered));
   initialize(V2_INITIALIZE);
   update(R"({"sessionUpdate":"replay_complete"})", "different");
   update(R"({"sessionUpdate":"state_update","state":"idle"})", "different");

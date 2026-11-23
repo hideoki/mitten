@@ -1,5 +1,6 @@
-#include <algorithm>
 #include <arpa/inet.h>
+
+#include <algorithm>
 #include <charconv>
 #include <utility>
 
@@ -90,8 +91,7 @@ std::optional<std::string> url_host(std::string_view url) {
   } else {
     host = authority.substr(0, authority.find(':'));
     if (host.empty() || !std::ranges::all_of(host, [](unsigned char c) {
-          return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
-                 c == '.' || c == '-';
+          return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '-';
         })) {
       return {};
     }
@@ -110,18 +110,18 @@ std::optional<std::string> url_host(std::string_view url) {
 
 using namespace wire;
 
-bool Client::can_submit() const {
+bool Session::can_submit() const {
   return initial_settings_.empty() &&
-         (state_ == State::Ready || (use_v2_ && (state_ == State::Running || state_ == State::Cancelling)));
+         (state_ == State::Ready || (use_v2() && (state_ == State::Running || state_ == State::Cancelling)));
 }
 
-bool Client::submit(std::string prompt, std::span<const Content> attachments) {
+bool Session::submit(std::string prompt, std::span<const Content> attachments) {
   if (!can_submit()) {
     report("Agent is not ready for a prompt");
     return false;
   }
-  if (use_v2_ && prompt.empty() && attachments.empty()) return false;
-  if (!supports_images_ && std::ranges::contains(attachments, "image", &Content::type)) {
+  if (use_v2() && prompt.empty() && attachments.empty()) return false;
+  if (!connection_->capabilities().images && std::ranges::contains(attachments, "image", &Content::type)) {
     report("The agent does not accept image prompts.");
     return false;
   }
@@ -130,7 +130,7 @@ bool Client::submit(std::string prompt, std::span<const Content> attachments) {
     params.prompt.push_back(Content{"text", prompt, {}});
   }
   for (const auto& attachment : attachments) params.prompt.push_back(attachment);
-  if (!use_v2_ && !request("session/prompt", params)) {
+  if (!use_v2() && !request("session/prompt", params)) {
     report("Could not send prompt. Agent connection is closed or the message exceeds the transport limit.");
     return false;
   }
@@ -138,26 +138,26 @@ bool Client::submit(std::string prompt, std::span<const Content> attachments) {
     if (!prompt.empty()) prompt += '\n';
     prompt += "[Attached: " + attachment.name.value_or(attachment.mime_type.value_or(attachment.type)) + "]";
   }
-  if (use_v2_) {
+  if (use_v2()) {
     return submit_v2(std::move(params.prompt), std::move(prompt));
   }
   turn_tools_.clear();
   state_ = State::Running;
   status_ = "Running";
-  events_.emplace_back(Message{Message::Role::User, std::move(prompt)});
+  emit(Message{Message::Role::User, std::move(prompt)});
   return true;
 }
 
-bool Client::can_cancel() const {
+bool Session::can_cancel() const {
   if (state_ == State::Running) return true;
-  return use_v2_ && state_ == State::Cancelling &&
+  return use_v2() && state_ == State::Cancelling &&
          (v2_waiting_for_work_ ||
           std::ranges::any_of(v2_prompts_, [](const auto& entry) { return !entry.second.cancel_requested; }));
 }
 
-void Client::cancel() {
+void Session::cancel() {
   if (!can_cancel()) return;
-  if (use_v2_) {
+  if (use_v2()) {
     cancel_v2();
     return;
   }
@@ -171,14 +171,14 @@ void Client::cancel() {
   for (auto& [id, tool] : turn_tools_) {
     if (is_active(tool)) {
       tool.status = "cancelled";
-      events_.emplace_back(tool);
+      emit(tool);
     }
   }
   cancel_permissions();
   cancel_elicitations(pending_, true);
 }
 
-void Client::on_prompt_response(std::string_view payload) {
+void Session::on_prompt_response(std::string_view payload) {
   cancel_permissions();
   if (state_ == State::Failed) {
     return;
@@ -195,23 +195,23 @@ void Client::on_prompt_response(std::string_view payload) {
   }
 }
 
-const PermissionRequest* Client::permission() const {
+const PermissionRequest* Session::permission() const {
   return permissions_.empty() ? nullptr : &permissions_.front().request;
 }
 
-const ElicitationForm* Client::form() const {
+const ElicitationForm* Session::form() const {
   return elicitations_.empty() ? nullptr : std::get_if<ElicitationForm>(&elicitations_.front().content);
 }
 
-const UrlElicitation* Client::url_elicitation() const {
+const UrlElicitation* Session::url_elicitation() const {
   return elicitations_.empty() ? nullptr : std::get_if<UrlElicitation>(&elicitations_.front().content);
 }
 
-std::optional<std::uint64_t> Client::elicitation_sequence() const {
+std::optional<std::uint64_t> Session::elicitation_sequence() const {
   return elicitations_.empty() ? std::nullopt : std::optional{elicitations_.front().sequence};
 }
 
-std::expected<void, std::string> Client::answer_form(FormAction action, FormValues values) {
+std::expected<void, std::string> Session::answer_form(FormAction action, FormValues values) {
   const auto* question = form();
   if (!question) {
     return std::unexpected("The question has closed.");
@@ -230,7 +230,7 @@ std::expected<void, std::string> Client::answer_form(FormAction action, FormValu
   return {};
 }
 
-std::expected<void, std::string> Client::answer_url(FormAction action) {
+std::expected<void, std::string> Session::answer_url(FormAction action) {
   const auto* question = url_elicitation();
   if (!question) return std::unexpected("The browser request has closed.");
   if (!send_elicitation_answer(elicitations_.front().id, action)) {
@@ -241,20 +241,20 @@ std::expected<void, std::string> Client::answer_url(FormAction action) {
   return {};
 }
 
-void Client::on_elicitation_complete(std::string_view params) {
+void Session::on_elicitation_complete(std::string_view params) {
   if (const auto data = rpc::read<ElicitationComplete>(params); data && accepted_urls_.erase(data->elicitation_id)) {
     report("The agent reported that the browser interaction completed.");
   }
 }
 
-std::optional<std::uint64_t> Client::permission_sequence() const {
+std::optional<std::uint64_t> Session::permission_sequence() const {
   if (permissions_.empty()) {
     return {};
   }
   return permissions_.front().sequence;
 }
 
-void Client::choose_permission(std::size_t index) {
+void Session::choose_permission(std::size_t index) {
   if (permissions_.empty() || index >= permissions_.front().request.options.size()) {
     return;
   }
@@ -266,7 +266,7 @@ void Client::choose_permission(std::size_t index) {
   }
 }
 
-void Client::on_request(const rpc::Id& id, std::string_view method, std::string_view params) {
+void Session::on_request(const rpc::Id& id, std::string_view method, std::string_view params) {
   if (method == "elicitation/create") {
     on_elicitation_request(id, params);
     return;
@@ -299,7 +299,7 @@ void Client::on_request(const rpc::Id& id, std::string_view method, std::string_
   permissions_.push_back({id, ++permission_sequence_, std::move(*permission)});
 }
 
-void Client::on_elicitation_request(const rpc::Id& id, std::string_view params) {
+void Session::on_elicitation_request(const rpc::Id& id, std::string_view params) {
   auto request = rpc::read<ElicitationRequest>(params);
   if (!request || (request->mode != "form" && request->mode != "url") || request->message.empty()) {
     respond_error(id, -32602, "Expected a form or URL elicitation request");
@@ -333,11 +333,9 @@ void Client::on_elicitation_request(const rpc::Id& id, std::string_view params) 
       respond_error(id, -32602, "Duplicate URL elicitation ID");
       return;
     }
-    elicitations_.push_back({id,
-                            ++next_elicitation_sequence_,
-                            std::move(request->request_id),
-                            UrlElicitation{std::move(*request->elicitation_id), std::move(request->message),
-                                           std::move(*request->url), *host}});
+    elicitations_.push_back({id, ++next_elicitation_sequence_, std::move(request->request_id),
+                             UrlElicitation{std::move(*request->elicitation_id), std::move(request->message),
+                                            std::move(*request->url), *host}});
     return;
   }
   if (!request->requested_schema) {
@@ -353,7 +351,7 @@ void Client::on_elicitation_request(const rpc::Id& id, std::string_view params) 
                            ElicitationForm{std::move(request->message), std::move(*fields)}});
 }
 
-void Client::on_cancel_request(std::string_view params) {
+void Session::on_cancel_request(std::string_view params) {
   const auto cancel = rpc::read<CancelRequest>(params);
   if (!cancel || !cancel->request_id) {
     return;
@@ -373,7 +371,7 @@ void Client::on_cancel_request(std::string_view params) {
   }
 }
 
-void Client::cancel_permissions() {
+void Session::cancel_permissions() {
   while (!permissions_.empty()) {
     if (!answer_permission(permissions_.front().id, {})) {
       transport_error();
@@ -383,7 +381,7 @@ void Client::cancel_permissions() {
   }
 }
 
-bool Client::cancel_elicitations(const std::optional<rpc::Id>& request_id, bool include_session) {
+bool Session::cancel_elicitations(const std::optional<rpc::Id>& request_id, bool include_session) {
   for (auto question = elicitations_.begin(); question != elicitations_.end();) {
     const bool matches = question->request_scope ? question->request_scope == request_id : include_session;
     if (!matches) {
@@ -397,7 +395,7 @@ bool Client::cancel_elicitations(const std::optional<rpc::Id>& request_id, bool 
   return true;
 }
 
-bool Client::send_elicitation_answer(const rpc::Id& id, FormAction action, std::optional<FormValues> values) {
+bool Session::send_elicitation_answer(const rpc::Id& id, FormAction action, std::optional<FormValues> values) {
   const auto name = action == FormAction::Accept ? "accept" : action == FormAction::Decline ? "decline" : "cancel";
   if (send(rpc::Response<FormAnswer>{.id = id, .result = {name, std::move(values)}})) {
     return true;
@@ -406,12 +404,12 @@ bool Client::send_elicitation_answer(const rpc::Id& id, FormAction action, std::
   return false;
 }
 
-bool Client::answer_permission(const rpc::Id& id, std::optional<std::string> option) {
+bool Session::answer_permission(const rpc::Id& id, std::optional<std::string> option) {
   const auto outcome = option ? "selected" : "cancelled";
   return send(rpc::Response<PermissionResult>{.id = id, .result = {{outcome, std::move(option)}}});
 }
 
-void Client::respond_error(const rpc::Id& id, int code, std::string message) {
+void Session::respond_error(const rpc::Id& id, int code, std::string message) {
   if (!send(rpc::ErrorResponse{.id = id, .error = {code, std::move(message)}})) {
     transport_error();
   }

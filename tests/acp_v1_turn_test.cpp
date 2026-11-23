@@ -8,6 +8,31 @@ using acp_v1::ToolCall;
 using test::AcpV1;
 using test::State;
 
+TEST_F(AcpV1, RetainsTranscriptAndQuestionStateWithoutARenderer) {
+  ready();
+  ASSERT_TRUE(client.submit("Input"));
+  const auto prompt = rpc::parse(sent.back());
+  ASSERT_TRUE(prompt && prompt->id);
+  update(R"({"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"First "}})");
+  update(R"({"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"reply"}})");
+  permission(R"("approval")");
+  ASSERT_TRUE(client.permission());
+  EXPECT_EQ(client.permission()->tool_call.tool_call_id, "tool");
+  client.choose_permission(0);
+  const auto answer = rpc::parse(sent.back());
+  ASSERT_TRUE(answer && answer->id);
+  EXPECT_EQ(*answer->id, rpc::Id{std::string("approval")});
+  reply_to(*prompt->id, R"({"stopReason":"end_turn"})");
+
+  client.take_events();
+  const auto& transcript = client.transcript().entries();
+  ASSERT_EQ(transcript.size(), 3);
+  EXPECT_EQ(std::get<Message>(transcript[0]).text, "Input");
+  EXPECT_EQ(std::get<Message>(transcript[1]).text, "First reply");
+  EXPECT_EQ(client.permission(), nullptr);
+  EXPECT_EQ(client.status(), "Ready");
+}
+
 TEST_F(AcpV1, IgnoresAStalePromptResponseWhileTheNextTurnIsPending) {
   ready();
   ASSERT_TRUE(client.submit("First prompt"));
@@ -243,10 +268,12 @@ TEST_F(AcpV1, RejectsUnsafeBrowserDestinationsAndDuplicateElicitationIds) {
   const auto request = [&](int id, std::string_view url) {
     client.receive(R"({"jsonrpc":"2.0","id":)" + std::to_string(id) +
                    R"(,"method":"elicitation/create","params":{"mode":"url","sessionId":"session",)"
-                   R"("message":"Open link","elicitationId":"one","url":")" + std::string(url) + R"("}})");
+                   R"("message":"Open link","elicitationId":"one","url":")" +
+                   std::string(url) + R"("}})");
   };
-  for (const auto url : {"file:///etc/hosts", "https://safe.example@other.example/", "https://%65xample.test",
-                         "https://example.test:/", "https://example.test:65536/", "https:///path", "https://one two/"}) {
+  for (const auto url :
+       {"file:///etc/hosts", "https://safe.example@other.example/", "https://%65xample.test", "https://example.test:/",
+        "https://example.test:65536/", "https:///path", "https://one two/"}) {
     request(51, url);
     const auto reply = rpc::parse(sent.back());
     ASSERT_TRUE(reply && reply->error);

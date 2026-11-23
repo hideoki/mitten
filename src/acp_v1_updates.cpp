@@ -136,7 +136,7 @@ void Compaction::apply(Compaction update) {
   }
 }
 
-void Client::on_notification(std::string_view method, std::string_view params) {
+void Session::on_notification(std::string_view method, std::string_view params) {
   if (method == "$/cancel_request") {
     on_cancel_request(params);
     return;
@@ -162,7 +162,7 @@ void Client::on_notification(std::string_view method, std::string_view params) {
   }
 }
 
-void Client::on_session_update(const SessionUpdate& update, bool replaying) {
+void Session::on_session_update(const SessionUpdate& update, bool replaying) {
   if (session_id_.empty() || update.session_id != session_id_) {
     return;
   }
@@ -195,8 +195,7 @@ void Client::on_session_update(const SessionUpdate& update, bool replaying) {
     if (plan->type == "items" && plan->entries) {
       replace_plan(plans_, {std::move(plan->plan_id), plan_entries(*plan->entries)});
     } else if (plan->type == "markdown" && plan->content) {
-      replace_plan(plans_,
-                   {std::move(plan->plan_id), PlanMarkdown{std::move(*plan->content), std::move(plan->path)}});
+      replace_plan(plans_, {std::move(plan->plan_id), PlanMarkdown{std::move(*plan->content), std::move(plan->path)}});
     }
   } else if (kind->session_update == "plan_removed") {
     if (const auto data = rpc::read<PlanRemoved>(update.update.str); data && !data->plan_id.empty()) {
@@ -222,7 +221,7 @@ void Client::on_session_update(const SessionUpdate& update, bool replaying) {
   } else if (kind->session_update == "notice") {
     if (auto notice = rpc::read<Notice>(update.update.str);
         notice && !notice->severity.empty() && !notice->title.empty()) {
-      events_.emplace_back(std::move(*notice));
+      emit(std::move(*notice));
     }
   } else if (kind->session_update == "compaction_update") {
     if (auto data = rpc::read<CompactionUpdate>(update.update.str);
@@ -238,13 +237,12 @@ void Client::on_session_update(const SessionUpdate& update, bool replaying) {
           }
         }
       }
-      events_.emplace_back(std::move(event));
+      emit(std::move(event));
     }
   } else if (kind->session_update == "compaction_summary_chunk") {
     if (auto data = rpc::read<CompactionSummaryChunk>(update.update.str);
         data && !data->compaction_id.empty() && !data->content.type.empty()) {
-      events_.emplace_back(
-          Compaction{std::move(data->compaction_id), {}, std::vector{content_text(data->content)}, {}});
+      emit(Compaction{std::move(data->compaction_id), {}, std::vector{content_text(data->content)}, {}});
     }
   } else if (kind->session_update == "tool_call" || kind->session_update == "tool_call_update") {
     if (const auto data = rpc::read<ToolCall>(update.update.str); data && !data->tool_call_id.empty()) {
@@ -261,13 +259,13 @@ void Client::on_session_update(const SessionUpdate& update, bool replaying) {
       }
       auto text = content_text(data->content);
       if (!text.empty()) {
-        events_.emplace_back(Message{role, std::move(text), true, std::move(data->message_id)});
+        emit(Message{role, std::move(text), true, std::move(data->message_id)});
       }
     }
   }
 }
 
-void Client::update_tool(const ToolCall& update, bool initial) {
+void Session::update_tool(const ToolCall& update, bool initial) {
   auto [entry, inserted] = turn_tools_.try_emplace(update.tool_call_id, update);
   auto& tool = entry->second;
   if (!inserted) {
@@ -282,7 +280,7 @@ void Client::update_tool(const ToolCall& update, bool initial) {
   if (initial && !tool.status) {
     tool.status = "pending";
   }
-  events_.emplace_back(tool);
+  emit(tool);
 }
 
 }  // namespace mitten::acp_v1

@@ -125,7 +125,7 @@ std::optional<std::string> terminal_bytes(std::string_view encoded) {
 
 }  // namespace
 
-Client::Activity& Client::activity(const ActivityId& id) {
+Session::Activity& Session::activity(const ActivityId& id) {
   auto [entry, inserted] = activities_.try_emplace(id);
   if (inserted) {
     entry->second.tool.tool_call_id = id.id;
@@ -134,7 +134,7 @@ Client::Activity& Client::activity(const ActivityId& id) {
   return entry->second;
 }
 
-void Client::on_v2_tool_update(std::string_view kind, std::string_view payload) {
+void Session::on_v2_tool_update(std::string_view kind, std::string_view payload) {
   auto update = rpc::read<v2::ToolUpdate>(payload);
   if (!update || update->tool_call_id.empty()) return;
 
@@ -145,7 +145,7 @@ void Client::on_v2_tool_update(std::string_view kind, std::string_view payload) 
     tool.join_content_text = true;
     if (!tool.content) tool.content.emplace();
     tool.content->push_back(*content);
-    events_.emplace_back(ToolContentChunk{std::move(update->tool_call_id), std::move(*content)});
+    emit(ToolContentChunk{std::move(update->tool_call_id), std::move(*content)});
     return;
   }
 
@@ -160,11 +160,11 @@ void Client::on_v2_tool_update(std::string_view kind, std::string_view payload) 
   apply_patch(tool.raw_input, update->raw_input);
   apply_patch(tool.raw_output, update->raw_output);
   patch_cancel(item.cancellable, update->capabilities);
-  events_.emplace_back(tool);
+  emit(tool);
 }
 
 // Keep the escape parser across output chunks. A replacement snapshot starts over.
-std::string Client::Activity::terminal_text(std::string_view bytes) {
+std::string Session::Activity::terminal_text(std::string_view bytes) {
   std::string text;
   for (const unsigned char byte : bytes) {
     switch (escape) {
@@ -208,13 +208,13 @@ std::string Client::Activity::terminal_text(std::string_view bytes) {
   return text;
 }
 
-void Client::on_v2_terminal_update(std::string_view kind, std::string_view payload) {
+void Session::on_v2_terminal_update(std::string_view kind, std::string_view payload) {
   if (kind == "terminal_output_chunk") {
     const auto chunk = rpc::read<v2::TerminalChunk>(payload);
     if (!chunk || chunk->terminal_id.empty() || !chunk->data) return;
     if (const auto bytes = terminal_bytes(*chunk->data)) {
       auto& terminal = activity({ActivityKind::Terminal, chunk->terminal_id});
-      events_.emplace_back(TerminalOutputChunk{chunk->terminal_id, terminal.terminal_text(*bytes)});
+      emit(TerminalOutputChunk{chunk->terminal_id, terminal.terminal_text(*bytes)});
     }
     return;
   }
@@ -247,10 +247,10 @@ void Client::on_v2_terminal_update(std::string_view kind, std::string_view paylo
       event.terminal_output = terminal.terminal_text(*bytes);
     }
   }
-  events_.emplace_back(std::move(event));
+  emit(std::move(event));
 }
 
-void Client::on_v2_subagent_update(std::string_view payload, bool replaying) {
+void Session::on_v2_subagent_update(std::string_view payload, bool replaying) {
   const auto update = rpc::read<v2::SubagentUpdate>(payload);
   if (!update || update->session_id.empty() || update->session_id == session_id_) return;
   auto& child = activity({ActivityKind::Subagent, update->session_id});
@@ -263,19 +263,19 @@ void Client::on_v2_subagent_update(std::string_view payload, bool replaying) {
       child.tool.status = state->state;
     }
   }
-  events_.emplace_back(child.tool);
+  emit(child.tool);
 }
 
-void Client::on_v2_subagent_state(std::string_view session_id, std::string_view payload) {
+void Session::on_v2_subagent_state(std::string_view session_id, std::string_view payload) {
   const auto child = activities_.find({ActivityKind::Subagent, std::string(session_id)});
   if (child == activities_.end()) return;
   if (const auto state = rpc::read<v2::SubagentState>(payload); state && !state->state.empty()) {
     child->second.tool.status = state->state;
-    events_.emplace_back(child->second.tool);
+    emit(child->second.tool);
   }
 }
 
-void Client::on_v2_background(const rpc::Raw& background) {
+void Session::on_v2_background(const rpc::Raw& background) {
   const auto items = rpc::read<std::vector<rpc::Raw>>(background.str);
   if (!items) {
     background_.reset();
@@ -297,8 +297,8 @@ void Client::on_v2_background(const rpc::Raw& background) {
   }
 }
 
-bool Client::can_cancel_activity(const ActivityId& id) const {
-  if (!use_v2_ || !can_submit() || session_id_.empty()) return false;
+bool Session::can_cancel_activity(const ActivityId& id) const {
+  if (!use_v2() || !can_submit() || session_id_.empty()) return false;
   const auto entry = activities_.find(id);
   if (entry == activities_.end() || !entry->second.cancellable) return false;
   const auto& status = entry->second.tool.status;
@@ -310,7 +310,7 @@ bool Client::can_cancel_activity(const ActivityId& id) const {
   return std::ranges::none_of(cancelling_activities_, [&](const auto& request) { return request.second == id; });
 }
 
-bool Client::cancel_activity(const ActivityId& id) {
+bool Session::cancel_activity(const ActivityId& id) {
   if (!can_cancel_activity(id)) return false;
   std::optional<rpc::Id> pending;
   bool sent = false;
@@ -332,7 +332,7 @@ bool Client::cancel_activity(const ActivityId& id) {
   return sent;
 }
 
-bool Client::on_v2_activity_response(const rpc::Incoming& message) {
+bool Session::on_v2_activity_response(const rpc::Incoming& message) {
   if (!message.id || cancelling_activities_.erase(*message.id) == 0) return false;
   if (message.error) {
     report("Stop failed: " + message.error->message);

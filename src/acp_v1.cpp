@@ -5,14 +5,9 @@
 
 #include "acp_v1_wire.hpp"
 
-#ifndef MITTEN_VERSION
-#define MITTEN_VERSION "0.1.0"
-#endif
-
 namespace mitten::acp_v1 {
 namespace {
 
-constexpr int PROTOCOL_VERSION = 1;
 constexpr int AUTH_REQUIRED = -32000;
 constexpr int SESSION_NOT_FOUND = -32002;
 constexpr int REQUEST_CANCELLED = -32800;
@@ -20,84 +15,6 @@ constexpr int REQUEST_CANCELLED = -32800;
 }  // namespace
 
 namespace wire {
-
-struct Implementation {
-  std::string name;
-  std::optional<std::string> title;
-  std::string version;
-};
-
-struct ConfigCapabilities {
-  struct Boolean {
-  } boolean;
-};
-
-struct ClientSessionCapabilities {
-  ConfigCapabilities config_options;
-  struct Notices {} notices;
-  struct Compaction {} compaction;
-};
-
-struct ElicitationCapabilities {
-  struct Form {
-  } form;
-  struct Url {
-  } url;
-};
-
-struct ClientCapabilities {
-  ClientSessionCapabilities session;
-  struct Plan {
-  } plan;
-  ElicitationCapabilities elicitation;
-  struct Auth {
-    bool terminal = true;
-  };
-  std::optional<Auth> auth;
-};
-
-struct InitializeParams {
-  int protocol_version = PROTOCOL_VERSION;
-  ClientCapabilities client_capabilities{};
-  Implementation client_info{"mitten", "mitten", MITTEN_VERSION};
-};
-
-struct SessionCapabilities {
-  std::optional<rpc::Raw> list;
-  std::optional<rpc::Raw> close;
-  std::optional<rpc::Raw> delete_;
-  struct Resume {};
-  std::optional<rpc::Raw> resume;
-  std::optional<rpc::Raw> system_prompt;
-  std::optional<rpc::Raw> additional_directories;
-};
-
-struct PromptCapabilities {
-  bool image = false;
-};
-
-struct McpCapabilities {
-  bool http = false;
-  bool sse = false;
-};
-
-struct AgentCapabilities {
-  bool load_session = false;
-  std::optional<SessionCapabilities> session_capabilities;
-  std::optional<PromptCapabilities> prompt_capabilities;
-  std::optional<McpCapabilities> mcp_capabilities;
-  struct Auth {
-    std::optional<rpc::Raw> logout;
-  };
-  std::optional<rpc::Raw> auth;
-};
-
-struct InitializeResult {
-  int protocol_version{};
-  std::optional<Implementation> agent_info;
-  std::optional<rpc::Raw> auth_methods;
-  std::optional<AgentCapabilities> agent_capabilities;
-};
 
 struct McpVariable {
   std::string_view name;
@@ -192,21 +109,6 @@ struct AuthenticateParams {
 }  // namespace mitten::acp_v1
 
 template <>
-struct glz::meta<mitten::acp_v1::wire::InitializeParams> : glz::camel_case {};
-template <>
-struct glz::meta<mitten::acp_v1::wire::ClientSessionCapabilities> : glz::camel_case {};
-template <>
-struct glz::meta<mitten::acp_v1::wire::SessionCapabilities> {
-  using T = mitten::acp_v1::wire::SessionCapabilities;
-  static constexpr auto value = glz::object("list", &T::list, "close", &T::close, "delete", &T::delete_, "resume",
-                                            &T::resume, "systemPrompt", &T::system_prompt, "additionalDirectories",
-                                            &T::additional_directories);
-};
-template <>
-struct glz::meta<mitten::acp_v1::wire::AgentCapabilities> : glz::camel_case {};
-template <>
-struct glz::meta<mitten::acp_v1::wire::InitializeResult> : glz::camel_case {};
-template <>
 struct glz::meta<mitten::acp_v1::wire::NewSessionParams> : glz::camel_case {};
 template <>
 struct glz::meta<mitten::acp_v1::wire::ReopenSessionParams> : glz::camel_case {};
@@ -248,61 +150,74 @@ std::vector<wire::McpServerParams> wire_servers(const std::vector<McpServer>& se
   return result;
 }
 
-std::vector<AuthMethod> read_auth_methods(const std::optional<rpc::Raw>& raw, bool terminal_auth) {
-  std::vector<AuthMethod> methods;
-  if (!raw) return methods;
-  const auto entries = rpc::read<std::vector<rpc::Raw>>(raw->str);
-  if (!entries) return methods;
-  for (const auto& entry : *entries) {
-    auto method = rpc::read<AuthMethod>(entry.str);
-    if (!method || method->id.empty() || method->name.empty() ||
-        std::ranges::contains(methods, method->id, &AuthMethod::id)) {
-      continue;
-    }
-    if (!method->type || *method->type == "agent" || (*method->type == "terminal" && terminal_auth)) {
-      methods.push_back(std::move(*method));
-    }
-  }
-  return methods;
-}
-
 }  // namespace
 
 using namespace wire;
 
-Client::Client(std::string cwd, Send send, std::string resume_id, SessionOptions options, bool prefer_v2,
-               std::vector<UnansweredPrompt> unanswered)
-    : send_(std::move(send)),
+Session::Session(AgentConnection& connection, std::string cwd, std::string resume_id, SessionOptions options,
+                 std::vector<UnansweredPrompt> unanswered)
+    : connection_(&connection),
       cwd_(std::move(cwd)),
       options_(std::move(options)),
-      use_v2_(prefer_v2),
       unanswered_prompts_(std::move(unanswered)) {
-  if (!resume_id.empty()) {
-    load_target_ = SessionInfo{std::move(resume_id), cwd_, {}, {}};
-  }
+  if (!resume_id.empty()) load_target_ = SessionInfo{std::move(resume_id), cwd_, {}, {}};
 }
 
-void Client::start(bool terminal_auth) {
-  terminal_auth_ = terminal_auth;
-  if (use_v2_) {
-    start_v2();
-    return;
-  }
-  InitializeParams params;
-  if (terminal_auth_) params.client_capabilities.auth.emplace();
-  if (!request("initialize", params)) {
-    transport_error();
-  }
+void Session::start(bool terminal_auth) {
+  status_ = use_v2() ? "Initializing ACP v2" : "Initializing ACP v1";
+  pending_ = connection_->initialize(terminal_auth);
+  if (!pending_) transport_error();
 }
 
-void Client::start_v1_fallback() {
-  if (!std::exchange(v1_fallback_requested_, false)) return;
-  use_v2_ = false;
-  status_ = "Initializing ACP v1";
-  start(terminal_auth_);
+void Session::start_v1_fallback() {
+  if (!needs_v1_fallback()) return;
+  connection_->select_protocol(false);
+  start(connection_->terminal_auth());
 }
 
-std::optional<std::string> Client::reconnect_after_terminal_authentication() {
+bool Session::finish_negotiation(const rpc::Incoming& response) {
+  if (auto result = connection_->negotiate(response); !result) {
+    disconnected(std::move(result.error()));
+    return false;
+  }
+  if (needs_v1_fallback()) {
+    status_ = "Reconnecting with ACP v1";
+    return false;
+  }
+  const auto& caps = connection_->capabilities();
+  if (load_target_ && !can_reopen_sessions()) {
+    state_ = State::Failed;
+    status_ = "Setup failed";
+    report("This agent does not support reopening sessions (loadSession or sessionCapabilities.resume).");
+    return false;
+  }
+  if (use_v2() &&
+      (!options_.mcp_servers.empty() || !options_.system_prompt.empty() || !options_.additional_directories.empty())) {
+    disconnected("Use ACP v1 for preset MCP servers, system prompts, or additional workspace roots.");
+    return false;
+  }
+  if (!options_.system_prompt.empty() && !caps.system_prompt) {
+    session_setup_failed("This agent does not support preset system prompts (sessionCapabilities.systemPrompt).");
+    return false;
+  }
+  if (!options_.additional_directories.empty() && !caps.additional_directories) {
+    session_setup_failed(
+        "This agent does not support additional workspace roots "
+        "(sessionCapabilities.additionalDirectories).");
+    return false;
+  }
+  for (const auto& server : options_.mcp_servers) {
+    if ((server.type == "http" && !caps.http_mcp) || (server.type == "sse" && !caps.sse_mcp)) {
+      state_ = State::Failed;
+      status_ = "Setup failed";
+      report("The agent does not support the " + server.type + " transport for MCP server " + server.name + ".");
+      return false;
+    }
+  }
+  return true;
+}
+
+std::optional<std::string> Session::reconnect_after_terminal_authentication() {
   if (!retry_session_setup_ && !session_id_.empty() && can_reopen_sessions()) {
     load_target_ = SessionInfo{session_id_, cwd_, session_metadata_.title, session_metadata_.updated_at};
   }
@@ -314,17 +229,15 @@ std::optional<std::string> Client::reconnect_after_terminal_authentication() {
   elicitations_.clear();
   accepted_urls_.clear();
   early_updates_ = {};
-  auth_methods_.clear();
-  agent_.clear();
   state_ = State::Starting;
   status_ = "Initializing ACP v1";
-  start(terminal_auth_);
+  start(connection_->terminal_auth());
   if (session_closed_) return std::nullopt;
   return load_target_ ? load_target_->session_id : std::string{};
 }
 
-void Client::open_session() {
-  if (use_v2_) {
+void Session::open_session() {
+  if (use_v2()) {
     open_v2_session();
     return;
   }
@@ -346,17 +259,19 @@ void Client::open_session() {
   }
 
   state_ = State::LoadingSession;
-  status_ = can_load_sessions_ ? "Loading session" : "Resuming session";
+  status_ = connection_->capabilities().load ? "Loading session" : "Resuming session";
   if (!request(reopen_method(), ReopenSessionParams{load_target_->session_id, load_target_->cwd, std::move(servers),
                                                     std::move(system_prompt), std::move(directories)})) {
     transport_error();
   }
 }
 
-std::string_view Client::reopen_method() const { return can_load_sessions_ ? "session/load" : "session/resume"; }
+std::string_view Session::reopen_method() const {
+  return connection_->capabilities().load ? "session/load" : "session/resume";
+}
 
-bool Client::list_sessions(bool all, const std::optional<std::string>& cursor) {
-  if (!can_list_sessions_) {
+bool Session::list_sessions(bool all, const std::optional<std::string>& cursor) {
+  if (!connection_->capabilities().list) {
     report("This agent does not support listing sessions.");
     return false;
   }
@@ -375,16 +290,17 @@ bool Client::list_sessions(bool all, const std::optional<std::string>& cursor) {
   return true;
 }
 
-std::optional<SessionPage> Client::take_session_page() { return std::exchange(session_page_, {}); }
+std::optional<SessionPage> Session::take_session_page() { return std::exchange(session_page_, {}); }
 
-bool Client::list_recent_sessions() {
-  if (state_ != State::Ready || !can_list_sessions_ || !can_reopen_sessions() || pending_recent_sessions_) return false;
+bool Session::list_recent_sessions() {
+  if (state_ != State::Ready || !connection_->capabilities().list || !can_reopen_sessions() || pending_recent_sessions_)
+    return false;
   return request("session/list", ListSessionsParams{cwd_, {}}, pending_recent_sessions_);
 }
 
-std::optional<std::vector<SessionInfo>> Client::take_recent_sessions() { return std::exchange(recent_sessions_, {}); }
+std::optional<std::vector<SessionInfo>> Session::take_recent_sessions() { return std::exchange(recent_sessions_, {}); }
 
-bool Client::set_config(std::string_view id, const ConfigValue& value) {
+bool Session::set_config(std::string_view id, const ConfigValue& value) {
   if (state_ != State::Ready) {
     report("Wait until the agent is ready to change settings.");
     return false;
@@ -397,7 +313,7 @@ bool Client::set_config(std::string_view id, const ConfigValue& value) {
   if (option->current == value) {
     return true;
   }
-  auto type = use_v2_ ? std::optional<std::string_view>{"id"} : std::nullopt;
+  auto type = use_v2() ? std::optional<std::string_view>{"id"} : std::nullopt;
   if (std::holds_alternative<bool>(value)) type = "boolean";
   const bool sent = std::visit(
       [&](const auto& choice) {
@@ -413,12 +329,12 @@ bool Client::set_config(std::string_view id, const ConfigValue& value) {
   return true;
 }
 
-void Client::replace_config(const std::vector<rpc::Raw>& options) {
+void Session::replace_config(const std::vector<rpc::Raw>& options) {
   config_options_.clear();
   for (const auto& raw : options) {
     auto entry = rpc::read<ConfigEntry>(raw.str);
     if (!entry || entry->name.empty() || !entry->current_value) continue;
-    auto id = use_v2_ ? rpc::read<std::string>(entry->config_id.str).value_or(std::string{}) : std::move(entry->id);
+    auto id = use_v2() ? rpc::read<std::string>(entry->config_id.str).value_or(std::string{}) : std::move(entry->id);
     if (id.empty()) continue;
     std::vector<ConfigChoice> choices;
     if (entry->type == "boolean" && std::holds_alternative<bool>(*entry->current_value)) {
@@ -442,12 +358,12 @@ void Client::replace_config(const std::vector<rpc::Raw>& options) {
   }
 }
 
-void Client::start_initial_settings() {
+void Session::start_initial_settings() {
   initial_settings_ = options_.agent_settings;
   apply_initial_settings();
 }
 
-void Client::apply_initial_settings() {
+void Session::apply_initial_settings() {
   while (state_ == State::Ready && !initial_settings_.empty()) {
     const auto requested = [this](const ConfigOption& option) { return initial_settings_.contains(option.id); };
     auto option = std::ranges::find_if(config_options_, [&](const ConfigOption& candidate) {
@@ -466,7 +382,7 @@ void Client::apply_initial_settings() {
   }
 }
 
-bool Client::load_session(const SessionInfo& session) {
+bool Session::load_session(const SessionInfo& session) {
   if (!can_reopen_sessions()) {
     report("This agent does not support reopening sessions (loadSession or sessionCapabilities.resume).");
     return false;
@@ -482,7 +398,7 @@ bool Client::load_session(const SessionInfo& session) {
   return state_ != State::Failed;
 }
 
-bool Client::new_session() {
+bool Session::new_session() {
   if (state_ != State::Ready && state_ != State::Closed) {
     report("Wait until the agent is idle to create a session.");
     return false;
@@ -491,13 +407,14 @@ bool Client::new_session() {
   return state_ == State::CreatingSession;
 }
 
-bool Client::close_session() {
-  if (!can_close_sessions_) {
+bool Session::close_session() {
+  if (!connection_->capabilities().close) {
     report("This agent does not support closing sessions.");
     return false;
   }
   if (state_ != State::Ready) {
-    report(state_ == State::Closed ? "There is no open session." : "Wait until the agent is idle to close the session.");
+    report(state_ == State::Closed ? "There is no open session."
+                                   : "Wait until the agent is idle to close the session.");
     return false;
   }
   if (!request("session/close", SessionId{session_id_})) {
@@ -509,8 +426,10 @@ bool Client::close_session() {
   return true;
 }
 
-bool Client::delete_session(std::string_view session_id) {
-  if (!can_delete_sessions_ || session_id.empty() || (state_ != State::Ready && state_ != State::Closed)) return false;
+bool Session::delete_session(std::string_view session_id) {
+  if (!connection_->capabilities().delete_session || session_id.empty() ||
+      (state_ != State::Ready && state_ != State::Closed))
+    return false;
   if (!request("session/delete", SessionId{std::string(session_id)})) {
     transport_error();
     return false;
@@ -521,9 +440,9 @@ bool Client::delete_session(std::string_view session_id) {
   return true;
 }
 
-std::optional<std::string> Client::take_deleted_session() { return std::exchange(deleted_session_, {}); }
+std::optional<std::string> Session::take_deleted_session() { return std::exchange(deleted_session_, {}); }
 
-void Client::clear_session_data() {
+void Session::clear_session_data() {
   session_metadata_ = {};
   commands_.clear();
   turn_tools_.clear();
@@ -542,23 +461,23 @@ void Client::clear_session_data() {
   cancelling_activities_.clear();
 }
 
-void Client::session_setup_failed(std::string error) {
+void Session::session_setup_failed(std::string error) {
   if (session_id_.empty() && !session_closed_) {
     disconnected(std::move(error));
     return;
   }
   load_target_.reset();
   early_updates_ = {};
-  status_ = session_closed_                   ? "Session closed"
+  status_ = session_closed_                    ? "Session closed"
             : state_ == State::CreatingSession ? "Ready · new session failed"
-            : can_load_sessions_               ? "Ready · load failed"
+            : connection_->capabilities().load ? "Ready · load failed"
                                                : "Ready · resume failed";
   state_ = session_closed_ ? State::Closed : State::Ready;
-  if (use_v2_ && !session_closed_ && foreground_ != Foreground::Idle) refresh_v2_turn_state();
+  if (use_v2() && !session_closed_ && foreground_ != Foreground::Idle) refresh_v2_turn_state();
   report(std::move(error));
 }
 
-void Client::EarlyUpdates::add(SessionUpdate update) {
+void Session::EarlyUpdates::add(SessionUpdate update) {
   constexpr std::size_t MAX_UPDATES = 65536;
   constexpr std::size_t MAX_BYTES = 64 * 1024 * 1024;
   if (overflow) return;
@@ -572,8 +491,8 @@ void Client::EarlyUpdates::add(SessionUpdate update) {
   updates.push_back(std::move(update));
 }
 
-void Client::session_ready(std::string session_id) {
-  const bool replaying = state_ == State::LoadingSession && can_load_sessions_;
+void Session::session_ready(std::string session_id) {
+  const bool replaying = state_ == State::LoadingSession && connection_->capabilities().load;
   session_closed_ = false;
   session_id_ = std::move(session_id);
   for (const auto& update : std::exchange(early_updates_, {}).updates) {
@@ -583,17 +502,17 @@ void Client::session_ready(std::string session_id) {
   status_ = "Ready";
 }
 
-bool Client::can_authenticate() const {
-  return !use_v2_ && (state_ == State::AuthenticationRequired || state_ == State::Ready || state_ == State::Closed);
+bool Session::can_authenticate() const {
+  return !use_v2() && (state_ == State::AuthenticationRequired || state_ == State::Ready || state_ == State::Closed);
 }
 
-void Client::authenticate(std::string_view method) {
+void Session::authenticate(std::string_view method) {
   if (!can_authenticate()) {
     report("Wait until the agent is idle to sign in.");
     return;
   }
-  const auto found = std::ranges::find(auth_methods_, method, &AuthMethod::id);
-  if (found == auth_methods_.end() || (found->type && *found->type != "agent")) {
+  const auto found = std::ranges::find(connection_->auth_methods(), method, &AuthMethod::id);
+  if (found == connection_->auth_methods().end() || (found->type && *found->type != "agent")) {
     report("Select a listed agent authentication method, or sign in outside mitten and start it again");
     return;
   }
@@ -606,8 +525,8 @@ void Client::authenticate(std::string_view method) {
   }
 }
 
-void Client::logout() {
-  if (!can_logout_) {
+void Session::logout() {
+  if (!connection_->capabilities().logout) {
     report("This agent does not support signing out through ACP.");
     return;
   }
@@ -620,19 +539,19 @@ void Client::logout() {
   if (!request("logout", EmptySessionResult{})) transport_error();
 }
 
-void Client::restore_idle_state() {
+void Session::restore_idle_state() {
   state_ = session_closed_ ? State::Closed : State::Ready;
   status_ = session_closed_ ? "Session closed" : "Ready";
-  if (use_v2_ && !session_closed_) refresh_v2_turn_state();
+  if (use_v2() && !session_closed_) refresh_v2_turn_state();
 }
 
-void Client::report_authentication_required(std::string reason) {
+void Session::report_authentication_required(std::string reason) {
   state_ = State::AuthenticationRequired;
   status_ = "Authentication required";
   report(std::move(reason) + "\nUse M-x auth to list available sign-in methods.");
 }
 
-void Client::authentication_failed(std::string reason) {
+void Session::authentication_failed(std::string reason) {
   if (authentication_was_required_) {
     report_authentication_required(std::move(reason));
   } else {
@@ -641,22 +560,30 @@ void Client::authentication_failed(std::string reason) {
   }
 }
 
-void Client::receive(std::string_view line) {
-  if (use_v2_) {
-    if (!v1_fallback_requested_ && state_ != State::Failed) receive_v2(line);
+void Session::receive(std::string_view line) {
+  if (use_v2() && (needs_v1_fallback() || state_ == State::Failed)) return;
+  auto frame = connection_->decode(line);
+  if (frame.fatal) {
+    disconnected(std::move(frame.diagnostic));
     return;
   }
-  const auto message = rpc::parse(line);
-  if (!message) {
-    report("Invalid agent message: " + message.error());
-    return;
-  }
-  if (!message->method) {
-    on_response(*message);
-  } else if (message->id) {
-    on_request(*message->id, *message->method, message->params.str);
+  if (!frame.diagnostic.empty()) report(std::move(frame.diagnostic));
+  if (!frame.message) return;
+  const auto& message = *frame.message;
+  if (!message.method) {
+    if (use_v2())
+      on_v2_response(message);
+    else
+      on_response(message);
+  } else if (message.id) {
+    if (use_v2())
+      respond_error(*message.id, -32601, "Method not available in the ACP v2 preview");
+    else
+      on_request(*message.id, *message.method, message.params.str);
+  } else if (use_v2()) {
+    on_v2_notification(*message.method, message.params.str);
   } else {
-    on_notification(*message->method, message->params.str);
+    on_notification(*message.method, message.params.str);
   }
 }
 
@@ -684,27 +611,27 @@ std::optional<SessionPage> read_session_page(std::string_view payload, bool use_
 
 }  // namespace
 
-bool Client::on_recent_sessions_response(const rpc::Incoming& message) {
+bool Session::on_recent_sessions_response(const rpc::Incoming& message) {
   if (!pending_recent_sessions_ || message.id != pending_recent_sessions_) return false;
   pending_recent_sessions_.reset();
   if (!message.error) {
-    if (auto page = read_session_page(message.result.str, use_v2_)) recent_sessions_ = std::move(page->sessions);
+    if (auto page = read_session_page(message.result.str, use_v2())) recent_sessions_ = std::move(page->sessions);
   }
   return true;
 }
 
-void Client::on_session_list_response(const rpc::Incoming& message) {
+void Session::on_session_list_response(const rpc::Incoming& message) {
   restore_idle_state();
   if (message.error) {
     if (state_ == State::Ready) status_ = "Ready · list failed";
     report("Agent error " + std::to_string(message.error->code) + ": " + message.error->message);
     return;
   }
-  session_page_ = read_session_page(message.result.str, use_v2_);
+  session_page_ = read_session_page(message.result.str, use_v2());
   if (!session_page_) report("Invalid session/list response");
 }
 
-void Client::on_session_end_response(const rpc::Incoming& message) {
+void Session::on_session_end_response(const rpc::Incoming& message) {
   const bool closing = state_ == State::ClosingSession;
   const auto method = closing ? "session/close" : "session/delete";
   auto target = std::exchange(deleting_session_, {});
@@ -718,12 +645,13 @@ void Client::on_session_end_response(const rpc::Incoming& message) {
       if (!cancel_elicitations({}, true)) return;
       session_id_.clear();
       session_closed_ = true;
-      events_.clear();
+      clear_transcript();
       clear_session_data();
     }
     if (closing) {
-      report(can_list_sessions_ && can_reopen_sessions() ? "Session closed. Use M-x sessions to reopen it."
-                                                         : "Session closed.");
+      report(connection_->capabilities().list && can_reopen_sessions()
+                 ? "Session closed. Use M-x sessions to reopen it."
+                 : "Session closed.");
     } else {
       deleted_session_ = std::move(target);
     }
@@ -731,7 +659,7 @@ void Client::on_session_end_response(const rpc::Incoming& message) {
   restore_idle_state();
 }
 
-void Client::on_config_response(const rpc::Incoming& message) {
+void Session::on_config_response(const rpc::Incoming& message) {
   restore_idle_state();
   if (message.error) {
     if (state_ == State::Ready) status_ = "Ready · setting failed";
@@ -744,7 +672,7 @@ void Client::on_config_response(const rpc::Incoming& message) {
   apply_initial_settings();
 }
 
-void Client::on_response(const rpc::Incoming& message) {
+void Session::on_response(const rpc::Incoming& message) {
   if (on_recent_sessions_response(message)) return;
   if (!pending_ || message.id != pending_) {
     return;
@@ -753,6 +681,17 @@ void Client::on_response(const rpc::Incoming& message) {
     return;
   }
   pending_.reset();
+
+  if (state_ == State::Starting && !message.error) {
+    if (finish_negotiation(message)) {
+      if (session_closed_) {
+        restore_idle_state();
+      } else {
+        open_session();
+      }
+    }
+    return;
+  }
 
   if (state_ == State::LoggingOut) {
     restore_idle_state();
@@ -830,70 +769,6 @@ void Client::on_response(const rpc::Incoming& message) {
   }
 
   switch (state_) {
-    case State::Starting: {
-      auto result = rpc::read<InitializeResult>(message.result.str);
-      if (!result || result->protocol_version == 0) {
-        disconnected("Invalid initialize response");
-        return;
-      }
-      if (result->protocol_version != PROTOCOL_VERSION) {
-        disconnected("Agent selected unsupported ACP v" + std::to_string(result->protocol_version));
-        return;
-      }
-      if (result->agent_info) {
-        const auto& info = *result->agent_info;
-        agent_ = info.title.value_or(info.name);
-      }
-      auth_methods_ = read_auth_methods(result->auth_methods, terminal_auth_);
-      const auto capabilities = result->agent_capabilities.value_or(AgentCapabilities{});
-      can_logout_ = false;
-      if (capabilities.auth) {
-        const auto auth = rpc::read<AgentCapabilities::Auth>(capabilities.auth->str);
-        can_logout_ = auth && auth->logout && rpc::read<EmptySessionResult>(auth->logout->str).has_value();
-      }
-      can_load_sessions_ = capabilities.load_session;
-      supports_images_ = capabilities.prompt_capabilities.value_or(PromptCapabilities{}).image;
-      const auto& session = capabilities.session_capabilities;
-      can_resume_sessions_ =
-          session && session->resume && rpc::read<SessionCapabilities::Resume>(session->resume->str).has_value();
-      can_close_sessions_ = session && session->close && rpc::read<EmptySessionResult>(session->close->str).has_value();
-      can_delete_sessions_ =
-          session && session->delete_ && rpc::read<EmptySessionResult>(session->delete_->str).has_value();
-      can_list_sessions_ = session && session->list.has_value();
-      if (load_target_ && !can_reopen_sessions()) {
-        state_ = State::Failed;
-        status_ = "Setup failed";
-        report("This agent does not support reopening sessions (loadSession or sessionCapabilities.resume).");
-        return;
-      }
-      const auto mcp = capabilities.mcp_capabilities.value_or(McpCapabilities{});
-      if (!options_.system_prompt.empty() &&
-          (!session || !session->system_prompt || !rpc::read<EmptySessionResult>(session->system_prompt->str))) {
-        session_setup_failed("This agent does not support preset system prompts (sessionCapabilities.systemPrompt).");
-        return;
-      }
-      if (!options_.additional_directories.empty() &&
-          (!session || !session->additional_directories ||
-           !rpc::read<EmptySessionResult>(session->additional_directories->str))) {
-        session_setup_failed("This agent does not support additional workspace roots "
-                             "(sessionCapabilities.additionalDirectories).");
-        return;
-      }
-      for (const auto& server : options_.mcp_servers) {
-        if ((server.type == "http" && !mcp.http) || (server.type == "sse" && !mcp.sse)) {
-          state_ = State::Failed;
-          status_ = "Setup failed";
-          report("The agent does not support the " + server.type + " transport for MCP server " + server.name + ".");
-          return;
-        }
-      }
-      if (session_closed_) {
-        restore_idle_state();
-      } else {
-        open_session();
-      }
-      break;
-    }
     case State::Authenticating:
       if (!rpc::read<EmptySessionResult>(message.result.str)) {
         authentication_failed("Invalid authenticate response");
@@ -911,7 +786,7 @@ void Client::on_response(const rpc::Incoming& message) {
         return;
       }
       if (!cancel_elicitations({}, true)) return;
-      if (!session_id_.empty() || session_closed_) events_.clear();
+      if (!session_id_.empty() || session_closed_) clear_transcript();
       clear_session_data();
       session_ready(std::move(result->session_id));
       if (result->config_options) replace_config(*result->config_options);
@@ -927,7 +802,7 @@ void Client::on_response(const rpc::Incoming& message) {
       if (!cancel_elicitations({}, true)) return;
       auto target = std::exchange(load_target_, {});
       cwd_ = std::move(target->cwd);
-      if (!session_id_.empty() || session_closed_) events_.clear();
+      if (!session_id_.empty() || session_closed_) clear_transcript();
       clear_session_data();
       session_metadata_ = {std::move(target->title), std::move(target->updated_at)};
       session_ready(std::move(target->session_id));
@@ -943,9 +818,9 @@ void Client::on_response(const rpc::Incoming& message) {
   }
 }
 
-void Client::transport_error() { disconnected("Could not send a JSON-RPC message to the agent"); }
+void Session::transport_error() { disconnected("Could not send a JSON-RPC message to the agent"); }
 
-void Client::disconnected(std::string reason) {
+void Session::disconnected(std::string reason) {
   for (auto& [id, prompt] : v2_prompts_) {
     auto& submission = prompt.submission;
     report("The agent may have received this prompt. Reopen the session and use M-x retry-prompt to review it:\n" +
@@ -958,6 +833,7 @@ void Client::disconnected(std::string reason) {
   state_ = State::Failed;
   status_ = "Disconnected";
   pending_.reset();
+  connection_->clear_pending();
   initial_settings_.clear();
   pending_recent_sessions_.reset();
   recent_sessions_.reset();
@@ -968,8 +844,18 @@ void Client::disconnected(std::string reason) {
   report(std::move(reason));
 }
 
-void Client::report(std::string text) { events_.emplace_back(Message{Message::Role::System, std::move(text)}); }
+void Session::report(std::string text) { emit(Message{Message::Role::System, std::move(text)}); }
 
-std::vector<Event> Client::take_events() { return std::exchange(events_, {}); }
+void Session::emit(Event event) {
+  transcript_.add(event);
+  events_.push_back(std::move(event));
+}
+
+void Session::clear_transcript() {
+  transcript_ = {};
+  events_.clear();
+}
+
+std::vector<Event> Session::take_events() { return std::exchange(events_, {}); }
 
 }  // namespace mitten::acp_v1

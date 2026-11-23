@@ -6,20 +6,20 @@
 
 namespace mitten::test {
 
-using acp_v1::Client;
-using State = Client::State;
+using acp_v1::Session;
+using State = Session::State;
 
 class AcpV1 : public testing::Test {
 protected:
   explicit AcpV1(std::string resume_id = {}, SessionOptions options = {}, bool prefer_v2 = false)
-      : client(
-            "/workspace",
+      : connection(
             [this](std::string message) {
               if (!accepting_sends) return false;
               sent.push_back(std::move(message));
               return true;
             },
-            std::move(resume_id), std::move(options), prefer_v2) {}
+            prefer_v2),
+        client(connection, "/workspace", std::move(resume_id), std::move(options)) {}
 
   void initialize(std::string_view result = R"({"protocolVersion":1,"agentInfo":{"name":"fixture","version":"2"}})",
                   bool terminal_auth = false) {
@@ -61,7 +61,8 @@ protected:
 
   std::vector<std::string> sent;
   bool accepting_sends = true;
-  Client client;
+  acp_v1::AgentConnection connection;
+  Session client;
 };
 
 }  // namespace mitten::test
