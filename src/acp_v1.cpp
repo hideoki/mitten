@@ -155,8 +155,9 @@ std::vector<wire::McpServerParams> wire_servers(const std::vector<McpServer>& se
 using namespace wire;
 
 Session::Session(AgentConnection& connection, std::string cwd, std::string resume_id, SessionOptions options,
-                 std::vector<UnansweredPrompt> unanswered)
+                 std::vector<UnansweredPrompt> unanswered, SessionHandle handle)
     : connection_(&connection),
+      handle_(handle),
       cwd_(std::move(cwd)),
       options_(std::move(options)),
       unanswered_prompts_(std::move(unanswered)) {
@@ -165,7 +166,7 @@ Session::Session(AgentConnection& connection, std::string cwd, std::string resum
 
 void Session::start(bool terminal_auth) {
   status_ = use_v2() ? "Initializing ACP v2" : "Initializing ACP v1";
-  pending_ = connection_->initialize(terminal_auth);
+  pending_ = connection_->initialize(terminal_auth, handle_);
   if (!pending_) transport_error();
 }
 
@@ -184,6 +185,10 @@ bool Session::finish_negotiation(const rpc::Incoming& response) {
     status_ = "Reconnecting with ACP v1";
     return false;
   }
+  return validate_open();
+}
+
+bool Session::validate_open() {
   const auto& caps = connection_->capabilities();
   if (load_target_ && !can_reopen_sessions()) {
     state_ = State::Failed;
@@ -215,6 +220,41 @@ bool Session::finish_negotiation(const rpc::Incoming& response) {
     }
   }
   return true;
+}
+
+void Session::begin_open(std::optional<SessionInfo> target) {
+  load_target_ = std::move(target);
+  if (validate_open()) open_session();
+}
+
+std::string_view Session::opening_id() const {
+  if (state_ == State::LoadingSession && load_target_) return load_target_->session_id;
+  return {};
+}
+
+bool Session::stage_open_update(SessionUpdate update) {
+  if (!opening()) return false;
+  if (state_ == State::LoadingSession && update.session_id != opening_id()) return false;
+  early_updates_.add(std::move(update));
+  if (early_updates_.overflow) {
+    reject_open("Session updates exceeded the buffer limit before the agent confirmed the session.");
+    return false;
+  }
+  return true;
+}
+
+void Session::reject_open(std::string reason) {
+  if (pending_ && !cancel_elicitations(pending_, session_id_.empty())) return;
+  pending_.reset();
+  if (session_id_.empty() && !session_closed_) {
+    early_updates_ = {};
+    load_target_.reset();
+    state_ = State::Failed;
+    status_ = "Setup failed";
+    report(std::move(reason));
+  } else {
+    session_setup_failed(std::move(reason));
+  }
 }
 
 std::optional<std::string> Session::reconnect_after_terminal_authentication() {
@@ -569,14 +609,17 @@ void Session::receive(std::string_view line) {
   }
   if (!frame.diagnostic.empty()) report(std::move(frame.diagnostic));
   if (!frame.message) return;
-  const auto& message = *frame.message;
+  apply(*frame.message);
+}
+
+void Session::apply(const rpc::Incoming& message) {
   if (!message.method) {
     if (use_v2())
       on_v2_response(message);
     else
       on_response(message);
   } else if (message.id) {
-    if (use_v2())
+    if (use_v2() && *message.method != "elicitation/create")
       respond_error(*message.id, -32601, "Method not available in the ACP v2 preview");
     else
       on_request(*message.id, *message.method, message.params.str);
@@ -614,6 +657,7 @@ std::optional<SessionPage> read_session_page(std::string_view payload, bool use_
 bool Session::on_recent_sessions_response(const rpc::Incoming& message) {
   if (!pending_recent_sessions_ || message.id != pending_recent_sessions_) return false;
   pending_recent_sessions_.reset();
+  if (!cancel_elicitations(message.id, false)) return true;
   if (!message.error) {
     if (auto page = read_session_page(message.result.str, use_v2())) recent_sessions_ = std::move(page->sessions);
   }
@@ -799,7 +843,7 @@ void Session::on_response(const rpc::Incoming& message) {
         session_setup_failed("Invalid " + std::string(reopen_method()) + " response");
         return;
       }
-      if (!cancel_elicitations({}, true)) return;
+      if (!session_id_.empty() && !cancel_elicitations({}, true)) return;
       auto target = std::exchange(load_target_, {});
       cwd_ = std::move(target->cwd);
       if (!session_id_.empty() || session_closed_) clear_transcript();
@@ -833,7 +877,7 @@ void Session::disconnected(std::string reason) {
   state_ = State::Failed;
   status_ = "Disconnected";
   pending_.reset();
-  connection_->clear_pending();
+  connection_->clear_pending(handle_);
   initial_settings_.clear();
   pending_recent_sessions_.reset();
   recent_sessions_.reset();

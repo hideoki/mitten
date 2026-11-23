@@ -297,6 +297,10 @@ void Session::on_v2_background(const rpc::Raw& background) {
   }
 }
 
+bool Session::owns_subagent(std::string_view id) const {
+  return use_v2() && activities_.contains({ActivityKind::Subagent, std::string(id)});
+}
+
 bool Session::can_cancel_activity(const ActivityId& id) const {
   if (!use_v2() || !can_submit() || session_id_.empty()) return false;
   const auto entry = activities_.find(id);

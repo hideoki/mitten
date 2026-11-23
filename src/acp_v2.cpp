@@ -150,7 +150,10 @@ void Session::open_v2_session() {
 }
 
 void Session::on_v2_notification(std::string_view method, std::string_view params) {
-  if (method != "session/update") return;
+  if (method != "session/update") {
+    on_notification(method, params);
+    return;
+  }
   auto update = rpc::read<SessionUpdate>(params);
   if (!update || update->session_id.empty()) return;
   const bool creating = state_ == State::CreatingSession && update->session_id != session_id_;
@@ -163,6 +166,7 @@ void Session::on_v2_notification(std::string_view method, std::string_view param
 }
 
 void Session::on_v2_response(const rpc::Incoming& message) {
+  if (!cancel_elicitations(message.id, false)) return;
   if (on_recent_sessions_response(message) || on_v2_prompt_response(message) || on_v2_activity_response(message)) {
     return;
   }

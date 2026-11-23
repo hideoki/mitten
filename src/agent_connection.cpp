@@ -107,7 +107,9 @@ struct Implementation {
 
 struct InitializeParams {
   int protocol_version = 2;
-  Empty capabilities;
+  struct Capabilities {
+    acp_v1::wire::ElicitationCapabilities elicitation;
+  } capabilities;
   Implementation info{"mitten", "mitten", MITTEN_VERSION};
 };
 
@@ -225,8 +227,10 @@ AgentConnection::Decoded AgentConnection::decode(std::string_view line) {
   if (use_v2_) return decode_v2(line);
   auto message = rpc::parse(line);
   if (!message) return {.diagnostic = "Invalid agent message: " + message.error()};
-  if (!message->method && !take_response(message->id)) return {};
-  return {.message = std::move(*message)};
+  if (message->method) return {.message = std::move(*message)};
+  auto request = take_response(message->id);
+  if (!request) return {};
+  return {.message = std::move(*message), .request = std::move(request)};
 }
 
 AgentConnection::Decoded AgentConnection::decode_v2(std::string_view line) {
@@ -258,19 +262,21 @@ AgentConnection::Decoded AgentConnection::decode_v2(std::string_view line) {
   }
 
   if (valid_version && id && has_result != envelope->error.has_value()) {
-    if (!take_response(*id)) return {};
+    auto request = take_response(*id);
+    if (!request) return {};
     return {.message = rpc::Incoming{.jsonrpc = std::move(envelope->jsonrpc),
                                      .id = std::move(*id),
                                      .method = {},
                                      .params = {},
                                      .result = std::move(envelope->result),
-                                     .error = std::move(envelope->error)}};
+                                     .error = std::move(envelope->error)},
+            .request = std::move(request)};
   }
   if (valid_version && envelope->id.str == "null" && envelope->error && !has_result) {
     const auto& error = *envelope->error;
     return {.diagnostic = "Agent error " + std::to_string(error.code) + ": " + error.message};
   }
-  if (id && has_pending(*id)) {
+  if (id && pending(*id)) {
     return {.diagnostic = "Invalid ACP v2 JSON-RPC response.", .fatal = true};
   }
   return {};
@@ -284,20 +290,34 @@ AgentConnection::Decoded AgentConnection::reject_v2(std::optional<rpc::Id> id, s
   return {.diagnostic = "Could not send a JSON-RPC message to the agent", .fatal = true};
 }
 
-std::optional<rpc::Id> AgentConnection::initialize(bool terminal_auth) {
+const AgentConnection::PendingRpc* AgentConnection::pending(const rpc::Id& id) const {
+  const auto entry = pending_.find(id);
+  return entry == pending_.end() ? nullptr : &entry->second;
+}
+
+void AgentConnection::clear_pending(SessionHandle owner) {
+  std::erase_if(pending_, [owner](const auto& entry) { return entry.second.owner == owner; });
+}
+
+std::optional<AgentConnection::PendingRpc> AgentConnection::take_response(const std::optional<rpc::Id>& id) {
+  if (!id) return {};
+  auto node = pending_.extract(*id);
+  if (node.empty()) return {};
+  return std::move(node.mapped());
+}
+
+std::optional<rpc::Id> AgentConnection::initialize(bool terminal_auth, SessionHandle owner) {
   terminal_auth_ = terminal_auth;
   pending_.clear();
   capabilities_ = {};
   auth_methods_.clear();
   agent_.clear();
   agent_name_.clear();
-  if (use_v2_) return initialize_v2();
+  if (use_v2_) return request("initialize", v2::InitializeParams{}, owner);
   InitializeParams params;
   if (terminal_auth_) params.client_capabilities.auth.emplace();
-  return request("initialize", params);
+  return request("initialize", params, owner);
 }
-
-std::optional<rpc::Id> AgentConnection::initialize_v2() { return request("initialize", v2::InitializeParams{}); }
 
 void AgentConnection::select_protocol(bool use_v2) {
   fallback_ = false;

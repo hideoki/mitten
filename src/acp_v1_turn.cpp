@@ -18,10 +18,6 @@ struct PromptResult {
   std::string stop_reason;
 };
 
-struct CancelRequest {
-  std::optional<rpc::Id> request_id;
-};
-
 struct PermissionOutcome {
   std::string_view outcome;
   std::optional<std::string> option_id;
@@ -41,10 +37,6 @@ struct ElicitationRequest {
   std::optional<std::string> url;
 };
 
-struct ElicitationComplete {
-  std::string elicitation_id;
-};
-
 struct FormAnswer {
   std::string_view action;
   std::optional<FormValues> content;
@@ -57,13 +49,9 @@ struct glz::meta<mitten::acp_v1::wire::PromptParams> : glz::camel_case {};
 template <>
 struct glz::meta<mitten::acp_v1::wire::PromptResult> : glz::camel_case {};
 template <>
-struct glz::meta<mitten::acp_v1::wire::CancelRequest> : glz::camel_case {};
-template <>
 struct glz::meta<mitten::acp_v1::wire::PermissionOutcome> : glz::camel_case {};
 template <>
 struct glz::meta<mitten::acp_v1::wire::ElicitationRequest> : glz::camel_case {};
-template <>
-struct glz::meta<mitten::acp_v1::wire::ElicitationComplete> : glz::camel_case {};
 
 namespace mitten::acp_v1 {
 namespace {
@@ -277,7 +265,8 @@ void Session::on_request(const rpc::Id& id, std::string_view method, std::string
   }
 
   auto permission = rpc::read<PermissionRequest>(params);
-  if (!permission || permission->session_id != session_id_ || session_id_.empty() ||
+  if (!permission || permission->session_id.empty() ||
+      (permission->session_id != session_id_ && permission->session_id != opening_id()) ||
       permission->tool_call.tool_call_id.empty() || permission->options.empty() ||
       std::ranges::any_of(permission->options, [](const PermissionOption& option) {
         return option.option_id.empty() || option.name.empty() || option.kind.empty();
@@ -285,7 +274,7 @@ void Session::on_request(const rpc::Id& id, std::string_view method, std::string
     respond_error(id, -32602, "Invalid permission request");
     return;
   }
-  if (state_ != State::Running) {
+  if (state_ != State::Running && permission->session_id != opening_id()) {
     if (!answer_permission(id, {})) {
       transport_error();
     }
@@ -305,8 +294,10 @@ void Session::on_elicitation_request(const rpc::Id& id, std::string_view params)
     respond_error(id, -32602, "Expected a form or URL elicitation request");
     return;
   }
-  const bool session = request->session_id && !session_id_.empty() && *request->session_id == session_id_;
-  const bool pending = request->request_id && request->request_id == pending_;
+  const bool session = request->session_id && !request->session_id->empty() &&
+                       (*request->session_id == session_id_ || *request->session_id == opening_id());
+  const auto* parent = request->request_id ? connection_->pending(*request->request_id) : nullptr;
+  const bool pending = parent && parent->owner == handle_;
   if (state_ == State::Failed || request->session_id.has_value() == request->request_id.has_value() ||
       (!session && !pending)) {
     respond_error(id, -32602, "Invalid elicitation scope");
@@ -315,7 +306,7 @@ void Session::on_elicitation_request(const rpc::Id& id, std::string_view params)
   if (std::ranges::contains(elicitations_, id, &PendingElicitation::id)) {
     return;
   }
-  if (state_ == State::Cancelling) {
+  if (!use_v2() && state_ == State::Cancelling) {
     send_elicitation_answer(id, FormAction::Cancel);
     return;
   }
@@ -351,8 +342,18 @@ void Session::on_elicitation_request(const rpc::Id& id, std::string_view params)
                            ElicitationForm{std::move(request->message), std::move(*fields)}});
 }
 
+std::vector<rpc::Id> Session::inbound_requests() const {
+  std::vector<rpc::Id> requests;
+  requests.reserve(permissions_.size() + elicitations_.size());
+  for (const auto& question : permissions_) requests.push_back(question.id);
+  for (const auto& question : elicitations_) requests.push_back(question.id);
+  return requests;
+}
+
+bool Session::has_url_elicitation(std::string_view id) const { return accepted_urls_.contains(id); }
+
 void Session::on_cancel_request(std::string_view params) {
-  const auto cancel = rpc::read<CancelRequest>(params);
+  const auto cancel = rpc::read<RequestAddress>(params);
   if (!cancel || !cancel->request_id) {
     return;
   }

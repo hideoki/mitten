@@ -162,6 +162,13 @@ void Session::on_notification(std::string_view method, std::string_view params) 
   }
 }
 
+void Session::apply_update(const SessionUpdate& update) {
+  if (use_v2())
+    on_v2_update(update);
+  else
+    on_session_update(update);
+}
+
 void Session::on_session_update(const SessionUpdate& update, bool replaying) {
   if (session_id_.empty() || update.session_id != session_id_) {
     return;

@@ -35,7 +35,18 @@ public:
   };
 
   Session(AgentConnection& connection, std::string cwd, std::string resume_id = {}, SessionOptions options = {},
-          std::vector<UnansweredPrompt> unanswered = {});
+          std::vector<UnansweredPrompt> unanswered = {}, SessionHandle handle = 0);
+  void begin_open(std::optional<SessionInfo> target);
+  bool opening() const { return state_ == State::CreatingSession || state_ == State::LoadingSession; }
+  std::string_view opening_id() const;
+  bool stage_open_update(SessionUpdate update);
+  void reject_open(std::string reason);
+  void apply(const rpc::Incoming& message);
+  void apply_update(const SessionUpdate& update);
+  std::vector<rpc::Id> inbound_requests() const;
+  bool has_url_elicitation(std::string_view id) const;
+  bool owns_subagent(std::string_view id) const;
+  void report(std::string text);
   void start(bool terminal_auth = false);
   bool needs_v1_fallback() const { return connection_->needs_v1_fallback(); }
   void start_v1_fallback();
@@ -112,12 +123,13 @@ private:
 
   template <class Params>
   bool request(std::string_view method, const Params& params, std::optional<rpc::Id>& pending) {
-    pending = connection_->request(method, params);
+    pending = connection_->request(method, params, handle_);
     return pending.has_value();
   }
 
   bool use_v2() const { return connection_->use_v2(); }
   bool finish_negotiation(const rpc::Incoming& message);
+  bool validate_open();
   void open_session();
   std::string_view reopen_method() const;
   void session_ready(std::string session_id);
@@ -166,7 +178,6 @@ private:
   bool answer_permission(const rpc::Id& id, std::optional<std::string> option);
   void respond_error(const rpc::Id& id, int code, std::string message);
   void transport_error();
-  void report(std::string text);
   void emit(Event event);
   void clear_transcript();
 
@@ -192,6 +203,7 @@ private:
   };
 
   AgentConnection* connection_;
+  SessionHandle handle_;
   std::string cwd_;
   SessionOptions options_;
   std::optional<SessionInfo> load_target_;

@@ -67,7 +67,8 @@ TEST_F(AcpV2, NegotiatesWithV2FieldsAndAppliesBufferedUpdatesForTheNewSession) {
   EXPECT_EQ(initialize_request->method, "initialize");
   EXPECT_NE(initialize_request->params.str.find(R"("protocolVersion":2)"), std::string::npos);
   EXPECT_NE(initialize_request->params.str.find(R"("info":{)"), std::string::npos);
-  EXPECT_NE(initialize_request->params.str.find(R"("capabilities":{})"), std::string::npos);
+  EXPECT_NE(initialize_request->params.str.find(R"("capabilities":{"elicitation":{"form":{},"url":{}}})"),
+            std::string::npos);
   const auto new_session = rpc::parse(sent.back());
   ASSERT_TRUE(new_session);
   EXPECT_EQ(new_session->method, "session/new");

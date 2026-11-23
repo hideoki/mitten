@@ -5,6 +5,13 @@
 #include "acp_types.hpp"
 #include "stdio_transport.hpp"
 
+namespace mitten {
+
+using SessionHandle = std::uint64_t;
+using ConnectionGeneration = std::uint64_t;
+
+}  // namespace mitten
+
 namespace mitten::acp_v1 {
 
 class AgentConnection {
@@ -40,24 +47,29 @@ public:
   }
 
   template <class Params>
-  std::optional<rpc::Id> request(std::string_view method, const Params& params) {
+  std::optional<rpc::Id> request(std::string_view method, const Params& params, SessionHandle owner) {
     const rpc::Id id = ++next_id_;
     if (!send(rpc::Request<Params>{.id = id, .method = method, .params = params})) return {};
-    pending_.emplace(id, method);
+    pending_.emplace(id, PendingRpc{owner, std::string(method)});
     return id;
   }
 
+  struct PendingRpc {
+    SessionHandle owner;
+    std::string method;
+  };
+
   struct Decoded {
     std::optional<rpc::Incoming> message{};
+    std::optional<PendingRpc> request{};
     std::string diagnostic{};
     bool fatal = false;
   };
   Decoded decode(std::string_view line);
 
-  bool take_response(const std::optional<rpc::Id>& id) { return id && pending_.erase(*id) != 0; }
-  bool has_pending(const rpc::Id& id) const { return pending_.contains(id); }
-  void clear_pending() { pending_.clear(); }
-  std::optional<rpc::Id> initialize(bool terminal_auth);
+  const PendingRpc* pending(const rpc::Id& id) const;
+  void clear_pending(SessionHandle owner);
+  std::optional<rpc::Id> initialize(bool terminal_auth, SessionHandle owner);
   std::expected<void, std::string> negotiate(const rpc::Incoming& response);
   bool needs_v1_fallback() const { return fallback_; }
   bool use_v2() const { return use_v2_; }
@@ -71,7 +83,7 @@ public:
 private:
   Decoded decode_v2(std::string_view line);
   Decoded reject_v2(std::optional<rpc::Id> id, std::string reason);
-  std::optional<rpc::Id> initialize_v2();
+  std::optional<PendingRpc> take_response(const std::optional<rpc::Id>& id);
   std::expected<void, std::string> negotiate_v2(std::string_view payload);
 
   Send send_;
@@ -83,7 +95,7 @@ private:
   Capabilities capabilities_;
   std::vector<AuthMethod> auth_methods_;
   std::int64_t next_id_ = 0;
-  std::map<rpc::Id, std::string> pending_;
+  std::map<rpc::Id, PendingRpc> pending_;
   std::optional<StdioTransport> transport_;
 };
 
