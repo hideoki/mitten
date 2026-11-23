@@ -184,8 +184,15 @@ def agent():
                                 reply(old, {"sessions": [{"sessionId": "old", "title": "Obsolete catalog entry"}]})
                             reply(request, {"sessions": [{"sessionId": "latest", "title": "Latest catalog entry"}]})
                     else:
-                        reply(request, {"sessions": [{"sessionId": value, "cwd": str(root / folder),
-                                                      "title": titles[value]} for folder, value in ids.items()]})
+                        entries = [{"sessionId": value, "cwd": str(root / folder), "title": titles[value]}
+                                   for folder, value in ids.items()]
+                        if (root / "switch-paged").exists() and "cwd" not in params:
+                            if params.get("cursor") == "saved-next":
+                                reply(request, {"sessions": entries[2:]})
+                            else:
+                                reply(request, {"sessions": entries[:2], "nextCursor": "saved-next"})
+                        else:
+                            reply(request, {"sessions": entries})
                 elif method == "authenticate":
                     assert params == {"methodId": "login"}, request
                     catalog_auth = request
@@ -644,7 +651,53 @@ def catalog_isolation(executable):
             tty.cleanup()
 
 
-def catalog_interactions(executable):
+def combined_switcher(executable, version):
+    with TemporaryDirectory(prefix="mitten-combined-switcher-") as temporary:
+        root = Path(temporary).resolve()
+        setup(root)
+        tty = Terminal(executable, root, version=version)
+        try:
+            tty.wait("Ready")
+            tty.cmd("new-session ../second folder")
+            tty.wait("/second folder")
+            tty.send(b"Background work\r")
+            tty.wait("Job B started")
+            running = watch(root, "session/prompt", lambda e: e["params"]["sessionId"] == "B")
+            tty.switch(b"\x1b[A")
+            tty.wait("/first")
+
+            (root / "switch-paged").touch()
+            tty.send(b"\x18b")
+            tty.wait("n more")
+            tty.send(b"n")
+            frame = tty.wait("Saved workspace").split(b"\0")[-2]
+            assert frame.find(b"Open buffers") < frame.find(b"Saved sessions") < frame.find(b"Saved workspace"), frame
+            assert frame.count(b"First workspace") == 1 and frame.count(b"Second workspace") == 1, frame
+            assert b"Second workspace  Running" in frame, frame
+            assert b"Ready \xc2\xb7 unseen" not in frame, frame
+
+            (root / "complete-b").touch()
+            tty.wait("Second workspace  Ready · unseen")
+            tty.send(b"\x1b[B\r")
+            tty.wait("Job B completed")
+
+            tty.send(b"\x18b")
+            tty.wait("n more")
+            tty.send(b"n")
+            frame = tty.wait("Saved workspace").split(b"\0")[-2]
+            assert b"Second workspace  Ready" in frame and b"Ready \xc2\xb7 unseen" not in frame, frame
+            tty.send(b"\x1b[B\x18k\r")
+            tty.wait("Replayed C")
+            load = watch(root, "session/load" if version == 1 else "session/resume")
+            assert load["pid"] == running["pid"], load
+            assert load["params"]["sessionId"] == "C" and load["params"]["cwd"] == str(root / SAVED), load
+            assert not any(e.get("method") == "session/close" for e in records(root))
+            tty.close()
+        finally:
+            tty.cleanup()
+
+
+def catalog_interactions(executable, combined=False):
     with TemporaryDirectory(prefix="mitten-catalog-interactions-") as temporary:
         root = Path(temporary).resolve()
         setup(root)
@@ -655,9 +708,13 @@ def catalog_interactions(executable):
             tty.send(b"\x18k")
             tty.wait("No open sessions")
             (root / "catalog-auth").touch()
-            tty.send(b"\x18\x06")
+            tty.send(b"\x18b" if combined else b"\x18\x06")
+            if combined:
+                tty.wait("Sign in to list sessions")
+                tty.send(b"\r")
             tty.wait("Fixture sign-in")
             catalog = watch(root, "session/list", lambda e: e["pid"] != original["pid"])
+            assert catalog["params"] == ({} if combined else {"cwd": str(root / FIRST)}), catalog
             tty.send(b"\r")
             tty.wait("Continue catalog login?")
             tty.send(b"\r")
@@ -975,6 +1032,10 @@ if __name__ == "__main__":
         catalog_isolation(sys.argv[1])
     elif len(sys.argv) > 2 and sys.argv[2] == "catalog-interactions":
         catalog_interactions(sys.argv[1])
+    elif len(sys.argv) > 2 and sys.argv[2] == "combined-switcher":
+        combined_switcher(sys.argv[1], int(sys.argv[3]))
+    elif len(sys.argv) > 2 and sys.argv[2] == "combined-catalog-interactions":
+        catalog_interactions(sys.argv[1], combined=True)
     elif len(sys.argv) > 2 and sys.argv[2] == "catalog-during-turn-form":
         catalog_during_turn_form(sys.argv[1])
     elif len(sys.argv) > 2 and sys.argv[2] == "welcome-restart":

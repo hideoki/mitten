@@ -178,7 +178,7 @@ void Session::cancel() {
 void Session::on_prompt_response(std::string_view payload) {
   if (!cancel_permissions()) return;
   const auto result = rpc::read<PromptResult>(payload);
-  state_ = State::Ready;
+  set_turn_ready();
   if (!result || result->stop_reason.empty()) {
     status_ = "Ready · invalid prompt response";
     report("Invalid session/prompt response");
@@ -187,6 +187,11 @@ void Session::on_prompt_response(std::string_view payload) {
   } else {
     status_ = "Ready · " + result->stop_reason;
   }
+}
+
+void Session::set_turn_ready() {
+  if (state_ == State::Running || state_ == State::Cancelling) ++completed_turns_;
+  state_ = State::Ready;
 }
 
 const PermissionRequest* Session::permission() const {

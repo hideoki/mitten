@@ -108,6 +108,7 @@ public:
   void disconnected(std::string reason, std::optional<rpc::Id> keep_request = {});
 
   State state() const { return state_; }
+  std::uint64_t completed_turns() const { return completed_turns_; }
   std::string_view status() const { return status_; }
   std::string_view agent() const { return connection_->agent(); }
   std::string_view cwd() const { return cwd_; }
@@ -196,6 +197,7 @@ private:
   void cancel_v2();
   void refresh_v2_turn_state();
   void on_prompt_response(std::string_view payload);
+  void set_turn_ready();
   void on_request(const rpc::Id& id, std::string_view method, std::string_view params);
   void on_elicitation_request(const rpc::Id& id, std::string_view params);
   void on_elicitation_complete(std::string_view params);
@@ -273,6 +275,7 @@ private:
   std::optional<std::string> deleting_session_;
   std::optional<std::string> deleted_session_;
   State state_ = State::Starting;
+  std::uint64_t completed_turns_ = 0;
   std::string status_ = "Initializing ACP v1";
   std::string session_id_;
   SessionMetadata session_metadata_;

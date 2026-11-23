@@ -279,7 +279,7 @@ Element Tui::render() {
   const auto* url = interaction ? interaction->url() : nullptr;
   const auto* editor = active_form_editor();
   const bool auth_review = interaction && interaction->auth_review;
-  const bool choosing_buffer = buffer_picker_ || close_confirmation_;
+  const bool choosing_buffer = close_confirmation_ || (buffer_picker_ && !buffer_picker_->catalog_interaction);
   const bool closing = active_session().state() == State::ClosingSession;
   const bool modal = closing || choosing_buffer || permission || url || editor || auth_review || session_browser_ ||
                      active_view().config_browser || active_view().tool_browser || active_view().link_browser || help_view_;
@@ -364,7 +364,10 @@ std::string Tui::view_hint(bool palette) {
   if (!pending_key_.empty()) return pending_key_ + " …";
   if (!binding_notice_.empty()) return display_text(binding_notice_, false);
   if (close_confirmation_) return "y discard and close · n/Esc keep";
-  if (buffer_picker_) return "↑/↓ select · Enter switch · Esc close";
+  if (buffer_picker_ && !buffer_picker_->catalog_interaction) {
+    return session_browser_ && session_browser_->next_cursor ? "↑/↓ select · Enter open · n more · Esc close"
+                                                             : "↑/↓ select · Enter open · Esc close";
+  }
   const auto* interaction = interaction_view();
   const auto* permission = session_browser_ ? nullptr : active_session().permission();
   const auto* url = interaction ? interaction->url() : nullptr;

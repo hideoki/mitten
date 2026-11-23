@@ -73,6 +73,11 @@ if(Python3_Interpreter_FOUND)
             "$<TARGET_FILE:mitten>" catalog-interactions)
     set_tests_properties(Mitten.MultiSession.CatalogInteractions PROPERTIES TIMEOUT 30)
 
+    add_test(NAME Mitten.MultiSession.CombinedCatalogInteractions
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_multi_session_test.py"
+            "$<TARGET_FILE:mitten>" combined-catalog-interactions)
+    set_tests_properties(Mitten.MultiSession.CombinedCatalogInteractions PROPERTIES TIMEOUT 30)
+
     add_test(NAME Mitten.MultiSession.CatalogDuringTurnForm
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_multi_session_test.py"
             "$<TARGET_FILE:mitten>" catalog-during-turn-form)
@@ -99,6 +104,11 @@ if(Python3_Interpreter_FOUND)
     set_tests_properties(Mitten.MultiSession.PendingClose PROPERTIES TIMEOUT 30)
 
     foreach(version IN ITEMS 1 2)
+        add_test(NAME Mitten.MultiSession.CombinedSwitcher.v${version}
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_multi_session_test.py"
+                "$<TARGET_FILE:mitten>" combined-switcher "${version}")
+        set_tests_properties(Mitten.MultiSession.CombinedSwitcher.v${version} PROPERTIES TIMEOUT 30)
+
         foreach(mode IN ITEMS shared per-session)
             add_test(NAME Mitten.MultiSession.Matrix.v${version}.${mode}
                 COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_multi_session_test.py"

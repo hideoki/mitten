@@ -247,11 +247,15 @@ directory. Add a directory to work elsewhere. For example, enter
 as one path and resolves it from the invoking buffer. At the empty welcome
 screen it uses the startup directory.
 
-Use `C-x b` or `M-x switch-session` to see open buffers. The picker shows
-the title, working directory, attention requests, and activity. Use Up or
-Down and Enter to switch. You can switch while turns run, while working on
-a form, or after disconnect. Each buffer keeps its draft, queued attachments,
-scroll position, and unfinished answers.
+Use `C-x b` or `M-x switch-session` to see open buffers and a separate
+list of saved sessions from all directories. Use Up or Down to move
+between entries and Enter to switch buffers or load a saved session.
+Press `n` for the next page when available.
+
+Open buffers show their activity and questions that need attention.
+`Ready · unseen` marks a turn that finished while another buffer was
+selected. Switching to that buffer clears the marker. Each buffer keeps
+its draft, queued attachments, scroll position, and unfinished answers.
 
 Use `C-x C-f`, `C-x C-b`, or `M-x sessions` to browse saved sessions.
 Tab switches between the invoking directory and all directories. Press
@@ -505,7 +509,7 @@ the original draft and cursor.
 | Follow new output | M-> or scroll to the end |
 | Open the local command palette | M-x |
 | Open help | `?` from an empty prompt, or `M-x help` |
-| Switch open buffers | C-x b |
+| Switch buffers or open a saved session | C-x b |
 | Browse saved sessions | C-x C-f or C-x C-b |
 | Browse Markdown file links | C-x l |
 | Select a conversation heading | C-x t, then Up or Down |

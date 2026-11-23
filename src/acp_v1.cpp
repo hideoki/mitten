@@ -876,7 +876,7 @@ void Session::on_response(const rpc::Incoming& message) {
   if (message.error) {
     const auto& error = *message.error;
     if (state_ == State::Cancelling && error.code == REQUEST_CANCELLED) {
-      state_ = State::Ready;
+      set_turn_ready();
       status_ = "Ready · cancelled";
       return;
     }
@@ -894,7 +894,11 @@ void Session::on_response(const rpc::Incoming& message) {
           reject_open(std::move(description));
         }
       } else {
-        state_ = in_turn ? State::Ready : State::Failed;
+        if (in_turn) {
+          set_turn_ready();
+        } else {
+          state_ = State::Failed;
+        }
         status_ = in_turn ? "Ready · prompt failed" : "Setup failed";
         report(std::move(description));
       }

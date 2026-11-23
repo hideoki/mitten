@@ -37,7 +37,7 @@ inline constexpr std::array LOCAL_COMMANDS{
     CommandSuggestion{"sessions", "Browse saved sessions"},
     CommandSuggestion{"snippet", "Insert a saved prompt snippet", true},
     CommandSuggestion{"status", "Show connection and session details"},
-    CommandSuggestion{"switch-session", "Switch to an open buffer"},
+    CommandSuggestion{"switch-session", "Switch buffers or open a saved session"},
     CommandSuggestion{"toggle-details", "Select a conversation heading to expand or collapse"},
     CommandSuggestion{"tools", "Inspect tool calls, output and diffs"},
 };

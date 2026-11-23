@@ -385,7 +385,7 @@ void Session::refresh_v2_turn_state() {
         break;
     }
   } else {
-    state_ = State::Ready;
+    set_turn_ready();
     status_ = v2_stop_reason_.empty() || v2_stop_reason_ == "end_turn" ? "Ready" : "Ready · " + v2_stop_reason_;
   }
 }

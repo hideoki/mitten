@@ -11,12 +11,26 @@ void Tui::show_catalog() {
   ++navigation_sequence_;
   buffer_picker_.reset();
   dismiss_catalog();
+  start_catalog(false);
+}
+
+void Tui::start_catalog(bool all) {
   auto target = manager_.open_catalog(active_session().target(), std::string(active_session().cwd()));
   if (!target) {
-    say(std::move(target.error()));
+    if (buffer_picker_) {
+      buffer_picker_->error = std::move(target.error());
+    } else {
+      say(std::move(target.error()));
+    }
     return;
   }
   session_browser_.emplace(*target, std::string(active_session().cwd()));
+  session_browser_->all = all;
+}
+
+bool Tui::catalog_needs_attention() const {
+  return session_browser_ && (session_browser_->interaction.question() || session_browser_->interaction.auth_review ||
+                              !catalog_auth_methods().empty());
 }
 
 void Tui::dismiss_catalog() {
@@ -64,6 +78,11 @@ void Tui::update_session_browser(SessionManager::Publication& publication) {
   }
   if (!browser.requested) {
     browser.requested = true;
+    if (buffer_picker_ && !browser.snapshot()->can_reopen_sessions()) {
+      browser.error = "This agent does not support reopening sessions.";
+      browser.waiting = false;
+      return;
+    }
     browser.waiting = query_catalog(browser.all, browser.request_cursor);
     return;
   }
@@ -108,7 +127,11 @@ void Tui::handle_sessions(const Event& event) {
     return;
   }
   if (event == Event::Escape || event == Event::CtrlC) {
-    dismiss_catalog();
+    if (buffer_picker_) {
+      buffer_picker_->catalog_interaction = false;
+    } else {
+      dismiss_catalog();
+    }
     return;
   }
   if (const auto methods = catalog_auth_methods(); !methods.empty()) {

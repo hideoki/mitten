@@ -38,6 +38,7 @@ SessionSnapshot::SessionSnapshot(SessionTarget target, std::uint64_t revision, c
     : target_(target),
       revision_(revision),
       state_(session.state()),
+      completed_turns_(session.completed_turns()),
       status_(session.status()),
       cwd_(session.cwd()),
       agent_(session.agent()),

@@ -30,12 +30,13 @@ void Tui::select_buffer(SessionHandle handle) {
   active_view().cursor = std::exchange(cursor_, next.cursor);
   active_handle_ = handle;
   active_view().visited = ++visit_sequence_;
+  active_view().seen_turns = active_session().completed_turns();
   if (!handle) active_view().welcome.emplace();
   ++navigation_sequence_;
   palette_open_ = false;
   pending_key_.clear();
   help_view_.reset();
-  dismiss_catalog();
+  if (!buffer_picker_) dismiss_catalog();
   close_confirmation_.reset();
   update_config_browser();
   git_branch_status_.set_directory(active_session().cwd(), active_handle_);
@@ -81,6 +82,7 @@ void Tui::apply_publication(BufferView& view, SessionManager::Publication& publi
   if (view.snapshot && view.snapshot->revision() == next->revision()) return;
   const bool generation_changed = !view.snapshot || view.snapshot->target() != next->target();
   if (&view == &active_view()) {
+    view.seen_turns = next->completed_turns();
     if ((generation_changed || view.snapshot->can_cancel() != next->can_cancel()) &&
         pending_key_ == TURN_CANCEL_PREFIX) {
       pending_key_.clear();
@@ -145,6 +147,18 @@ void Tui::update() {
       update_session_browser(catalog->second);
     } else {
       dismiss_catalog();
+      if (buffer_picker_) {
+        buffer_picker_->catalog_interaction = false;
+        if (!buffer_picker_->selected.handle) buffer_picker_->selected = {.handle = active_handle_};
+        start_catalog(true);
+      }
+    }
+  }
+  if (buffer_picker_ && buffer_picker_->catalog_interaction && !catalog_needs_attention()) {
+    const auto* catalog = session_browser_ ? session_browser_->snapshot() : nullptr;
+    if (!catalog || !(session_browser_->waiting || catalog->state() == State::Authenticating ||
+                      catalog->state() == State::Starting)) {
+      buffer_picker_->catalog_interaction = false;
     }
   }
   const auto active = publications.find(active_handle_);
@@ -233,6 +247,7 @@ void Tui::reopen_buffer() {
 }
 
 Tui::InteractionView* Tui::interaction_view() {
+  if (buffer_picker_ && !buffer_picker_->catalog_interaction) return nullptr;
   if (!session_browser_) return &active_view();
   auto& browser = *session_browser_;
   return browser.snapshot() ? &browser.interaction : nullptr;
@@ -242,7 +257,36 @@ void Tui::show_buffers() {
   ++navigation_sequence_;
   dismiss_catalog();
   palette_open_ = false;
-  buffer_picker_ = active_handle_;
+  buffer_picker_.emplace(BufferPicker{.selected = {.handle = active_handle_}});
+  start_catalog(true);
+}
+
+std::vector<Tui::BufferChoice> Tui::buffer_choices() const {
+  std::vector<BufferChoice> choices;
+  for (const auto& [handle, view] : views_) {
+    if (handle) choices.push_back({.handle = handle});
+  }
+  if (!session_browser_) return choices;
+  const auto& entries = session_browser_->entries;
+  for (std::size_t index = 0; index < entries.size(); ++index) {
+    const auto& entry = entries[index];
+    const auto already_open = [&](const auto& item) {
+      const auto& session = *item.second.snapshot;
+      return item.first && session.state() != State::Failed && entry.session_id == session.session_id() &&
+             (entry.cwd.empty() || entry.cwd == session.cwd());
+    };
+    if (std::ranges::none_of(views_, already_open)) choices.push_back({.saved_index = index});
+  }
+  if (catalog_needs_attention()) choices.emplace_back();
+  return choices;
+}
+
+int Tui::selected_buffer_choice(std::span<const BufferChoice> choices) const {
+  auto selected = std::ranges::find(choices, buffer_picker_->selected);
+  if (selected == choices.end() && active_handle_) {
+    selected = std::ranges::find(choices, BufferChoice{.handle = active_handle_});
+  }
+  return selected == choices.end() ? 0 : static_cast<int>(selected - choices.begin());
 }
 
 bool Tui::handle_buffers(const ftxui::Event& event) {
@@ -256,22 +300,37 @@ bool Tui::handle_buffers(const ftxui::Event& event) {
     }
     return true;
   }
-  if (!buffer_picker_) return false;
+  if (!buffer_picker_ || buffer_picker_->catalog_interaction) return false;
   if (event == Event::Escape || event == Event::CtrlC) {
     buffer_picker_.reset();
+    dismiss_catalog();
     return true;
   }
-  auto start = std::next(views_.begin());
-  if (start == views_.end()) return true;
-  auto current = views_.lower_bound(*buffer_picker_);
-  if (current == views_.end()) current = std::prev(views_.end());
-  if (!current->first) current = start;
-  if ((event == Event::ArrowUp || event == Event::CtrlP) && current != start) --current;
-  if ((event == Event::ArrowDown || event == Event::CtrlN) && std::next(current) != views_.end()) ++current;
-  *buffer_picker_ = current->first;
-  if (event == Event::Return) {
-    select_buffer(current->first);
+  if (event == Event::Character('n') && session_browser_ && session_browser_->next_cursor &&
+      !session_browser_->waiting) {
+    auto& browser = *session_browser_;
+    browser.waiting = query_catalog(browser.all, browser.next_cursor);
+    return true;
+  }
+  const auto choices = buffer_choices();
+  if (choices.empty()) return true;
+  const auto index = move_selection(event, selected_buffer_choice(choices), static_cast<int>(choices.size()),
+                                    std::max(1, pane_height_ / 2));
+  const auto choice = choices[index];
+  buffer_picker_->selected = choice;
+  if (event != Event::Return) return true;
+  if (choice.handle) {
     buffer_picker_.reset();
+    dismiss_catalog();
+    select_buffer(choice.handle);
+  } else if (choice.saved_index) {
+    const bool all = session_browser_->all;
+    auto entry = session_browser_->entries[*choice.saved_index];
+    buffer_picker_.reset();
+    dismiss_catalog();
+    open_saved(std::move(entry), all);
+  } else {
+    buffer_picker_->catalog_interaction = true;
   }
   return true;
 }
@@ -283,13 +342,15 @@ ftxui::Element Tui::render_buffers(int width) {
     wrap(rows, "Discard unsent draft and attachments and close this buffer?", width, ATTENTION, true);
     return render_rows(rows, 0, pane_height_);
   }
+  const auto choices = buffer_choices();
+  const int selected_choice = selected_buffer_choice(choices);
   std::vector<Row> rows{{"Open buffers", ACCENT, true}};
   int selected = -1;
-  for (const auto& [handle, view] : views_) {
-    if (!handle) continue;
-    if (*buffer_picker_ == handle || (selected < 0 && *buffer_picker_ < handle)) {
-      selected = static_cast<int>(rows.size());
-    }
+  int index = 0;
+  for (; index < static_cast<int>(choices.size()) && choices[index].handle; ++index) {
+    const auto handle = choices[index].handle;
+    const auto& view = views_.at(handle);
+    if (index == selected_choice) selected = static_cast<int>(rows.size());
     const auto& snapshot = *view.snapshot;
     const auto& title = snapshot.session_metadata().title;
     const auto name = title && !title->empty()        ? *title
@@ -297,15 +358,50 @@ ftxui::Element Tui::render_buffers(int width) {
                                                       : std::string(snapshot.session_id());
     const bool question = snapshot.permission() || snapshot.form() || snapshot.url_elicitation() ||
                           snapshot.state() == State::AuthenticationRequired;
-    const auto status = question ? std::string_view("Action required") : snapshot.status();
-    rows.push_back(
-        {fit_head(display_text((handle == active_handle_ ? "* " : "  ") + name + "  " + std::string(status), false),
-                  width),
-         question ? ATTENTION : Color::Default});
+    const bool unseen = snapshot.state() == State::Ready && snapshot.completed_turns() > view.seen_turns;
+    const bool running = snapshot.state() == State::Running || snapshot.state() == State::Cancelling;
+    const auto status = question ? std::string_view("Action required")
+                        : unseen ? std::string_view("Ready · unseen")
+                                 : snapshot.status();
+    const auto label = fit_head(display_text(status, false), std::max(1, width / 2));
+    const auto name_width = std::max(0, width - string_width(label) - 2);
+    auto heading = fit_head(display_text((handle == active_handle_ ? "* " : "  ") + name, false), name_width);
+    if (!heading.empty()) heading += "  ";
+    rows.push_back({std::move(heading) + label, question || unseen ? ATTENTION : running ? ACCENT : Color::Default});
     rows.push_back({fit_head(display_text(snapshot.cwd(), false), width), MUTED});
   }
   if (rows.size() == 1) rows.push_back({"No open sessions", MUTED});
-  return render_menu(rows, pane_height_, selected, 2);
+  rows.push_back({"Saved sessions", ACCENT, true});
+  int selection_height = 2;
+  const bool has_saved_choices = index < static_cast<int>(choices.size());
+  const auto& error = session_browser_ ? session_browser_->error : buffer_picker_->error;
+  if (!error.empty()) wrap(rows, error, width, MUTED);
+  if (!has_saved_choices && error.empty()) {
+    const char* status = "No saved sessions to open";
+    if (session_browser_ && session_browser_->waiting) {
+      status = "Loading sessions…";
+    } else if (session_browser_ && session_browser_->next_cursor) {
+      status = "No saved sessions on this page";
+    }
+    rows.push_back({status, MUTED});
+  }
+  for (; index < static_cast<int>(choices.size()); ++index) {
+    const auto choice = choices[index];
+    if (index == selected_choice) selected = static_cast<int>(rows.size());
+    if (choice.saved_index) {
+      const auto& entry = session_browser_->entries[*choice.saved_index];
+      const auto& title = entry.title && !entry.title->empty() ? *entry.title : entry.session_id;
+      rows.push_back({fit_head(display_text(title, false), width)});
+      rows.push_back(
+          {fit_tail(display_text(entry.cwd.empty() ? "Directory required" : entry.cwd, false), width), MUTED});
+    } else {
+      const auto action =
+          session_browser_->interaction.question() ? "Answer question to list sessions" : "Sign in to list sessions";
+      rows.push_back({fit_head(action, width), ATTENTION});
+      if (index == selected_choice) selection_height = 1;
+    }
+  }
+  return render_menu(rows, pane_height_, selected, selection_height);
 }
 
 }  // namespace mitten::tui

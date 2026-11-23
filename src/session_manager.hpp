@@ -23,6 +23,7 @@ public:
   SessionTarget target() const { return target_; }
   std::uint64_t revision() const { return revision_; }
   acp_v1::Session::State state() const { return state_; }
+  std::uint64_t completed_turns() const { return completed_turns_; }
   std::string_view status() const { return status_; }
   std::string_view cwd() const { return cwd_; }
   std::string_view agent() const { return agent_; }
@@ -68,6 +69,7 @@ private:
   SessionTarget target_;
   std::uint64_t revision_ = 0;
   acp_v1::Session::State state_ = acp_v1::Session::State::Closed;
+  std::uint64_t completed_turns_ = 0;
   std::string status_;
   std::string cwd_;
   std::string agent_;

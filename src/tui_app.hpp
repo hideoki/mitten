@@ -144,6 +144,7 @@ private:
     std::uint64_t edited = 0;
     std::uint64_t pager_operation = 0;
     std::uint64_t visited = 0;
+    std::uint64_t seen_turns = 0;
     Transcript transcript;
     std::optional<WelcomeView> welcome;
     std::optional<ConfigBrowser> config_browser;
@@ -185,6 +186,19 @@ private:
     std::uint64_t sequence;
   };
 
+  struct BufferChoice {
+    SessionHandle handle = 0;
+    std::optional<std::size_t> saved_index{};
+
+    bool operator==(const BufferChoice&) const = default;
+  };
+
+  struct BufferPicker {
+    BufferChoice selected;
+    bool catalog_interaction = false;
+    std::string error{};
+  };
+
   void select_buffer(SessionHandle handle);
   void apply_publication(BufferView& view, SessionManager::Publication& publication);
   std::expected<void, std::string> request_open(std::string_view path, std::optional<acp_v1::SessionInfo> saved);
@@ -194,10 +208,14 @@ private:
   void show_buffers();
   bool handle_buffers(const ftxui::Event& event);
   ftxui::Element render_buffers(int width);
+  std::vector<BufferChoice> buffer_choices() const;
+  int selected_buffer_choice(std::span<const BufferChoice> choices) const;
   void open_saved(acp_v1::SessionInfo session, bool all);
   void finish_directory(FormEditor& editor, FormAction action);
   void show_catalog();
+  void start_catalog(bool all);
   void dismiss_catalog();
+  bool catalog_needs_attention() const;
   bool query_catalog(bool all, const std::optional<std::string>& cursor = {});
   void update_session_browser(SessionManager::Publication& publication);
   InteractionView* interaction_view();
@@ -302,7 +320,7 @@ private:
   std::uint64_t navigation_sequence_ = 0;
   std::uint64_t visit_sequence_ = 0;
   std::optional<Navigation> navigation_;
-  std::optional<SessionHandle> buffer_picker_;
+  std::optional<BufferPicker> buffer_picker_;
   std::optional<SessionTarget> close_confirmation_;
   std::optional<SessionBrowser> session_browser_;
   std::optional<HelpView> help_view_;
