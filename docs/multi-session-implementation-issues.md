@@ -49,3 +49,42 @@ Reviewed the implementation at `d14a5b8` from design baseline `dd30ba0`, against
 **Evidence.** By code inspection, the TUI checks the draft before requesting close. The agent may delay its reply. During that interval the buffer remains selectable and the ordinary input path still accepts edits. A successful reply removes the buffer immediately. The confirmation predates any text typed while waiting. See [close confirmation and view removal](../src/tui_sessions.cpp), [input dispatch](../src/tui_input.cpp) and [remote close completion](../src/session_manager.cpp).
 
 **Acceptance.** Use a PTY mock that delays remote close. Attempt to edit the target after closing an initially empty buffer and before releasing the reply. Either prevent further edits to that buffer while close is pending or preserve them through completion. A rejected close restores editing, and other buffers remain editable throughout.
+
+## Re-review at `cffa33e`
+
+Rebuilt `cmake-build-multi-session-final` and ran CTest on macOS. All 230 tests passed, including the four ACP version and connection mode combinations. The original reproductions are covered by the passing regression tests below. Additional mock runs reproduced issues 9–12.
+
+| Original issue | Verified scenario |
+| --- | --- |
+| 1 | Closing an authentication-required buffer releases the shared handshake, with and without a queued open. |
+| 2 | Dedicated loads share one handle through initialization, authentication and replay. A failed attempt releases the reservation. |
+| 3 | Failed initialization settles all queued opens and allows a fresh child. |
+| 4 | The user can submit a prompt after leaving a pending catalog. Late pages from dismissed or replaced queries are ignored. |
+| 5 | A temporary catalog supports ACP v1 sign-in, a request-scoped form and URL review in the picker. Its child exits on dismissal. |
+| 6 | Both restart commands work from the welcome screen and use the reloaded connection mode. |
+| 7 | Closing a queued manual reopen removes its reservation and lets later opens proceed. |
+| 8 | Remote close freezes the target draft and keeps other drafts editable. A refused close restores editing. |
+
+### 9. Replay overflow during manual reopen stalls later opens (high)
+
+**Evidence.** Restart A on a shared connection, then manually reopen detached B. A mock sent 65,537 early updates for B and replied successfully to the load. B reported the replay limit and remained detached. A subsequent open of C stayed at `Initializing ACP v1`. The failure path for a retained buffer clears its pending RPCs, so the late load reply cannot release `connection.opening`. The existing overflow test opens B into a fresh buffer, which takes a different rejection path. See [replay failure](../src/acp_v1.cpp#L272), [pending RPC cleanup](../src/acp_v1.cpp#L929) and [open routing](../src/session_manager.cpp#L352).
+
+**Acceptance.** On shared manual reopen, overflow the replay buffer while A remains attached and C is queued. Discard B's staged history, keep its previous transcript readable, and settle C. A late response for B must neither attach B nor alter C's state. Repeat with C requested after the overflow.
+
+### 10. Restart can send another buffer's session ID with the selected directory (high)
+
+**Evidence.** In a PTY mock, start with `--resume A` in the first directory. Reject that load and also reject a new session in the second directory. Switch to the failed second buffer and run `restart-agent`. Mitten sends `session/load` with A's ID and the second directory, even though that buffer was opened as a new conversation. The TUI stores the restart ID globally and clears it based on the selected buffer's state. See [startup and restart](../src/tui.cpp#L14) and [buffer updates](../src/tui_sessions.cpp#L116).
+
+**Acceptance.** Keep the recovery ID and directory with the buffer or open operation that owns them. In this PTY sequence, retrying the second buffer sends `session/new` in its directory. Returning to the original failed buffer still allows a retry of A in the first directory.
+
+### 11. Restart bypasses the saved-session reservation check (high)
+
+**Evidence.** Restart A on a shared connection, leaving B detached. Load saved B through the catalog into a new handle. A manager probe then confirmed that `reopen` correctly rejects the old B handle, but `restart` on that handle opens B again in a third connection generation. Both live buffers become ready with the same saved ID, so both can submit turns to the same conversation. See [restart and reopen](../src/session_manager_lifecycle.cpp#L128) and [reservation matching](../src/session_manager.cpp#L507).
+
+**Acceptance.** Apply the same reservation check before restarting into a saved ID. Cover both an attached and a still-opening B across connection generations. A rejected restart leaves the existing owner usable and launches no child.
+
+### 12. A turn question can hide a catalog question on the same connection (medium)
+
+**Evidence.** In ACP v2 PTY, leave a turn form pending on A. Open the saved catalog and have the same child ask a request-scoped form before it replies to `session/list`. The picker stays at `Loading sessions`, Enter cannot submit the catalog form, and Escape dismisses the picker and sends a cancellation for the catalog question. `has_catalog_question()` inspects only the front of the session queue, which belongs to the turn. See [question selection](../src/acp_v1.hpp#L80) and [picker interaction routing](../src/tui_sessions.cpp#L305).
+
+**Acceptance.** Allow the catalog question to be answered while the turn question remains pending, or let the user handle the blocking question and return to the same query. Verify the exact request IDs and preserve any unfinished turn-form input.
