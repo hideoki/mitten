@@ -284,9 +284,10 @@ Element Tui::render() {
   const bool modal = closing || choosing_buffer || permission || url || editor || auth_review || session_browser_ ||
                      active_view().config_browser || active_view().tool_browser || active_view().link_browser || help_view_;
   const bool palette = palette_open_ && !modal;
-  const auto matches = modal || active_view().prompt_history.searching() ? std::vector<CommandSuggestion>{}
-                       : palette                                  ? local_suggestions()
-                                                                  : agent_suggestions();
+  const bool attach = palette && palette_mode_ == PaletteMode::Attachment;
+  const auto matches = modal || attach || active_view().prompt_history.searching() ? std::vector<CommandSuggestion>{}
+                       : palette                                                   ? local_suggestions()
+                                                                                   : agent_suggestions();
   const int draft_height =
       std::clamp(static_cast<int>(std::ranges::count(draft_, '\n')) + 1, 1, std::clamp(lines / 4, 1, 5));
   const auto hint = view_hint(palette);
@@ -294,7 +295,7 @@ Element Tui::render() {
   const int hint_height = !hint.empty() && lines > input_height + 2 ? 1 : 0;
   const int divider_height = input_height > 0 && lines > input_height + hint_height + 2 ? 1 : 0;
   const int matches_height =
-      std::min(palette && matches.empty() ? 1 : static_cast<int>(matches.size()),
+      std::min(palette && !attach && matches.empty() ? 1 : static_cast<int>(matches.size()),
                std::clamp(lines - input_height - hint_height - divider_height - 2, 0, std::min(lines / 6, 5)));
   pane_height_ = std::max(1, lines - 1 - input_height - matches_height - hint_height - divider_height);
   const bool working = active_session().state() == State::Running || active_session().state() == State::Cancelling;
@@ -316,7 +317,9 @@ Element Tui::render() {
   }
   if (divider_height) layout.push_back(separator());
   if (hint_height) layout.push_back(text(fit_head(hint, width)) | color(MUTED));
-  if (palette && input_height) {
+  if (attach && input_height) {
+    layout.push_back(hbox({text("@ File path ") | color(ACCENT) | bold, palette_input_->Render() | flex}));
+  } else if (palette && input_height) {
     std::vector<Row> rows;
     for (const auto& match : matches) {
       auto label = std::string(match.name);
@@ -432,6 +435,7 @@ std::string Tui::view_hint(bool palette) {
     return std::format("{} close · Tab {} · ↑/↓ scroll", escape,
                        help_view_->agent_commands ? "local help" : "agent commands");
   }
+  if (palette && palette_mode_ == PaletteMode::Attachment) return "Enter attach · Esc cancel · @@ insert @";
   if (palette) return "↑/↓ select · Tab complete · Enter run · Esc close";
   if (active_view().transcript.selecting_details())
     return std::format("↑/↓ select · Enter/Space toggle · {} back to prompt", escape);

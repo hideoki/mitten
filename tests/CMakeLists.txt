@@ -38,6 +38,12 @@ if(Python3_Interpreter_FOUND)
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_keybindings_test.py" "$<TARGET_FILE:mitten>")
     set_tests_properties(Mitten.PromptKeybindings PROPERTIES TIMEOUT 30)
 
+    add_test(NAME Mitten.PromptAttachmentShortcut
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_keybindings_test.py"
+            "$<TARGET_FILE:mitten>" "--attachment"
+    )
+    set_tests_properties(Mitten.PromptAttachmentShortcut PROPERTIES TIMEOUT 20)
+
     foreach(version IN ITEMS 1 2)
         add_test(NAME Mitten.SessionKeybindings.v${version}
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_keybindings_test.py"

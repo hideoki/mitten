@@ -23,10 +23,10 @@ def agent():
             result = {"sessionId": "keybindings-test"}
         elif method == "session/prompt":
             prompt = request["params"]["prompt"]
-            prompts.append("".join(part["text"] for part in prompt))
+            prompts.append(prompt)
             Path("prompts.json").write_text(json.dumps(prompts), encoding="utf-8")
             reply = f"Received prompt {len(prompts)}"
-            if prompts[-1] == "scroll fixture":
+            if len(prompt) == 1 and prompt[0].get("text") == "scroll fixture":
                 reply += "\n" + "\n".join(f"scroll-marker-{i:03}" for i in range(60))
             update = {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": reply}}
             print(json.dumps({"jsonrpc": "2.0", "method": "session/update",
@@ -150,7 +150,8 @@ def test(executable):
             return get_output(fd, 4, marker)
 
         def submitted(expected):
-            assert json.loads(Path(directory, "prompts.json").read_text(encoding="utf-8")) == expected
+            prompts = json.loads(Path(directory, "prompts.json").read_text(encoding="utf-8"))
+            assert ["".join(part["text"] for part in prompt) for prompt in prompts] == expected
 
         with running_mitten(executable, directory) as fd:
             send(b"\x1b[Z", b"The agent did not provide a mode selector")
@@ -206,6 +207,33 @@ def test(executable):
                 return re.findall(rb"scroll-marker-\d{3}", frame)
 
             assert markers(before) and markers(before) == markers(after), (before, after)
+
+
+def test_attachment(executable):
+    with TemporaryDirectory(prefix="mitten-attachment-keys-") as directory:
+        fixture = Path(directory, "notes with spaces.txt")
+        fixture.write_text("attachment", encoding="utf-8")
+        with running_mitten(executable, directory) as fd:
+            def send(keys, marker):
+                os.write(fd, keys)
+                return get_output(fd, 4, marker)
+
+            send(b"@", b"@ File path")
+            send(b"@literal user@example.test ", b"user@example.test")
+            send(b"@", b"@ File path")
+            output = send(b"missing.txt\r", b"Could not find a regular file")
+            assert b"@ File path" in output, output
+            send(b"\x1b", b"@literal user@example.test")
+            send(b"@", b"@ File path")
+            send(fixture.name.encode() + b"\r", b"1 attached")
+            send(b"read this\r", b"Received prompt 1")
+
+        prompts = json.loads(Path(directory, "prompts.json").read_text(encoding="utf-8"))
+        prompt, = prompts
+        message, attachment = prompt
+        assert message["type"] == "text" and message["text"] == "@literal user@example.test read this", message
+        assert attachment["type"] == "resource_link", attachment
+        assert attachment["uri"] == fixture.resolve().as_uri() and attachment["name"] == fixture.name, attachment
 
 
 def test_settings(executable, version):
@@ -267,6 +295,8 @@ if __name__ == "__main__":
         agent()
     elif sys.argv[1] == "--settings-agent":
         settings_agent(int(sys.argv[2]))
+    elif sys.argv[2:] == ["--attachment"]:
+        test_attachment(sys.argv[1])
     elif len(sys.argv) > 2:
         test_settings(sys.argv[1], int(sys.argv[2]))
     else:

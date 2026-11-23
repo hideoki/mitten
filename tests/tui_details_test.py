@@ -8,8 +8,7 @@ import sys
 from tempfile import TemporaryDirectory
 
 sys.dont_write_bytecode = True
-from tui_external_terminal_test import wait_for_file
-from tui_spinner_test import SYNC_BEGIN, get_output, set_size
+from tui_spinner_test import SYNC_BEGIN, get_output, set_size, wait_for_file
 
 
 def agent():

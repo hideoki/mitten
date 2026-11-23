@@ -27,7 +27,7 @@ def agent():
             prompt_id = request["id"]
             continue
         if method == "session/cancel":
-            time.sleep(0.9)
+            wait_for_file("finish-cancel", timeout=10)
             response = {"id": prompt_id, "result": {"stopReason": "cancelled"}}
         elif method == "initialize":
             response = {"id": request["id"], "result": {"protocolVersion": 1}}
@@ -42,20 +42,30 @@ def set_size(fd, rows, columns):
     fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, columns, 0, 0))
 
 
+def wait_for_file(name, timeout=5):
+    deadline = time.monotonic() + timeout
+    path = Path(name)
+    while not path.exists():
+        assert time.monotonic() < deadline, name
+        time.sleep(0.01)
+
+
+def read_output(fd, deadline):
+    remaining = deadline - time.monotonic()
+    if remaining <= 0 or not select.select([fd], [], [], remaining)[0]:
+        return b""
+    try:
+        return os.read(fd, 65536)
+    except OSError as error:
+        if error.errno != errno.EIO:
+            raise
+        return b""
+
+
 def get_output(fd, duration, marker=None):
     output = bytearray()
     deadline = time.monotonic() + duration
-    while (remaining := deadline - time.monotonic()) > 0:
-        if not select.select([fd], [], [], remaining)[0]:
-            break
-        try:
-            data = os.read(fd, 65536)
-        except OSError as error:
-            if error.errno != errno.EIO:
-                raise
-            break
-        if not data:
-            break
+    while data := read_output(fd, deadline):
         output.extend(data)
         if marker is not None and b"\0" in output.partition(marker)[2]:
             break
@@ -64,9 +74,29 @@ def get_output(fd, duration, marker=None):
     return bytes(output)
 
 
-def check_frame(fd, marker):
-    output = get_output(fd, 4, marker)
-    frame = next(part for part in output.split(b"\0") if marker in part)
+class TerminalOutput:
+    def __init__(self, fd):
+        self.fd = fd
+        self.pending = bytearray()
+
+    def read_through(self, delimiter, deadline, *, after=b""):
+        while True:
+            start = self.pending.find(after)
+            if start != -1:
+                end = self.pending.find(delimiter, start + len(after))
+                if end != -1:
+                    end += len(delimiter)
+                    output = bytes(self.pending[:end])
+                    del self.pending[:end]
+                    return output
+            data = read_output(self.fd, deadline)
+            assert data, f"Missing {delimiter!r} after {after!r} in {self.pending[-3000:]!r}"
+            self.pending.extend(data)
+
+
+def check_frame(terminal, marker):
+    output = terminal.read_through(b"\0", time.monotonic() + 4, after=marker)
+    frame = output[:-1].rsplit(b"\0", 1)[-1]
     prefix, begin, payload = frame.rpartition(SYNC_BEGIN)
     assert begin and prefix.count(SYNC_BEGIN) == prefix.count(SYNC_END), frame
     assert payload.startswith(HIDE_CURSOR) and payload.endswith(SYNC_END), frame
@@ -75,16 +105,20 @@ def check_frame(fd, marker):
     assert payload.count(SYNC_END) == 1, frame
 
 
-def check_animation(fd, row, column, glyphs):
-    output = get_output(fd, 0.5)
+def check_animation(terminal, row, column, glyphs):
     sgr = rb"(?:\x1b\[[0-9;]+m)*"
     glyph = b"(" + b"|".join(re.escape(char.encode()) for char in glyphs) + b")"
     position = re.escape(f"\x1b[{row};{column}H".encode())
     update = re.compile(re.escape(SYNC_BEGIN) + rb"\x1b7" + position + sgr + glyph + sgr + rb"\x1b8"
                         + re.escape(SYNC_END))
-    matches = list(update.finditer(output))
-    assert output == b"".join(match[0] for match in matches), output
-    assert len({match[1] for match in matches}) >= 2, output
+    seen = set()
+    deadline = time.monotonic() + 4
+    while len(seen) < 2:
+        assert time.monotonic() < deadline, f"Spinner at {row}:{column} did not animate: {seen!r}"
+        frame = terminal.read_through(SYNC_END, deadline)
+        match = update.fullmatch(frame)
+        assert match, f"Unexpected spinner update at {row}:{column}: {frame!r}"
+        seen.add(match[1])
 
 
 def test(executable, spinner):
@@ -100,34 +134,38 @@ def test(executable, spinner):
             command = [executable, "--acp-version", "1", "--", sys.executable, __file__, "--agent"]
             os.execve(executable, command, dict(os.environ, TERM="xterm-256color", XDG_CONFIG_HOME=directory))
         try:
-            check_frame(fd, b"Ready")
+            terminal = TerminalOutput(fd)
+            check_frame(terminal, b"Ready")
             os.write(fd, b"probe\r")
-            check_frame(fd, b"Running")
-            check_animation(fd, 22, 1, glyphs)
+            check_frame(terminal, b"Running")
+            check_animation(terminal, 22, 1, glyphs)
 
             set_size(fd, 17, 50)
-            check_frame(fd, b"Running")
-            check_animation(fd, 17, 1, glyphs)
+            check_frame(terminal, b"Running")
+            check_animation(terminal, 17, 1, glyphs)
 
             os.write(fd, b"next draft")
-            check_frame(fd, b"next draft")
+            check_frame(terminal, b"next draft")
             os.write(fd, b"\x03")
-            check_frame(fd, b"C-c again stops the turn")
+            check_frame(terminal, b"C-c again stops the turn")
             os.write(fd, b"\x07")
-            check_frame(fd, b"Running")
+            check_frame(terminal, b"Running")
             os.write(fd, b"\x03\x03")
-            check_frame(fd, b"Cancelling")
-            check_animation(fd, 17, 1, glyphs)
-            check_frame(fd, b"Ready")
-            assert get_output(fd, 0.3) == b""
+            check_frame(terminal, b"Cancelling")
+            check_animation(terminal, 17, 1, glyphs)
+            Path(directory, "finish-cancel").touch()
+            check_frame(terminal, b"Ready")
+            assert not terminal.pending, terminal.pending
+            idle_output = read_output(fd, time.monotonic() + 0.3)
+            assert not idle_output, idle_output
 
             os.write(fd, b"\x1bx")
-            check_frame(fd, b"Local command")
+            check_frame(terminal, b"Local command")
             os.write(fd, b"\x1b")
-            check_frame(fd, b"next draft")
+            check_frame(terminal, b"next draft")
 
             os.write(fd, b"\x18\x03")
-            get_output(fd, 4, b"\x1b[?1049l")
+            terminal.read_through(b"\0", time.monotonic() + 4, after=b"\x1b[?1049l")
         except BaseException:
             os.kill(child, signal.SIGKILL)
             raise
