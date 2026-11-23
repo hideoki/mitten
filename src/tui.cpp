@@ -41,7 +41,7 @@ Tui::Tui(AgentCommand command, LoadAgentCommand load_command, std::string cwd, s
   auto palette_options = InputOption::Default();
   palette_options.cursor_position = &palette_cursor_;
   palette_options.multiline = false;
-  palette_input_ = Input(&palette_query_, "Local command", std::move(palette_options));
+  palette_input_ = Input(&palette_query_, &palette_placeholder_, std::move(palette_options));
 }
 
 int Tui::run() {

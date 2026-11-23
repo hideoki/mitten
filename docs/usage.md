@@ -367,9 +367,15 @@ also shows the session title and last activity time when the agent supplies them
 
 ## Attach files
 
-Use `M-x attach PATH` to queue a file for the next prompt. Relative paths are
-resolved from the active session's working directory. Enter the path as it
-appears, including spaces. Use `M-x detach` to clear the queue.
+In an idle ACP v1 session, type `@` at the start of the prompt or after
+whitespace to open the attachment field. Enter a file path and press Enter
+to queue it and return to your draft. Press Escape to cancel or type `@@`
+to insert a literal `@` in the draft.
+
+You can also use `M-x attach PATH` to queue a file for the next prompt.
+Relative paths are resolved from the active session's working directory.
+Enter the path as it appears, including spaces. Use `M-x detach` to clear
+the queue.
 
 Files are sent as resource links. When an agent supports image prompts, PNG,
 JPEG, GIF, and WebP files are embedded as images. Embedded images may be up
