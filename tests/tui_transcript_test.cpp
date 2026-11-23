@@ -11,9 +11,9 @@ using acp_v1::Message;
 using acp_v1::ToolCall;
 using Role = Message::Role;
 
-ftxui::Screen screen_for(Transcript& transcript, int width, int height) {
+ftxui::Screen screen_for(Transcript& transcript, int width, int height, bool working = false) {
   ftxui::Screen screen(width, height);
-  ftxui::Render(screen, transcript.render(width, height));
+  ftxui::Render(screen, transcript.render(width, height, working));
   return screen;
 }
 
@@ -201,6 +201,67 @@ TEST(Transcript, KeepsAClickedHeadingInPlaceWhileCollapsingAndStreamingAboveIt) 
 
   transcript.follow();
   EXPECT_EQ(screen_for(transcript, 42, 5).CellAt(0, 4).character, "▸");
+}
+
+TEST(Transcript, PinsAtMostTwoPromptLinesWhileWorkingAndOnlyAfterThePromptScrollsOut) {
+  Transcript transcript;
+  transcript.add(Message{.role = Role::User, .text = "Check cache\nRun tests\nDo not install"});
+  transcript.add(reply("reply", "one\ntwo\nthree\nfour"));
+  const auto partially_visible = screen_for(transcript, 24, 6, true);
+  EXPECT_EQ(transcript.viewport_height(), 6);
+  EXPECT_EQ(partially_visible.CellAt(2, 0).character, "D");
+
+  const auto pinned_screen = screen_for(transcript, 24, 5, true);
+  const auto pinned = pinned_screen.ToString();
+  EXPECT_EQ(transcript.viewport_height(), 3);
+  EXPECT_EQ(pinned_screen.CellAt(0, 0).character, ">");
+  EXPECT_NE(pinned.find("> Check cache"), std::string::npos);
+  EXPECT_NE(pinned.find("  Run tests…"), std::string::npos);
+  EXPECT_EQ(pinned.find("Do not install"), std::string::npos);
+  EXPECT_NE(pinned.find("four"), std::string::npos);
+
+  transcript.scroll(-3);
+  EXPECT_EQ(screen_for(transcript, 24, 5, true).CellAt(2, 0).character, "D");
+  EXPECT_EQ(transcript.viewport_height(), 5);
+  transcript.follow();
+  EXPECT_NE(screen_for(transcript, 24, 2, true).ToString().find("> Check cache…"), std::string::npos);
+  EXPECT_EQ(transcript.viewport_height(), 1);
+  EXPECT_EQ(screen_for(transcript, 24, 1, true).ToString().find("Check cache"), std::string::npos);
+
+  EXPECT_EQ(draw(transcript, 24, 5).find("Check cache"), std::string::npos);
+  EXPECT_EQ(transcript.viewport_height(), 5);
+}
+
+TEST(Transcript, WaitsForANewPromptAndPinsTheLatestInsertedMessage) {
+  Transcript transcript;
+  const Message old{.role = Role::User, .text = "Previous prompt", .id = "old", .upsert = true};
+  transcript.add(old);
+  transcript.add(reply("a", "one\ntwo\nthree\nfour"));
+  EXPECT_NE(screen_for(transcript, 24, 4, true).ToString().find("Previous prompt"), std::string::npos);
+
+  transcript.await_prompt();
+  transcript.add(old);
+  EXPECT_EQ(screen_for(transcript, 24, 4, true).ToString().find("Previous prompt"), std::string::npos);
+
+  const Message newer{.role = Role::User, .text = "New prompt", .id = "new", .upsert = true};
+  transcript.add(newer);
+  transcript.add(reply("b", "next\nnext\nnext\nnext"));
+  transcript.add(old);
+  const auto pinned = screen_for(transcript, 24, 4, true).ToString();
+  EXPECT_NE(pinned.find("> New prompt"), std::string::npos);
+  EXPECT_EQ(pinned.find("Previous prompt"), std::string::npos);
+}
+
+TEST(Transcript, UsesScreenCoordinatesForFoldedHeadingsBelowThePinnedPrompt) {
+  Transcript transcript;
+  transcript.add(Message{.role = Role::User, .text = "Run checks\nReview output"});
+  transcript.add(reply("a", "one\ntwo\nthree\nfour"));
+  transcript.add(ToolCall{.tool_call_id = "job", .title = "Verify", .raw_output = rpc::Raw{R"("Passed")"}});
+  EXPECT_EQ(screen_for(transcript, 38, 7, true).CellAt(0, 6).character, "▸");
+  EXPECT_FALSE(transcript.toggle_details_at(0, 0));
+  ASSERT_TRUE(transcript.toggle_details_at(0, 6));
+  EXPECT_EQ(screen_for(transcript, 38, 7, true).CellAt(0, 5).character, "▾");
+  EXPECT_EQ(screen_for(transcript, 38, 7).CellAt(0, 5).character, "▾");
 }
 
 }  // namespace

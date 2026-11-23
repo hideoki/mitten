@@ -313,6 +313,7 @@ void Transcript::add_message(Message message) {
       return;
     }
   }
+  if (message.role == Message::Role::User) latest_prompt_ = entries_.size();
   add_entry(std::move(message));
 }
 
@@ -484,8 +485,25 @@ TranscriptLinks Transcript::file_links() const {
   return result;
 }
 
-Element Transcript::render(int width, int height) {
-  height_ = height;
+std::vector<Row> Transcript::prompt_preview(int width, int height, int top) const {
+  if (!latest_prompt_ || height < 2) return {};
+  const auto index = *latest_prompt_;
+  const auto first = heading_row(index);
+  const auto end = index + 1 < row_offsets_.size() ? row_offsets_[index + 1] : rows_.size();
+  if (first == end || end > static_cast<std::size_t>(top)) return {};
+
+  const auto limit = static_cast<std::size_t>(std::min(2, height - 1));
+  const auto last = std::min(first + limit, end);
+  std::vector<Row> preview(rows_.begin() + first, rows_.begin() + last);
+  if (last < end) preview.back().text += "…";
+  for (auto& row : preview) {
+    row.text = fit_head(std::move(row.text), width);
+    row.color = ACCENT;
+  }
+  return preview;
+}
+
+Element Transcript::render(int width, int height, bool working) {
   if (width != width_) {
     width_ = width;
     invalidate(0);
@@ -513,20 +531,29 @@ Element Transcript::render(int width, int height) {
     }
   }
 
-  rendered_bottom_ = last_page(rows_.size(), height);
-  int top = std::min(top_.value_or(rendered_bottom_), rendered_bottom_);
-  if (scroll_anchor_) {
-    const auto [entry, row, _] = *scroll_anchor_;
-    const int last_heading_row = height - (expanded_.contains(entry) ? 2 : 1);
-    const int anchor_row = std::clamp(row, 0, std::max(0, last_heading_row));
-    // Allow empty space below the end so collapsing a section can keep its heading in place.
-    top = std::max(0, static_cast<int>(heading_row(entry)) - anchor_row);
-  }
-  int highlighted = -1;
-  if (selected_details_) {
-    highlighted = static_cast<int>(heading_row(*selected_details_));
-    top = std::clamp(top, std::max(0, highlighted - height + 1), highlighted);
-  }
+  const int highlighted = selected_details_ ? static_cast<int>(heading_row(*selected_details_)) : -1;
+  const auto view_top = [&](int preview_height) {
+    const int body_height = height - preview_height;
+    const int bottom = last_page(rows_.size(), body_height);
+    int top = std::min(top_.value_or(bottom), bottom);
+    if (scroll_anchor_) {
+      const auto [entry, row, _] = *scroll_anchor_;
+      const int last_heading_row = body_height - (expanded_.contains(entry) ? 2 : 1);
+      const int anchor_row = std::clamp(row - preview_height, 0, std::max(0, last_heading_row));
+      // Allow empty space below the end so collapsing a section can keep its heading in place.
+      top = std::max(0, static_cast<int>(heading_row(entry)) - anchor_row);
+    }
+    if (selected_details_) top = std::clamp(top, std::max(0, highlighted - body_height + 1), highlighted);
+    return top;
+  };
+
+  // Decide whether to pin the prompt before reserving space for its preview.
+  const int unpinned_top = view_top(0);
+  const auto preview = working ? prompt_preview(width, height, unpinned_top) : std::vector<Row>{};
+  const int preview_height = static_cast<int>(preview.size());
+  height_ = height - preview_height;
+  rendered_bottom_ = last_page(rows_.size(), height_);
+  const int top = preview_height ? view_top(preview_height) : unpinned_top;
   top_ = selected_details_ || scroll_anchor_ || top != rendered_bottom_ ? std::optional{top} : std::nullopt;
   rendered_top_ = top;
 
@@ -538,10 +565,14 @@ Element Transcript::render(int width, int height) {
   for (; entry != detail_entries_.end(); ++entry) {
     const auto heading = heading_row(*entry);
     const int row = static_cast<int>(heading) - top;
-    if (row >= height) break;
-    if (row >= 0) visible_details_.push_back({*entry, row, string_width(rows_[heading].text)});
+    if (row >= height_) break;
+    if (row >= 0) visible_details_.push_back({*entry, row + preview_height, string_width(rows_[heading].text)});
   }
-  return render_rows(rows_, top, height, highlighted, highlighted + 1) | reflect(box_);
+  auto body = render_rows(rows_, top, height_, highlighted, highlighted + 1);
+  if (preview_height) {
+    return vbox({render_rows(preview, 0, preview_height), std::move(body)}) | reflect(box_);
+  }
+  return body | reflect(box_);
 }
 
 std::size_t Transcript::heading_row(std::size_t index) const { return row_offsets_[index] + (index != 0); }

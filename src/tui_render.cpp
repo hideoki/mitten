@@ -319,6 +319,7 @@ Element Tui::render() {
       std::min(palette && matches.empty() ? 1 : static_cast<int>(matches.size()),
                std::clamp(lines - input_height - hint_height - divider_height - 2, 0, std::min(lines / 6, 5)));
   pane_height_ = std::max(1, lines - 1 - input_height - matches_height - hint_height - divider_height);
+  const bool working = client_.state() == State::Running || client_.state() == State::Cancelling;
   Elements layout;
   if (lines > 1) {
     layout.push_back(permission         ? render_permission(*permission, width)
@@ -331,7 +332,7 @@ Element Tui::render() {
                      : link_browser_    ? render_links(width)
                      : help_view_       ? render_help(width)
                      : welcome_         ? render_welcome(width)
-                                        : transcript_.render(width, pane_height_));
+                                        : transcript_.render(width, pane_height_, working));
   }
   if (divider_height) layout.push_back(separator());
   if (hint_height) layout.push_back(text(fit_head(hint, width)) | color(MUTED));

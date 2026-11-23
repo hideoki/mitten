@@ -27,6 +27,8 @@ public:
   void scroll(int lines);
   void follow();
   bool following() const;
+  int viewport_height() const { return height_; }
+  void await_prompt() { latest_prompt_.reset(); }
   bool select_details();
   bool selecting_details() const { return selected_details_.has_value(); }
   void leave_details() { selected_details_.reset(); }
@@ -36,7 +38,7 @@ public:
   std::vector<acp_v1::ActivityId> tools() const;
   const acp_v1::ToolCall* tool(const acp_v1::ActivityId& id) const;
   TranscriptLinks file_links() const;
-  ftxui::Element render(int width, int height);
+  ftxui::Element render(int width, int height, bool working = false);
 
 private:
   struct ThoughtGroup {
@@ -69,6 +71,7 @@ private:
   void append_message(std::size_t index, const std::string& suffix);
   void render_message(const acp_v1::Message& message, int width);
   void render_details(std::size_t index, int width);
+  std::vector<Row> prompt_preview(int width, int height, int top) const;
   std::size_t heading_row(std::size_t index) const;
 
   std::vector<Entry> entries_;
@@ -76,6 +79,7 @@ private:
   std::map<std::string, std::size_t, std::less<>> compactions_;
   std::map<std::pair<acp_v1::Message::Role, std::string>, std::size_t> messages_;
   std::map<std::string, ThoughtPosition, std::less<>> thoughts_;
+  std::optional<std::size_t> latest_prompt_;
   std::vector<std::size_t> detail_entries_;
   std::vector<Row> rows_;
   std::vector<std::size_t> row_offsets_;

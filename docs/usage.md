@@ -341,6 +341,10 @@ With `less`, the display starts at that line.
 
 ## Progress and context
 
+While the agent is working, the top of the conversation shows up to two lines
+from the start of the latest prompt once the prompt scrolls out of view.
+The preview clears when the prompt is visible again or the turn ends.
+
 During a turn, the agent's checklists show how many steps are complete
 and which step is in progress. Use `M-x plan` to read checklists and Markdown plans.
 The left side of the status line shows a spinner during an active turn, followed

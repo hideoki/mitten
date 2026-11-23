@@ -40,12 +40,14 @@ int Tui::move_selection(const Event& event, int selected, int count, int page_si
 
 void Tui::submit() {
   const bool empty_prompt = draft_.find_first_not_of(" \r\n\t") == std::string::npos;
+  const bool starts_turn = client_.state() == State::Ready;
   if ((empty_prompt && attachments_.empty()) || !client_.submit(empty_prompt ? "" : draft_, attachments_)) {
     return;
   }
   prompt_history_.submitted(empty_prompt ? std::string_view{} : std::string_view(draft_));
   welcome_.reset();
   attachments_.clear();
+  if (starts_turn) transcript_.await_prompt();
   transcript_.follow();
   draft_.clear();
   cursor_ = 0;
@@ -288,8 +290,9 @@ bool Tui::handle(Event event) {
     }
   }
   int scroll = 0;
-  if (event == Event::PageUp || event == Event::AltV) scroll = -std::max(1, pane_height_ - 1);
-  if (event == Event::PageDown || event == Event::CtrlV) scroll = std::max(1, pane_height_ - 1);
+  const int page = std::max(1, (modal || welcome_ ? pane_height_ : transcript_.viewport_height()) - 1);
+  if (event == Event::PageUp || event == Event::AltV) scroll = -page;
+  if (event == Event::PageDown || event == Event::CtrlV) scroll = page;
   if (event.is_mouse() && event.mouse().button == Mouse::WheelUp) scroll = -3;
   if (event.is_mouse() && event.mouse().button == Mouse::WheelDown) scroll = 3;
   if (help_view_ && !client_.permission()) {

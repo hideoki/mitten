@@ -135,9 +135,11 @@ void Tui::retry_prompt(std::string_view argument) {
   if (!argument.empty()) {
     std::uint64_t number{};
     const auto [end, error] = std::from_chars(argument.data(), argument.data() + argument.size(), number);
+    const bool starts_turn = client_.state() == State::Ready;
     if (error != std::errc{} || end != argument.data() + argument.size() || !number) {
       say("Use M-x retry-prompt to review the list, or M-x retry-prompt NUMBER to resend one prompt.");
     } else if (client_.retry_prompt(number)) {
+      if (starts_turn) transcript_.await_prompt();
       say("Retrying prompt " + std::to_string(number) + ".");
     }
     return;
