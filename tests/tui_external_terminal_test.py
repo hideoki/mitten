@@ -5,17 +5,9 @@ import pty
 import signal
 import sys
 from tempfile import TemporaryDirectory
-import time
 
 sys.dont_write_bytecode = True
-from tui_spinner_test import get_output, set_size
-
-
-def wait_for_file(name):
-    deadline = time.monotonic() + 5
-    while not Path(name).exists():
-        assert time.monotonic() < deadline, name
-        time.sleep(0.01)
+from tui_spinner_test import get_output, set_size, wait_for_file
 
 
 def agent():
