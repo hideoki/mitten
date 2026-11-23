@@ -53,10 +53,48 @@ Scope disruptive operations to the affected connection. Dedicated children servi
 
 On restart, retain every buffer, transcript, draft, and uncertain submission locally. Reopen the invoking buffer on the new connection. Mark the other buffers from the stopped connection disconnected and offer explicit reopen using their original ID and directory. Replace transcript state atomically on successful replay, retain local history on v1 resume without replay, and keep the detached buffer readable if reopening fails. For `restart-agent new`, create a fresh buffer. Carry the startup preset name alongside the resolved command. An exact name match permits reopen even after changes to the executable, arguments, environment or MCP settings. For an explicit command, retain the original argument vector and use it as the identity. Require a new session for a different identity. Apply a changed connection mode to newly started children. Choose a compatible live shared connection or allocate a new child when manually reopening a detached buffer. Never resubmit turns automatically.
 
-## Implementation sequence and acceptance
+## Implementation phases
 
-1. Extract a connection and a headless session from the current ACP client with one buffer. Move transcript accumulation out of TUI updates. Preserve version negotiation, fallback, queue limits and final-frame ordering under the existing tests.
-2. Introduce the manager executor, route table and open transactions. Drive two directories through a mock agent with crossed response order, colliding session-local tool IDs, early replay, a failed open, and a background permission or request-scoped form. Verify the exact outbound target and response ID. Exercise late frames from a previous generation.
-3. Bind FTXUI to snapshots and targeted commands. In a PTY, run A, open B, edit its draft, return to answer A, and verify both transcripts and directories. Hold the external editor open while the mock completes a turn and check that the manager advances before the editor exits.
-4. Exercise close failure, last-buffer close, duplicate load, stale question answers, restart blocked by background work, and selective recovery after disconnect. Cover v1 resume without replay and v2 running state after replay. Update the current design and usage guides when the behavior ships.
-5. Test per-session mode with a mock that permits one session per child. Verify two simultaneous turns, isolated child failure, catalog deduplication, and process cleanup. Test local close on a shared child with a late notification and request, followed by explicit reopen. Verify default and overridden picker bindings and restart after editing a same-name preset.
+Implement these phases in order on the design branch. Each phase ends with a working executable and a focused commit. Before moving on, build the executable and test targets, run the full CTest suite with `ctest --test-dir <build-dir> --output-on-failure`, and satisfy the phase-specific exit conditions below. Configure with Python available and verify with `ctest -N` that the PTY tests are registered. Record the commands, results and any unverified agent behavior. A mock agent can establish Mitten's routing and lifecycle behavior even when a real agent schedules turns serially.
+
+### 1. Extract connection and session ownership
+
+Start with a clean build and record the existing CTest baseline. Split negotiation, RPC correlation and child lifetime from turn state, settings, questions and transcript accumulation. Keep one session through the existing TUI entry points. Move transcript content into the core and leave wrapping, scrolling and FTXUI elements in the view.
+
+**Exit condition.** A headless test feeds v1 and v2 conversations and obtains the transcript, pending questions and final status without a render call or an FTXUI dependency. Existing negotiation, fallback, prompt acknowledgement, settings, transcript presentation and transport final-drain tests pass. Opening and prompting through the TUI still use the extracted components.
+
+### 2. Run the single session independently of the terminal
+
+Introduce the manager executor, local handles, connection generations, targeted commands and revisioned snapshots. Move transport draining and protocol updates onto the executor. Migrate the existing TUI to this interface while it still displays one session. Make terminal handoff and shutdown safe for queued callbacks.
+
+**Exit condition.** Pause the UI subscriber, deliver a turn completion and a question, and observe both in manager state before resuming the subscriber. On resume, its snapshot contains both changes exactly once. Complete a frame immediately before EOF and verify that the transcript includes it before disconnect. Exercise shutdown with a notification pending. The existing editor and pager PTY tests pass.
+
+### 3. Route concurrent sessions on one connection
+
+Implement manager new/load transactions and the per-generation routing tables. Parameterize the existing ACP fixtures by remote session and RPC ID. Drive the manager directly so test scheduling is independent of focus. Keep the multi-buffer commands internal until the lifecycle checks in phase 4 pass.
+
+**Exit condition.** Open A and B in different directories on one initialized mock child. Hold both turns outstanding, reverse their response order, reuse a tool ID across sessions, and assert each session's transcript, settings, activity and status. Answer a background question and verify the exact outbound RPC ID and connection. Cover request-scoped elicitation, duplicate load, replay before open success, replay overflow and load failure while A receives updates. A failed open leaves A intact. Verify v1 resume without replay and v2 resume with a running foreground snapshot.
+
+### 4. Complete shared-connection close and recovery
+
+Implement remote close, local detach, detached-ID routing, explicit reopen, and saved-history deletion guards. Carry preset identity through startup and serialize restart, login reconnect and logout with command admission. Preserve readable buffers and uncertain submissions across loss of the connection.
+
+**Exit condition.** Manager tests cover successful, already-absent and failed remote close, local close without capability, a late request after detach, and explicit reopen of that ID. Active work or a pending question on B blocks a disruptive action from A. With both idle, restart from A after changing a same-name preset: only A reopens automatically, B retains its history and can reopen explicitly. A failed preset reload leaves the original child usable. Old-generation frames cannot alter either buffer, and disconnect never retransmits an uncertain prompt.
+
+### 5. Expose the shared-process workflow in the TUI
+
+Add directory-aware new-session, the open-buffer and saved-session pickers, close and manual reopen. Bind the agreed chords and preserve keybinding overrides. Store editable UI state by handle and target delayed editor, Git and navigation completions by handle and operation. Show background attention in the open-buffer picker.
+
+**Exit condition.** A PTY scenario starts A, opens B in a directory containing spaces while A runs, drafts text in B, switches back to answer A, then returns to B with its draft and attachments intact. Check the mock's observed directory, submitted content and reply ID as well as the displayed status. Exercise all picker chords, an override, a disabled chord, unsent-input close confirmation and the last-buffer welcome screen. Switching during a load or resolving a stale question preserves the current focus and sends no reply to the wrong session. Extend the external-editor scenario to cover a background completion during handoff.
+
+### 6. Support one child per session
+
+Implement preset parsing and validation for `connection-mode`. Reuse the connection and manager paths for dedicated children, temporary catalog connections, and manual reopen after a mode change. Scope failure, authentication, restart and process cleanup to the affected connection. Serialize protocol log writes across children.
+
+**Exit condition.** With a mock that accepts one session per child, two distinct child PIDs have concurrent outstanding turns in distinct directories. Restart or terminate A's child while B works and observe B complete. Failed open, catalog-only browsing, successful close and quit reap their respective children. Verify catalog deduplication, complete log records, default shared mode, rejection of an invalid mode and absence of automatic cross-mode retries.
+
+### 7. Verify the complete workflow and update the guides
+
+Run the two-directory workflow through the built executable for ACP v1 and v2 in both connection modes. Use mock synchronization points to establish overlapping work and explicit completion before assertions. Exercise startup with a preset, an explicit command and `--resume`. Update the design and usage guides with commands, configuration, detach behavior and restart scope.
+
+**Exit condition.** All four protocol/mode combinations pass the PTY workflow, the full suite passes from a fresh test-enabled build, and documented commands and examples match the executable. Record real-agent smoke results separately when available, including the agent, protocol and observed concurrency. The final report identifies which checks used mocks and which used real agents.
