@@ -2,10 +2,27 @@
 
 [![Tests](https://github.com/hideoki/mitten/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/hideoki/mitten/actions/workflows/tests.yml)
 
-**Mitten — A lightweight terminal frontend for AI agents.**
+Mitten is a lightweight terminal client for AI agents. It communicates over
+stdio using the Agent Client Protocol (ACP). ACP v1 is the default, and the
+draft ACP v2 protocol is available as an opt-in preview.
 
-Mitten is an Agent Client Protocol (ACP) v1 client for macOS and Debian 13.
-It communicates with agents over stdio.
+## Features
+
+- Open conversations in multiple buffers, switch between them with `C-x b`,
+  and browse saved sessions to pick up where you left off. Each open buffer
+  keeps its draft and scroll position.
+- Edit prompts with Emacs-style keybindings, search prompt history, and open
+  drafts in an external editor.
+- Attach files with `@` path completion and reuse prompt snippets with
+  placeholders you can fill in before sending.
+- Follow streaming replies, plans, and reported context usage. Inspect tool
+  output and file diffs in the terminal.
+- Review tool permission requests, answer agent questions, and change session
+  settings such as the model and reasoning effort.
+- With ACP v2, send follow-up prompts during a turn and inspect background
+  work reported by the agent.
+
+Feature availability depends on the agent and ACP version.
 
 ## Quick start
 
@@ -43,6 +60,16 @@ mitten -- codex-acp         # Codex
 Use `mitten -- my-agent-acp arg1 arg2` to launch another stdio ACP agent.
 Arguments after `--` are passed to the agent command.
 
+To try the ACP v2 preview with a compatible agent, pass `--acp-v2` before
+`--`.
+
+```sh
+mitten --acp-v2 -- my-agent-acp
+```
+
+See [Usage](docs/usage.md) for agent presets, keybindings, and the features
+available with ACP v2.
+
 ## Run the tests
 
 ```sh
@@ -53,10 +80,11 @@ ctest --test-dir build --output-on-failure
 
 CMake also fetches GoogleTest when tests are enabled.
 
-See [Usage](docs/usage.md) for presets, session browsing, prompt attachments,
-tool diffs, permissions, forms, and keybindings.
 See [Design](docs/design.md) for the message flow and implementation boundaries.
 
 ## Development
 
-AI agents write the code for this project.
+Mitten has been built and tested only on macOS and Debian 13. The maintainer
+uses Mitten only on macOS.
+
+AI agents write all the code for this project.

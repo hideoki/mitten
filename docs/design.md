@@ -1,103 +1,101 @@
-# Design
+# Mitten design
 
-Mitten runs a session manager independently of the terminal. Each conversation
-has a local handle and a working directory. The TUI can display any open
-buffer while the manager continues processing output and questions for other
-buffers. The selected preset normally uses one shared agent process.
-A preset can use a dedicated process per session when its agent requires it.
+Mitten is a terminal client that runs ACP agents as child processes over
+stdio. One TUI can show several conversations, each with its own working
+directory and local buffer. The session manager keeps processing agent
+output and questions while the user views another buffer or uses an
+external editor.
 
-## Components
+- [Concurrent sessions](multi-session-design.md) covers connection modes,
+  routing, and session recovery.
+- [ACP v2 preview](acp-v2.md) covers negotiation, replay, prompt delivery,
+  and background activity.
+- [Multi-session review history](multi-session-implementation-issues.md)
+  maps past findings to regression tests.
+- [Usage](usage.md) covers commands and configuration.
 
-| Component | Responsibility |
+## Components and ownership
+
+```mermaid
+flowchart TB
+    UI["TUI"]
+    Manager["SessionManager"]
+    Session["Session"]
+    Connection["AgentConnection"]
+    Transport["StdioTransport"]
+    Agent["ACP agent child"]
+
+    UI <-->|"Commands and publications"| Manager
+    Manager -->|"Dispatch by handle"| Session
+    Session -->|"Send requests"| Connection
+    Manager -->|"Drain framed input"| Connection
+    Transport -.->|"Frame ready"| Manager
+    Connection <-->|"JSON-RPC"| Transport
+    Transport <-->|"stdio"| Agent
+```
+
+| Component | Owns |
 | --- | --- |
-| `stdio_transport` | Spawn and reap a child, frame messages by newline, and exchange queued input and output on a worker thread. |
-| `agent_connection` | Own the transport, negotiate a protocol version, decode envelopes, cache capabilities, and correlate replies with outbound RPCs. |
-| `session_manager` | Own connections and session handles. Serialize commands, route frames, stage opens, and publish state and transcript changes. |
-| `session_manager_lifecycle` | Manage close, detach, reopen, catalog lifetimes, restart, and sign-in reconnect. |
-| `acp_v1`, `acp_v2` | Apply protocol operations to each session. Store effective settings, transcript content, activity, usage, questions, and prompt delivery state. |
-| `transcript_content` | Merge message chunks, activity updates, notices, and compaction summaries without a terminal dependency. |
-| `tui`, `tui_sessions` | Select a buffer, display open buffers, and manage drafts, attachments, and questions by handle. |
-| `tui_catalog` | Query, navigate, and display the saved session catalog. |
-| `tui_render`, `tui_transcript` | Wrap transcript rows and render the conversation, menus, and status. |
-| `tui_auth`, `tui_links`, `tui_commands` | Handle sign-in review, pager and editor handoff, and local commands. |
-| `agent_config` | Resolve the agent command, environment, connection mode, and session options from the startup preset. |
+| [TUI](../src/tui.hpp) | Buffer selection, drafts, attachments, prompt history, unfinished form input, transcript layout, and terminal handoff |
+| [SessionManager](../src/session_manager.hpp) | Local handles, connection generations, open reservations, routing, and publications |
+| [Session](../src/acp_v1.hpp) | Remote session state, effective settings, turns, interactions, uncertain submissions, and protocol events for both ACP versions |
+| [AgentConnection](../src/agent_connection.hpp) | Transport, protocol version, agent capabilities, and outbound RPC IDs |
+| [StdioTransport](../src/stdio_transport.hpp) | Child process, one worker thread, frame and write buffers, and the stderr tail |
+| [TranscriptContent](../src/transcript_content.hpp) | Terminal-independent transcript model used by the session and TUI |
 
-`mitten_core` contains the manager, session handlers, transport, and transcript
-model. It has no dependency on FTXUI. Tests can inspect a session's transcript
-and answer a question without a view.
+`main` reads Mitten settings and resolves a named preset or an explicit
+command into an argument vector. A launch from a named preset retains its
+name so the TUI can reload it on restart. `mitten_core` contains the
+transport, protocol, session manager, and transcript model. The terminal
+front end adds FTXUI and the executable uses CLI20. [Startup](../src/main.cpp),
+[Preset loading](../src/agent_config.cpp), [Build targets](../CMakeLists.txt).
 
-## Execution and routing
+## One command and its updates
 
-The manager executor alternates targeted commands with bounded batches of
-transport frames. Each batch preserves wire order. It applies all complete
-frames before publishing an EOF or child exit. Transport errors include the
-connection generation and, for a started child, the exit status and up to
-the final 4 KiB of stderr. The transport rejects new writes after a pipe
-failure and briefly drains any remaining output.
+1. The TUI captures the selected buffer's handle and connection generation.
+   A permission or elicitation answer also carries the sequence for that
+   interaction.
+2. The manager checks the target on its executor and delegates to the
+   session. The connection records the owner and method of each outbound
+   RPC so replies can return to the originating operation.
+3. Workers queue complete incoming frames and wake the manager. An executor
+   iteration can drain up to 64 frames for one generation and then run a
+   queued command. This preserves wire order on each connection and lets
+   commands proceed during busy streams.
+4. The manager publishes an immutable snapshot with a revision and ordered
+   transcript events. It can coalesce repaint notifications while preserving
+   the accumulated events. A transcript reset supersedes earlier events
+   when a replay replaces that transcript.
 
-Each child has a generation. Its outbound RPC table records the owner and
-method before a reply can be applied. Its inbound request table maps an
-agent request ID to the owner that can answer it. The tables are independent
-and preserve the type of each ID. Session notifications use the remote ID
-within that generation. A request-scoped elicitation uses the parent outbound
-RPC to find its owner. The manager verifies the generation and question token
-when the user responds.
+Only the manager executor mutates protocol state. The TUI can pause repaint
+notifications during an external editor, pager, or terminal sign-in and
+read accumulated changes when it resumes. Switching buffers changes the
+view. An in-progress turn continues to receive output in its owning session,
+and editor results go to the buffer that opened the editor.
+[Manager executor and publication](../src/session_manager.cpp),
+[Terminal handoff](../src/tui.cpp), [Buffer updates](../src/tui_sessions.cpp).
 
-The manager publishes immutable session snapshots with revisions and ordered
-transcript changes. The UI can pause repaint notifications during terminal
-handoff and then receive the latest state and accumulated changes. Buffer
-selection changes only the view. Each view retains its draft, attachments,
-cursor, transcript position, and unsubmitted answers. Delayed editor work
-targets the handle that launched it.
+## Transport and shutdown
 
-The transport limits each frame to 8 MiB and bounds its pending queues.
-With `--protocol-log`, it serializes complete records across transport
-workers. Each record starts with the connection generation in brackets,
-followed by the direction and raw JSON.
+A frame is one newline-delimited JSON-RPC message. The worker caps frames at
+8 MiB and bounds pending input and output. After a write failure, it rejects
+new sends and briefly drains remaining output. The manager applies complete
+frames queued ahead of a disconnect before publishing the connection failure.
+Diagnostics identify the generation and include the child exit status and up
+to 4 KiB of its final stderr when available.
 
-## Opening and closing
+`--protocol-log` serializes complete records across workers and labels them
+with the generation and direction. On quit, Mitten detaches the UI subscriber,
+stops admitting commands, stops and reaps its children, and joins the workers.
+[Transport](../src/stdio_transport.cpp), [Shutdown](../src/session_manager.cpp).
 
-New and reopened conversations use the same manager path as startup. The
-manager reserves a local handle before sending an open request. It serializes
-open requests on each connection and continues routing live events to sessions
-that are already attached. An open transaction can stage up to 65,536 updates
-and 64 MiB of session IDs and update payloads. Only the matching session's
-events are applied after a successful open. On failure, the pending history
-is discarded and the other buffers retain their state.
+## Where to verify behavior
 
-ACP v1 prefers `session/load` and can fall back to negotiated
-`session/resume`. ACP v1 resume retains the in-memory transcript when
-reopening a disconnected buffer. ACP v2 requests full replay and adopts the
-foreground snapshot that follows `replay_complete`. In ACP v2 a prompt
-response acknowledges insertion. Foreground updates determine when work ends.
+| Layer | Test source |
+| --- | --- |
+| Framing, queueing, and child exit | [Stdio transport](../tests/stdio_transport_test.cpp) |
+| Routing, connection recovery, and view-independent state | [Session manager](../tests/session_manager_test.cpp) |
+| ACP message handling | [ACP v1](../tests/acp_v1_test.cpp), [ACP v2](../tests/acp_v2_test.cpp) |
+| End-to-end buffer interactions | [Multi-session PTY scenarios](../tests/tui_multi_session_test.py), [CTest registration](../tests/CMakeLists.txt) |
 
-The saved catalog runs on the invoking connection when possible. It can use
-a temporary child when no live buffer is available. Selecting an already
-open entry focuses its buffer. A delayed load can complete after the user
-switches away, in which case its result remains available in the buffer list.
-
-Closing an idle buffer sends `session/close` if supported and waits for the
-agent's result. On agents without remote close, Mitten detaches the local
-buffer and discards further notification traffic for that remote ID in the
-same generation. A dedicated child is reaped when its buffer closes.
-Deleting a saved entry is a separate catalog operation.
-
-## Connection recovery
-
-Restart, terminal sign-in reconnect, and logout check for active work and
-questions on the affected connection. Restart reloads a named preset or
-reuses the original explicit arguments. A new child receives a fresh
-generation. A plain restart reopens the invoking session and leaves its
-previous connection's other buffers readable and disconnected. Manual
-reopen retains the local handle and replaces the transcript only after a
-successful replay. An agent that resumes without replay can continue from
-the local transcript.
-
-On disconnect, pending prompts with uncertain delivery stay with their
-buffer. The user can retry explicitly after reopening the original session.
-Mitten sends the original blocks and reuses the idempotency key in ACP v2.
-On quit, Mitten detaches the UI subscriber, stops admitting commands, drains
-the children, and joins its workers.
-
-See the [multi-session design](multi-session-design.md) for the routing and
-lifecycle requirements and [Usage](usage.md) for the commands and settings.
+To build and run the suite, see [Run the tests](../README.md#run-the-tests).

@@ -1,0 +1,125 @@
+# Configuration
+
+Mitten reads its configuration from `~/.config/mitten/`, or from
+`$XDG_CONFIG_HOME/mitten/` when `XDG_CONFIG_HOME` is an absolute path.
+This directory also holds `keybindings.yml` and the `prompts/` directory.
+[Usage guide](usage.md) · [Keybindings](keybindings.md#custom-keybindings) ·
+[Prompt snippets](usage.md#insert-prompt-snippets)
+
+## Mitten settings
+
+Mitten creates `config.yml` at startup if it is missing. The new file
+contains `spinner-type: braille`. Restart Mitten to apply these settings.
+
+| Setting | Values |
+| --- | --- |
+| `spinner-type` | `braille` (default), `line` (ASCII), or `circle` (rotating half-filled circles). Mitten reports invalid values and uses the default. |
+| `acp-version` | `1` (default) or `2` (preview). `--acp-version 1`, `--acp-version 2`, or `--acp-v2` overrides the file for a single launch. |
+| `editor`, `pager`, `open-url-cmnd` | Executables for editing drafts, opening local files, and opening agent URLs. See [External commands](#external-commands). |
+
+### External commands
+
+Use a string for an executable without arguments or a list containing the
+executable and each argument. Mitten appends the file path or URL as the
+final argument.
+
+```yaml
+editor: [code, --wait]
+pager: [less, -R]
+open-url-cmnd: open
+```
+
+| Setting | Fallback |
+| --- | --- |
+| `editor` | `$VISUAL`, then `$EDITOR`, then `vi`. Use an editor command that waits for editing to finish. |
+| `pager` | `$PAGER`, then `less`. |
+| `open-url-cmnd` | `open` on macOS or `xdg-open` on Debian. The opener runs in the background. |
+
+## Agent presets
+
+Add named presets under `agents` in `config.yml`. Only `command` is required.
+Each item in `args` becomes one argument, and `env` overrides values in the
+agent process's environment.
+
+```yaml
+agents:
+  codex:
+    command: codex-acp
+    env:
+      NO_BROWSER: "1"
+```
+
+Run `mitten codex` to launch this preset. Mitten looks for presets in
+`config.yaml`, `config.yml`, and `config.json`, in that order. It uses the
+first file it finds, skipping `config.yml` if it contains only Mitten
+settings. A parse error or a missing preset in the selected file stops lookup.
+
+### Connection mode
+
+With `connection-mode: shared` (the default), open buffers use the same
+agent process and the agent decides whether turns can run concurrently.
+An explicit command after `--` also uses shared mode.
+
+```yaml
+agents:
+  isolated:
+    command: my-agent-acp
+    connection-mode: per-session
+```
+
+With `per-session`, each buffer has its own agent process. Each process
+initializes independently and may require sign-in. To open saved history,
+the agent must support reopening it from a fresh process.
+
+### Initial agent settings
+
+Use `agent-settings` to select values for new ACP v1 or v2 sessions.
+Choose the IDs and values the agent advertises in `M-x session-settings`.
+Use YAML strings for choices and `true` or `false` for boolean settings.
+
+```yaml
+agents:
+  codex:
+    command: codex-acp
+    agent-settings:
+      model: your-model-id
+      reasoning_effort: high
+      fast-mode: true
+```
+
+Mitten sets the model first, then uses the updated choices for other settings.
+Unsupported or rejected entries appear in the conversation. Reopened sessions
+keep their saved settings.
+
+### ACP v1 session options
+
+The following preset options apply when Mitten creates or reopens an ACP v1
+session. You can set any of them independently.
+
+```yaml
+agents:
+  my-agent:
+    command: my-agent-acp
+    system_prompt: |-
+      Keep answers concise.
+      Explain important trade-offs.
+    additional_directories:
+      - /absolute/path/to/shared-code
+    mcp_servers:
+      - name: local-tools
+        command: /absolute/path/to/mcp-server
+        args: ["--stdio"]
+      - name: remote-tools
+        type: http
+        url: https://example.test/mcp
+```
+
+- `system_prompt` appends instructions to the agent's system prompt. The agent
+  must advertise `sessionCapabilities.systemPrompt`.
+- `additional_directories` sends the full list of absolute workspace paths.
+  The agent must advertise `sessionCapabilities.additionalDirectories` for a
+  nonempty list. Relative paths still use the session's working directory.
+- `mcp_servers` passes MCP connection details to the agent. The default
+  transport, `stdio`, requires an absolute command path and accepts `args`
+  and an `env` map. For `http` or `sse`, use an HTTP(S) URL and an optional
+  `headers` map. The agent must advertise each remote transport you use.

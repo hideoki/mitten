@@ -1,109 +1,162 @@
-# ACP v2 implementation proposal
+# ACP v2 preview
 
-## Baseline
+[Mitten design](design.md) · [Concurrent sessions](multi-session-design.md) ·
+[Choose an ACP version](usage.md#choose-an-acp-version)
 
-ACP v2 is in Preview. Use the `schema.json` asset from `schema-v2.0.0-beta.3`
-(published 2026-11-21) as the reference for wire fixtures. Keep ACP v1 as
-the default and offer v2 through an explicit client opt-in when the first
-usable workflow is ready. Negotiate optional features separately from the
-protocol version. [Schema release](https://github.com/agentclientprotocol/agent-client-protocol/releases/tag/schema-v2.0.0-beta.3),
-[migration guide](https://agentclientprotocol.com/protocol/v2/migration).
+Mitten uses ACP v1 by default and can opt in to the draft ACP v2 protocol.
+Both versions use the same stdio transport, session manager, and terminal
+interface. Each connection selects its protocol before opening a session.
 
-## Connection and session boundaries
+The initial v2 implementation used `schema-v2.0.0-beta.3` as its wire
+reference. The sections below describe Mitten's implementation.
+[Draft schema release](https://github.com/agentclientprotocol/agent-client-protocol/releases/tag/schema-v2.0.0-beta.3),
+[ACP v2 migration guide](https://agentclientprotocol.com/protocol/v2/migration).
 
-Keep the subprocess and newline framing in `StdioTransport`. Select the wire
-handler for each connection from the `initialize` response before opening a
-session. `acp_v1::Client` currently sends v1 initialization itself and is owned
-directly by the TUI. Add v2 DTOs and handlers alongside it, and share the
-application-facing types as the v2 handlers need them. Keep v2 envelope rules
-at the protocol boundary. The current `rpc::Incoming` represents request IDs
-with `optional<Id>`, so v2 parsing must distinguish an absent ID from `null`
-and support errors with `id: null` and structured `error.data`.
-[Current client](../src/acp_v1.cpp), [TUI wiring](../src/tui.cpp),
-[JSON-RPC types](../src/json_rpc.hpp), [v2 overview](https://agentclientprotocol.com/protocol/v2/overview).
+## Negotiate a connection
 
-The v2 `initialize` request and response use `info` and `capabilities`. If a
-v1-only peer answers a v2 request with v1, start a fresh connection and send
-the full v1 initialization so the peer receives the v1 capability fields,
-including terminal sign-in support. Bound this fallback to one attempt.
-Report other initialization failures with the agent's diagnostic.
-[Version negotiation](https://agentclientprotocol.com/protocol/v2/initialization),
-[v2 authentication](https://agentclientprotocol.com/protocol/v2/authentication).
+The v2 `initialize` sends `info` and `capabilities`. A v2 result needs
+implementation info and the session capability. The session capability
+enables list, resume, and close. Mitten checks deletion and image input
+separately against their advertised capabilities.
 
-When the agent advertises the v2 `session` capability, `session/list`,
-`session/close`, and `session/resume` are available. Request full history with
-`replayFrom: {"type":"start"}`.
-Stage the target session while a switch is pending and preserve the displayed
-conversation if the switch fails. For a requested replay, `replay_complete`
-marks the history boundary. The current foreground snapshot follows it and
-precedes the successful resume response. Apply that snapshot when adopting
-the target session, including a resumed session that is already running or
-waiting for user action. A resume without replay still supplies a snapshot.
-[Current session handling](../src/acp_v1.cpp), [v2 session setup](https://agentclientprotocol.com/protocol/v2/session-setup).
+| Initialize result | Mitten action |
+| --- | --- |
+| Selects v2 with valid info and session capability | Keep the child and open using the v2 session messages. |
+| Selects v1 | Replace the child, allocate a fresh connection generation, and send the full v1 initialization. |
+| Returns an RPC error, an unsupported version, or an invalid result | Fail the initialization and report the diagnostic. |
 
-## Prompt and transcript state
+The fallback runs once. The replacement uses v1 initialization fields,
+including terminal sign-in capability when the agent command permits it.
+The v2 envelope decoder distinguishes a notification's absent ID from
+an explicit `null`. A null-ID error is a connection diagnostic. A malformed
+response for a known pending ID fails the connection, and the owning
+session can preserve uncertain prompt delivery.
+[Negotiation and envelope decoding](../src/agent_connection.cpp),
+[Transport replacement](../src/session_manager.cpp).
 
-The v1 client enters `Running` on submission, echoes the draft into the
-transcript, and returns to `Ready` on the prompt response. Model v2 prompt
-acceptance and foreground activity independently. A successful prompt response
-identifies the inserted message with `messageId`. The echo, output, and final
-`state_update` can arrive before that response. Track the pending submission
-by RPC ID, display the agent's user message once by `(sessionId, messageId)`,
-and drive foreground activity from `state_update`. A pre-insertion rejection
-comes through the prompt response. A failure after insertion is reported with
-the idle state. Allow multiple outstanding submissions during foreground work.
-The agent decides when each follow-up is inserted. Track cancellation against
-the requests sent before `session/cancel` while processing later submissions
-independently.
-[Current turn handler](../src/acp_v1_turn.cpp), [v2 prompt lifecycle](https://agentclientprotocol.com/protocol/v2/prompt-lifecycle).
+## Restore history and live state
 
-Use session-scoped message and tool IDs to find earlier transcript entries
-when updates interleave. The current transcript only merges a message chunk
-with the last entry. For v2, leave omitted fields untouched, clear fields set
-to `null`, replace supplied values, and append chunks to their entries. Apply
-`_meta` objects by top-level key. Finish foreground cancellation on the
-agent's idle state and dismiss the affected permission or elicitation on
-`$/cancel_request`. Background updates and their interactions can continue
-while the foreground is idle. Apply repeated state snapshots idempotently and
-show a generic busy state for unrecognized foreground state values.
-[Current transcript](../src/tui_transcript.cpp), [v2 tool calls](https://agentclientprotocol.com/protocol/v2/tool-calls),
-[v2 request cancellation](https://agentclientprotocol.com/protocol/v2/cancellation).
+Mitten resumes with `replayFrom: {"type":"start"}`. A successful response
+must follow a single `replay_complete` marker and a valid `state_update` for
+the target session. Empty history is valid. Other sessions on the same
+connection keep receiving their updates during replay.
 
-## Implementation order
+```mermaid
+sequenceDiagram
+    participant S as Opening session
+    participant A as ACP v2 agent
 
-1. Add negotiation fixtures for v1, v2, v1 fallback with a new connection,
-   `-32022`, and malformed initialization. Add the v2 session setup, prompt,
-   and message handlers for a text conversation. Exercise prompt acceptance
-   before and after completion, an echo arriving first, pre-insertion
-   rejection, failure after insertion, and a disconnect with an unanswered
-   prompt. Keep an unanswered submission visible as uncertain and let the
-   user decide whether to retry it.
-2. Add list, close, resume, and replay. Test empty replay, replay failure,
-   live updates arriving across the replay boundary, and state snapshots for
-   resumed work. Add permission subjects and request-scoped cancellation.
-   Test that repeated idle updates and late replies leave state consistent
-   and that cancelling foreground work leaves background interactions active.
-3. Map existing sign-in, forms, usage, config options, commands, plans, and
-   attachments to v2 DTOs. Review MCP presets at the v2 boundary. Stdio entries
-   require a `type` and an absolute command, HTTP and stdio require separate
-   capability checks, and v2 removes the SSE transport. Reuse the preset file
-   format and report incompatible entries when opening a v2 session. Validate
-   the resulting opt-in workflow against a deterministic stdio peer and
-   `codex-acp`, alongside the v1 suite. Agent terminal output and child-session
-   display can be evaluated after that workflow.
-   [v2 migration guide](https://agentclientprotocol.com/protocol/v2/migration).
+    S->>A: session/resume with replayFrom set to start
+    loop Historical events for the target session
+        A-->>S: session/update
+        S->>S: Stage the event
+    end
+    A-->>S: replay_complete
+    A-->>S: state_update with current foreground and background
+    A-->>S: session/resume result
+    S->>S: Validate marker, state, and result
+    S->>S: Apply replay and current state together
+```
+
+Historical state updates leave the current foreground and background
+unchanged. After the marker, Mitten applies the current snapshot. A
+resumed conversation can already be running or waiting for action.
+If the open fails or replay is incomplete, the staged events are
+discarded and the existing transcript stays readable.
+[Replay validation and application](../src/acp_v2.cpp),
+[Open transaction and limits](multi-session-design.md#open-and-restore-a-buffer).
+
+## Deliver a prompt and follow foreground work
+
+Mitten assigns each submission an `idempotencyKey` and tracks it under its
+outbound RPC ID. A successful `session/prompt` response settles insertion
+and contains the inserted `messageId`. The agent's `user_message` supplies
+the visible prompt. Foreground `state_update` events drive running,
+requires-action, and idle status independently.
+
+```mermaid
+sequenceDiagram
+    participant M as Mitten
+    participant A as ACP v2 agent
+
+    M->>A: session/prompt with RPC ID and idempotencyKey
+    par Insertion acknowledgement
+        A-->>M: Prompt result with messageId
+        M->>M: Settle the pending submission by RPC ID
+    and Session events
+        A-->>M: user_message for the inserted prompt
+        A-->>M: state_update running
+        A-->>M: Agent message and activity updates
+        A-->>M: state_update idle with stop reason
+    end
+```
+
+The two streams can interleave. The diagram shows one possible event order.
+An idle submission acknowledged before its first activity can remain in a
+waiting state. Foreground work can finish while a follow-up still awaits
+insertion. The agent decides when to insert each follow-up. A pre-insertion
+rejection reports the error and original prompt. An idle update can carry
+a stop reason and error details. An unrecognized foreground state is treated
+as busy.
+
+`session/cancel` is a notification. Mitten marks the submissions pending
+at send time as cancellation targets and continues to correlate their
+individual responses. Later submissions get independent tracking.
+The agent reports the end of foreground work in a state update.
+[Prompt, foreground, and cancellation handling](../src/acp_v2.cpp).
+
+### Retry uncertain delivery
+
+A disconnect or a malformed success response can leave a submission's
+delivery uncertain. Mitten keeps its original content and key in memory.
+An explicit retry checks the original protocol, reported agent name,
+remote session ID, working directory, and image capability. It resends
+the original content and v2 key. An agent that has forgotten the key can
+execute the prompt again. An accepted retry can refer to an earlier
+insertion and require no new foreground work.
+[Uncertain submissions](../src/acp_v1.cpp), [Retry checks](../src/acp_v2.cpp).
+
+## Transcript and background activity
+
+| Event | Mitten representation |
+| --- | --- |
+| User message, agent message, or thought | Session-local entry identified by role and message ID. A full message replaces its content, and a chunk appends to it. |
+| Tool call | Activity keyed by tool call ID, with patchable metadata, structured content, and streamed chunks. |
+| Terminal | Activity keyed by terminal ID. A snapshot replaces output and chunks append. Mitten filters terminal escape sequences and retains up to 256 KiB of output per terminal. |
+| Subagent | Activity keyed by child session ID. The parent can receive state updates for a known child on the same connection. |
+| Background snapshot | Activity references by kind and ID. An absent or null list means unknown. An empty list means no reported background work. |
+
+Tool and terminal patch fields keep their prior value when omitted and
+clear on explicit `null` where supported. Background work can remain
+visible while the foreground is idle.
+
+Stopping a particular activity requires its advertised cancel capability.
+Tools use `tool_call/cancel`, terminals use `terminal/cancel`, and subagents
+receive `session/cancel` addressed to the child session ID. A successful
+stop response settles the request. Later updates report the activity's
+result.
+[Activity handlers](../src/acp_v2_tools.cpp),
+[Transcript model and output limit](../src/transcript_content.cpp).
+
+## Shared features and v1-only operations
+
+Mitten shares its plan, usage, session metadata, notice, compaction, and
+configuration handling across ACP versions. V2 uses `configId` and typed
+choice or boolean values for configuration requests, and advertises
+slash commands as typed entries. It supports session-scoped and
+request-scoped form and URL elicitations.
+
+Use ACP v1 for tool permission requests, Mitten-managed sign-in and
+sign-out, preset MCP servers, system prompts, and additional workspace
+roots. V2 session setup reports when direct agent sign-in is required
+and rejects presets that request the v1-only session options.
+[Session setup](../src/acp_v1.cpp), [Configuration requests](../src/acp_v1_turn.cpp),
+[Elicitation dispatch](../src/acp_v1_turn.cpp).
 
 ## Verification
 
-Direct stdio probes negotiated ACP v1 and v2 with `codex-acp` 2.8.0 in
-separate processes. The v2 probe exercised text prompts and observed
-`replay_complete` followed by the foreground snapshot before the
-`session/resume` response.
-
-Terminal tests with the same adapter exercised creating, listing, closing,
-and reopening a conversation, including replay after an agent restart.
-They also exercised reasoning effort changes, context usage display, slash
-command discovery, prompts with text file and image attachments, and
-foreground cancellation.
-Deterministic tests cover pagination, session deletion, failed and
-incomplete replay, and capability-dependent image support.
+The [ACP v2 fixtures](../tests/acp_v2_test.cpp) cover fallback, staged replay,
+out-of-order submission and activity, cancellation, retries, and tool and
+terminal updates. The [multi-session PTY matrix](../tests/CMakeLists.txt)
+exercises v2 in both connection modes with mock agents. Historical live
+adapter checks are recorded in the [review history](multi-session-implementation-issues.md).
