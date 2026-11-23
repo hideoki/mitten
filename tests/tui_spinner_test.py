@@ -71,6 +71,7 @@ def check_frame(fd, marker):
     assert begin and prefix.count(SYNC_BEGIN) == prefix.count(SYNC_END), frame
     assert payload.startswith(HIDE_CURSOR) and payload.endswith(SYNC_END), frame
     assert marker in payload and SHOW_CURSOR in payload, frame
+    assert re.findall(rb"\x1b\[(\d+) q", payload) == [b"2"], frame
     assert payload.count(SYNC_END) == 1, frame
 
 
@@ -115,6 +116,11 @@ def test(executable, spinner):
             check_animation(fd, 17, 1, glyphs)
             check_frame(fd, b"Ready")
             assert get_output(fd, 0.3) == b""
+
+            os.write(fd, b"\x1bx")
+            check_frame(fd, b"Local command")
+            os.write(fd, b"\x1b")
+            check_frame(fd, b"next draft")
 
             os.write(fd, b"\x18\x03")
             get_output(fd, 4, b"\x1b[?1049l")

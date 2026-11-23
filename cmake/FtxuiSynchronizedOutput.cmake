@@ -1,5 +1,5 @@
 # FTXUI 7.0.3 has no frame output hook. Patch the build's copy of App::Draw
-# so the cursor and cells are sent in the same synchronized update.
+# to synchronize frame output and use a steady block for the visible cursor.
 block()
     set(app_source src/ftxui/component/app.cpp)
     get_target_property(component_sources component SOURCES)
@@ -15,10 +15,12 @@ block()
   TerminalSend("\033[?25l");]=])
     set(frame_end [=[  TerminalSend(set_cursor_position_);
   TerminalFlush();]=])
+    set(cursor_shape "std::to_string(int(public_->cursor_.shape))")
     string(FIND "${app}" "${frame_start}" frame_start_index)
     string(FIND "${app}" "${frame_end}" frame_end_index)
-    if(frame_start_index LESS 0 OR frame_end_index LESS frame_start_index)
-        message(FATAL_ERROR "FTXUI frame output changed. Review the synchronized output patch.")
+    string(FIND "${app}" "${cursor_shape}" cursor_shape_index)
+    if(frame_start_index LESS 0 OR cursor_shape_index LESS frame_start_index OR frame_end_index LESS cursor_shape_index)
+        message(FATAL_ERROR "FTXUI frame output changed. Review the terminal output patch.")
     endif()
 
     string(REPLACE "${frame_start}" [=[  TerminalSend("\033[?2026h");
@@ -27,6 +29,7 @@ block()
     string(REPLACE "${frame_end}" [=[  TerminalSend(set_cursor_position_);
   TerminalSend("\033[?2026l");
   TerminalFlush();]=] app "${app}")
+    string(REPLACE "${cursor_shape}" "std::to_string(int(Screen::Cursor::Block))" app "${app}")
 
     set(patched_app "${ftxui_BINARY_DIR}/mitten_app.cpp")
     file(CONFIGURE OUTPUT "${patched_app}" CONTENT "${app}" @ONLY)
