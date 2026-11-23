@@ -4,24 +4,23 @@
 #include <poll.h>
 #include <pthread.h>
 #include <signal.h>
-#include <spawn.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
 #include <array>
-#include <atomic>
 #include <cerrno>
 #include <chrono>
 #include <cstring>
 #include <system_error>
 #include <utility>
 
-extern char** environ;
+#include "process_spawn.hpp"
 
 namespace mitten {
 namespace {
 
+using namespace process;
 using namespace std::chrono_literals;
 using Clock = std::chrono::steady_clock;
 constexpr std::size_t MAX_MESSAGE = 8 * 1024 * 1024;
@@ -48,18 +47,6 @@ public:
 private:
   int fd_;
 };
-
-void check_error(int error, const std::string& operation) {
-  if (error != 0) {
-    throw std::system_error(error, std::generic_category(), operation);
-  }
-}
-
-void check_syscall(int result, const char* operation) {
-  if (result == -1) {
-    check_error(errno, operation);
-  }
-}
 
 void log_frame(int fd, std::string_view prefix, std::string_view direction, std::string_view frame) {
   if (fd == -1 || frame.empty()) return;
@@ -96,83 +83,6 @@ struct Pipe {
     check_syscall(fcntl(pair[1], F_SETFD, FD_CLOEXEC), "Set close-on-exec");
 #endif
   }
-};
-
-struct SpawnOptions {
-  posix_spawn_file_actions_t files;
-  posix_spawnattr_t attributes;
-
-  SpawnOptions() {
-    check_error(posix_spawn_file_actions_init(&files), "Initialize agent file actions");
-    const int error = posix_spawnattr_init(&attributes);
-    if (error != 0) {
-      posix_spawn_file_actions_destroy(&files);
-      check_error(error, "Initialize agent spawn attributes");
-    }
-  }
-
-  ~SpawnOptions() {
-    posix_spawn_file_actions_destroy(&files);
-    posix_spawnattr_destroy(&attributes);
-  }
-
-  void set_flags(short flags) {
-#if defined(__APPLE__)
-    flags |= POSIX_SPAWN_CLOEXEC_DEFAULT;
-#elif defined(__linux__)
-    check_error(posix_spawn_file_actions_addclosefrom_np(&files, STDERR_FILENO + 1),
-                "Close inherited agent file descriptors");
-#endif
-    check_error(posix_spawnattr_setflags(&attributes, flags), "Set agent spawn flags");
-  }
-
-  pid_t spawn(AgentCommand& command) {
-    std::vector<char*> argv;
-    for (auto& arg : command.argv) argv.push_back(arg.data());
-    argv.push_back(nullptr);
-
-    std::vector<char*> env;
-    std::vector<std::string> overrides;
-    if (!command.env.empty()) {
-      for (auto entry = environ; *entry; ++entry) {
-        const std::string_view variable(*entry);
-        if (!command.env.contains(variable.substr(0, variable.find('=')))) env.push_back(*entry);
-      }
-      overrides.reserve(command.env.size());
-      for (const auto& [key, value] : command.env) {
-        overrides.push_back(key + "=" + value);
-        env.push_back(overrides.back().data());
-      }
-      env.push_back(nullptr);
-    }
-
-    pid_t pid = -1;
-    check_error(posix_spawnp(&pid, argv.front(), &files, &attributes, argv.data(), env.empty() ? environ : env.data()),
-                "Start " + command.argv.front());
-    return pid;
-  }
-};
-
-static_assert(std::atomic<bool>::is_always_lock_free);
-std::atomic<bool> interactive_interrupted = false;
-
-void remember_interrupt(int) { interactive_interrupted.store(true, std::memory_order_relaxed); }
-
-class InteractiveSignal {
-public:
-  explicit InteractiveSignal(int signum) : signum_(signum) {
-    struct sigaction action{};
-    action.sa_handler = remember_interrupt;
-    sigemptyset(&action.sa_mask);
-    check_syscall(sigaction(signum, &action, &previous_), "Handle interactive command interruption");
-  }
-  ~InteractiveSignal() { sigaction(signum_, &previous_, nullptr); }
-  InteractiveSignal(const InteractiveSignal&) = delete;
-  InteractiveSignal& operator=(const InteractiveSignal&) = delete;
-
-private:
-  int signum_;
-  struct sigaction previous_{};
 };
 
 void make_nonblocking(const FileDescriptor& fd) {
@@ -233,64 +143,7 @@ struct Child {
   }
 };
 
-std::string process_status(int status) {
-  if (WIFEXITED(status)) {
-    return "exit " + std::to_string(WEXITSTATUS(status));
-  }
-  if (WIFSIGNALED(status)) {
-    return "signal " + std::to_string(WTERMSIG(status));
-  }
-  return "unknown exit status";
-}
-
 }  // namespace
-
-std::expected<void, std::string> run_interactive_command(AgentCommand command, std::string_view action,
-                                                         const std::function<void()>& on_wait, std::string_view cwd) {
-  try {
-    SpawnOptions options;
-    for (const int fd : {STDIN_FILENO, STDOUT_FILENO, STDERR_FILENO}) {
-      check_error(posix_spawn_file_actions_adddup2(&options.files, fd, fd), "Inherit terminal descriptor");
-    }
-    const std::string directory(cwd);
-    if (!directory.empty()) {
-      check_error(posix_spawn_file_actions_addchdir_np(&options.files, directory.c_str()),
-                  "Set interactive command directory");
-    }
-    sigset_t signals;
-    sigemptyset(&signals);
-    sigaddset(&signals, SIGINT);
-    sigaddset(&signals, SIGQUIT);
-    check_error(posix_spawnattr_setsigdefault(&options.attributes, &signals), "Set interactive command signals");
-    options.set_flags(POSIX_SPAWN_SETSIGDEF);
-
-    interactive_interrupted.store(false, std::memory_order_relaxed);
-    const InteractiveSignal interrupt(SIGINT);
-    const InteractiveSignal quit(SIGQUIT);
-    // The child shares Mitten's foreground process group, so terminal signals reach both.
-    const auto pid = options.spawn(command);
-    int status = 0;
-    for (;;) {
-      const auto result = waitpid(pid, &status, on_wait ? WNOHANG : 0);
-      if (result == pid) break;
-      if (result == 0) {
-        on_wait();
-        std::this_thread::sleep_for(20ms);
-      } else if (errno != EINTR) {
-        check_error(errno, "Wait for interactive command");
-      }
-    }
-    if (interactive_interrupted.load(std::memory_order_relaxed)) {
-      return std::unexpected(std::string(action) + " cancelled.");
-    }
-    if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
-      return std::unexpected(std::string(action) + " failed (" + process_status(status) + ").");
-    }
-    return {};
-  } catch (const std::system_error& error) {
-    return std::unexpected(error.what());
-  }
-}
 
 StdioTransport::StdioTransport(AgentCommand command, std::function<void()> wake_ui, std::string protocol_log_path,
                                std::uint64_t generation)

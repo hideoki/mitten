@@ -9,7 +9,7 @@
 #include <system_error>
 #include <utility>
 
-#include "stdio_transport.hpp"
+#include "interactive_command.hpp"
 
 namespace mitten {
 namespace {

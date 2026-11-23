@@ -2,6 +2,7 @@
 #include <cstdlib>
 #include <utility>
 
+#include "interactive_command.hpp"
 #include "tui_app.hpp"
 
 namespace mitten::tui {

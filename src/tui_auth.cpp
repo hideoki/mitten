@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <utility>
 
+#include "interactive_command.hpp"
 #include "tui_app.hpp"
 #include "tui_view.hpp"
 
