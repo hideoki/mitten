@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <deque>
 #include <functional>
 #include <limits>
@@ -23,7 +24,8 @@ public:
     bool more = false;
   };
 
-  StdioTransport(AgentCommand command, std::function<void()> wake_ui, std::string protocol_log_path = {});
+  StdioTransport(AgentCommand command, std::function<void()> wake_ui, std::string protocol_log_path = {},
+                 std::uint64_t generation = 0);
   ~StdioTransport();
 
   bool send(std::string message);
@@ -38,6 +40,7 @@ private:
   void report_disconnect(std::string reason);
 
   std::function<void()> wake_ui_;
+  const std::string log_prefix_;
   std::mutex mutex_;
   Batch incoming_;
   bool accepting_writes_ = true;

@@ -25,6 +25,7 @@ struct Preset {
   std::string system_prompt;
   std::vector<std::string> additional_directories;
   AgentSettings agent_settings;
+  std::optional<std::string> connection_mode;
 };
 
 struct File {
@@ -42,9 +43,10 @@ struct File {
 template <>
 struct glz::meta<mitten::config::Preset> {
   using T = mitten::config::Preset;
-  static constexpr auto value = glz::object(
-      "command", &T::command, "args", &T::args, "env", &T::env, "mcp_servers", &T::mcp_servers, "system_prompt",
-      &T::system_prompt, "additional_directories", &T::additional_directories, "agent-settings", &T::agent_settings);
+  static constexpr auto value =
+      glz::object("command", &T::command, "args", &T::args, "env", &T::env, "mcp_servers", &T::mcp_servers,
+                  "system_prompt", &T::system_prompt, "additional_directories", &T::additional_directories,
+                  "agent-settings", &T::agent_settings, "connection-mode", &T::connection_mode);
 };
 
 template <>
@@ -184,13 +186,21 @@ std::expected<AgentCommand, std::string> make_agent_command(config::Preset prese
     }
   }
 
+  auto connection_mode = ConnectionMode::Shared;
+  if (preset.connection_mode == "per-session") {
+    connection_mode = ConnectionMode::PerSession;
+  } else if (preset.connection_mode && preset.connection_mode != "shared") {
+    return std::unexpected("Agent preset '" + std::string(name) + "' requires connection-mode shared or per-session");
+  }
+
   auto argv = std::move(preset.args);
   argv.insert(argv.begin(), std::move(preset.command));
   return AgentCommand{std::move(argv),
                       std::move(preset.env),
                       {std::move(preset.mcp_servers), std::move(preset.system_prompt),
                        std::move(preset.additional_directories), std::move(preset.agent_settings)},
-                      std::string(name)};
+                      std::string(name),
+                      connection_mode};
 }
 
 }  // namespace

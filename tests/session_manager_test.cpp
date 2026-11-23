@@ -451,14 +451,14 @@ TEST(SessionManager, BlocksDisruptiveActionsOnAWhileBIsBusyAndReopensOnlyAAfterR
   const AgentCommand replacement{{"/bin/sh", "-c", R"(
     IFS= read -r init
     printf '%s\n' '{"jsonrpc":"2.0","id":4,"result":{"stopReason":"stale"}}'
-    printf '%s\n' '{"jsonrpc":"2.0","id":5,"result":{"protocolVersion":1,"agentCapabilities":{"sessionCapabilities":{"resume":{}}}}}'
+    printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{"sessionCapabilities":{"resume":{}}}}}'
     IFS= read -r resume_a
     case "$resume_a" in *'"method":"session/resume"'*'"sessionId":"a"'*) ;; *) exit 2;; esac
     printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"b","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Wrong generation"}}}}'
-    printf '%s\n' '{"jsonrpc":"2.0","id":6,"result":{}}'
+    printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{}}'
     IFS= read -r resume_b
     case "$resume_b" in *'"method":"session/resume"'*'"sessionId":"b"'*'"cwd":"/workspace/b"'*) ;; *) exit 3;; esac
-    printf '%s\n' '{"jsonrpc":"2.0","id":7,"result":{}}'
+    printf '%s\n' '{"jsonrpc":"2.0","id":3,"result":{}}'
     while IFS= read -r line; do :; done
   )"},
                                  {},
@@ -534,13 +534,13 @@ TEST(SessionManager, PreservesAnUncertainV1SubmissionUntilAnExplicitRetry) {
   const auto pending = failed->unanswered_prompts()[0].number;
   const AgentCommand replacement{{"/bin/sh", "-c", R"(
     IFS= read -r init
-    printf '%s\n' '{"jsonrpc":"2.0","id":4,"result":{"protocolVersion":1,"agentCapabilities":{"sessionCapabilities":{"resume":{}}}}}'
+    printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{"sessionCapabilities":{"resume":{}}}}}'
     IFS= read -r resume
     case "$resume" in *'"method":"session/resume"'*) ;; *) exit 2;; esac
-    printf '%s\n' '{"jsonrpc":"2.0","id":5,"result":{}}'
+    printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{}}'
     IFS= read -r retry
     case "$retry" in *'"method":"session/prompt"'*'"text":"Uncertain input"'*) ;; *) exit 3;; esac
-    printf '%s\n' '{"jsonrpc":"2.0","id":6,"result":{"stopReason":"max_turn_requests"}}'
+    printf '%s\n' '{"jsonrpc":"2.0","id":3,"result":{"stopReason":"max_turn_requests"}}'
     while IFS= read -r line; do :; done
   )"},
                                  {},
@@ -556,6 +556,55 @@ TEST(SessionManager, PreservesAnUncertainV1SubmissionUntilAnExplicitRetry) {
       manager.command(reopened->target(), [pending](auto& s) { return s.retry_prompt(pending); }).value_or(false));
   ASSERT_TRUE(wait_for_snapshot(manager, [](const auto& s) { return s.status() == "Ready · max_turn_requests"; }));
   EXPECT_TRUE(manager.snapshot()->unanswered_prompts().empty());
+}
+
+TEST(SessionManager, ReloadsAChangedModeForRestartAndManualReopen) {
+  const AgentCommand shared{{"/bin/sh", "-c", R"(
+    IFS= read -r init
+    printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{"sessionCapabilities":{"resume":{}}}}}'
+    IFS= read -r first
+    printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"a"}}'
+    IFS= read -r second
+    printf '%s\n' '{"jsonrpc":"2.0","id":3,"result":{"sessionId":"b"}}'
+    while IFS= read -r line; do :; done
+  )"},
+                            {},
+                            {},
+                            "fixture"};
+  const AgentCommand dedicated{{"/bin/sh", "-c", R"(
+    IFS= read -r init
+    printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{"sessionCapabilities":{"resume":{}}}}}'
+    IFS= read -r resume
+    case "$resume" in *'"method":"session/resume"'*'"sessionId":'*) ;; *) exit 2;; esac
+    printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{}}'
+    if IFS= read -r extra; then exit 3; fi
+  )"},
+                               {},
+                               {},
+                               "fixture",
+                               ConnectionMode::PerSession};
+  SessionManager manager(shared, "/workspace", {}, {}, false);
+  manager.start(false);
+  const auto ready = [](const SessionSnapshot& s) { return s.state() == State::Ready; };
+  const auto a = wait_for_snapshot(manager, ready);
+  ASSERT_TRUE(a);
+  const auto b_handle = manager.open(a->target(), "/workspace/b");
+  ASSERT_TRUE(b_handle);
+  const auto b = wait_for_snapshot(manager, ready, *b_handle);
+  ASSERT_TRUE(b);
+  EXPECT_EQ(b->target().generation, a->target().generation);
+
+  ASSERT_TRUE(manager.restart(a->target(), dedicated, "a", false));
+  const auto reopened_a = wait_for_snapshot(manager, ready);
+  ASSERT_TRUE(reopened_a);
+  const auto disconnected_b = manager.snapshot(*b_handle);
+  ASSERT_TRUE(disconnected_b);
+  EXPECT_EQ(disconnected_b->state(), State::Failed);
+  ASSERT_TRUE(manager.reopen(disconnected_b->target()));
+  const auto reopened_b = wait_for_snapshot(manager, ready, *b_handle);
+  ASSERT_TRUE(reopened_b);
+  EXPECT_NE(reopened_b->target().generation, reopened_a->target().generation);
+  EXPECT_EQ(reopened_b->session_id(), "b");
 }
 
 }  // namespace

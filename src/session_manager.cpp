@@ -33,7 +33,8 @@ std::optional<T> copy_question(const T* question) {
 
 SessionSnapshot::SessionSnapshot(std::string cwd) : status_("No open session"), cwd_(std::move(cwd)) {}
 
-SessionSnapshot::SessionSnapshot(SessionTarget target, std::uint64_t revision, const Session& session)
+SessionSnapshot::SessionSnapshot(SessionTarget target, std::uint64_t revision, const Session& session,
+                                 bool catalog_only)
     : target_(target),
       revision_(revision),
       state_(session.state()),
@@ -42,6 +43,7 @@ SessionSnapshot::SessionSnapshot(SessionTarget target, std::uint64_t revision, c
       agent_(session.agent()),
       session_id_(session.session_id()),
       protocol_version_(session.protocol_version()),
+      catalog_only_(catalog_only),
       catalog_pending_(session.catalog_pending()),
       can_submit_(session.can_submit()),
       can_cancel_(session.can_cancel()),
@@ -74,23 +76,32 @@ SessionSnapshot::SessionSnapshot(SessionTarget target, std::uint64_t revision, c
   }
 }
 
-SessionManager::Buffer::Buffer(SessionTarget target, acp_v1::AgentConnection& connection, std::string cwd,
-                               std::string resume_id, const AgentCommand& command)
-    : target(target),
-      session(connection, std::move(cwd), std::move(resume_id), command.session, {}, target.handle),
-      identity(SessionManager::identity(command)) {}
+SessionManager::Connection::Connection(ConnectionGeneration generation, AgentCommand command, bool prefer_v2,
+                                       bool catalog_only)
+    : generation(generation),
+      command(std::move(command)),
+      identity(SessionManager::identity(this->command)),
+      protocol(prefer_v2),
+      catalog_only(catalog_only) {}
+
+SessionManager::Buffer::Buffer(SessionHandle handle, std::shared_ptr<Connection> connection, std::string cwd,
+                               std::string resume_id)
+    : target{handle, connection->generation},
+      connection(std::move(connection)),
+      session(this->connection->protocol, std::move(cwd), std::move(resume_id), this->connection->command.session, {},
+              handle),
+      identity(this->connection->identity) {}
 
 SessionManager::SessionManager(AgentCommand command, std::string cwd, std::string resume_id,
                                std::string protocol_log_path, bool prefer_v2)
     : command_(std::move(command)),
       protocol_log_path_(std::move(protocol_log_path)),
       prefer_v2_(prefer_v2),
-      primary_handle_(next_handle()),
-      generation_(next_generation()),
-      connection_(prefer_v2_) {
-  buffers_.try_emplace(primary_handle_, SessionTarget{primary_handle_, generation_}, connection_, std::move(cwd),
-                       std::move(resume_id), command_);
-  publish(primary());
+      primary_handle_(next_handle()) {
+  auto connection = make_connection(command_);
+  const auto entry =
+      buffers_.try_emplace(primary_handle_, primary_handle_, connection, std::move(cwd), std::move(resume_id)).first;
+  publish(entry->second);
   executor_ = std::thread([this] { run(); });
 }
 
@@ -98,12 +109,14 @@ SessionManager::~SessionManager() { shutdown(); }
 
 void SessionManager::start(bool terminal_auth) {
   post([this, terminal_auth] {
-    if (connected_) return;
+    auto& buffer = buffers_.at(primary_handle_);
+    auto& connection = *buffer.connection;
+    if (connection.active) return;
     terminal_auth_ = terminal_auth;
-    start_transport();
-    opening_ = primary_handle_;
-    primary().session.start(terminal_auth);
-    publish(primary());
+    start_transport(connection);
+    connection.opening = primary_handle_;
+    buffer.session.start(terminal_auth);
+    publish(buffer);
   });
 }
 
@@ -127,62 +140,107 @@ bool SessionManager::post(std::function<void()> operation) {
   return true;
 }
 
-void SessionManager::wake_transport() {
+std::shared_ptr<SessionManager::Connection> SessionManager::make_connection(const AgentCommand& command,
+                                                                            bool catalog_only) {
+  const auto generation = next_generation();
+  auto connection = std::make_shared<Connection>(generation, command, prefer_v2_, catalog_only);
+  connections_.emplace(generation, connection);
+  return connection;
+}
+
+std::shared_ptr<SessionManager::Connection> SessionManager::find_shared_connection(const AgentIdentity& agent) const {
+  for (auto it = connections_.rbegin(); it != connections_.rend(); ++it) {
+    const auto& connection = it->second;
+    if (connection->active && !connection->catalog_only && connection->identity == agent &&
+        connection->command.connection_mode == ConnectionMode::Shared)
+      return connection;
+  }
+  return {};
+}
+
+void SessionManager::wake_transport(ConnectionGeneration generation) {
   {
     std::lock_guard lock(queue_mutex_);
-    transport_pending_ = true;
+    if (!queued_transport_.insert(generation).second) return;
+    transport_pending_.push_back(generation);
   }
   work_.notify_one();
 }
 
-void SessionManager::start_transport() {
-  connection_.replace_transport(command_, [this] { wake_transport(); }, protocol_log_path_);
-  connected_ = true;
+void SessionManager::start_transport(Connection& connection) {
+  const auto generation = connection.generation;
+  connection.protocol.replace_transport(
+      connection.command, [this, generation] { wake_transport(generation); }, protocol_log_path_, generation);
+  connection.active = true;
 }
 
-void SessionManager::stop_transport() {
-  connected_ = false;
-  auto batch = connection_.stop_transport();
-  apply_batch(batch);
+void SessionManager::stop_transport(Connection& connection) {
+  connection.active = false;
+  auto batch = connection.protocol.stop_transport();
+  apply_batch(connection, batch);
 }
 
-bool SessionManager::drain() {
+void SessionManager::retire_connection(Connection& connection) {
+  connection.active = false;
+  connection.protocol.stop_transport();
+  connections_.erase(connection.generation);
+}
+
+void SessionManager::drain(ConnectionGeneration generation) {
+  const auto found = connections_.find(generation);
+  if (found == connections_.end()) return;
+  const auto connection = found->second;
   constexpr std::size_t BATCH_LIMIT = 64;
-  auto batch = connection_.drain(BATCH_LIMIT);
-  apply_batch(batch);
-  return batch.more;
+  auto batch = connection->protocol.drain(BATCH_LIMIT);
+  apply_batch(*connection, batch);
+  if (!connection->active) {
+    retire_connection(*connection);
+  } else if (connection->command.connection_mode == ConnectionMode::PerSession && connection->opening) {
+    const auto opening = buffers_.find(*connection->opening);
+    if (opening == buffers_.end() || opening->second.session.state() == State::Failed) {
+      retire_connection(*connection);
+    }
+  }
+  if (connection->active && batch.more) wake_transport(connection->generation);
 }
 
-void SessionManager::apply_batch(StdioTransport::Batch& batch) {
+void SessionManager::apply_batch(Connection& connection, StdioTransport::Batch& batch) {
   for (const auto& message : batch.messages) {
-    route(message);
-    if (connection_.needs_v1_fallback() && connected_) {
-      connection_.stop_transport();
-      generation_ = next_generation();
-      auto& buffer = buffers_.at(*opening_);
-      buffer.target.generation = generation_;
-      start_transport();
+    route(connection, message);
+    if (connection.protocol.needs_v1_fallback() && connection.active) {
+      connection.protocol.stop_transport();
+      auto link = connections_.extract(connection.generation);
+      connection.generation = next_generation();
+      link.key() = connection.generation;
+      connections_.insert(std::move(link));
+      for (auto& [handle, buffer] : buffers_) {
+        if (buffer.connection.get() != &connection) continue;
+        buffer.target.generation = connection.generation;
+        changed_.insert(handle);
+      }
+      auto& buffer = buffers_.at(*connection.opening);
+      start_transport(connection);
       buffer.session.start_v1_fallback();
-      changed_.insert(buffer.target.handle);
       batch.more = false;
       batch.disconnect_reason.clear();
       break;
     }
   }
-  if (!batch.disconnect_reason.empty()) disconnect(std::move(batch.disconnect_reason));
+  if (!batch.disconnect_reason.empty()) disconnect(connection, std::move(batch.disconnect_reason));
   publish_changed();
 }
 
-void SessionManager::disconnect(std::string reason) {
-  connected_ = false;
-  opening_.reset();
-  pending_opens_.clear();
-  remote_routes_.clear();
-  inbound_routes_.clear();
-  detached_ids_.clear();
-  if (transition_ && transition_->kind == TransitionKind::Logout) transition_.reset();
+void SessionManager::disconnect(Connection& connection, std::string reason) {
+  connection.active = false;
+  connection.opening.reset();
+  connection.pending_opens.clear();
+  connection.remote_routes.clear();
+  connection.inbound_routes.clear();
+  connection.detached_ids.clear();
+  if (connection.transition && connection.transition->kind == TransitionKind::Logout) connection.transition.reset();
+  reason = "Agent connection " + std::to_string(connection.generation) + " · " + reason;
   for (auto& [handle, buffer] : buffers_) {
-    if (buffer.target.generation != generation_) continue;
+    if (buffer.connection.get() != &connection) continue;
     if (buffer.session.state() != State::Failed) buffer.session.disconnected(reason);
     buffer.close_requested = false;
     buffer.reopening_detached_id.reset();
@@ -192,47 +250,49 @@ void SessionManager::disconnect(std::string reason) {
   }
 }
 
-void SessionManager::route(std::string_view line) {
-  auto frame = connection_.decode(line);
+void SessionManager::route(Connection& connection, std::string_view line) {
+  auto frame = connection.protocol.decode(line);
   if (frame.fatal) {
-    disconnect(std::move(frame.diagnostic));
+    disconnect(connection, std::move(frame.diagnostic));
     return;
   }
   if (!frame.diagnostic.empty()) {
-    report_connection(std::move(frame.diagnostic));
+    report_connection(connection, std::move(frame.diagnostic));
   }
   if (!frame.message) return;
   const auto& message = *frame.message;
   if (frame.request) {
-    route_response(*frame.request, message);
+    route_response(connection, *frame.request, message);
   } else if (message.id) {
-    route_request(message);
+    route_request(connection, message);
   } else if (message.method == "session/update") {
-    route_update(message);
+    route_update(connection, message);
   } else {
-    route_notification(message);
+    route_notification(connection, message);
   }
 }
 
-SessionManager::Buffer* SessionManager::find_remote(std::string_view id) {
-  const auto entry = remote_routes_.find(id);
-  return entry == remote_routes_.end() ? nullptr : &buffers_.at(entry->second);
+SessionManager::Buffer* SessionManager::find_remote(const Connection& connection, std::string_view id) {
+  const auto entry = connection.remote_routes.find(id);
+  return entry == connection.remote_routes.end() ? nullptr : &buffers_.at(entry->second);
 }
 
-void SessionManager::route_response(const acp_v1::AgentConnection::PendingRpc& request, const rpc::Incoming& message) {
+void SessionManager::route_response(Connection& connection, const acp_v1::AgentConnection::PendingRpc& request,
+                                    const rpc::Incoming& message) {
   const auto found = buffers_.find(request.owner);
   if (found == buffers_.end()) {
-    if (opening_ == request.owner) {
-      opening_.reset();
-      start_next_open();
+    if (connection.opening == request.owner) {
+      connection.opening.reset();
+      start_next_open(connection);
     }
     return;
   }
   auto& buffer = found->second;
+  if (buffer.connection.get() != &connection) return;
   auto& session = buffer.session;
   if (!message.error && request.method == "session/new" && session.opening()) {
     const auto result = rpc::read<acp_v1::wire::SessionId>(message.result.str);
-    if (result && find_remote(result->session_id)) {
+    if (result && find_remote(connection, result->session_id)) {
       session.reject_open("The agent returned an already attached session ID.");
     }
   }
@@ -244,44 +304,51 @@ void SessionManager::route_response(const acp_v1::AgentConnection::PendingRpc& r
       return;
     }
   }
-  if (request.method == "logout" && transition_ && transition_->owner == request.owner) transition_.reset();
+  if (request.method == "logout" && connection.transition && connection.transition->owner == request.owner)
+    connection.transition.reset();
   if (buffer.reopening_detached_id && !session.opening() && session.state() != State::AuthenticationRequired) {
-    if (session.attached_id().empty()) detached_ids_.insert(*buffer.reopening_detached_id);
+    if (session.attached_id().empty()) connection.detached_ids.insert(*buffer.reopening_detached_id);
     buffer.reopening_detached_id.reset();
   }
   update_routes(buffer);
   changed_.insert(request.owner);
-  if (opening_ == request.owner && !session.opening() && session.state() != State::Authenticating &&
-      session.state() != State::AuthenticationRequired && !connection_.needs_v1_fallback()) {
-    opening_.reset();
-    start_next_open();
+  if (session.state() == State::Failed && connection.opening == request.owner &&
+      (request.method == "initialize" || connection.catalog_only ||
+       connection.command.connection_mode == ConnectionMode::PerSession)) {
+    retire_connection(connection);
+    return;
+  }
+  if (connection.opening == request.owner && !session.opening() && session.state() != State::Authenticating &&
+      session.state() != State::AuthenticationRequired && !connection.protocol.needs_v1_fallback()) {
+    connection.opening.reset();
+    start_next_open(connection);
   }
 }
 
-void SessionManager::route_update(const rpc::Incoming& message) {
+void SessionManager::route_update(Connection& connection, const rpc::Incoming& message) {
   auto update = rpc::read<acp_v1::SessionUpdate>(message.params.str);
   if (!update || update->session_id.empty() || update->update.str.empty()) {
-    if (!connection_.use_v2()) {
-      report_connection("Invalid session/update notification");
+    if (!connection.protocol.use_v2()) {
+      report_connection(connection, "Invalid session/update notification");
     }
     return;
   }
-  if (detached_ids_.contains(update->session_id)) return;
-  if (auto* buffer = find_remote(update->session_id)) {
+  if (connection.detached_ids.contains(update->session_id)) return;
+  if (auto* buffer = find_remote(connection, update->session_id)) {
     buffer->session.apply_update(*update);
     changed_.insert(buffer->target.handle);
     return;
   }
   for (auto& [handle, buffer] : buffers_) {
-    if (buffer.target.generation == generation_ && !buffer.remote_id.empty() &&
+    if (buffer.connection.get() == &connection && !buffer.remote_id.empty() &&
         buffer.session.owns_subagent(update->session_id)) {
       buffer.session.apply_update(*update);
       changed_.insert(handle);
       return;
     }
   }
-  if (!opening_) return;
-  const auto candidate = buffers_.find(*opening_);
+  if (!connection.opening) return;
+  const auto candidate = buffers_.find(*connection.opening);
   if (candidate != buffers_.end() && candidate->second.session.opening() &&
       !candidate->second.session.stage_open_update(std::move(*update))) {
     update_routes(candidate->second);
@@ -289,34 +356,34 @@ void SessionManager::route_update(const rpc::Incoming& message) {
   }
 }
 
-void SessionManager::route_request(const rpc::Incoming& message) {
+void SessionManager::route_request(Connection& connection, const rpc::Incoming& message) {
   const auto& id = *message.id;
-  if (inbound_routes_.contains(id)) return;
+  if (connection.inbound_routes.contains(id)) return;
   const auto address = rpc::read<acp_v1::wire::RequestAddress>(message.params.str);
   Buffer* buffer = nullptr;
   if (address && address->session_id) {
-    buffer = find_remote(*address->session_id);
-    if (!buffer && opening_) {
-      const auto candidate = buffers_.find(*opening_);
+    buffer = find_remote(connection, *address->session_id);
+    if (!buffer && connection.opening) {
+      const auto candidate = buffers_.find(*connection.opening);
       if (candidate != buffers_.end() && !address->session_id->empty() &&
           candidate->second.session.opening_id() == *address->session_id) {
         buffer = &candidate->second;
       }
     }
   } else if (address && address->request_id && message.method == "elicitation/create") {
-    if (const auto* parent = connection_.pending(*address->request_id)) {
+    if (const auto* parent = connection.protocol.pending(*address->request_id)) {
       const auto found = buffers_.find(parent->owner);
       if (found != buffers_.end()) buffer = &found->second;
     }
   }
   if (!buffer) {
     const bool recognized = message.method == "session/request_permission" || message.method == "elicitation/create";
-    const bool detached = address && address->session_id && detached_ids_.contains(*address->session_id);
+    const bool detached = address && address->session_id && connection.detached_ids.contains(*address->session_id);
     const auto error = detached && recognized ? rpc::Error{-32800, "The session is detached"}
                        : recognized           ? rpc::Error{-32602, "Invalid session or request scope"}
                                               : rpc::Error{-32601, "Method not supported"};
-    if (!connection_.send(rpc::ErrorResponse{.id = id, .error = error})) {
-      disconnect("Could not send a JSON-RPC message to the agent");
+    if (!connection.protocol.send(rpc::ErrorResponse{.id = id, .error = error})) {
+      disconnect(connection, "Could not send a JSON-RPC message to the agent");
     }
     return;
   }
@@ -325,12 +392,12 @@ void SessionManager::route_request(const rpc::Incoming& message) {
   changed_.insert(buffer->target.handle);
 }
 
-void SessionManager::route_notification(const rpc::Incoming& message) {
+void SessionManager::route_notification(Connection& connection, const rpc::Incoming& message) {
   if (message.method == "$/cancel_request") {
     const auto address = rpc::read<acp_v1::wire::RequestAddress>(message.params.str);
     if (!address || !address->request_id) return;
-    const auto owner = inbound_routes_.find(*address->request_id);
-    if (owner == inbound_routes_.end()) return;
+    const auto owner = connection.inbound_routes.find(*address->request_id);
+    if (owner == connection.inbound_routes.end()) return;
     auto& buffer = buffers_.at(owner->second);
     buffer.session.apply(message);
     update_routes(buffer);
@@ -339,7 +406,7 @@ void SessionManager::route_notification(const rpc::Incoming& message) {
     const auto complete = rpc::read<acp_v1::wire::ElicitationComplete>(message.params.str);
     if (!complete) return;
     for (auto& [handle, buffer] : buffers_) {
-      if (buffer.session.has_url_elicitation(complete->elicitation_id)) {
+      if (buffer.connection.get() == &connection && buffer.session.has_url_elicitation(complete->elicitation_id)) {
         buffer.session.apply(message);
         changed_.insert(handle);
         return;
@@ -349,17 +416,18 @@ void SessionManager::route_notification(const rpc::Incoming& message) {
 }
 
 void SessionManager::update_routes(Buffer& buffer) {
+  auto& connection = *buffer.connection;
   const auto handle = buffer.target.handle;
   const auto id = buffer.session.attached_id();
   if (id != buffer.remote_id) {
-    if (!buffer.remote_id.empty()) remote_routes_.erase(buffer.remote_id);
+    if (!buffer.remote_id.empty()) connection.remote_routes.erase(buffer.remote_id);
     buffer.remote_id = id;
-    if (!id.empty() && connected_) remote_routes_.try_emplace(buffer.remote_id, handle);
+    if (!id.empty() && connection.active) connection.remote_routes.try_emplace(buffer.remote_id, handle);
   }
   auto inbound = buffer.session.inbound_requests();
   if (inbound != buffer.inbound_requests) {
-    for (const auto& request_id : buffer.inbound_requests) inbound_routes_.erase(request_id);
-    for (const auto& request_id : inbound) inbound_routes_.try_emplace(request_id, handle);
+    for (const auto& request_id : buffer.inbound_requests) connection.inbound_routes.erase(request_id);
+    for (const auto& request_id : inbound) connection.inbound_routes.try_emplace(request_id, handle);
     buffer.inbound_requests = std::move(inbound);
   }
 }
@@ -368,7 +436,8 @@ void SessionManager::command_applied(SessionHandle handle) {
   const auto found = buffers_.find(handle);
   if (found == buffers_.end()) return;
   auto& buffer = found->second;
-  if (!opening_ && buffer.session.opening()) opening_ = handle;
+  auto& connection = *buffer.connection;
+  if (!connection.opening && buffer.session.opening()) connection.opening = handle;
   update_routes(buffer);
   publish(buffer);
 }
@@ -383,66 +452,74 @@ std::expected<SessionHandle, std::string> SessionManager::open(SessionTarget inv
                                                                std::optional<acp_v1::SessionInfo> saved) {
   if (!invoking.handle) {
     auto reply = dispatch([this, cwd = std::move(cwd), saved = std::move(saved)]() mutable {
-      return reserve_open(std::move(cwd), std::move(saved));
+      return reserve_open(command_, std::move(cwd), std::move(saved));
     });
     if (!reply) return std::unexpected(std::move(reply.error()));
     return std::move(*reply);
   }
-  auto reply = execute(invoking, [this, cwd = std::move(cwd), saved = std::move(saved)](Buffer&) mutable {
-    return reserve_open(std::move(cwd), std::move(saved));
+  auto reply = execute(invoking, [this, cwd = std::move(cwd), saved = std::move(saved)](Buffer& buffer) mutable {
+    const auto& command = identity(command_) == buffer.identity ? command_ : buffer.connection->command;
+    return reserve_open(command, std::move(cwd), std::move(saved));
   });
   if (!reply) return std::unexpected(std::move(reply.error()));
   return std::move(*reply);
 }
 
-std::expected<SessionHandle, std::string> SessionManager::reserve_open(std::string cwd,
+std::expected<SessionHandle, std::string> SessionManager::reserve_open(const AgentCommand& command, std::string cwd,
                                                                        std::optional<acp_v1::SessionInfo> saved) {
-  if (transition_) return std::unexpected("The agent connection is changing.");
   if (saved && saved->session_id.empty()) return std::unexpected("A saved session ID is required.");
+  const auto agent = identity(command);
   if (saved) {
-    if (const auto* attached = find_remote(saved->session_id)) return attached->target.handle;
-    if (opening_) {
-      const auto candidate = buffers_.find(*opening_);
-      if (candidate != buffers_.end() && candidate->second.session.opening_id() == saved->session_id) {
-        return candidate->first;
+    for (const auto& [handle, buffer] : buffers_) {
+      if (buffer.identity != agent || buffer.connection->catalog_only) continue;
+      const auto id = buffer.session.attached_id().empty() ? buffer.session.opening_id() : buffer.session.attached_id();
+      if (id == saved->session_id && (saved->cwd.empty() || saved->cwd == buffer.session.cwd())) return handle;
+    }
+    for (const auto& [generation, candidate] : connections_) {
+      if (candidate->identity != agent) continue;
+      for (const auto& queued : candidate->pending_opens) {
+        if (queued.saved && queued.saved->session_id == saved->session_id && queued.saved->cwd == saved->cwd) {
+          return queued.handle;
+        }
       }
     }
-    for (const auto& queued : pending_opens_) {
-      if (queued.saved && queued.saved->session_id == saved->session_id) return queued.handle;
-    }
   }
+  auto connection = command.connection_mode == ConnectionMode::Shared ? find_shared_connection(agent) : nullptr;
+  if (connection && connection->transition) return std::unexpected("The agent connection is changing.");
+  const bool initialize = !connection;
+  if (!connection) connection = make_connection(command);
   const auto handle = next_handle();
-  auto [entry, inserted] = buffers_.try_emplace(handle, SessionTarget{handle, generation_}, connection_, std::move(cwd),
-                                                std::string{}, command_);
-  if (!connected_) {
-    stop_transport();
-    connection_.select_protocol(prefer_v2_);
+  const auto entry = buffers_.try_emplace(handle, handle, connection, std::move(cwd), std::string{}).first;
+  if (initialize) {
     auto& buffer = entry->second;
-    reset_connection(buffer);
-    if (saved) buffer.session.prepare_reopen(connection_, *saved, command_.session);
+    connection->opening = handle;
+    if (saved) buffer.session.prepare_reopen(connection->protocol, *saved, connection->command.session);
+    start_transport(*connection);
     buffer.session.start(terminal_auth_);
     publish(buffer);
   } else {
-    pending_opens_.push_back({handle, std::move(saved)});
+    connection->pending_opens.push_back({handle, std::move(saved)});
     publish(entry->second);
-    start_next_open();
+    start_next_open(*connection);
   }
   return handle;
 }
 
-void SessionManager::start_next_open() {
-  while (connected_ && !opening_ && !pending_opens_.empty()) {
-    auto open = std::move(pending_opens_.front());
-    pending_opens_.pop_front();
+void SessionManager::start_next_open(Connection& connection) {
+  while (connection.active && !connection.opening && !connection.pending_opens.empty()) {
+    auto open = std::move(connection.pending_opens.front());
+    connection.pending_opens.pop_front();
     auto& buffer = buffers_.at(open.handle);
-    if (open.saved && detached_ids_.erase(open.saved->session_id))
+    if (open.saved && connection.detached_ids.erase(open.saved->session_id)) {
       buffer.reopening_detached_id = open.saved->session_id;
-    if (open.retaining_buffer) buffer.session.prepare_reopen(connection_, *open.saved, command_.session);
+    }
+    if (open.retaining_buffer)
+      buffer.session.prepare_reopen(connection.protocol, *open.saved, connection.command.session);
     buffer.session.begin_open(std::move(open.saved));
     if (buffer.session.opening()) {
-      opening_ = open.handle;
+      connection.opening = open.handle;
     } else if (buffer.reopening_detached_id) {
-      detached_ids_.insert(*buffer.reopening_detached_id);
+      connection.detached_ids.insert(*buffer.reopening_detached_id);
       buffer.reopening_detached_id.reset();
     }
     publish(buffer);
@@ -450,28 +527,32 @@ void SessionManager::start_next_open() {
 }
 
 void SessionManager::run() {
-  bool more = false;
   for (;;) {
     std::function<void()> operation;
-    bool transport_ready;
+    std::optional<ConnectionGeneration> transport;
     {
       std::unique_lock lock(queue_mutex_);
-      work_.wait(lock, [&] { return stopping_ || more || transport_pending_ || !queue_.empty(); });
+      work_.wait(lock, [&] { return stopping_ || !transport_pending_.empty() || !queue_.empty(); });
       if (queue_.empty() && stopping_) break;
-      transport_ready = std::exchange(transport_pending_, false) || more;
+      if (!transport_pending_.empty()) {
+        transport = transport_pending_.front();
+        transport_pending_.pop_front();
+        queued_transport_.erase(*transport);
+      }
       if (!queue_.empty()) {
         operation = std::move(queue_.front());
         queue_.pop_front();
       }
     }
-    more = transport_ready && drain();
+    if (transport) drain(*transport);
     if (operation) operation();
   }
-  stop_transport();
+  for (const auto& [generation, connection] : std::exchange(connections_, {})) stop_transport(*connection);
 }
 
 void SessionManager::publish(Buffer& buffer) {
-  Publication next{.snapshot = std::make_shared<SessionSnapshot>(buffer.target, ++revision_, buffer.session),
+  Publication next{.snapshot = std::make_shared<SessionSnapshot>(buffer.target, ++revision_, buffer.session,
+                                                                 buffer.connection->catalog_only),
                    .events = buffer.session.take_events(),
                    .reset_transcript = std::exchange(buffer.transcript_epoch, buffer.session.transcript_epoch()) !=
                                        buffer.session.transcript_epoch(),

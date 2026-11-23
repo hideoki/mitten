@@ -61,12 +61,14 @@ void check_syscall(int result, const char* operation) {
   }
 }
 
-void log_frame(int fd, std::string_view direction, std::string_view frame) {
+void log_frame(int fd, std::string_view prefix, std::string_view direction, std::string_view frame) {
   if (fd == -1 || frame.empty()) return;
 
   std::string record;
-  record.reserve(direction.size() + frame.size() + 1);
-  record.append(direction).append(frame).push_back('\n');
+  record.reserve(prefix.size() + direction.size() + frame.size() + 1);
+  record.append(prefix).append(direction).append(frame).push_back('\n');
+  static std::mutex log_mutex;
+  std::lock_guard lock(log_mutex);
   std::string_view remaining = record;
   while (!remaining.empty()) {
     const auto count = write(fd, remaining.data(), remaining.size());
@@ -290,8 +292,10 @@ std::expected<void, std::string> run_interactive_command(AgentCommand command, s
   }
 }
 
-StdioTransport::StdioTransport(AgentCommand command, std::function<void()> wake_ui, std::string protocol_log_path)
+StdioTransport::StdioTransport(AgentCommand command, std::function<void()> wake_ui, std::string protocol_log_path,
+                               std::uint64_t generation)
     : wake_ui_(std::move(wake_ui)),
+      log_prefix_(generation ? "[" + std::to_string(generation) + "] " : std::string{}),
       worker_([this, command = std::move(command), path = std::move(protocol_log_path)](std::stop_token stop) mutable {
         try {
           run(stop, std::move(command), path);
@@ -347,7 +351,7 @@ bool StdioTransport::receive(std::string_view bytes, std::string& partial, int p
     if (newline == std::string_view::npos) {
       break;
     }
-    log_frame(protocol_log, "<- ", partial);
+    log_frame(protocol_log, log_prefix_, "<- ", partial);
     bytes.remove_prefix(newline + 1);
 
     std::lock_guard lock(mutex_);
@@ -507,7 +511,7 @@ void StdioTransport::run(std::stop_token stop, AgentCommand command, const std::
       if (count > 0) {
         written += static_cast<std::size_t>(count);
         if (written == frame.size()) {
-          log_frame(protocol_log.get(), "-> ", std::string_view(frame).substr(0, frame.size() - 1));
+          log_frame(protocol_log.get(), log_prefix_, "-> ", std::string_view(frame).substr(0, frame.size() - 1));
           frame.clear();
         }
       } else if (count < 0 && errno != EINTR && errno != EAGAIN) {

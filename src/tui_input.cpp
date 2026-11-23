@@ -105,7 +105,7 @@ void Tui::handle_sessions(const Event& event) {
   if (browser.confirm_delete) {
     if (event == Event::Character('y')) {
       browser.confirm_delete = false;
-      auto result = manager_.delete_history(client_->target(), browser.entries[browser.selected].session_id);
+      auto result = manager_.delete_history(browser.target, browser.entries[browser.selected].session_id);
       browser.deleting = result.value_or(false);
       if (!result) say(std::move(result.error()));
     } else if (event == Event::Escape || event == Event::CtrlC || event == Event::Character('n')) {
@@ -114,7 +114,7 @@ void Tui::handle_sessions(const Event& event) {
     return;
   }
   if (event == Event::Escape || event == Event::CtrlC) {
-    session_browser_.reset();
+    dismiss_catalog();
     return;
   }
   if (browser.waiting || browser.deleting) {
@@ -122,14 +122,17 @@ void Tui::handle_sessions(const Event& event) {
   }
   if (event == Event::Tab) {
     const bool all = !browser.all;
-    if (session_command<&acp_v1::Session::list_sessions>(all, std::nullopt)) {
-      session_browser_.emplace();
-      session_browser_->all = all;
+    if (query_catalog(all)) {
+      browser.all = all;
+      browser.entries.clear();
+      browser.next_cursor.reset();
+      browser.selected = 0;
+      browser.waiting = true;
     }
     return;
   }
   if (event == Event::Character('n') && browser.next_cursor) {
-    browser.waiting = session_command<&acp_v1::Session::list_sessions>(browser.all, browser.next_cursor);
+    browser.waiting = query_catalog(browser.all, browser.next_cursor);
     return;
   }
   if (browser.entries.empty()) {
@@ -140,9 +143,10 @@ void Tui::handle_sessions(const Event& event) {
   if (event == Event::Return) {
     const auto all = browser.all;
     auto saved = browser.entries[browser.selected];
-    session_browser_.reset();
+    dismiss_catalog();
     open_saved(std::move(saved), all);
-  } else if (client_->can_delete_sessions() && (event == Event::Character('d') || event == Event::Delete)) {
+  } else if ((browser.snapshot && browser.snapshot->can_delete_sessions()) &&
+             (event == Event::Character('d') || event == Event::Delete)) {
     browser.confirm_delete = true;
   }
 }

@@ -32,11 +32,14 @@ struct SessionOptions {
   AgentSettings agent_settings{};
 };
 
+enum class ConnectionMode { Shared, PerSession };
+
 struct AgentCommand {
   std::vector<std::string> argv;
   NamedValues env;
   SessionOptions session{};
   std::optional<std::string> preset_name{};
+  ConnectionMode connection_mode = ConnectionMode::Shared;
 };
 
 enum class SpinnerType { Braille, Line, Circle };

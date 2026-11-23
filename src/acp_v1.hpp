@@ -52,10 +52,15 @@ public:
   bool owns_subagent(std::string_view id) const;
   void report(std::string text);
   void start(bool terminal_auth = false);
+  void start_catalog(bool terminal_auth) {
+    session_closed_ = true;
+    start(terminal_auth);
+  }
+  void bind_connection(AgentConnection& connection) { connection_ = &connection; }
   bool needs_v1_fallback() const { return connection_->needs_v1_fallback(); }
   void start_v1_fallback();
   int protocol_version() const { return use_v2() ? 2 : 1; }
-  std::optional<std::string> reconnect_after_terminal_authentication();
+  std::optional<std::string> reconnect_after_terminal_authentication(AgentConnection* replacement = nullptr);
   bool can_submit() const;
   bool can_cancel() const;
   bool submit(std::string prompt, std::span<const Content> attachments = {});
@@ -69,7 +74,7 @@ public:
   bool cancel_activity(const ActivityId& activity);
   void authenticate(std::string_view method);
   void logout();
-  bool list_sessions(bool all, const std::optional<std::string>& cursor = {});
+  bool list_sessions(bool all, const std::optional<std::string>& cursor = {}, std::string_view directory = {});
   bool list_recent_sessions();
   bool catalog_pending() const { return pending_catalog_.has_value(); }
   std::optional<std::vector<SessionInfo>> take_recent_sessions();

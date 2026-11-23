@@ -212,7 +212,10 @@ Element Tui::render_sessions(int width) const {
   }
   rows.push_back({browser.all ? "Sessions · all directories" : "Sessions · current directory", ACCENT, true});
   if (browser.entries.empty()) {
-    rows.push_back({browser.waiting ? "Loading sessions…" : "No sessions found", MUTED});
+    rows.push_back({!browser.error.empty() ? fit_head(display_text(browser.error, false), width)
+                    : browser.waiting      ? "Loading sessions…"
+                                           : "No sessions found",
+                    MUTED});
   }
   const auto& metadata = client_->session_metadata();
   for (const auto& entry : browser.entries) {
@@ -392,7 +395,8 @@ std::string Tui::view_hint(bool palette) {
     const auto& browser = *session_browser_;
     if (browser.confirm_delete) return "y remove · n/Esc keep";
     if (browser.deleting) return "Removing session…";
-    const bool can_delete = !browser.waiting && !browser.entries.empty() && client_->can_delete_sessions();
+    const bool can_delete =
+        !browser.waiting && !browser.entries.empty() && browser.snapshot && browser.snapshot->can_delete_sessions();
     return std::string("↑/↓ select · Enter open · Tab scope") + (browser.next_cursor ? " · n more" : "") +
            (can_delete ? " · d remove" : "") + " · Esc close";
   }

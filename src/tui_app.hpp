@@ -46,12 +46,17 @@ private:
   };
 
   struct SessionBrowser {
+    SessionTarget target;
+    std::string cwd;
+    std::shared_ptr<const SessionSnapshot> snapshot{};
+    bool requested = false;
+    std::string error{};
     bool all = false;
     bool waiting = true;
     bool confirm_delete = false;
     bool deleting = false;
-    std::vector<acp_v1::SessionInfo> entries;
-    std::optional<std::string> next_cursor;
+    std::vector<acp_v1::SessionInfo> entries{};
+    std::optional<std::string> next_cursor{};
     int selected = 0;
   };
 
@@ -129,6 +134,7 @@ private:
 
   struct AuthReview {
     acp_v1::AuthMethod method;
+    AgentCommand command;
     int top = 0;
     int bottom = 0;
     bool reviewed = false;
@@ -177,6 +183,9 @@ private:
   ftxui::Element render_buffers(int width);
   void open_saved(acp_v1::SessionInfo session, bool all);
   void finish_directory(FormEditor& editor, FormAction action);
+  void show_catalog();
+  void dismiss_catalog();
+  bool query_catalog(bool all, const std::optional<std::string>& cursor = {});
   void update_session_browser(SessionManager::Publication& publication);
 
   template <auto Method, class... Args>

@@ -120,6 +120,35 @@ TEST_F(AgentConfig, ReportsInvalidSpinnerValuesWithoutEchoingThem) {
   EXPECT_TRUE(load_agent_preset(directory, "demo"));
 }
 
+TEST_F(AgentConfig, ParsesConnectionModesAndRejectsInvalidValues) {
+  write(R"(
+agents:
+  default:
+    command: example-agent
+  shared:
+    command: example-agent
+    connection-mode: shared
+  dedicated:
+    command: example-agent
+    connection-mode: per-session
+  invalid:
+    command: example-agent
+    connection-mode: automatic
+)",
+        "config.yml");
+  for (const auto name : {"default", "shared"}) {
+    auto command = load_agent_preset(directory, name);
+    ASSERT_TRUE(command);
+    EXPECT_EQ(command->connection_mode, ConnectionMode::Shared);
+  }
+  auto dedicated = load_agent_preset(directory, "dedicated");
+  ASSERT_TRUE(dedicated);
+  EXPECT_EQ(dedicated->connection_mode, ConnectionMode::PerSession);
+  const auto invalid = load_agent_preset(directory, "invalid");
+  ASSERT_FALSE(invalid);
+  EXPECT_NE(invalid.error().find("connection-mode"), std::string::npos);
+}
+
 TEST_F(AgentConfig, UsesDefaultKeybindingsWithoutAFile) {
   const auto bindings = tui::load_keybindings(directory);
   ASSERT_TRUE(bindings) << bindings.error();

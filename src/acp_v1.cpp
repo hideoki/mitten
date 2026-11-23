@@ -281,7 +281,8 @@ void Session::reject_open(std::string reason) {
   }
 }
 
-std::optional<std::string> Session::reconnect_after_terminal_authentication() {
+std::optional<std::string> Session::reconnect_after_terminal_authentication(AgentConnection* replacement) {
+  const bool terminal_auth = connection_->terminal_auth();
   if (!retry_session_setup_ && !session_id_.empty() && can_reopen_sessions()) {
     load_target_ = SessionInfo{session_id_, cwd_, session_metadata_.title, session_metadata_.updated_at};
   }
@@ -299,7 +300,8 @@ std::optional<std::string> Session::reconnect_after_terminal_authentication() {
   early_updates_ = {};
   state_ = State::Starting;
   status_ = "Initializing ACP v1";
-  start(connection_->terminal_auth());
+  if (replacement) connection_ = replacement;
+  start(terminal_auth);
   if (session_closed_) return std::nullopt;
   return load_target_ ? load_target_->session_id : std::string{};
 }
@@ -338,7 +340,7 @@ std::string_view Session::reopen_method() const {
   return connection_->capabilities().load ? "session/load" : "session/resume";
 }
 
-bool Session::list_sessions(bool all, const std::optional<std::string>& cursor) {
+bool Session::list_sessions(bool all, const std::optional<std::string>& cursor, std::string_view directory) {
   if (!connection_->capabilities().list) {
     report("This agent does not support listing sessions.");
     return false;
@@ -348,7 +350,7 @@ bool Session::list_sessions(bool all, const std::optional<std::string>& cursor) 
     report("Wait until the agent is ready to list sessions.");
     return false;
   }
-  const auto cwd = all ? std::nullopt : std::optional<std::string_view>{cwd_};
+  const auto cwd = all ? std::nullopt : std::optional<std::string_view>{directory.empty() ? cwd_ : directory};
   if (!request("session/list", ListSessionsParams{cwd, cursor}, pending_catalog_)) {
     transport_error();
     return false;

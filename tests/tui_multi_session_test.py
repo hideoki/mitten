@@ -1,15 +1,18 @@
+import errno
 import json
 import os
 from pathlib import Path
 import pty
+import re
 import select
 import signal
 import sys
 from tempfile import TemporaryDirectory
+import threading
 import time
 
 sys.dont_write_bytecode = True
-from tui_spinner_test import get_output, set_size
+from tui_spinner_test import set_size
 
 
 FIRST = "first"
@@ -138,10 +141,12 @@ def agent():
                                                   "title": titles[value]} for folder, value in ids.items()]})
                 elif method in {"session/new", "session/load", "session/resume"}:
                     if mode == "per-session" and sessions:
-                        send({"id": request["id"], "error": {"code": -32000, "message": "One session per child"}})
+                        send({"id": request["id"], "error": {"code": -32010, "message": "One session per child"}})
                         continue
                     session = params.get("sessionId") or ids[Path(params["cwd"]).name]
-                    if session == "C" and (root / "delay-load").exists():
+                    if session == "C" and (root / "fail-open").exists():
+                        send({"id": request["id"], "error": {"code": -32010, "message": "Opening C refused"}})
+                    elif session == "C" and (root / "delay-load").exists():
                         load = request
                     else:
                         open_session(request, session)
@@ -197,7 +202,7 @@ def edit(file):
 
 
 class Terminal:
-    def __init__(self, executable, root, *, preset=False, resume=False, version=1, mode="shared"):
+    def __init__(self, executable, root, *, preset=False, resume=False, version=1, mode="shared", log=False):
         self.root = root
         config = root / "mitten"
         config.mkdir(exist_ok=True)
@@ -210,15 +215,48 @@ class Terminal:
             argv = [executable, "--acp-version", str(version)]
             if resume:
                 argv += ["--resume", "A"]
+            if log:
+                argv += ["--protocol-log", str(root / "protocol.log")]
             argv += ["fixture"] if preset else ["--", sys.executable, TEST_PATH, "--agent"]
             os.execve(executable, argv, env)
         self.pid = child
+        self.changed = threading.Condition()
+        self.output = bytearray()
+        self.eof = False
+        self.reader = threading.Thread(target=self.read_output, daemon=True)
+        self.reader.start()
+
+    def read_output(self):
+        try:
+            while data := os.read(self.fd, 65536):
+                with self.changed:
+                    self.output.extend(data)
+                    self.changed.notify_all()
+        except OSError as error:
+            if error.errno not in {errno.EIO, errno.EBADF}:
+                raise
+        finally:
+            with self.changed:
+                self.eof = True
+                self.changed.notify_all()
 
     def send(self, data):
         os.write(self.fd, data)
 
     def wait(self, marker):
-        return get_output(self.fd, 6, marker.encode())
+        needle = marker.encode()
+        deadline = time.monotonic() + 6
+        with self.changed:
+            while True:
+                start = self.output.find(needle)
+                end = self.output.find(b"\0", start + len(needle)) if start >= 0 else -1
+                if end >= 0:
+                    frame = bytes(self.output[:end + 1])
+                    del self.output[:end + 1]
+                    return frame
+                remaining = deadline - time.monotonic()
+                assert remaining > 0 and not self.eof, f"Missing {marker!r} in {self.output[-3000:]!r}"
+                self.changed.wait(remaining)
 
     def cmd(self, command):
         self.send(b"\x1bx" + command.encode() + b"\r")
@@ -247,6 +285,7 @@ class Terminal:
                 pass
             os.waitpid(self.pid, 0)
         os.close(self.fd)
+        self.reader.join(timeout=1)
 
 
 def setup(root):
@@ -286,9 +325,9 @@ def shared_tui(executable):
             tty.send(b"\r")
             time.sleep(0.1)
             assert not any(e.get("id") == "replacement-a" for e in records(root))
-            tty.send(b"\x0e")
+            tty.send(b"\t")
             tty.wait("Allow once")
-            tty.send(b"\r")
+            tty.send(b"\x1b[13u")
             try:
                 eventually(lambda: any(e.get("id") == "replacement-a" and
                                        e.get("result", {}).get("outcome", {}).get("optionId") == "allow-a"
@@ -365,11 +404,145 @@ def overrides_and_empty(executable):
             tty.cleanup()
 
 
+def write_preset(root, mode):
+    config = root / "mitten" / "config.yml"
+    editor = json.dumps([sys.executable, TEST_PATH, "--edit"])
+    args = json.dumps([TEST_PATH, "--agent"])
+    config.write_text(f"""editor: {editor}
+agents:
+  fixture:
+    command: {json.dumps(sys.executable)}
+    args: {args}
+    connection-mode: {mode}
+""", encoding="utf-8")
+
+
+def exited(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return True
+    return False
+
+
+def dedicated_tui(executable):
+    with TemporaryDirectory(prefix="mitten-dedicated-") as temporary:
+        root = Path(temporary).resolve()
+        setup(root)
+        write_preset(root, "per-session")
+        tty = Terminal(executable, root, preset=True, mode="per-session", log=True)
+        try:
+            tty.wait("Ready")
+            tty.send(b"Start A\r")
+            tty.wait("Job A started")
+            first = watch(root, "session/prompt", lambda e: e["params"]["sessionId"] == "A")
+            tty.cmd("new-session ../second folder")
+            tty.wait("second folder")
+            tty.send(b"Start B\r")
+            tty.wait("Job B started")
+            second = watch(root, "session/prompt", lambda e: e["params"]["sessionId"] == "B")
+            assert first["pid"] != second["pid"], records(root)
+            assert not any(e.get("method") == "mock/finished" for e in records(root))
+            assert not exited(first["pid"]) and not exited(second["pid"])
+            assert watch(root, "session/new", lambda e: e["pid"] == first["pid"])["params"]["cwd"] == str(root / FIRST)
+            assert watch(root, "session/new", lambda e: e["pid"] == second["pid"])["params"]["cwd"] == str(root / SECOND)
+
+            os.kill(first["pid"], signal.SIGTERM)
+            tty.switch(b"\x1b[A")
+            tty.wait("Disconnected")
+            tty.cmd("restart-agent")
+            tty.wait("Replayed A")
+            replacement = watch(root, "session/load", lambda e: e["params"]["sessionId"] == "A")
+            assert replacement["pid"] not in {first["pid"], second["pid"]}, records(root)
+            eventually(lambda: exited(first["pid"]))
+            assert not exited(second["pid"])
+            (root / "complete-b").touch()
+            watch(root, "mock/finished", lambda e: e["session"] == "B")
+            tty.switch(b"\x1b[B")
+            tty.wait("Job B completed")
+
+            tty.send(b"\x18\x06")
+            tty.wait("First workspace")
+            tty.send(b"\r")
+            tty.wait("Replayed A")
+            assert len([e for e in records(root) if e.get("method") == "session/load"]) == 1
+
+            (root / "fail-open").touch()
+            tty.cmd("new-session ../saved folder")
+            failed = watch(root, "session/new", lambda e: e["params"]["cwd"] == str(root / SAVED))
+            eventually(lambda: exited(failed["pid"]))
+            tty.wait("Could not open the session")
+            assert len([e for e in records(root) if e.get("method") == "session/new" and
+                        e["params"]["cwd"] == str(root / SAVED)]) == 1
+
+            tty.send(b"\x18b")
+            tty.wait("Open buffers")
+            tty.send(b"\x1b[B\x1b[B\x18k")
+            tty.send(b"\x07")
+            tty.send(b"\x18k")
+            eventually(lambda: exited(replacement["pid"]))
+            tty.wait("Job B completed")
+            tty.send(b"\x18k")
+            tty.wait("No open sessions")
+            eventually(lambda: exited(second["pid"]))
+
+            tty.send(b"\x18\x06")
+            tty.wait("Saved workspace")
+            catalog = watch(root, "session/list", lambda e: e["pid"] not in
+                            {first["pid"], second["pid"], replacement["pid"], failed["pid"]})
+            assert not any(e["pid"] == catalog["pid"] and e.get("method") in
+                           {"session/new", "session/load", "session/resume"} for e in records(root))
+            tty.send(b"\x07")
+            tty.wait("No open sessions")
+            eventually(lambda: exited(catalog["pid"]))
+            previous_pids = {e["pid"] for e in records(root) if e.get("method") == "initialize"}
+            tty.cmd("new-session")
+            tty.wait("Ready")
+            final_child = watch(root, "session/new", lambda e: e["pid"] not in previous_pids)
+            tty.close()
+            eventually(lambda: exited(final_child["pid"]))
+
+            generation_by_directory = {}
+            for record_line in (root / "protocol.log").read_text().splitlines():
+                match = re.fullmatch(r"\[(\d+)\] (->|<-) (.+)", record_line)
+                assert match, record_line
+                generation, direction, payload = match.groups()
+                message = json.loads(payload)
+                if direction == "->" and message.get("method") == "session/new":
+                    generation_by_directory[message["params"]["cwd"]] = generation
+            assert generation_by_directory[str(root / FIRST)] != generation_by_directory[str(root / SECOND)]
+            assert len(generation_by_directory) == 3
+            assert all(exited(event["pid"]) for event in records(root) if event.get("method") == "initialize")
+        finally:
+            tty.cleanup()
+
+
+def shared_rejection(executable):
+    with TemporaryDirectory(prefix="mitten-shared-rejection-") as temporary:
+        root = Path(temporary).resolve()
+        setup(root)
+        write_preset(root, "shared")
+        tty = Terminal(executable, root, preset=True, mode="per-session")
+        try:
+            tty.wait("Ready")
+            tty.cmd("new-session ../second folder")
+            tty.wait("Could not open the session")
+            opens = [e for e in records(root) if e.get("method") == "session/new"]
+            assert len(opens) == 2 and opens[0]["pid"] == opens[1]["pid"], opens
+            assert len([e for e in records(root) if e.get("method") == "initialize"]) == 1
+            tty.close()
+        finally:
+            tty.cleanup()
+
+
 if __name__ == "__main__":
     if sys.argv[1] == "--agent":
         agent()
     elif sys.argv[1] == "--edit":
         edit(sys.argv[2])
+    elif len(sys.argv) > 2 and sys.argv[2] == "dedicated":
+        dedicated_tui(sys.argv[1])
+        shared_rejection(sys.argv[1])
     else:
         shared_tui(sys.argv[1])
         overrides_and_empty(sys.argv[1])

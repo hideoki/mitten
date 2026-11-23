@@ -54,7 +54,12 @@ void Tui::authenticate(std::string_view id) {
   } else if (!valid_terminal_method(*method)) {
     say("The agent provided invalid terminal sign-in arguments or environment variables.");
   } else {
-    view_->auth_review = AuthReview{*method};
+    auto command = manager_.connection_command(client_->target());
+    if (!command || command->argv.empty()) {
+      say("The session connection changed.");
+      return;
+    }
+    view_->auth_review = AuthReview{*method, std::move(*command)};
   }
 }
 
@@ -70,7 +75,7 @@ void Tui::handle_auth_review(const ftxui::Event& event) {
   }
   if (event != Event::Character('y') || !review.reviewed) return;
 
-  AgentCommand command{command_.argv, command_.env};
+  AgentCommand command{review.command.argv, review.command.env};
   if (const auto& args = review.method.args) {
     command.argv.insert(command.argv.end(), args->begin(), args->end());
   }
@@ -104,7 +109,7 @@ ftxui::Element Tui::render_auth_review(int width) {
   std::vector<Row> rows;
   wrap(rows, "Run terminal sign-in for " + review.method.name, width, ACCENT, true);
   if (review.method.description) wrap(rows, *review.method.description, width);
-  wrap(rows, json_string(command_.argv.front()), width, ftxui::Color::Default, false, "Program  ");
+  wrap(rows, json_string(review.command.argv.front()), width, ftxui::Color::Default, false, "Program  ");
   if (review.method.args && !review.method.args->empty()) {
     rows.push_back({"Additional arguments", ACCENT, true});
     for (const auto& arg : *review.method.args) wrap(rows, json_string(arg), width);

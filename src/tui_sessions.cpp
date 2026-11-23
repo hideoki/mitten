@@ -37,7 +37,7 @@ void Tui::select_buffer(SessionHandle handle) {
   palette_open_ = false;
   pending_key_.clear();
   help_view_.reset();
-  session_browser_.reset();
+  dismiss_catalog();
   close_confirmation_.reset();
   update_config_browser();
   git_branch_status_.set_directory(client_->cwd(), active_handle_);
@@ -81,10 +81,13 @@ void Tui::apply_publication(BufferView& view, SessionManager::Publication& publi
 
 void Tui::update() {
   auto publications = manager_.read_all();
-  for (auto& [handle, publication] : publications) apply_publication(views_[handle], publication);
+  for (auto& [handle, publication] : publications) {
+    if (!publication.snapshot->catalog_only()) apply_publication(views_[handle], publication);
+  }
   if (active_handle_ && !publications.contains(active_handle_)) {
     SessionHandle recent = 0;
     for (const auto& [handle, publication] : publications) {
+      if (publication.snapshot->catalog_only()) continue;
       if (!recent || views_.at(handle).visited > views_.at(recent).visited) recent = handle;
     }
     select_buffer(recent);
@@ -119,9 +122,15 @@ void Tui::update() {
   if (changed) update_config_browser();
   git_branch_status_.set_directory(client_->cwd(), active_handle_);
 
+  if (session_browser_) {
+    if (const auto catalog = publications.find(session_browser_->target.handle); catalog != publications.end()) {
+      update_session_browser(catalog->second);
+    } else {
+      dismiss_catalog();
+    }
+  }
   const auto active = publications.find(active_handle_);
   if (active != publications.end()) {
-    update_session_browser(active->second);
     update_welcome(std::move(active->second.recent_sessions));
   }
 }
@@ -148,8 +157,8 @@ Tui::DirectoryEditor::DirectoryEditor(acp_v1::SessionInfo entry)
 
 void Tui::open_saved(acp_v1::SessionInfo session, bool all) {
   for (const auto& [handle, buffer] : views_) {
-    if (handle && buffer.snapshot->target().generation == client_->target().generation &&
-        buffer.snapshot->session_id() == session.session_id && buffer.snapshot->state() != State::Failed) {
+    if (handle && session.cwd.empty() && buffer.snapshot->session_id() == session.session_id &&
+        buffer.snapshot->state() != State::Failed) {
       select_buffer(handle);
       return;
     }
@@ -197,9 +206,78 @@ void Tui::reopen_buffer() {
   }
 }
 
+void Tui::show_catalog() {
+  ++navigation_sequence_;
+  buffer_picker_.reset();
+  dismiss_catalog();
+  auto target = manager_.open_catalog(client_->target(), std::string(client_->cwd()));
+  if (!target) {
+    say(std::move(target.error()));
+    return;
+  }
+  session_browser_.emplace(SessionBrowser{*target, std::string(client_->cwd())});
+}
+
+void Tui::dismiss_catalog() {
+  if (session_browser_) {
+    manager_.close_catalog(session_browser_->target);
+    session_browser_.reset();
+  }
+}
+
+bool Tui::query_catalog(bool all, const std::optional<std::string>& cursor) {
+  auto& browser = *session_browser_;
+  const auto result = manager_.command(
+      browser.target, [&](acp_v1::Session& session) { return session.list_sessions(all, cursor, browser.cwd); });
+  if (!result || !*result) {
+    browser.error = result ? "The agent could not list sessions." : result.error();
+    return false;
+  }
+  browser.error.clear();
+  return true;
+}
+
+void Tui::update_session_browser(SessionManager::Publication& publication) {
+  auto& browser = *session_browser_;
+  browser.snapshot = publication.snapshot;
+  browser.target = publication.snapshot->target();
+  const auto state = publication.snapshot->state();
+  if (state == State::Failed || state == State::AuthenticationRequired) {
+    browser.waiting = false;
+    browser.error = std::string(publication.snapshot->status());
+    return;
+  }
+  if (!browser.requested) {
+    if (state == State::Starting || state == State::CreatingSession || state == State::LoadingSession) return;
+    browser.requested = true;
+    browser.waiting = query_catalog(browser.all);
+    return;
+  }
+  if (browser.deleting && state != State::DeletingSession) {
+    if (publication.deleted_session) {
+      std::erase_if(browser.entries,
+                    [&](const auto& entry) { return entry.session_id == *publication.deleted_session; });
+      browser.selected = std::clamp(browser.selected, 0, std::max(0, static_cast<int>(browser.entries.size()) - 1));
+    }
+    browser.deleting = false;
+  }
+  if (!browser.waiting || publication.snapshot->catalog_pending()) return;
+  if (auto& page = publication.session_page) {
+    for (auto& entry : page->sessions) {
+      if (!std::ranges::contains(browser.entries, entry.session_id, &acp_v1::SessionInfo::session_id)) {
+        browser.entries.push_back(std::move(entry));
+      }
+    }
+    browser.next_cursor = std::move(page->next_cursor);
+  } else if (browser.error.empty()) {
+    browser.error = "The agent did not return a session page.";
+  }
+  browser.waiting = false;
+}
+
 void Tui::show_buffers() {
   ++navigation_sequence_;
-  session_browser_.reset();
+  dismiss_catalog();
   palette_open_ = false;
   buffer_picker_ = active_handle_;
 }

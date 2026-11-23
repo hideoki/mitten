@@ -18,7 +18,7 @@ struct SessionTarget {
 class SessionSnapshot {
 public:
   explicit SessionSnapshot(std::string cwd);
-  SessionSnapshot(SessionTarget target, std::uint64_t revision, const acp_v1::Session& session);
+  SessionSnapshot(SessionTarget target, std::uint64_t revision, const acp_v1::Session& session, bool catalog_only);
 
   SessionTarget target() const { return target_; }
   std::uint64_t revision() const { return revision_; }
@@ -28,6 +28,7 @@ public:
   std::string_view agent() const { return agent_; }
   std::string_view session_id() const { return session_id_; }
   int protocol_version() const { return protocol_version_; }
+  bool catalog_only() const { return catalog_only_; }
   bool catalog_pending() const { return catalog_pending_; }
   bool can_submit() const { return can_submit_; }
   bool can_cancel() const { return can_cancel_; }
@@ -67,6 +68,7 @@ private:
   std::string agent_;
   std::string session_id_;
   int protocol_version_ = 1;
+  bool catalog_only_ = false;
   bool catalog_pending_ = false;
   bool can_submit_ = false;
   bool can_cancel_ = false;
@@ -126,6 +128,9 @@ public:
   std::expected<SessionHandle, std::string> restart(SessionTarget target, AgentCommand command, std::string resume_id,
                                                     bool terminal_auth);
   std::expected<void, std::string> close(SessionTarget target);
+  std::expected<SessionTarget, std::string> open_catalog(SessionTarget invoking, std::string cwd);
+  void close_catalog(SessionTarget target);
+  std::expected<AgentCommand, std::string> connection_command(SessionTarget target);
   std::expected<bool, std::string> delete_history(SessionTarget target, std::string id);
   std::expected<void, std::string> reopen(SessionTarget target, bool terminal_auth = false);
   std::expected<void, std::string> begin_terminal_auth(SessionTarget target);
@@ -149,11 +154,34 @@ private:
     TransitionKind kind;
   };
 
+  struct Open {
+    SessionHandle handle;
+    std::optional<acp_v1::SessionInfo> saved;
+    bool retaining_buffer = false;
+  };
+
+  struct Connection {
+    Connection(ConnectionGeneration generation, AgentCommand command, bool prefer_v2, bool catalog_only);
+
+    ConnectionGeneration generation;
+    AgentCommand command;
+    AgentIdentity identity;
+    acp_v1::AgentConnection protocol;
+    bool catalog_only;
+    bool active = false;
+    std::map<std::string, SessionHandle, std::less<>> remote_routes;
+    std::map<rpc::Id, SessionHandle> inbound_routes;
+    std::set<std::string, std::less<>> detached_ids;
+    std::optional<Transition> transition;
+    std::deque<Open> pending_opens;
+    std::optional<SessionHandle> opening;
+  };
+
   struct Buffer {
-    Buffer(SessionTarget target, acp_v1::AgentConnection& connection, std::string cwd, std::string resume_id,
-           const AgentCommand& command);
+    Buffer(SessionHandle handle, std::shared_ptr<Connection> connection, std::string cwd, std::string resume_id);
 
     SessionTarget target;
+    std::shared_ptr<Connection> connection;
     acp_v1::Session session;
     std::uint64_t transcript_epoch = 0;
     AgentIdentity identity;
@@ -162,12 +190,6 @@ private:
     std::optional<bool> reset_after_open;
     std::string remote_id;
     std::vector<rpc::Id> inbound_requests;
-  };
-
-  struct Open {
-    SessionHandle handle;
-    std::optional<acp_v1::SessionInfo> saved;
-    bool retaining_buffer = false;
   };
 
   template <class F>
@@ -180,7 +202,8 @@ private:
       if (entry == buffers_.end() || target != entry->second.target) {
         return std::unexpected("The session connection changed.");
       }
-      if (transition_ && (!transition_command || transition_->owner != target.handle)) {
+      const auto& transition = entry->second.connection->transition;
+      if (transition && (!transition_command || transition->owner != target.handle)) {
         return std::unexpected("The agent connection is changing.");
       }
       auto& buffer = entry->second;
@@ -212,46 +235,42 @@ private:
 
   bool post(std::function<void()> operation);
   void run();
-  void start_transport();
-  void wake_transport();
+  std::shared_ptr<Connection> make_connection(const AgentCommand& command, bool catalog_only = false);
+  std::shared_ptr<Connection> find_shared_connection(const AgentIdentity& agent) const;
+  void start_transport(Connection& connection);
+  void wake_transport(ConnectionGeneration generation);
   void publish(Buffer& buffer);
   void notify_subscriber();
-  void stop_transport();
-  bool drain();
-  void apply_batch(StdioTransport::Batch& batch);
-  void route(std::string_view line);
-  void route_response(const acp_v1::AgentConnection::PendingRpc& request, const rpc::Incoming& message);
-  void route_update(const rpc::Incoming& message);
-  void route_request(const rpc::Incoming& message);
-  void route_notification(const rpc::Incoming& message);
+  void stop_transport(Connection& connection);
+  void retire_connection(Connection& connection);
+  void drain(ConnectionGeneration generation);
+  void apply_batch(Connection& connection, StdioTransport::Batch& batch);
+  void route(Connection& connection, std::string_view line);
+  void route_response(Connection& connection, const acp_v1::AgentConnection::PendingRpc& request,
+                      const rpc::Incoming& message);
+  void route_update(Connection& connection, const rpc::Incoming& message);
+  void route_request(Connection& connection, const rpc::Incoming& message);
+  void route_notification(Connection& connection, const rpc::Incoming& message);
   void update_routes(Buffer& buffer);
   void command_applied(SessionHandle handle);
   void publish_changed();
-  void start_next_open();
-  std::expected<SessionHandle, std::string> reserve_open(std::string cwd, std::optional<acp_v1::SessionInfo> saved);
-  void disconnect(std::string reason);
+  void start_next_open(Connection& connection);
+  std::expected<SessionHandle, std::string> reserve_open(const AgentCommand& command, std::string cwd,
+                                                         std::optional<acp_v1::SessionInfo> saved);
+  void disconnect(Connection& connection, std::string reason);
   void remove_buffer(SessionHandle handle);
-  std::optional<std::string> busy_buffer(SessionHandle invoking) const;
-  void report_connection(std::string text);
-  void reset_connection(Buffer& buffer);
-  Buffer* find_remote(std::string_view id);
-  Buffer& primary() { return buffers_.at(primary_handle_); }
+  std::optional<std::string> busy_buffer(const Buffer& invoking) const;
+  void report_connection(Connection& connection, std::string text);
+  void bind_buffer(Buffer& buffer, std::shared_ptr<Connection> connection);
+  Buffer* find_remote(const Connection& connection, std::string_view id);
 
   AgentCommand command_;
   const std::string protocol_log_path_;
   const bool prefer_v2_;
   const SessionHandle primary_handle_;
-  ConnectionGeneration generation_;
-  acp_v1::AgentConnection connection_;
+  std::map<ConnectionGeneration, std::shared_ptr<Connection>> connections_;
   std::map<SessionHandle, Buffer> buffers_;
-  std::map<std::string, SessionHandle, std::less<>> remote_routes_;
-  std::map<rpc::Id, SessionHandle> inbound_routes_;
-  std::set<std::string, std::less<>> detached_ids_;
-  std::optional<Transition> transition_;
   std::set<SessionHandle> changed_;
-  std::deque<Open> pending_opens_;
-  std::optional<SessionHandle> opening_;
-  bool connected_ = false;
   bool terminal_auth_ = false;
   std::uint64_t revision_ = 0;
 
@@ -263,7 +282,8 @@ private:
   std::mutex queue_mutex_;
   std::condition_variable work_;
   std::deque<std::function<void()>> queue_;
-  bool transport_pending_ = false;
+  std::deque<ConnectionGeneration> transport_pending_;
+  std::set<ConnectionGeneration> queued_transport_;
   bool stopping_ = false;
   std::thread executor_;
 };

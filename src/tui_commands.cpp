@@ -198,11 +198,7 @@ void Tui::run_local_command(std::string_view command, std::string_view argument)
   } else if (command == "reopen-session") {
     reopen_buffer();
   } else if (command == "sessions") {
-    ++navigation_sequence_;
-    buffer_picker_.reset();
-    if (session_command<&acp_v1::Session::list_sessions>(false, std::nullopt)) {
-      session_browser_.emplace();
-    }
+    show_catalog();
   } else if (command == SESSION_SETTINGS_COMMAND) {
     if (client_->state() != State::Ready) {
       say("Wait until the agent is ready to change settings.");

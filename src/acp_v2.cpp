@@ -175,7 +175,12 @@ void Session::on_v2_response(const rpc::Incoming& message) {
   pending_.reset();
 
   if (state_ == State::Starting) {
-    if (finish_negotiation(message)) open_v2_session();
+    if (finish_negotiation(message)) {
+      if (session_closed_)
+        restore_idle_state();
+      else
+        open_v2_session();
+    }
     return;
   }
 

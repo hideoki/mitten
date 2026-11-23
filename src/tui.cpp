@@ -131,36 +131,6 @@ void Tui::restart_agent(std::string_view argument) {
   command_ = std::move(*command);
 }
 
-void Tui::update_session_browser(SessionManager::Publication& publication) {
-  const auto& deleted = publication.deleted_session;
-  if (session_browser_ && session_browser_->deleting && client_->state() != State::DeletingSession) {
-    if (deleted) {
-      auto& browser = *session_browser_;
-      std::erase_if(browser.entries, [&](const auto& entry) { return entry.session_id == *deleted; });
-      browser.selected = std::clamp(browser.selected, 0, std::max(0, static_cast<int>(browser.entries.size()) - 1));
-      browser.deleting = false;
-    } else {
-      session_browser_.reset();
-    }
-  }
-  auto& page = publication.session_page;
-  if (session_browser_ && session_browser_->waiting && !client_->catalog_pending()) {
-    if (page) {
-      auto& browser = *session_browser_;
-      for (auto& entry : page->sessions) {
-        if (std::ranges::find(browser.entries, entry.session_id, &acp_v1::SessionInfo::session_id) ==
-            browser.entries.end()) {
-          browser.entries.push_back(std::move(entry));
-        }
-      }
-      browser.next_cursor = std::move(page->next_cursor);
-      browser.waiting = false;
-    } else {
-      session_browser_.reset();
-    }
-  }
-}
-
 void Tui::choose_permission(std::size_t index) {
   if (const auto sequence = client_->permission_sequence()) {
     auto result = manager_.choose_permission(client_->target(), *sequence, index);

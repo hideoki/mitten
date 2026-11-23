@@ -207,8 +207,8 @@ AgentConnection::AgentConnection(bool prefer_v2) : use_v2_(prefer_v2) {}
 AgentConnection::AgentConnection(Send send, bool prefer_v2) : send_(std::move(send)), use_v2_(prefer_v2) {}
 
 void AgentConnection::replace_transport(const AgentCommand& command, std::function<void()> notify,
-                                        const std::string& log_path) {
-  transport_.emplace(AgentCommand{command.argv, command.env}, std::move(notify), log_path);
+                                        const std::string& log_path, ConnectionGeneration generation) {
+  transport_.emplace(AgentCommand{command.argv, command.env}, std::move(notify), log_path, generation);
 }
 
 StdioTransport::Batch AgentConnection::drain(std::size_t limit) {
