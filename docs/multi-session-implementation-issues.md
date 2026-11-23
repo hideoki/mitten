@@ -98,3 +98,13 @@ Rebuilt the macOS executable and ran all 234 registered CTest cases successfully
 **Evidence.** During B's manual reopen on a shared child, the mock sent `session/request_permission` for B before exceeding the replay limit. Once B entered Failed, its published snapshot still contained the permission and the manager rejected a close of B. The request handler admits permissions addressed to the known opening ID. The overflow path cancels elicitations and retains the pending load response for routing, but leaves the permission queue intact. A user can still select an option for the abandoned operation. See [open rejection](../src/acp_v1.cpp#L283), [permission handling](../src/acp_v1_turn.cpp#L269) and [close eligibility](../src/session_manager_lifecycle.cpp#L81).
 
 **Acceptance.** Repeat the overflow regression with an outstanding permission. Verify that the agent receives one cancellation for that inbound request, the stale choice is rejected, B can be closed, and the delayed load response still releases the shared opening slot for C.
+
+## Re-review at `7b7b217`
+
+All 235 registered macOS tests passed. Issue 13's replay-overflow scenario now sends one permission cancellation, rejects the stale choice, allows close and routes the delayed load response so the next open completes. The unit suite also covers a failed cancellation write.
+
+### 14. A rejected startup load leaves its permission actionable (high)
+
+**Evidence.** In an additional ACP v1 startup-resume fixture, the agent sent a permission request for the loading session, then rejected `session/load` with error `-32603`. The session reached Failed with the permission still pending and `has_pending_work()` true. Choosing Allow then emitted a JSON-RPC reply with `outcome: selected` and `optionId: allow` for that request. The initial load has an empty attached ID and does not set `restoring_`, so the error handler sets Failed directly and skips permission cleanup. In shared mode the child can remain connected, and the pending-work check blocks closing the failed buffer. See [load error handling](../src/acp_v1.cpp#L861) and [buffer close](../src/session_manager_lifecycle.cpp#L81).
+
+**Acceptance.** Start with `--resume` in shared mode. Send a permission before a rejected load, keep the child alive and verify one cancelled reply for that permission. Reject its stale UI choice, close the failed buffer, and open a new conversation on the shared connection.
