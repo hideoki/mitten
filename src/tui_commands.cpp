@@ -18,7 +18,8 @@ namespace {
 
 constexpr std::array KEY_HELP{
     CommandSuggestion{"Enter", "Send the prompt"},
-    CommandSuggestion{"C-o", "Insert a newline"},
+    CommandSuggestion{"C-o / C-j / Shift-Enter", "Insert a newline (Shift-Enter depends on your terminal)"},
+    CommandSuggestion{"?", "Open help from an empty prompt"},
     CommandSuggestion{"C-a / C-e", "Move to the start or end of the line"},
     CommandSuggestion{"C-b / C-f", "Move by character"},
     CommandSuggestion{"M-b / M-f", "Move by word"},
@@ -90,6 +91,9 @@ Element Tui::render_help(int width) {
     for (const auto& [sequence, command] : keybindings_) {
       if (command == ESCAPE_BINDING) {
         help_row(rows, sequence, "Go back or close the active view", width, indent);
+      } else if (const auto context = std::ranges::find(CONTEXT_BINDINGS, command, &ContextBinding::action);
+                 context != CONTEXT_BINDINGS.end()) {
+        help_row(rows, sequence, context->description, width, indent);
       } else {
         const auto entry = std::ranges::find(LOCAL_COMMANDS, command, &CommandSuggestion::name);
         help_row(rows, sequence, entry->description, width, indent);

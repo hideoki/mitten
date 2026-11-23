@@ -308,7 +308,9 @@ Element Tui::render() {
   const bool modal = permission || url || editor || auth_review_ || session_browser_ || config_browser_ ||
                      tool_browser_ || link_browser_ || help_view_;
   const bool palette = palette_open_ && !modal;
-  const auto matches = modal ? std::vector<CommandSuggestion>{} : palette ? local_suggestions() : agent_suggestions();
+  const auto matches = modal || prompt_history_.searching()
+                           ? std::vector<CommandSuggestion>{}
+                           : palette ? local_suggestions() : agent_suggestions();
   const int draft_height =
       std::clamp(static_cast<int>(std::ranges::count(draft_, '\n')) + 1, 1, std::clamp(lines / 4, 1, 5));
   const auto hint = view_hint(palette);
@@ -428,6 +430,11 @@ std::string Tui::view_hint(bool palette) {
   if (palette) return "↑/↓ select · Tab complete · Enter run · Esc close";
   if (transcript_.selecting_details())
     return std::format("↑/↓ select · Enter/Space toggle · {} back to prompt", escape);
+  if (prompt_history_.searching()) {
+    return std::format("{} history search · {} · Enter keep · {} cancel",
+                       prompt_history_.search_matched() ? "Reverse" : "No match in",
+                       display_text(prompt_history_.search_query(), false), escape);
+  }
   if (welcome_ && !welcome_->sessions.empty() && client_.state() == State::Ready && draft_.empty() &&
       attachments_.empty()) {
     return "↑/↓ select session · Enter reopen · Esc back to prompt";

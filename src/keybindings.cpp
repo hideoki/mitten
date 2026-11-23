@@ -40,9 +40,7 @@ bool valid_sequence(std::string_view sequence) {
   return second != "C-g" && second != "C-z" && valid_stroke(second, true);
 }
 
-}  // namespace
-
-NamedValues default_keybindings() {
+NamedValues local_keybindings() {
   return {{"C-g", std::string(ESCAPE_BINDING)},
           {"C-x b", "sessions"},
           {"C-x C-b", "sessions"},
@@ -54,12 +52,32 @@ NamedValues default_keybindings() {
           {"C-x C-c", "quit"}};
 }
 
+void add_context_defaults(NamedValues& bindings, const NamedValues& overrides) {
+  for (const auto& [key, action, description] : CONTEXT_BINDINGS) {
+    if (overrides.contains(key)) continue;
+    const auto prefix = std::string(key) + ' ';
+    const auto first_chord = bindings.lower_bound(prefix);
+    if (first_chord == bindings.end() || !first_chord->first.starts_with(prefix)) {
+      bindings.emplace(key, action);
+    }
+  }
+}
+
+}  // namespace
+
+NamedValues default_keybindings() {
+  auto bindings = local_keybindings();
+  add_context_defaults(bindings, {});
+  return bindings;
+}
+
 std::expected<NamedValues, std::string> load_keybindings(const std::filesystem::path& directory) {
-  auto bindings = default_keybindings();
   const auto path = directory / "keybindings.yml";
   std::error_code error;
   const auto status = std::filesystem::symlink_status(path, error);
-  if (error == std::errc::no_such_file_or_directory || (!error && !std::filesystem::exists(status))) return bindings;
+  if (error == std::errc::no_such_file_or_directory || (!error && !std::filesystem::exists(status))) {
+    return default_keybindings();
+  }
   if (error) return std::unexpected("Could not check keybindings.yml (" + error.message() + ")");
 
   config::KeybindingFile file;
@@ -67,13 +85,15 @@ std::expected<NamedValues, std::string> load_keybindings(const std::filesystem::
   if (const auto read_error = glz::read_file_yaml(file, path.string(), contents)) {
     return std::unexpected("Could not read keybindings.yml (" + glz::format_error(read_error.ec) + ")");
   }
+  auto bindings = local_keybindings();
   for (const auto& [sequence, configured_command] : file.bindings) {
     const std::string_view command = configured_command == "config" ? SESSION_SETTINGS_COMMAND : configured_command;
     const bool valid = sequence == "C-g" ? command.empty() || command == ESCAPE_BINDING : valid_sequence(sequence);
     if (!valid) return std::unexpected("Invalid key sequence in keybindings.yml: " + sequence);
     if (command.empty()) {
       bindings.erase(sequence);
-    } else if (command == ESCAPE_BINDING || std::ranges::contains(LOCAL_COMMANDS, command, &CommandSuggestion::name)) {
+    } else if (command == ESCAPE_BINDING || std::ranges::contains(LOCAL_COMMANDS, command, &CommandSuggestion::name) ||
+               std::ranges::contains(CONTEXT_BINDINGS, command, &ContextBinding::action)) {
       bindings.insert_or_assign(sequence, std::string(command));
     } else {
       return std::unexpected("Unknown command in keybindings.yml for " + sequence);
@@ -85,6 +105,7 @@ std::expected<NamedValues, std::string> load_keybindings(const std::filesystem::
       return std::unexpected("Key sequence conflicts with its prefix in keybindings.yml: " + sequence);
     }
   }
+  add_context_defaults(bindings, file.bindings);
   return bindings;
 }
 

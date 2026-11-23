@@ -3,6 +3,7 @@
 #include <utility>
 
 #include "tui_app.hpp"
+#include "tui_view.hpp"
 
 namespace mitten::tui {
 
@@ -195,16 +196,38 @@ void Tui::handle_help(const Event& event, int scroll) {
   }
 }
 
-bool Tui::handle_keybinding(Event& event, bool local_allowed, bool escape_allowed) {
+void Tui::handle_history_search(const Event& event) {
+  if (event == Event::Escape || event == Event::CtrlG || event == Event::CtrlC) {
+    prompt_history_.finish_search(false, draft_, cursor_);
+  } else if (event == Event::Return || event == Event::Tab) {
+    prompt_history_.finish_search(true, draft_, cursor_);
+  } else if (event.is_character() || event == Event::Backspace || event == Event::CtrlH) {
+    auto query = std::string(prompt_history_.search_query());
+    if (event.is_character()) {
+      query += event.character();
+    } else if (!query.empty()) {
+      while (is_utf8_continuation(query.back())) query.pop_back();
+      query.pop_back();
+    }
+    prompt_history_.search_edit(std::move(query), draft_, cursor_);
+  }
+}
+
+bool Tui::handle_keybinding(Event& event, bool local_allowed, bool escape_allowed, bool prompt_allowed) {
   if (event.is_mouse() || event.is_cursor_position() || event.is_cursor_shape()) return false;
   const auto stroke = keybinding_stroke(event);
   if (!stroke.empty() || event.is_character() || event == Event::Escape) binding_notice_.clear();
-  const auto available = [local_allowed, escape_allowed](std::string_view command) {
+  const auto available = [local_allowed, escape_allowed, prompt_allowed](std::string_view command) {
+    if (command == HISTORY_SEARCH_BINDING) return prompt_allowed;
     return command == ESCAPE_BINDING ? escape_allowed : local_allowed || command == "quit";
   };
   const auto first = std::exchange(pending_key_, {});
   const auto sequence = first.empty() ? stroke : first + " " + stroke;
   if (const auto binding = keybindings_.find(sequence); binding != keybindings_.end() && available(binding->second)) {
+    if (binding->second == HISTORY_SEARCH_BINDING) {
+      if (!prompt_history_.search_previous(draft_, cursor_)) binding_notice_ = "No sent prompts to search";
+      return true;
+    }
     if (binding->second == ESCAPE_BINDING) {
       event = Event::Escape;
       return false;
@@ -240,14 +263,31 @@ bool Tui::handle_keybinding(Event& event, bool local_allowed, bool escape_allowe
 bool Tui::handle(Event event) {
   update();
   if (event == Event::Custom) return true;
+  const bool line_feed = event == Event::CtrlJ;
+  const bool shift_enter = event == Event::Special("\x1b[13;2u") ||
+                           event == Event::Special("\x1b[27;2;13~");
+  // Keep the original Return stroke for custom two-key sequences.
+  if (event == Event::CtrlM || event == Event::Special("\x1b[13u")) event = Event::Return;
+  const bool newline = line_feed || shift_enter || event == Event::Special("\x1b[106;5u");
   const auto* permission = client_.permission();
   const auto* url = client_.url_elicitation();
   auto* editor = active_form_editor();
   const bool modal = permission || url || editor || auth_review_ || session_browser_ || config_browser_ ||
                      tool_browser_ || link_browser_ || help_view_;
+  const bool prompt = !modal && !palette_open_ && !transcript_.selecting_details();
+  const bool searching = prompt_history_.searching();
   const bool escape_allowed =
-      !permission && (modal || palette_open_ || transcript_.selecting_details() || (welcome_ && welcome_->selected));
-  if (handle_keybinding(event, !modal && !palette_open_, escape_allowed)) return true;
+      !permission && (modal || palette_open_ || searching || transcript_.selecting_details() ||
+                      (welcome_ && welcome_->selected));
+  if (handle_keybinding(event, !modal && !palette_open_ && !searching, escape_allowed, prompt)) return true;
+  if (newline) {
+    if (prompt && !searching) insert_draft("\n");
+    return true;
+  }
+  if (prompt && searching) {
+    handle_history_search(event);
+    return true;
+  }
   if (url && !permission) {
     handle_url(event, *url);
     return true;
@@ -341,6 +381,10 @@ bool Tui::handle(Event event) {
     if (event == Event::Escape) transcript_.leave_details();
     return true;
   }
+  if (event == Event::Character('?') && draft_.empty()) {
+    run_local_command("help", {});
+    return true;
+  }
   if (event == Event::Return) {
     submit();
     return true;
@@ -359,7 +403,7 @@ bool Tui::handle(Event event) {
   }
 
   if (event == Event::CtrlO) {
-    draft_.insert(static_cast<std::size_t>(cursor_++), 1, '\n');
+    insert_draft("\n");
     return true;
   }
   if (event == Event::CtrlA || event == Event::CtrlE || event == Event::CtrlK) {

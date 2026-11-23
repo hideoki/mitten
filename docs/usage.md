@@ -428,6 +428,12 @@ or C-n to move toward newer prompts. After the newest entry, C-n restores the
 draft and cursor position you had before browsing. You can edit a recalled
 prompt before submitting it. The history stores prompt text in memory.
 
+Press C-r in the prompt and type to search the same history for a
+case-sensitive substring. Press C-r again for an older match. Backspace
+changes the query. Press Enter or Tab to put the match in the draft, then
+press Enter to send it. Escape, C-g, or C-c cancels the search and restores
+the original draft and cursor.
+
 ## Keybindings
 
 `C-` means Control. `M-` means Meta, typically Option configured to send Escape.
@@ -435,18 +441,20 @@ prompt before submitting it. The history stores prompt text in memory.
 | Action | Keys |
 | --- | --- |
 | Send the prompt | Enter |
-| Insert a newline | C-o |
+| Insert a newline in the prompt | C-o, C-j, or Shift-Enter |
 | Edit the draft in an external editor | C-x C-e |
 | Move the cursor | C-b, C-f, or Left and Right |
 | Move by word | M-b, M-f |
 | Move by line | Up and Down, or C-p and C-n outside history |
 | Recall older or newer prompts | C-p from the first line, then C-p and C-n |
+| Search sent prompts | C-r |
 | Move to the start or end of a line | C-a, C-e |
 | Delete before or after the cursor | C-h, C-d |
 | Cut to the end of a line or paste the last cut | C-k, C-y |
 | Scroll the conversation | M-v, C-v, Page Up, Page Down, or mouse wheel |
 | Follow new output | M-> or scroll to the end |
 | Open the local command palette | M-x |
+| Open help | `?` from an empty prompt, or `M-x help` |
 | Browse saved sessions | C-x b or C-x C-b |
 | Browse Markdown file links | C-x l |
 | Select a conversation heading | C-x t, then Up or Down |
@@ -465,11 +473,17 @@ For a command that takes an argument, such as `attach`, press Tab and then
 type the argument before pressing Enter. Escape closes the palette
 and returns to your draft.
 
-`M-x help` opens a temporary view with local commands followed by keybindings.
+`?` on an empty prompt and `M-x help` open a temporary view with local
+commands followed by keybindings. In a nonempty prompt, `?` inserts the
+character.
 Use the arrow keys or Page Up and Page Down to scroll. Press Tab to switch
 between local help and short descriptions of the agent's slash commands.
 `M-x agent-commands` opens the agent command list directly. Press Escape
 to return to the same conversation and draft.
+
+Shift-Enter inserts a newline when the terminal sends a distinct CSI u or
+xterm modified-key sequence, or sends a line feed like C-j. If it sends the
+same carriage return as Enter, use C-j or C-o for multiline prompts.
 
 By default, C-g follows Escape in views such as `M-x tools`, `M-x background`,
 and session settings. In a detail screen it goes back one level, and in the
@@ -515,6 +529,9 @@ Prompt editing, turn cancellation and the palette keep their built-in keys.
 Local commands run from the conversation, and `quit` also works in other
 views. Commands that take an argument open the palette with their name
 filled in.
+
+Use `search-history` to bind reverse prompt search. Existing custom
+bindings and chord prefixes take precedence over its default key.
 
 Mitten reads the file at startup. If the file is invalid, mitten uses the
 defaults and shows an error above the prompt. `M-x help` lists the active

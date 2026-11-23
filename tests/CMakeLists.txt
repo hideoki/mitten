@@ -33,6 +33,10 @@ add_test(NAME Mitten.BuildInfo
 
 find_package(Python3 QUIET COMPONENTS Interpreter)
 if(Python3_Interpreter_FOUND)
+    add_test(NAME Mitten.PromptKeybindings
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_keybindings_test.py" "$<TARGET_FILE:mitten>")
+    set_tests_properties(Mitten.PromptKeybindings PROPERTIES TIMEOUT 30)
+
     add_test(NAME Mitten.TranscriptDetails
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_details_test.py" "$<TARGET_FILE:mitten>")
     set_tests_properties(Mitten.TranscriptDetails PROPERTIES TIMEOUT 20)

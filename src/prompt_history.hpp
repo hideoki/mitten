@@ -14,6 +14,13 @@ public:
   bool previous(std::string& draft, int& cursor);
   bool next(std::string& draft, int& cursor);
 
+  bool searching() const { return search_.has_value(); }
+  std::string_view search_query() const { return search_->query; }
+  bool search_matched() const { return search_->match.has_value(); }
+  bool search_previous(std::string& draft, int& cursor);
+  void search_edit(std::string query, std::string& draft, int& cursor);
+  void finish_search(bool accept, std::string& draft, int& cursor);
+
 private:
   struct Browse {
     std::size_t index;
@@ -21,10 +28,19 @@ private:
     int cursor;
   };
 
+  struct Search {
+    std::string draft;
+    int cursor;
+    std::string query;
+    std::optional<std::size_t> match;
+  };
+
   void recall(std::string& draft, int& cursor) const;
+  bool find_match(std::size_t before, std::string& draft, int& cursor);
 
   std::vector<std::string> entries_;
   std::optional<Browse> browse_;
+  std::optional<Search> search_;
 };
 
 }  // namespace mitten

@@ -157,7 +157,8 @@ private:
   void insert_draft(std::string_view text);
   bool handle(ftxui::Event event);
   bool handle_welcome(const ftxui::Event& event);
-  bool handle_keybinding(ftxui::Event& event, bool local_allowed, bool escape_allowed);
+  bool handle_keybinding(ftxui::Event& event, bool local_allowed, bool escape_allowed, bool prompt_allowed);
+  void handle_history_search(const ftxui::Event& event);
   static int move_selection(const ftxui::Event& event, int selected, int count, int page_size);
   void move_choice(int step);
   void handle_sessions(const ftxui::Event& event);

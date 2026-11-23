@@ -132,6 +132,7 @@ TEST_F(AgentConfig, UsesDefaultKeybindingsWithoutAFile) {
   EXPECT_EQ(bindings->at("C-x c"), "session-settings");
   EXPECT_EQ(bindings->at("C-x C-e"), "edit-prompt");
   EXPECT_EQ(bindings->at("C-x C-c"), "quit");
+  EXPECT_EQ(bindings->at("C-r"), tui::HISTORY_SEARCH_BINDING);
 }
 
 TEST_F(AgentConfig, AddsReplacesAndRemovesKeybindings) {
@@ -157,6 +158,30 @@ TEST_F(AgentConfig, AcceptsLegacySessionSettingsKeybindings) {
   const auto bindings = tui::load_keybindings(directory);
   ASSERT_TRUE(bindings) << bindings.error();
   EXPECT_EQ(bindings->at("F2"), "session-settings");
+}
+
+TEST_F(AgentConfig, PreservesExistingSinglesAndChordsOnNewShortcutKeys) {
+  write("bindings: {C-r: status}", "keybindings.yml");
+  auto bindings = tui::load_keybindings(directory);
+  ASSERT_TRUE(bindings) << bindings.error();
+  EXPECT_EQ(bindings->at("C-r"), "status");
+
+  write(R"(
+bindings:
+  "C-r s": status
+  "F2": search-history
+)",
+        "keybindings.yml");
+  bindings = tui::load_keybindings(directory);
+  ASSERT_TRUE(bindings) << bindings.error();
+  EXPECT_FALSE(bindings->contains("C-r"));
+  EXPECT_EQ(bindings->at("C-r s"), "status");
+  EXPECT_EQ(bindings->at("F2"), tui::HISTORY_SEARCH_BINDING);
+
+  write(R"(bindings: {C-r: ""})", "keybindings.yml");
+  bindings = tui::load_keybindings(directory);
+  ASSERT_TRUE(bindings) << bindings.error();
+  EXPECT_FALSE(bindings->contains("C-r"));
 }
 
 TEST_F(AgentConfig, RebindsEscapeAndCanRemoveTheDefaultAlias) {
