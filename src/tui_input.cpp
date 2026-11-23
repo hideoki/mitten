@@ -14,6 +14,7 @@ namespace {
 
 std::string keybinding_stroke(const Event& event) {
   const auto& input = event.input();
+  if (event == Event::TabReverse || input == "\x1b[9;2u" || input == "\x1b[27;2;9~") return "Shift-Tab";
   if (input.size() == 1) {
     const char ch = input.front();
     if (ch >= 1 && ch <= 26) return "C-" + std::string(1, static_cast<char>('a' + ch - 1));
@@ -143,7 +144,7 @@ void Tui::handle_sessions(const Event& event) {
 
 void Tui::handle_config(const Event& event) {
   auto& browser = *config_browser_;
-  if (event == Event::CtrlC || (event == Event::Escape && !browser.option)) {
+  if (event == Event::CtrlC || (event == Event::Escape && (browser.direct || !browser.option))) {
     config_browser_.reset();
     return;
   }
@@ -163,10 +164,40 @@ void Tui::handle_config(const Event& event) {
     config_browser_.reset();
     return;
   }
-  browser.option = browser.selected;
-  const auto& selected = browser.options[browser.selected];
+  select_config_option(browser.selected);
+}
+
+void Tui::select_config_option(int index) {
+  auto& browser = *config_browser_;
+  browser.option = index;
+  const auto& selected = browser.options[index];
   const auto current = std::ranges::find(selected.choices, selected.current, &acp_v1::ConfigChoice::value);
   browser.selected = current == selected.choices.end() ? 0 : static_cast<int>(current - selected.choices.begin());
+}
+
+void Tui::handle_agent_setting_shortcut(bool cycle_mode) {
+  if (client_.state() != State::Ready) {
+    binding_notice_ = "Wait until the agent is ready to change settings";
+    return;
+  }
+  const auto& options = client_.config_options();
+  const std::string_view category = cycle_mode ? "mode" : "model";
+  const auto option =
+      std::ranges::find_if(options, [category](const auto& entry) { return entry.category == category; });
+  if (option == options.end()) {
+    binding_notice_ =
+        cycle_mode ? "The agent did not provide a mode selector" : "The agent did not provide a model selector";
+    return;
+  }
+  if (!cycle_mode) {
+    config_browser_ = ConfigBrowser{options, {}, 0, true};
+    select_config_option(static_cast<int>(option - options.begin()));
+    return;
+  }
+  const auto& choices = option->choices;
+  const auto current = std::ranges::find(choices, option->current, &acp_v1::ConfigChoice::value);
+  const auto next = current == choices.end() || current + 1 == choices.end() ? choices.begin() : current + 1;
+  client_.set_config(option->id, next->value);
 }
 
 void Tui::handle_tools(const Event& event, int scroll) {
@@ -252,6 +283,8 @@ void Tui::run_prompt_binding(std::string_view action) {
     kill_draft(static_cast<std::size_t>(cursor_), position);
   } else if (action == KILL_WORD_FORWARD_BINDING) {
     kill_draft(position, forward_word_end(draft_, position));
+  } else if (action == CYCLE_MODE_BINDING || action == SELECT_MODEL_BINDING) {
+    handle_agent_setting_shortcut(action == CYCLE_MODE_BINDING);
   }
 }
 
@@ -312,12 +345,11 @@ bool Tui::handle_keybinding(Event& event, bool local_allowed, bool escape_allowe
 bool Tui::handle(Event event) {
   update();
   if (event == Event::Custom) return true;
-  const bool line_feed = event == Event::CtrlJ;
-  const bool shift_enter = event == Event::Special("\x1b[13;2u") ||
-                           event == Event::Special("\x1b[27;2;13~");
+  const auto& input = event.input();
+  const bool newline =
+      event == Event::CtrlJ || input == "\x1b[13;2u" || input == "\x1b[27;2;13~" || input == "\x1b[106;5u";
   // Keep the original Return stroke for custom two-key sequences.
-  if (event == Event::CtrlM || event == Event::Special("\x1b[13u")) event = Event::Return;
-  const bool newline = line_feed || shift_enter || event == Event::Special("\x1b[106;5u");
+  if (event == Event::CtrlM || input == "\x1b[13u" || input == "\x1b[13;1u") event = Event::Return;
   const auto* permission = client_.permission();
   const auto* url = client_.url_elicitation();
   auto* editor = active_form_editor();
@@ -325,12 +357,14 @@ bool Tui::handle(Event event) {
                      tool_browser_ || link_browser_ || help_view_;
   const bool prompt = !modal && !palette_open_ && !transcript_.selecting_details();
   const bool searching = prompt_history_.searching();
-  const bool escape_allowed =
-      !permission && (modal || palette_open_ || searching || transcript_.selecting_details() ||
-                      (welcome_ && welcome_->selected));
+  const bool escape_allowed = !permission && (modal || palette_open_ || searching || transcript_.selecting_details() ||
+                                              (welcome_ && welcome_->selected));
   if (handle_keybinding(event, !modal && !palette_open_ && !searching, escape_allowed, prompt)) return true;
   if (newline) {
-    if (prompt && !searching) insert_draft("\n");
+    if (prompt && !searching) {
+      if (welcome_) welcome_->selected.reset();
+      insert_draft("\n");
+    }
     return true;
   }
   if (prompt && searching) {
@@ -353,7 +387,7 @@ bool Tui::handle(Event event) {
     handle_sessions(event);
     return true;
   }
-  if (config_browser_) {
+  if (config_browser_ && !permission) {
     handle_config(event);
     return true;
   }

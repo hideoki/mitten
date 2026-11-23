@@ -12,6 +12,8 @@ inline constexpr std::string_view KILL_LINE_START_BINDING = "kill-line-start";
 inline constexpr std::string_view KILL_WORD_BACKWARD_BINDING = "kill-word-backward";
 inline constexpr std::string_view KILL_WORD_FORWARD_BINDING = "kill-word-forward";
 inline constexpr std::string_view REDRAW_BINDING = "redraw";
+inline constexpr std::string_view CYCLE_MODE_BINDING = "cycle-mode";
+inline constexpr std::string_view SELECT_MODEL_BINDING = "select-model";
 
 struct ContextBinding {
   std::string_view key;
@@ -25,6 +27,8 @@ inline constexpr std::array CONTEXT_BINDINGS{
     ContextBinding{"C-w", KILL_WORD_BACKWARD_BINDING, "Cut the previous word in the prompt"},
     ContextBinding{"M-d", KILL_WORD_FORWARD_BINDING, "Cut the next word in the prompt"},
     ContextBinding{"C-l", REDRAW_BINDING, "Redraw the terminal"},
+    ContextBinding{"Shift-Tab", CYCLE_MODE_BINDING, "Cycle the agent's session modes"},
+    ContextBinding{"M-p", SELECT_MODEL_BINDING, "Open the agent's model choices"},
 };
 
 NamedValues default_keybindings();

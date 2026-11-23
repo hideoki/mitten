@@ -464,6 +464,8 @@ the original draft and cursor.
 | Toggle the selected heading | Enter or Space |
 | Close the current session and keep its history | C-x k |
 | Open session settings | C-x c |
+| Cycle the agent's session modes | Shift-Tab |
+| Open the agent's model picker | M-p |
 | Complete the selected local command or first agent slash command | Tab |
 | Go back or close the active view | Esc or C-g |
 | Cancel the current turn | C-g or C-c |
@@ -487,11 +489,21 @@ to return to the same conversation and draft.
 Shift-Enter inserts a newline when the terminal sends a distinct CSI u or
 xterm modified-key sequence, or sends a line feed like C-j. If it sends the
 same carriage return as Enter, use C-j or C-o for multiline prompts.
+If Enter sends a line feed, configure it to send a carriage return so
+mitten can distinguish it from C-j.
 
 C-u, C-w, M-d, and C-k cut text from the prompt. C-y inserts the
 most recent cut at the cursor. Word cuts use the same word characters
 as M-b and M-f. C-l redraws the active view and keeps the draft and
 conversation position.
+
+From the prompt, Shift-Tab cycles the choices in the agent's `mode` setting.
+M-p opens the `model` choices in the session settings picker. Both work
+while the agent is ready and advertises the corresponding ACP configuration
+category. If the agent advertises multiple options in a category, the shortcut
+uses the first one. All advertised settings are available with C-x c.
+For terminals that send plain Tab for Shift-Tab, bind `cycle-mode` to
+another key or use C-x c.
 
 By default, C-g follows Escape in views such as `M-x tools`, `M-x background`,
 and session settings. In a detail screen it goes back one level, and in the
@@ -528,19 +540,22 @@ bindings:
 
 Existing bindings to `config` are read as `session-settings`.
 Entries add or replace shortcuts. An empty string removes a default
-shortcut. A shortcut can use a Control or Meta letter (`C-t` or `M-s`), or
-a function key from `F1` to `F12`. A two-key sequence can also use a
-printable ASCII key as its second key. Separate the keys with one space.
+shortcut. A shortcut can use a Control or Meta letter (`C-t` or `M-s`),
+a function key from `F1` to `F12`, or `Shift-Tab`. A two-key sequence can
+also use a printable ASCII key as its second key. Separate the keys with
+one space.
 The `escape` action follows Escape in views that can be dismissed. Its
 default binding is `"C-g": escape`. Set `"C-g": ""` to remove that alias.
-Prompt editing, turn cancellation and the palette keep their built-in keys.
+The built-in cursor movement, newline, turn cancellation, and palette keys
+are reserved.
 Local commands run from the conversation, and `quit` also works in other
 views. Commands that take an argument open the palette with their name
 filled in.
 
-Use `search-history`, `kill-line-start`, `kill-word-backward`,
-`kill-word-forward`, or `redraw` to bind the corresponding new shortcuts.
-Existing custom bindings and chord prefixes take precedence over their default keys.
+The actions `search-history`, `kill-line-start`, `kill-word-backward`,
+`kill-word-forward`, `cycle-mode`, and `select-model` apply at the prompt.
+`redraw` applies in all views. Custom bindings and chord prefixes take
+precedence over the default keys for these actions.
 
 Mitten reads the file at startup. If the file is invalid, mitten uses the
 defaults and shows an error above the prompt. `M-x help` lists the active

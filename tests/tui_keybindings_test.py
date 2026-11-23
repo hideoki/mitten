@@ -1,3 +1,4 @@
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
@@ -36,15 +37,80 @@ def agent():
         print(json.dumps({"jsonrpc": "2.0", "id": request["id"], "result": result}), flush=True)
 
 
+def settings_agent(version):
+    def selector(option_id, name, category, values):
+        return {
+            "id" if version == 1 else "configId": option_id,
+            "type": "select",
+            "name": name,
+            "category": category,
+            "currentValue": values[0][0],
+            "options": [{"value": value, "name": label} for value, label in values],
+        }
+
+    options = [
+        selector("policy", "Action policy", "mode", [("a", "Observe"), ("b", "Assist")]),
+        selector("other-policy", "Secondary policy", "mode", [("x", "First"), ("y", "Second")]),
+        selector("engine", "Choose an engine", "model", [("m1", "Quartz"), ("m2", "Garnet")]),
+    ]
+    changes = []
+    pending_prompt = None
+    for line in sys.stdin:
+        request = json.loads(line)
+        method = request["method"]
+        if method == "initialize":
+            result = {"protocolVersion": version}
+            if version == 2:
+                result.update(info={"name": "Fixture", "version": "1"}, capabilities={"session": {}})
+        elif method == "session/new":
+            result = {"sessionId": "settings-test", "configOptions": options}
+        elif method == "session/list":
+            result = {"sessions": []}
+        elif method == "session/set_config_option":
+            params = request["params"]
+            assert params["sessionId"] == "settings-test", params
+            assert params.get("type") == ("id" if version == 2 else None), params
+            changes.append([params["configId"], params["value"]])
+            Path("changes.json").write_text(json.dumps(changes), encoding="utf-8")
+            option = next(option for option in options if option.get("id", option.get("configId")) == params["configId"])
+            option["currentValue"] = params["value"]
+            result = {"configOptions": options}
+        elif method == "session/prompt" and version == 1:
+            pending_prompt = request["id"]
+            continue
+        elif method == "session/cancel" and pending_prompt is not None:
+            request["id"] = pending_prompt
+            pending_prompt = None
+            result = {"stopReason": "cancelled"}
+        else:
+            raise AssertionError(method)
+        print(json.dumps({"jsonrpc": "2.0", "id": request["id"], "result": result}), flush=True)
+
+
+@contextmanager
+def running_mitten(executable, directory, version=1, agent_args=("--agent",)):
+    child, fd = pty.fork()
+    if child == 0:
+        os.chdir(directory)
+        set_size(0, 25, 108)
+        command = [executable, "--acp-version", str(version), "--", sys.executable, __file__, *agent_args]
+        os.execve(executable, command, dict(os.environ, TERM="xterm-256color", XDG_CONFIG_HOME=directory))
+    try:
+        get_output(fd, 4, b"Ready")
+        yield fd
+        os.write(fd, b"\x18\x03")
+        get_output(fd, 4, b"\x1b[?1049l")
+    except BaseException:
+        os.kill(child, signal.SIGKILL)
+        raise
+    finally:
+        _, status = os.waitpid(child, 0)
+        os.close(fd)
+    assert os.WIFEXITED(status) and os.WEXITSTATUS(status) == 0, status
+
+
 def test(executable):
     with TemporaryDirectory(prefix="mitten-keybindings-") as directory:
-        child, fd = pty.fork()
-        if child == 0:
-            os.chdir(directory)
-            set_size(0, 25, 108)
-            command = [executable, "--acp-version", "1", "--", sys.executable, __file__, "--agent"]
-            os.execve(executable, command, dict(os.environ, TERM="xterm-256color", XDG_CONFIG_HOME=directory))
-
         def send(keys, marker):
             os.write(fd, keys)
             return get_output(fd, 4, marker)
@@ -52,8 +118,9 @@ def test(executable):
         def submitted(expected):
             assert json.loads(Path(directory, "prompts.json").read_text(encoding="utf-8")) == expected
 
-        try:
-            get_output(fd, 4, b"Ready")
+        with running_mitten(executable, directory) as fd:
+            send(b"\x1b[Z", b"The agent did not provide a mode selector")
+            send(b"\x1bp", b"The agent did not provide a model selector")
             send(b"?", b"Local commands (M-x)")
             send(b"\x07", b"Type a prompt")
             send(b"alpha?\nbravo\x1b[13;2ucharlie\x1b[27;2;13~delta\x0fecho", b"echo")
@@ -99,18 +166,49 @@ def test(executable):
                 return re.findall(rb"scroll-marker-\d{3}", frame)
 
             assert markers(before) and markers(before) == markers(after), (before, after)
-            send(b"\x18\x03", b"\x1b[?1049l")
-        except BaseException:
-            os.kill(child, signal.SIGKILL)
-            raise
-        finally:
-            _, status = os.waitpid(child, 0)
-            os.close(fd)
-        assert os.WIFEXITED(status) and os.WEXITSTATUS(status) == 0, status
+
+
+def test_settings(executable, version):
+    with TemporaryDirectory(prefix="mitten-settings-keys-") as directory:
+        with running_mitten(executable, directory, version, ("--settings-agent", str(version))) as fd:
+            def send(keys, marker):
+                os.write(fd, keys)
+                return get_output(fd, 4, marker)
+
+            if version == 1:
+                send(b"hold request\r", b"Running")
+                busy = b"Wait until the agent is ready to change settings"
+                send(b"\x1b[Z", busy)
+                send(b"\x1bp", busy)
+                assert not Path(directory, "changes.json").exists()
+                send(b"\x07", b"Ready")
+
+            send(b"saved draft", b"saved draft")
+            send(b"\x1b[Z", b"Mode Assist")
+            send(b"\x1b[9;2u", b"Mode Observe")
+            send(b"\x1bp", b"Quartz (current)")
+            send(b"\x1b[Z", b"Quartz (current)")
+            send(b"\x07", b"saved draft")
+            send(b"\x1bp", b"Quartz (current)")
+            output = send(b"\x1b[B\r", b"saved draft")
+            draft_frame = next(frame for frame in output.split(b"\0") if b"saved draft" in frame)
+            if b"Garnet" not in draft_frame:
+                assert b"saved draft" in get_output(fd, 4, b"Garnet")
+            assert json.loads(Path(directory, "changes.json").read_text(encoding="utf-8")) == [
+                ["policy", "b"], ["policy", "a"], ["engine", "m2"],
+            ]
+            send(b"\x1bp", b"Garnet (current)")
+            send(b"\x07", b"saved draft")
+            send(b"\x18c", b"Session settings")
+            send(b"\x07", b"saved draft")
 
 
 if __name__ == "__main__":
     if sys.argv[1] == "--agent":
         agent()
+    elif sys.argv[1] == "--settings-agent":
+        settings_agent(int(sys.argv[2]))
+    elif len(sys.argv) > 2:
+        test_settings(sys.argv[1], int(sys.argv[2]))
     else:
         test(sys.argv[1])

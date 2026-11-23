@@ -37,6 +37,13 @@ if(Python3_Interpreter_FOUND)
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_keybindings_test.py" "$<TARGET_FILE:mitten>")
     set_tests_properties(Mitten.PromptKeybindings PROPERTIES TIMEOUT 30)
 
+    foreach(version IN ITEMS 1 2)
+        add_test(NAME Mitten.SessionKeybindings.v${version}
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_keybindings_test.py"
+                "$<TARGET_FILE:mitten>" "${version}")
+        set_tests_properties(Mitten.SessionKeybindings.v${version} PROPERTIES TIMEOUT 30)
+    endforeach()
+
     add_test(NAME Mitten.TranscriptDetails
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_details_test.py" "$<TARGET_FILE:mitten>")
     set_tests_properties(Mitten.TranscriptDetails PROPERTIES TIMEOUT 20)

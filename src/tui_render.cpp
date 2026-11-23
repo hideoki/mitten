@@ -51,10 +51,10 @@ std::string config_label(const std::vector<acp_v1::ConfigOption>& options, std::
     });
   }
   if (option == options.end()) return {};
-  const auto* value = std::get_if<std::string>(&option->current);
-  if (!value) return {};
   const auto choice = std::ranges::find(option->choices, option->current, &acp_v1::ConfigChoice::value);
-  return display_text(choice != option->choices.end() && !choice->name.empty() ? choice->name : *value, false);
+  if (choice != option->choices.end() && !choice->name.empty()) return display_text(choice->name, false);
+  if (const auto* value = std::get_if<std::string>(&option->current)) return display_text(*value, false);
+  return {};
 }
 
 std::string fit_directory(std::string directory, const std::string& branch, int width) {
@@ -308,9 +308,9 @@ Element Tui::render() {
   const bool modal = permission || url || editor || auth_review_ || session_browser_ || config_browser_ ||
                      tool_browser_ || link_browser_ || help_view_;
   const bool palette = palette_open_ && !modal;
-  const auto matches = modal || prompt_history_.searching()
-                           ? std::vector<CommandSuggestion>{}
-                           : palette ? local_suggestions() : agent_suggestions();
+  const auto matches = modal || prompt_history_.searching() ? std::vector<CommandSuggestion>{}
+                       : palette                            ? local_suggestions()
+                                                            : agent_suggestions();
   const int draft_height =
       std::clamp(static_cast<int>(std::ranges::count(draft_, '\n')) + 1, 1, std::clamp(lines / 4, 1, 5));
   const auto hint = view_hint(palette);
@@ -452,6 +452,7 @@ std::string Tui::view_hint(bool palette) {
     append(std::format("{} background · M-x background", work->size()));
   }
   if (!attachments_.empty()) append(std::format("{} attached", attachments_.size()));
+  if (const auto mode = config_label(client_.config_options(), "mode"); !mode.empty()) append("Mode " + mode);
   if (!transcript_.following()) append("M-> follow new output");
   return hint;
 }

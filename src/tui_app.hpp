@@ -60,6 +60,7 @@ private:
     std::vector<acp_v1::ConfigOption> options;
     std::optional<int> option;
     int selected = 0;
+    bool direct = false;
   };
 
   struct ToolBrowser {
@@ -165,6 +166,8 @@ private:
   void move_choice(int step);
   void handle_sessions(const ftxui::Event& event);
   void handle_config(const ftxui::Event& event);
+  void select_config_option(int index);
+  void handle_agent_setting_shortcut(bool cycle_mode);
   void handle_tools(const ftxui::Event& event, int scroll);
   std::vector<acp_v1::ActivityId> tool_choices() const;
   void handle_links(const ftxui::Event& event);

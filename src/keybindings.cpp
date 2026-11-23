@@ -19,6 +19,7 @@ namespace {
 
 bool valid_stroke(std::string_view stroke, bool allow_printable) {
   if (stroke.empty()) return false;
+  if (stroke == "Shift-Tab") return true;
   if (allow_printable && stroke.size() == 1 && stroke.front() >= '!' && stroke.front() <= '~') return true;
   if (stroke.size() == 3 && (stroke.starts_with("C-") || stroke.starts_with("M-"))) {
     return stroke.back() >= 'a' && stroke.back() <= 'z';

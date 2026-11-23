@@ -133,6 +133,8 @@ TEST_F(AgentConfig, UsesDefaultKeybindingsWithoutAFile) {
   EXPECT_EQ(bindings->at("C-x C-e"), "edit-prompt");
   EXPECT_EQ(bindings->at("C-x C-c"), "quit");
   EXPECT_EQ(bindings->at("C-r"), tui::HISTORY_SEARCH_BINDING);
+  EXPECT_EQ(bindings->at("Shift-Tab"), tui::CYCLE_MODE_BINDING);
+  EXPECT_EQ(bindings->at("M-p"), tui::SELECT_MODEL_BINDING);
 }
 
 TEST_F(AgentConfig, AddsReplacesAndRemovesKeybindings) {
@@ -202,6 +204,22 @@ bindings:
   const auto defaults = tui::load_keybindings(directory);
   ASSERT_TRUE(defaults) << defaults.error();
   EXPECT_EQ(defaults->at("C-g"), tui::ESCAPE_BINDING);
+}
+
+TEST_F(AgentConfig, CustomizesSessionSettingShortcuts) {
+  write(R"(
+bindings:
+  "Shift-Tab": ""
+  "F2 Shift-Tab": cycle-mode
+  "M-p p": select-model
+)",
+        "keybindings.yml");
+  const auto bindings = tui::load_keybindings(directory);
+  ASSERT_TRUE(bindings) << bindings.error();
+  EXPECT_FALSE(bindings->contains("Shift-Tab"));
+  EXPECT_FALSE(bindings->contains("M-p"));
+  EXPECT_EQ(bindings->at("F2 Shift-Tab"), tui::CYCLE_MODE_BINDING);
+  EXPECT_EQ(bindings->at("M-p p"), tui::SELECT_MODEL_BINDING);
 }
 
 TEST_F(AgentConfig, RejectsInvalidKeybindingFiles) {
