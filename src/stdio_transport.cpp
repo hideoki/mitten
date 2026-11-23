@@ -23,8 +23,7 @@ namespace {
 using namespace process;
 using namespace std::chrono_literals;
 using Clock = std::chrono::steady_clock;
-constexpr std::size_t MAX_MESSAGE = 8 * 1024 * 1024;
-constexpr std::size_t MAX_QUEUED = 2 * MAX_MESSAGE;
+constexpr std::size_t MAX_QUEUED = 2 * StdioTransport::MAX_FRAME_BYTES;
 constexpr std::size_t MAX_FRAMES = 8192;
 constexpr std::size_t MAX_STDERR = 4096;
 constexpr auto FINAL_OUTPUT_IDLE_TIMEOUT = 1s;
@@ -162,7 +161,7 @@ StdioTransport::~StdioTransport() = default;
 
 bool StdioTransport::send(std::string message) {
   std::lock_guard lock(mutex_);
-  if (!accepting_writes_ || message.size() > MAX_MESSAGE || outgoing_.size() >= MAX_FRAMES ||
+  if (!accepting_writes_ || message.size() > MAX_FRAME_BYTES || outgoing_.size() >= MAX_FRAMES ||
       outgoing_bytes_ + message.size() + 1 > MAX_QUEUED) {
     return false;
   }
@@ -198,7 +197,7 @@ bool StdioTransport::receive(std::string_view bytes, std::string& partial, int p
   while (!bytes.empty()) {
     const auto newline = bytes.find('\n');
     partial.append(bytes.substr(0, newline));
-    if (partial.size() > MAX_MESSAGE) {
+    if (partial.size() > MAX_FRAME_BYTES) {
       return false;
     }
     if (newline == std::string_view::npos) {

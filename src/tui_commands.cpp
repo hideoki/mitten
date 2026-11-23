@@ -119,12 +119,12 @@ void Tui::attach(std::string_view file) {
     return;
   }
   if (attachment->data) {
-    constexpr std::size_t MAX_QUEUED_IMAGE_DATA = 6 * 1024 * 1024;
+    constexpr std::size_t MAX_QUEUED_BASE64_BYTES = 6 * 1024 * 1024;
     auto bytes = attachment->data->size();
     for (const auto& queued : active_view().attachments) {
       if (queued.data) bytes += queued.data->size();
     }
-    if (bytes > MAX_QUEUED_IMAGE_DATA) {
+    if (bytes > MAX_QUEUED_BASE64_BYTES) {
       say("Too much image data for one prompt. Send or detach the queued images first.");
       return;
     }

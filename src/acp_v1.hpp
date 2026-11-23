@@ -143,6 +143,14 @@ private:
     return pending.has_value();
   }
 
+  template <class Params>
+  std::optional<rpc::Id> request_prompt(const Params& params) {
+    auto result = connection_->request_checked("session/prompt", params, handle_);
+    if (result) return *result;
+    report("Could not send prompt. " + std::string(result.error()));
+    return {};
+  }
+
   bool use_v2() const { return connection_->use_v2(); }
   bool finish_negotiation(const rpc::Incoming& message);
   bool validate_open();

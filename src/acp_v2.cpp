@@ -292,11 +292,7 @@ void Session::replace_v2_commands(const std::vector<rpc::Raw>& commands) {
 }
 
 std::optional<rpc::Id> Session::send_v2_prompt(const UnansweredPrompt& prompt) {
-  std::optional<rpc::Id> pending;
-  if (!request("session/prompt", v2::PromptParams{session_id_, prompt.content, prompt.key}, pending)) {
-    report("Could not send prompt. Agent connection is closed or the message exceeds the transport limit.");
-  }
-  return pending;
+  return request_prompt(v2::PromptParams{session_id_, prompt.content, prompt.key});
 }
 
 std::uint64_t Session::next_prompt_number() {

@@ -70,9 +70,9 @@ std::expected<acp_v1::Content, std::string> prepare_attachment(const std::filesy
         .type = "resource_link", .text = {}, .uri = file_uri(path), .name = path.filename().string()};
   }
 
-  constexpr std::uintmax_t MAX_IMAGE_SIZE = 4 * 1024 * 1024;
+  constexpr std::uintmax_t MAX_IMAGE_FILE_BYTES = 4 * 1024 * 1024;
   const auto size = std::filesystem::file_size(path, error);
-  if (error || size == 0 || size > MAX_IMAGE_SIZE) {
+  if (error || size == 0 || size > MAX_IMAGE_FILE_BYTES) {
     return std::unexpected("Attached images must be readable and between 1 byte and 4 MiB.");
   }
   std::ifstream input(path, std::ios::binary);

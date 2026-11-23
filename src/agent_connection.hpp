@@ -41,18 +41,23 @@ public:
 
   template <class T>
   bool send(const T& message) {
-    auto encoded = glz::write_json(message);
-    if (!encoded) return false;
-    if (transport_) return transport_->send(std::move(*encoded));
-    return send_ && send_(std::move(*encoded));
+    return send_checked(message).has_value();
+  }
+
+  template <class Params>
+  std::expected<rpc::Id, std::string_view> request_checked(std::string_view method, const Params& params,
+                                                          SessionHandle owner) {
+    const rpc::Id id = ++next_id_;
+    auto sent = send_checked(rpc::Request<Params>{.id = id, .method = method, .params = params});
+    if (!sent) return std::unexpected(sent.error());
+    pending_.emplace(id, PendingRpc{owner, std::string(method)});
+    return id;
   }
 
   template <class Params>
   std::optional<rpc::Id> request(std::string_view method, const Params& params, SessionHandle owner) {
-    const rpc::Id id = ++next_id_;
-    if (!send(rpc::Request<Params>{.id = id, .method = method, .params = params})) return {};
-    pending_.emplace(id, PendingRpc{owner, std::string(method)});
-    return id;
+    auto result = request_checked(method, params, owner);
+    return result ? std::optional{*result} : std::nullopt;
   }
 
   struct PendingRpc {
@@ -83,6 +88,18 @@ public:
   const std::string& agent_name() const { return agent_name_; }
 
 private:
+  template <class T>
+  std::expected<void, std::string_view> send_checked(const T& message) {
+    auto encoded = glz::write_json(message);
+    if (!encoded) return std::unexpected("Could not encode the JSON message.");
+    if (encoded->size() > StdioTransport::MAX_FRAME_BYTES) {
+      return std::unexpected("The encoded JSON message exceeds the 8 MiB transport limit.");
+    }
+    const bool sent = transport_ ? transport_->send(std::move(*encoded)) : send_ && send_(std::move(*encoded));
+    if (!sent) return std::unexpected("The connection is closed or the send queue is full.");
+    return {};
+  }
+
   Decoded decode_v2(std::string_view line);
   Decoded reject_v2(std::optional<rpc::Id> id, std::string reason);
   std::optional<PendingRpc> take_response(const std::optional<rpc::Id>& id);

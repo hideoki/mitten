@@ -14,6 +14,8 @@ namespace mitten {
 
 class StdioTransport {
 public:
+  static constexpr std::size_t MAX_FRAME_BYTES = 8 * 1024 * 1024;
+
   struct Batch {
     std::deque<std::string> messages;
     std::string disconnect_reason;

@@ -136,10 +136,8 @@ bool Session::submit(std::string prompt, std::span<const Content> attachments) {
 }
 
 bool Session::start_v1_prompt(UnansweredPrompt prompt) {
-  if (!request("session/prompt", PromptParams{session_id_, prompt.content})) {
-    report("Could not send prompt. Agent connection is closed or the message exceeds the transport limit.");
-    return false;
-  }
+  pending_ = request_prompt(PromptParams{session_id_, prompt.content});
+  if (!pending_) return false;
   turn_tools_.clear();
   state_ = State::Running;
   status_ = "Running";

@@ -8,6 +8,18 @@ using acp_v1::ToolCall;
 using test::AcpV1;
 using test::State;
 
+TEST_F(AcpV1, RejectsOversizedEncodedPromptsBeforeSending) {
+  ready();
+  client.take_events();
+  const auto sent_before = sent.size();
+  EXPECT_FALSE(client.submit(std::string(StdioTransport::MAX_FRAME_BYTES / 2, '"')));
+  EXPECT_EQ(sent.size(), sent_before);
+  const auto events = client.take_events();
+  ASSERT_EQ(events.size(), 1u);
+  EXPECT_TRUE(std::get<Message>(events.front()).text.contains("8 MiB"));
+  EXPECT_TRUE(client.submit("Short prompt"));
+}
+
 TEST_F(AcpV1, RetainsTranscriptAndQuestionStateWithoutARenderer) {
   ready();
   ASSERT_TRUE(client.submit("Input"));
