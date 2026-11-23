@@ -68,7 +68,7 @@ void Tui::authenticate(std::string_view id) {
 }
 
 std::vector<const acp_v1::AuthMethod*> Tui::catalog_auth_methods() const {
-  const auto& snapshot = session_browser_->snapshot;
+  const auto* snapshot = session_browser_->snapshot();
   std::vector<const acp_v1::AuthMethod*> methods;
   if (snapshot && snapshot->catalog_only() && snapshot->state() == State::AuthenticationRequired) {
     for (const auto& method : snapshot->auth_methods()) {

@@ -261,6 +261,9 @@ queries you dismissed or replaced. An entry that is already open
 selects its buffer. For a saved entry, Mitten uses the reported directory
 and asks for it when an all-directory entry omits it.
 
+Questions about the catalog appear in the picker. Unfinished answers
+in your conversation are available again when you leave the picker.
+
 From the empty welcome screen, Mitten starts a temporary agent to list
 saved sessions. You can answer its questions or choose a sign-in method
 in the catalog. Leaving the catalog stops the temporary agent.

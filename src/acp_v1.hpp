@@ -78,9 +78,6 @@ public:
   std::expected<rpc::Id, std::string> list_sessions(bool all, const std::optional<std::string>& cursor = {},
                                                   std::string_view directory = {});
   void cancel_catalog(const rpc::Id& query);
-  bool has_catalog_question() const {
-    return pending_catalog_ && !elicitations_.empty() && elicitations_.front().request_scope == pending_catalog_;
-  }
   bool list_recent_sessions();
   std::optional<std::vector<SessionInfo>> take_recent_sessions();
   bool new_session();
@@ -98,11 +95,15 @@ public:
   std::optional<CatalogReply> take_catalog_reply();
   bool set_config(std::string_view id, const ConfigValue& value);
   void choose_permission(std::size_t index);
+  const Elicitation* elicitation() const { return next_elicitation(false); }
+  const Elicitation* catalog_elicitation() const { return next_elicitation(true); }
   const ElicitationForm* form() const;
   const UrlElicitation* url_elicitation() const;
   std::optional<std::uint64_t> elicitation_sequence() const;
   std::expected<void, std::string> answer_form(FormAction action, FormValues values = {});
   std::expected<void, std::string> answer_url(FormAction action);
+  std::expected<void, std::string> answer_elicitation(std::uint64_t sequence, FormAction action,
+                                                      std::optional<FormValues> values);
   void receive(std::string_view line);
   void disconnected(std::string reason);
 
@@ -205,11 +206,12 @@ private:
     PermissionRequest request;
   };
 
+  const Elicitation* next_elicitation(bool catalog) const;
+
   struct PendingElicitation {
     rpc::Id id;
-    std::uint64_t sequence;
     std::optional<rpc::Id> request_scope;
-    std::variant<ElicitationForm, UrlElicitation> content;
+    Elicitation question;
   };
 
   struct EarlyUpdates {

@@ -43,6 +43,41 @@ void Tui::select_buffer(SessionHandle handle) {
   git_branch_status_.set_directory(client_->cwd(), active_handle_);
 }
 
+const acp_v1::Elicitation* Tui::InteractionView::question() const {
+  if (!snapshot) return nullptr;
+  if (catalog) {
+    if (const auto* question = snapshot->catalog_elicitation()) return question;
+    if (!snapshot->catalog_only()) return nullptr;
+  }
+  return snapshot->elicitation();
+}
+
+const acp_v1::UrlElicitation* Tui::InteractionView::url() const {
+  const auto* pending = question();
+  return pending ? pending->url() : nullptr;
+}
+
+std::optional<std::uint64_t> Tui::InteractionView::question_sequence() const {
+  const auto* pending = question();
+  return pending ? std::optional{pending->sequence} : std::nullopt;
+}
+
+void Tui::InteractionView::apply_snapshot(std::shared_ptr<const SessionSnapshot> next) {
+  const bool generation_changed = !snapshot || snapshot->target() != next->target();
+  const auto previous = question_sequence();
+  snapshot = std::move(next);
+  if (auth_review && !snapshot->can_authenticate()) auth_review.reset();
+  if (generation_changed || previous != question_sequence()) {
+    url_review = {};
+    const auto* pending = question();
+    if (const auto* form = pending ? pending->form() : nullptr) {
+      form_editor.emplace(*form);
+    } else {
+      form_editor.reset();
+    }
+  }
+}
+
 void Tui::apply_publication(BufferView& view, SessionManager::Publication& publication) {
   const auto& next = publication.snapshot;
   if (view.snapshot && view.snapshot->revision() == next->revision()) return;
@@ -53,7 +88,7 @@ void Tui::apply_publication(BufferView& view, SessionManager::Publication& publi
       pending_key_.clear();
     }
   }
-  view.snapshot = next;
+  view.apply_snapshot(next);
   if (publication.reset_transcript) {
     view.transcript = Transcript{};
     view.tool_browser.reset();
@@ -61,21 +96,11 @@ void Tui::apply_publication(BufferView& view, SessionManager::Publication& publi
   }
   for (auto& event : publication.events) view.transcript.add(std::move(event));
   if (!view.transcript.empty()) view.welcome.reset();
-  if (view.auth_review && !next->can_authenticate()) view.auth_review.reset();
   if (generation_changed || next->permission_sequence() != view.permission_sequence) {
     view.permission_sequence = next->permission_sequence();
     view.permission_choice.reset();
     view.permission_top = 0;
     view.reveal_choice = false;
-  }
-  if (generation_changed || next->elicitation_sequence() != view.elicitation_sequence) {
-    view.elicitation_sequence = next->elicitation_sequence();
-    view.url_review = {};
-    if (const auto* form = next->form()) {
-      view.form_editor.emplace(*form);
-    } else {
-      view.form_editor.reset();
-    }
   }
 }
 
@@ -245,7 +270,7 @@ bool Tui::query_catalog(bool all, const std::optional<std::string>& cursor) {
 
 void Tui::update_session_browser(SessionManager::Publication& publication) {
   auto& browser = *session_browser_;
-  browser.snapshot = publication.snapshot;
+  browser.interaction.apply_snapshot(publication.snapshot);
   browser.target = publication.snapshot->target();
   const auto state = publication.snapshot->state();
   if (state == State::Failed || state == State::AuthenticationRequired) {
@@ -261,7 +286,6 @@ void Tui::update_session_browser(SessionManager::Publication& publication) {
     }
     if (!diagnostic && browser.error.empty()) browser.error = std::string(publication.snapshot->status());
   }
-  if (browser.snapshot->catalog_only()) apply_publication(browser.temporary_view, publication);
   if (state == State::Failed || state == State::AuthenticationRequired || state == State::Authenticating ||
       state == State::Starting || state == State::CreatingSession || state == State::LoadingSession) {
     return;
@@ -298,13 +322,10 @@ void Tui::update_session_browser(SessionManager::Publication& publication) {
   browser.waiting = false;
 }
 
-Tui::BufferView* Tui::interaction_view() {
+Tui::InteractionView* Tui::interaction_view() {
   if (!session_browser_) return view_;
   auto& browser = *session_browser_;
-  if (!browser.snapshot) return nullptr;
-  if (browser.snapshot->catalog_only()) return &browser.temporary_view;
-  if (browser.snapshot->has_catalog_question()) return &views_.at(browser.target.handle);
-  return nullptr;
+  return browser.snapshot() ? &browser.interaction : nullptr;
 }
 
 void Tui::show_buffers() {

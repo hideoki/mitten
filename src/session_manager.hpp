@@ -29,7 +29,6 @@ public:
   std::string_view session_id() const { return session_id_; }
   int protocol_version() const { return protocol_version_; }
   bool catalog_only() const { return catalog_only_; }
-  bool has_catalog_question() const { return has_catalog_question_; }
   bool can_submit() const { return can_submit_; }
   bool can_cancel() const { return can_cancel_; }
   bool can_delete_sessions() const { return can_delete_sessions_; }
@@ -48,10 +47,16 @@ public:
   const auto& session_metadata() const { return session_metadata_; }
   const auto& unanswered_prompts() const { return unanswered_prompts_; }
   const acp_v1::PermissionRequest* permission() const { return permission_ ? &*permission_ : nullptr; }
-  const acp_v1::ElicitationForm* form() const { return form_ ? &*form_ : nullptr; }
-  const acp_v1::UrlElicitation* url_elicitation() const { return url_elicitation_ ? &*url_elicitation_ : nullptr; }
+  const acp_v1::Elicitation* elicitation() const { return elicitation_ ? &*elicitation_ : nullptr; }
+  const acp_v1::Elicitation* catalog_elicitation() const {
+    return catalog_elicitation_ ? &*catalog_elicitation_ : nullptr;
+  }
+  const acp_v1::ElicitationForm* form() const { return elicitation_ ? elicitation_->form() : nullptr; }
+  const acp_v1::UrlElicitation* url_elicitation() const { return elicitation_ ? elicitation_->url() : nullptr; }
   std::optional<std::uint64_t> permission_sequence() const { return permission_sequence_; }
-  std::optional<std::uint64_t> elicitation_sequence() const { return elicitation_sequence_; }
+  std::optional<std::uint64_t> elicitation_sequence() const {
+    return elicitation_ ? std::optional{elicitation_->sequence} : std::nullopt;
+  }
 
   struct UnansweredSummary {
     std::uint64_t number;
@@ -69,7 +74,6 @@ private:
   std::string session_id_;
   int protocol_version_ = 1;
   bool catalog_only_ = false;
-  bool has_catalog_question_ = false;
   bool can_submit_ = false;
   bool can_cancel_ = false;
   bool can_delete_sessions_ = false;
@@ -88,10 +92,9 @@ private:
   acp_v1::SessionMetadata session_metadata_;
   std::vector<UnansweredSummary> unanswered_prompts_;
   std::optional<acp_v1::PermissionRequest> permission_;
-  std::optional<acp_v1::ElicitationForm> form_;
-  std::optional<acp_v1::UrlElicitation> url_elicitation_;
+  std::optional<acp_v1::Elicitation> elicitation_;
+  std::optional<acp_v1::Elicitation> catalog_elicitation_;
   std::optional<std::uint64_t> permission_sequence_;
-  std::optional<std::uint64_t> elicitation_sequence_;
 };
 
 class SessionManager {

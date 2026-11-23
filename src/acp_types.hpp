@@ -208,13 +208,6 @@ struct SessionCost {
   std::string currency;
 };
 
-struct UrlElicitation {
-  std::string id;
-  std::string message;
-  std::string url;
-  std::string host;
-};
-
 struct UnansweredPrompt {
   std::uint64_t number;
   std::string session_id;

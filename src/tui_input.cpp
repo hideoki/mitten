@@ -150,7 +150,7 @@ void Tui::handle_sessions(const Event& event) {
     auto saved = browser.entries[browser.selected];
     dismiss_catalog();
     open_saved(std::move(saved), all);
-  } else if ((browser.snapshot && browser.snapshot->can_delete_sessions()) &&
+  } else if ((browser.snapshot() && browser.snapshot()->can_delete_sessions()) &&
              (event == Event::Character('d') || event == Event::Delete)) {
     browser.confirm_delete = true;
   }
@@ -396,14 +396,16 @@ bool Tui::handle(Event event) {
   const auto drawn = client_;
   const auto* drawn_view = interaction_view();
   const auto drawn_interaction = drawn_view ? drawn_view->snapshot : nullptr;
+  const auto drawn_question = drawn_view ? drawn_view->question_sequence() : std::nullopt;
+  const auto drawn_permission = session_browser_ ? std::nullopt : drawn->permission_sequence();
   update();
   if (event == Event::Custom || drawn->target().handle != client_->target().handle) return true;
   const auto* interaction = interaction_view();
   const auto* next = interaction ? interaction->snapshot.get() : nullptr;
-  if (drawn_interaction && (drawn_interaction->permission_sequence() || drawn_interaction->elicitation_sequence())) {
+  if (drawn_interaction && (drawn_permission || drawn_question)) {
     if (!next || drawn_interaction->target() != next->target() ||
-        drawn_interaction->permission_sequence() != next->permission_sequence() ||
-        drawn_interaction->elicitation_sequence() != next->elicitation_sequence()) {
+        drawn_permission != (session_browser_ ? std::nullopt : next->permission_sequence()) ||
+        drawn_question != interaction->question_sequence()) {
       return true;
     }
   }
@@ -413,7 +415,7 @@ bool Tui::handle(Event event) {
   // Keep the original Return stroke for custom two-key sequences.
   if (event == Event::CtrlM || input == "\x1b[13u" || input == "\x1b[13;1u") event = Event::Return;
   const auto* permission = session_browser_ ? nullptr : client_->permission();
-  const auto* url = next ? next->url_elicitation() : nullptr;
+  const auto* url = interaction ? interaction->url() : nullptr;
   auto* editor = active_form_editor();
   const bool auth_review = interaction && interaction->auth_review;
   const bool closing = client_->state() == State::ClosingSession;

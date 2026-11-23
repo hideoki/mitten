@@ -210,8 +210,8 @@ Element Tui::render_sessions(int width) const {
     wrap(rows, target.cwd, width, MUTED);
     return render_menu(rows, pane_height_, -1);
   }
-  if (browser.snapshot && browser.snapshot->catalog_only()) {
-    if (browser.snapshot->state() == State::AuthenticationRequired) {
+  if (browser.snapshot() && browser.snapshot()->catalog_only()) {
+    if (browser.snapshot()->state() == State::AuthenticationRequired) {
       rows.push_back({"Sign in to list sessions", ACCENT, true});
       if (!browser.error.empty()) wrap(rows, browser.error, width, ATTENTION);
       const int first = static_cast<int>(rows.size());
@@ -227,7 +227,7 @@ Element Tui::render_sessions(int width) const {
       }
       return render_menu(rows, pane_height_, first + browser.auth_selected);
     }
-    if (browser.snapshot->state() == State::Authenticating) {
+    if (browser.snapshot()->state() == State::Authenticating) {
       rows.push_back({"Signing in…", ACCENT, true});
       return render_menu(rows, pane_height_, -1);
     }
@@ -330,7 +330,7 @@ Element Tui::render() {
   const int width = std::max(1, columns);
   const auto* interaction = interaction_view();
   const auto* permission = session_browser_ ? nullptr : client_->permission();
-  const auto* url = interaction ? interaction->snapshot->url_elicitation() : nullptr;
+  const auto* url = interaction ? interaction->url() : nullptr;
   const auto* editor = active_form_editor();
   const bool auth_review = interaction && interaction->auth_review;
   const bool choosing_buffer = buffer_picker_ || close_confirmation_;
@@ -418,22 +418,22 @@ std::string Tui::view_hint(bool palette) {
   if (buffer_picker_) return "↑/↓ select · Enter switch · Esc close";
   const auto* interaction = interaction_view();
   const auto* permission = session_browser_ ? nullptr : client_->permission();
-  const auto* url = interaction ? interaction->snapshot->url_elicitation() : nullptr;
+  const auto* url = interaction ? interaction->url() : nullptr;
   const auto* editor = active_form_editor();
   const bool auth_review = interaction && interaction->auth_review;
   if (session_browser_ && !url && !editor && !auth_review) {
     const auto& browser = *session_browser_;
     if (browser.confirm_delete) return "y remove · n/Esc keep";
     if (browser.deleting) return "Removing session…";
-    if (browser.snapshot && browser.snapshot->catalog_only()) {
-      const auto state = browser.snapshot->state();
+    if (browser.snapshot() && browser.snapshot()->catalog_only()) {
+      const auto state = browser.snapshot()->state();
       if (state == State::Authenticating) return "Esc close";
       if (state == State::AuthenticationRequired) {
         return catalog_auth_methods().empty() ? "Esc close" : "↑/↓ select · Enter sign in · Esc close";
       }
     }
     const bool can_delete =
-        !browser.waiting && !browser.entries.empty() && browser.snapshot && browser.snapshot->can_delete_sessions();
+        !browser.waiting && !browser.entries.empty() && browser.snapshot() && browser.snapshot()->can_delete_sessions();
     return std::string("↑/↓ select · Enter open · Tab scope") + (browser.next_cursor ? " · n more" : "") +
            (can_delete ? " · d remove" : "") + " · Esc close";
   }

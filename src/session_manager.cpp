@@ -44,7 +44,6 @@ SessionSnapshot::SessionSnapshot(SessionTarget target, std::uint64_t revision, c
       session_id_(session.session_id()),
       protocol_version_(session.protocol_version()),
       catalog_only_(catalog_only),
-      has_catalog_question_(session.has_catalog_question()),
       can_submit_(session.can_submit()),
       can_cancel_(session.can_cancel()),
       can_delete_sessions_(session.can_delete_sessions()),
@@ -61,10 +60,9 @@ SessionSnapshot::SessionSnapshot(SessionTarget target, std::uint64_t revision, c
       session_cost_(session.session_cost()),
       session_metadata_(session.session_metadata()),
       permission_(copy_question(session.permission())),
-      form_(copy_question(session.form())),
-      url_elicitation_(copy_question(session.url_elicitation())),
-      permission_sequence_(session.permission_sequence()),
-      elicitation_sequence_(session.elicitation_sequence()) {
+      elicitation_(copy_question(session.elicitation())),
+      catalog_elicitation_(copy_question(session.catalog_elicitation())),
+      permission_sequence_(session.permission_sequence()) {
   if (protocol_version_ == 2 && can_submit_) {
     for (const auto& id : session.transcript().tools()) {
       if (session.can_cancel_activity(id)) cancellable_activities_.insert(id);

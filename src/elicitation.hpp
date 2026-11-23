@@ -44,6 +44,21 @@ struct ElicitationForm {
   std::vector<FormField> fields;
 };
 
+struct UrlElicitation {
+  std::string id;
+  std::string message;
+  std::string url;
+  std::string host;
+};
+
+struct Elicitation {
+  std::uint64_t sequence;
+  std::variant<ElicitationForm, UrlElicitation> content;
+
+  const ElicitationForm* form() const { return std::get_if<ElicitationForm>(&content); }
+  const UrlElicitation* url() const { return std::get_if<UrlElicitation>(&content); }
+};
+
 enum class FormAction { Accept, Decline, Cancel };
 
 std::expected<std::vector<FormField>, std::string> read_form_schema(std::string_view json);

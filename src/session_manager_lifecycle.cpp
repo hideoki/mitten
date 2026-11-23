@@ -355,10 +355,7 @@ std::expected<void, std::string> SessionManager::answer_elicitation(SessionTarge
   auto reply = execute(
       target,
       [sequence, action, values = std::move(values)](Buffer& buffer) mutable -> std::expected<void, std::string> {
-        if (buffer.session.elicitation_sequence() != sequence)
-          return std::unexpected("This question is no longer pending.");
-        if (values) return buffer.session.answer_form(action, std::move(*values));
-        return buffer.session.answer_url(action);
+        return buffer.session.answer_elicitation(sequence, action, std::move(values));
       },
       true);
   if (!reply) return std::unexpected(std::move(reply.error()));

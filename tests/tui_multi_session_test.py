@@ -65,6 +65,7 @@ def agent():
     catalog_queries = []
     catalog_auth = None
     catalog_url = None
+    catalog_question = None
     catalog_signed_in = False
     delayed_close = None
     received = b""
@@ -143,6 +144,11 @@ def agent():
                         reply(catalog_url, {"sessions": [{"sessionId": "C", "cwd": str(root / SAVED),
                                                            "title": "Signed-in catalog entry"}]})
                         catalog_url = None
+                    elif request["id"] == "catalog-over-turn":
+                        assert catalog_question and request["result"] == {"action": "accept", "content": {}}, request
+                        reply(catalog_question, {"sessions": [{"sessionId": "C", "cwd": str(root / SAVED),
+                                                                "title": "Catalog after answer"}]})
+                        catalog_question = None
                 elif method == "initialize":
                     assert params["protocolVersion"] == version
                     if version == 1:
@@ -165,6 +171,12 @@ def agent():
                                   "params": {"requestId": request["id"], "mode": "url",
                                              "message": "Review catalog link", "elicitationId": "catalog",
                                              "url": "https://example.test/catalog"}})
+                    elif (root / "catalog-with-turn").exists():
+                        catalog_question = request
+                        send({"id": "catalog-over-turn", "method": "elicitation/create",
+                              "params": {"requestId": request["id"], "mode": "form",
+                                         "message": "Confirm catalog query?",
+                                         "requestedSchema": {"type": "object"}}})
                     elif (root / "hold-catalog").exists():
                         catalog_queries.append(request)
                         if "cwd" not in params:
@@ -668,6 +680,46 @@ def catalog_interactions(executable):
             tty.cleanup()
 
 
+def catalog_during_turn_form(executable):
+    with TemporaryDirectory(prefix="mitten-catalog-turn-form-") as temporary:
+        root = Path(temporary).resolve()
+        setup(root)
+        tty = Terminal(executable, root, version=2)
+        try:
+            tty.wait("Ready")
+            recent = watch(root, "session/list")
+            tty.send(b"Start turn\r")
+            tty.wait("Job A started")
+            (root / "request-a").touch()
+            tty.wait("Approve job A")
+            tty.send(b"\x1b[13uUnfinished turn value")
+            tty.wait("Unfinished turn value")
+
+            (root / "catalog-with-turn").touch()
+            tty.send(b"\x18\x06")
+            tty.wait("Confirm catalog query?")
+            tty.send(b"\x1b[13u")
+            tty.wait("Catalog after answer")
+            query = watch(root, "session/list", lambda e: e["id"] > recent["id"])
+            responses = [e for e in records(root) if e.get("id") in {"catalog-over-turn", "question-a"}]
+            assert [(e["id"], e["pid"], e["result"]) for e in responses] == [
+                ("catalog-over-turn", query["pid"], {"action": "accept", "content": {}})
+            ], responses
+
+            tty.send(b"\x07")
+            tty.wait("Unfinished turn value")
+            tty.send(b" finished\x1b[13u\x0e\x1b[13u")
+            answer = eventually(lambda: next((e for e in records(root) if e.get("id") == "question-a"), None))
+            assert answer["pid"] == query["pid"], answer
+            assert answer["result"] == {"action": "accept",
+                                        "content": {"answer": "Unfinished turn value finished"}}, answer
+            (root / "complete-a").touch()
+            tty.wait("Job A completed")
+            tty.close()
+        finally:
+            tty.cleanup()
+
+
 def welcome_restart(executable):
     for restart, mode in (("restart-agent", "per-session"), ("restart-agent new", "shared")):
         with TemporaryDirectory(prefix="mitten-welcome-restart-") as temporary:
@@ -894,6 +946,8 @@ if __name__ == "__main__":
         catalog_isolation(sys.argv[1])
     elif len(sys.argv) > 2 and sys.argv[2] == "catalog-interactions":
         catalog_interactions(sys.argv[1])
+    elif len(sys.argv) > 2 and sys.argv[2] == "catalog-during-turn-form":
+        catalog_during_turn_form(sys.argv[1])
     elif len(sys.argv) > 2 and sys.argv[2] == "welcome-restart":
         welcome_restart(sys.argv[1])
     elif len(sys.argv) > 2 and sys.argv[2] == "restart-saved-target":

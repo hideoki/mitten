@@ -136,7 +136,7 @@ Tui::FormEditor* Tui::active_form_editor() {
 
 const ElicitationForm& Tui::active_form() {
   if (auto* interaction = interaction_view(); interaction && interaction->form_editor) {
-    return *interaction->snapshot->form();
+    return *interaction->question()->form();
   }
   if (view_->directory_editor) return view_->directory_editor->form;
   return view_->snippet_editor->snippet.form;

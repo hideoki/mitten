@@ -137,10 +137,10 @@ void Tui::choose_permission(std::size_t index) {
 }
 
 std::expected<void, std::string> Tui::answer_elicitation(FormAction action, std::optional<acp_v1::FormValues> values) {
-  const auto& snapshot = *interaction_view()->snapshot;
-  const auto sequence = snapshot.elicitation_sequence();
+  const auto& interaction = *interaction_view();
+  const auto sequence = interaction.question_sequence();
   if (!sequence) return std::unexpected("This question is no longer pending.");
-  return manager_.answer_elicitation(snapshot.target(), *sequence, action, std::move(values));
+  return manager_.answer_elicitation(interaction.snapshot->target(), *sequence, action, std::move(values));
 }
 
 void Tui::say(std::string text) {

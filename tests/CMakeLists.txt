@@ -67,6 +67,11 @@ if(Python3_Interpreter_FOUND)
             "$<TARGET_FILE:mitten>" catalog-interactions)
     set_tests_properties(Mitten.MultiSession.CatalogInteractions PROPERTIES TIMEOUT 30)
 
+    add_test(NAME Mitten.MultiSession.CatalogDuringTurnForm
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_multi_session_test.py"
+            "$<TARGET_FILE:mitten>" catalog-during-turn-form)
+    set_tests_properties(Mitten.MultiSession.CatalogDuringTurnForm PROPERTIES TIMEOUT 30)
+
     add_test(NAME Mitten.MultiSession.WelcomeRestart
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_multi_session_test.py"
             "$<TARGET_FILE:mitten>" welcome-restart)

@@ -125,8 +125,20 @@ private:
     bool reviewed = false;
   };
 
-  struct BufferView {
-    std::shared_ptr<const SessionSnapshot> snapshot;
+  struct InteractionView {
+    std::shared_ptr<const SessionSnapshot> snapshot{};
+    std::optional<FormEditor> form_editor{};
+    UrlReview url_review{};
+    std::optional<AuthReview> auth_review{};
+    bool catalog = false;
+
+    const acp_v1::Elicitation* question() const;
+    const acp_v1::UrlElicitation* url() const;
+    std::optional<std::uint64_t> question_sequence() const;
+    void apply_snapshot(std::shared_ptr<const SessionSnapshot> next);
+  };
+
+  struct BufferView : InteractionView {
     std::string draft;
     int cursor = 0;
     std::uint64_t edited = 0;
@@ -138,10 +150,6 @@ private:
     std::optional<ToolBrowser> tool_browser;
     std::optional<LinkBrowser> link_browser;
     std::vector<acp_v1::Content> attachments;
-    std::optional<std::uint64_t> elicitation_sequence;
-    std::optional<FormEditor> form_editor;
-    UrlReview url_review;
-    std::optional<AuthReview> auth_review;
     std::optional<SnippetEditor> snippet_editor;
     std::optional<DirectoryEditor> directory_editor;
     PromptHistory prompt_history;
@@ -155,8 +163,7 @@ private:
   struct SessionBrowser {
     SessionTarget target;
     std::string cwd;
-    std::shared_ptr<const SessionSnapshot> snapshot{};
-    BufferView temporary_view{};
+    InteractionView interaction{.catalog = true};
     bool requested = false;
     std::optional<rpc::Id> query{};
     std::optional<std::string> request_cursor{};
@@ -169,6 +176,8 @@ private:
     std::optional<std::string> next_cursor{};
     int selected = 0;
     int auth_selected = 0;
+
+    const SessionSnapshot* snapshot() const { return interaction.snapshot.get(); }
   };
 
   struct Navigation {
@@ -191,7 +200,7 @@ private:
   void dismiss_catalog();
   bool query_catalog(bool all, const std::optional<std::string>& cursor = {});
   void update_session_browser(SessionManager::Publication& publication);
-  BufferView* interaction_view();
+  InteractionView* interaction_view();
   std::vector<const acp_v1::AuthMethod*> catalog_auth_methods() const;
 
   template <auto Method, class... Args>

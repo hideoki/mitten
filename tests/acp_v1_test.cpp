@@ -225,11 +225,19 @@ TEST_F(AcpV1, DiscardsSupersededCatalogRepliesAndCancelsOnlyTheirQuestions) {
   EXPECT_TRUE(client.can_submit());
   client.receive(
       R"({"jsonrpc":"2.0","id":"question","method":"elicitation/create","params":{"requestId":3,"mode":"form","message":"List?","requestedSchema":{"type":"object"}}})");
-  ASSERT_TRUE(client.form());
-  client.cancel_catalog(*first);
+  ASSERT_TRUE(client.catalog_elicitation() && client.catalog_elicitation()->form());
   EXPECT_FALSE(client.form());
+  client.receive(
+      R"({"jsonrpc":"2.0","id":"conversation-question","method":"elicitation/create","params":{"sessionId":"session","mode":"form","message":"Continue?","requestedSchema":{"type":"object"}}})");
+  const auto sequence = client.elicitation_sequence();
+  ASSERT_TRUE(sequence);
+  client.cancel_catalog(*first);
+  EXPECT_FALSE(client.catalog_elicitation());
   ASSERT_EQ(rpc::parse(sent.back())->id, rpc::Id("question"));
   EXPECT_EQ(rpc::parse(sent.back())->result.str, R"({"action":"cancel"})");
+  EXPECT_EQ(client.elicitation_sequence(), sequence);
+  ASSERT_TRUE(client.answer_form(acp_v1::FormAction::Accept));
+  EXPECT_EQ(rpc::parse(sent.back())->id, rpc::Id("conversation-question"));
   ASSERT_TRUE(client.submit("Continue working"));
   const auto second = client.list_sessions(false, "cursor");
   const auto latest = client.list_sessions(true);

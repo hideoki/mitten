@@ -199,45 +199,57 @@ const PermissionRequest* Session::permission() const {
   return permissions_.empty() ? nullptr : &permissions_.front().request;
 }
 
+const Elicitation* Session::next_elicitation(bool catalog) const {
+  if (catalog && !pending_catalog_) return nullptr;
+  const auto found = std::ranges::find_if(elicitations_, [&](const PendingElicitation& pending) {
+    return (pending_catalog_ && pending.request_scope == pending_catalog_) == catalog;
+  });
+  return found == elicitations_.end() ? nullptr : &found->question;
+}
+
 const ElicitationForm* Session::form() const {
-  return elicitations_.empty() ? nullptr : std::get_if<ElicitationForm>(&elicitations_.front().content);
+  const auto* question = elicitation();
+  return question ? question->form() : nullptr;
 }
 
 const UrlElicitation* Session::url_elicitation() const {
-  return elicitations_.empty() ? nullptr : std::get_if<UrlElicitation>(&elicitations_.front().content);
+  const auto* question = elicitation();
+  return question ? question->url() : nullptr;
 }
 
 std::optional<std::uint64_t> Session::elicitation_sequence() const {
-  return elicitations_.empty() ? std::nullopt : std::optional{elicitations_.front().sequence};
+  const auto* question = elicitation();
+  return question ? std::optional{question->sequence} : std::nullopt;
 }
 
 std::expected<void, std::string> Session::answer_form(FormAction action, FormValues values) {
-  const auto* question = form();
-  if (!question) {
-    return std::unexpected("The question has closed.");
-  }
-  std::optional<FormValues> content;
-  if (action == FormAction::Accept) {
-    if (auto valid = validate_form(*question, values); !valid) {
-      return valid;
-    }
-    content = std::move(values);
-  }
-  if (!send_elicitation_answer(elicitations_.front().id, action, std::move(content))) {
-    return std::unexpected("Could not send the answer to the agent.");
-  }
-  elicitations_.pop_front();
-  return {};
+  const auto* question = elicitation();
+  if (!question || !question->form()) return std::unexpected("The question has closed.");
+  return answer_elicitation(question->sequence, action, std::move(values));
 }
 
 std::expected<void, std::string> Session::answer_url(FormAction action) {
-  const auto* question = url_elicitation();
-  if (!question) return std::unexpected("The browser request has closed.");
-  if (!send_elicitation_answer(elicitations_.front().id, action)) {
+  const auto* question = elicitation();
+  if (!question || !question->url()) return std::unexpected("The browser request has closed.");
+  return answer_elicitation(question->sequence, action, std::nullopt);
+}
+
+std::expected<void, std::string> Session::answer_elicitation(std::uint64_t sequence, FormAction action,
+                                                             std::optional<FormValues> values) {
+  const auto pending = std::ranges::find_if(
+      elicitations_, [sequence](const PendingElicitation& entry) { return entry.question.sequence == sequence; });
+  if (pending == elicitations_.end()) return std::unexpected("This question is no longer pending.");
+  const auto* form = pending->question.form();
+  if ((form != nullptr) != values.has_value()) return std::unexpected("The answer does not match the question.");
+  if (action == FormAction::Accept && form) {
+    if (auto valid = validate_form(*form, *values); !valid) return valid;
+  }
+  if (action != FormAction::Accept) values.reset();
+  if (!send_elicitation_answer(pending->id, action, std::move(values))) {
     return std::unexpected("Could not send the answer to the agent.");
   }
-  if (action == FormAction::Accept) accepted_urls_.insert(question->id);
-  elicitations_.pop_front();
+  if (const auto* url = pending->question.url(); url && action == FormAction::Accept) accepted_urls_.insert(url->id);
+  elicitations_.erase(pending);
   return {};
 }
 
@@ -330,15 +342,15 @@ void Session::on_elicitation_request(const rpc::Id& id, std::string_view params)
     }
     if (accepted_urls_.contains(*request->elicitation_id) ||
         std::ranges::any_of(elicitations_, [&](const PendingElicitation& pending) {
-          const auto* question = std::get_if<UrlElicitation>(&pending.content);
+          const auto* question = pending.question.url();
           return question && question->id == *request->elicitation_id;
         })) {
       respond_error(id, -32602, "Duplicate URL elicitation ID");
       return;
     }
-    elicitations_.push_back({id, ++next_elicitation_sequence_, std::move(request->request_id),
-                             UrlElicitation{std::move(*request->elicitation_id), std::move(request->message),
-                                            std::move(*request->url), *host}});
+    UrlElicitation question{std::move(*request->elicitation_id), std::move(request->message), std::move(*request->url),
+                           *host};
+    elicitations_.push_back({id, std::move(request->request_id), {++next_elicitation_sequence_, std::move(question)}});
     return;
   }
   if (!request->requested_schema) {
@@ -350,8 +362,8 @@ void Session::on_elicitation_request(const rpc::Id& id, std::string_view params)
     respond_error(id, -32602, fields.error());
     return;
   }
-  elicitations_.push_back({id, ++next_elicitation_sequence_, std::move(request->request_id),
-                           ElicitationForm{std::move(request->message), std::move(*fields)}});
+  ElicitationForm question{std::move(request->message), std::move(*fields)};
+  elicitations_.push_back({id, std::move(request->request_id), {++next_elicitation_sequence_, std::move(question)}});
 }
 
 std::vector<rpc::Id> Session::inbound_requests() const {
