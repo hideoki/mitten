@@ -41,13 +41,13 @@ std::optional<std::pair<std::time_t, std::string_view>> activity_time(const acp_
 }  // namespace
 
 void Tui::update_welcome(std::optional<std::vector<acp_v1::SessionInfo>> sessions) {
-  if (!welcome_) return;
-  if (!transcript_.empty()) {
-    welcome_.reset();
+  if (!view_->welcome) return;
+  if (!view_->transcript.empty()) {
+    view_->welcome.reset();
     return;
   }
-  if (!welcome_->requested && client_->state() == State::Ready) {
-    welcome_->requested = true;
+  if (!view_->welcome->requested && client_->state() == State::Ready) {
+    view_->welcome->requested = true;
     session_command<&acp_v1::Session::list_recent_sessions>();
   }
   if (!sessions) return;
@@ -56,21 +56,21 @@ void Tui::update_welcome(std::optional<std::vector<acp_v1::SessionInfo>> session
                    [](const auto& left, const auto& right) { return activity_time(left) > activity_time(right); });
   for (auto& session : *sessions) {
     if (session.session_id == client_->session_id() ||
-        std::ranges::contains(welcome_->sessions, session.session_id, &acp_v1::SessionInfo::session_id)) {
+        std::ranges::contains(view_->welcome->sessions, session.session_id, &acp_v1::SessionInfo::session_id)) {
       continue;
     }
-    welcome_->sessions.push_back(std::move(session));
-    if (welcome_->sessions.size() == RECENT_LIMIT) break;
+    view_->welcome->sessions.push_back(std::move(session));
+    if (view_->welcome->sessions.size() == RECENT_LIMIT) break;
   }
 }
 
 bool Tui::handle_welcome(const ftxui::Event& event) {
   using ftxui::Event;
-  if (!welcome_ || welcome_->sessions.empty() || client_->state() != State::Ready || !draft_.empty() ||
-      !attachments_.empty() || event.is_mouse()) {
+  if (!view_->welcome || view_->welcome->sessions.empty() || client_->state() != State::Ready || !draft_.empty() ||
+      !view_->attachments.empty() || event.is_mouse()) {
     return false;
   }
-  auto& view = *welcome_;
+  auto& view = *view_->welcome;
   if (event == Event::ArrowUp || event == Event::ArrowDown) {
     view.selected =
         view.selected ? move_selection(event, *view.selected, static_cast<int>(view.sessions.size()), 1) : 0;
@@ -79,7 +79,7 @@ bool Tui::handle_welcome(const ftxui::Event& event) {
   const auto selected = std::exchange(view.selected, std::nullopt);
   if (!selected) return false;
   if (event == Event::Return) {
-    session_command<&acp_v1::Session::load_session>(view.sessions[*selected]);
+    open_saved(view.sessions[*selected], false);
     return true;
   }
   return event == Event::Escape;
@@ -90,11 +90,15 @@ ftxui::Element Tui::render_welcome(int width) const {
   const auto quit_key = quit == keybindings_.end() ? "M-x quit" : quit->first;
   std::vector<Row> rows{{"mitten", ACCENT, true}, {quit_key + "  Quit", MUTED}, {"M-x help  Help", MUTED}};
   int selected = -1;
-  if (!welcome_->sessions.empty()) {
+  if (!active_handle_) {
+    rows.push_back({"No open sessions", MUTED});
+    rows.push_back({"M-x new-session  Start a conversation", MUTED});
+  }
+  if (!view_->welcome->sessions.empty()) {
     rows.push_back({});
     rows.push_back({"Recent sessions", ACCENT, true});
-    if (welcome_->selected) selected = static_cast<int>(rows.size()) + *welcome_->selected;
-    for (const auto& session : welcome_->sessions) {
+    if (view_->welcome->selected) selected = static_cast<int>(rows.size()) + *view_->welcome->selected;
+    for (const auto& session : view_->welcome->sessions) {
       const auto& title = session.title && !session.title->empty() ? *session.title : session.session_id;
       rows.push_back({fit_head(display_text(title, false), width)});
     }

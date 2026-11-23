@@ -43,7 +43,8 @@ bool valid_sequence(std::string_view sequence) {
 
 NamedValues local_keybindings() {
   return {{"C-g", std::string(ESCAPE_BINDING)},
-          {"C-x b", "sessions"},
+          {"C-x b", "switch-session"},
+          {"C-x C-f", "sessions"},
           {"C-x C-b", "sessions"},
           {"C-x k", "close-session"},
           {"C-x l", "links"},

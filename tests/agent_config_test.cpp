@@ -124,7 +124,8 @@ TEST_F(AgentConfig, UsesDefaultKeybindingsWithoutAFile) {
   const auto bindings = tui::load_keybindings(directory);
   ASSERT_TRUE(bindings) << bindings.error();
   EXPECT_EQ(bindings->at("C-g"), tui::ESCAPE_BINDING);
-  EXPECT_EQ(bindings->at("C-x b"), "sessions");
+  EXPECT_EQ(bindings->at("C-x b"), "switch-session");
+  EXPECT_EQ(bindings->at("C-x C-f"), "sessions");
   EXPECT_EQ(bindings->at("C-x C-b"), "sessions");
   EXPECT_EQ(bindings->at("C-x k"), "close-session");
   EXPECT_EQ(bindings->at("C-x l"), "links");

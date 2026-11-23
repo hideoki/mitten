@@ -181,22 +181,22 @@ Element Tui::render_permission(const acp_v1::PermissionRequest& request, int wid
     const auto& option = request.options[index];
     const int first = static_cast<int>(rows.size());
     wrap(rows, "  " + option.name + " [" + option.kind + "]", width);
-    if (permission_choice_ == index) {
+    if (view_->permission_choice == index) {
       start = first;
       end = static_cast<int>(rows.size());
     }
   }
 
-  permission_bottom_ = last_page(rows.size(), pane_height_);
-  if (std::exchange(reveal_choice_, false) && start >= 0) {
-    if (start < permission_top_ || end - start > pane_height_) {
-      permission_top_ = start;
-    } else if (end > permission_top_ + pane_height_) {
-      permission_top_ = end - pane_height_;
+  view_->permission_bottom = last_page(rows.size(), pane_height_);
+  if (std::exchange(view_->reveal_choice, false) && start >= 0) {
+    if (start < view_->permission_top || end - start > pane_height_) {
+      view_->permission_top = start;
+    } else if (end > view_->permission_top + pane_height_) {
+      view_->permission_top = end - pane_height_;
     }
   }
-  permission_top_ = std::clamp(permission_top_, 0, permission_bottom_);
-  return render_rows(rows, permission_top_, pane_height_, start, end);
+  view_->permission_top = std::clamp(view_->permission_top, 0, view_->permission_bottom);
+  return render_rows(rows, view_->permission_top, pane_height_, start, end);
 }
 
 Element Tui::render_sessions(int width) const {
@@ -229,7 +229,7 @@ Element Tui::render_sessions(int width) const {
 }
 
 Element Tui::render_config() const {
-  const auto& browser = *config_browser_;
+  const auto& browser = *view_->config_browser;
   std::vector<Row> rows;
   if (browser.choice) {
     const auto& option = browser.options[browser.selected];
@@ -254,14 +254,14 @@ Element Tui::render_config() const {
 }
 
 std::vector<acp_v1::ActivityId> Tui::tool_choices() const {
-  if (!tool_browser_->background_only) return transcript_.tools();
+  if (!view_->tool_browser->background_only) return view_->transcript.tools();
   return client_->background().value_or(std::vector<acp_v1::ActivityId>{});
 }
 
 Element Tui::render_tools(int width) {
-  auto& browser = *tool_browser_;
+  auto& browser = *view_->tool_browser;
   std::vector<Row> rows;
-  const auto* tool = browser.details ? transcript_.tool(*browser.details) : nullptr;
+  const auto* tool = browser.details ? view_->transcript.tool(*browser.details) : nullptr;
   if (!tool) {
     browser.details.reset();
     const auto tools = tool_choices();
@@ -281,7 +281,7 @@ Element Tui::render_tools(int width) {
     browser.selected = std::clamp(browser.selected, 0, static_cast<int>(tools.size()) - 1);
     browser.selection = tools[browser.selected];
     for (const auto& id : tools) {
-      const auto* entry = transcript_.tool(id);
+      const auto* entry = view_->transcript.tool(id);
       auto label = std::string(activity_label(id.kind));
       if (entry)
         label += " · " + activity_status(*entry) + " · " + entry->title.value_or(id.id);
@@ -306,12 +306,13 @@ Element Tui::render() {
   const auto* permission = client_->permission();
   const auto* url = client_->url_elicitation();
   const auto* editor = active_form_editor();
-  const bool modal = permission || url || editor || auth_review_ || session_browser_ || config_browser_ ||
-                     tool_browser_ || link_browser_ || help_view_;
+  const bool choosing_buffer = buffer_picker_ || close_confirmation_;
+  const bool modal = choosing_buffer || permission || url || editor || view_->auth_review || session_browser_ ||
+                     view_->config_browser || view_->tool_browser || view_->link_browser || help_view_;
   const bool palette = palette_open_ && !modal;
-  const auto matches = modal || prompt_history_.searching() ? std::vector<CommandSuggestion>{}
-                       : palette                            ? local_suggestions()
-                                                            : agent_suggestions();
+  const auto matches = modal || view_->prompt_history.searching() ? std::vector<CommandSuggestion>{}
+                       : palette                                  ? local_suggestions()
+                                                                  : agent_suggestions();
   const int draft_height =
       std::clamp(static_cast<int>(std::ranges::count(draft_, '\n')) + 1, 1, std::clamp(lines / 4, 1, 5));
   const auto hint = view_hint(palette);
@@ -325,17 +326,19 @@ Element Tui::render() {
   const bool working = client_->state() == State::Running || client_->state() == State::Cancelling;
   Elements layout;
   if (lines > 1) {
-    layout.push_back(permission         ? render_permission(*permission, width)
-                     : url              ? render_url(width, *url)
-                     : editor           ? render_form(width, *editor)
-                     : auth_review_     ? render_auth_review(width)
-                     : session_browser_ ? render_sessions(width)
-                     : config_browser_  ? render_config()
-                     : tool_browser_    ? render_tools(width)
-                     : link_browser_    ? render_links(width)
-                     : help_view_       ? render_help(width)
-                     : welcome_         ? render_welcome(width)
-                                        : transcript_.render(width, pane_height_, working));
+    layout.push_back(choosing_buffer         ? render_buffers(width)
+                     : session_browser_      ? render_sessions(width)
+                     : permission            ? render_permission(*permission, width)
+                     : url                   ? render_url(width, *url)
+                     : editor                ? render_form(width, *editor)
+                     : view_->auth_review    ? render_auth_review(width)
+                     : session_browser_      ? render_sessions(width)
+                     : view_->config_browser ? render_config()
+                     : view_->tool_browser   ? render_tools(width)
+                     : view_->link_browser   ? render_links(width)
+                     : help_view_            ? render_help(width)
+                     : view_->welcome        ? render_welcome(width)
+                                             : view_->transcript.render(width, pane_height_, working));
   }
   if (divider_height) layout.push_back(separator());
   if (hint_height) layout.push_back(text(fit_head(hint, width)) | color(MUTED));
@@ -369,7 +372,7 @@ Element Tui::render() {
                      size(HEIGHT, EQUAL, input_height));
   }
 
-  const bool attention = permission || url || editor || auth_review_ || client_->state() == State::Failed;
+  const bool attention = permission || url || editor || view_->auth_review || client_->state() == State::Failed;
   auto status = render_status_line(width, attention);
   if (layout.empty()) return status;
   return vbox({vbox(std::move(layout)), std::move(status)});
@@ -383,6 +386,16 @@ std::string Tui::view_hint(bool palette) {
   }
   if (!pending_key_.empty()) return pending_key_ + " …";
   if (!binding_notice_.empty()) return display_text(binding_notice_, false);
+  if (close_confirmation_) return "y discard and close · n/Esc keep";
+  if (buffer_picker_) return "↑/↓ select · Enter switch · Esc close";
+  if (session_browser_) {
+    const auto& browser = *session_browser_;
+    if (browser.confirm_delete) return "y remove · n/Esc keep";
+    if (browser.deleting) return "Removing session…";
+    const bool can_delete = !browser.waiting && !browser.entries.empty() && client_->can_delete_sessions();
+    return std::string("↑/↓ select · Enter open · Tab scope") + (browser.next_cursor ? " · n more" : "") +
+           (can_delete ? " · d remove" : "") + " · Esc close";
+  }
   const auto* permission = client_->permission();
   const auto* url = client_->url_elicitation();
   const auto* editor = active_form_editor();
@@ -392,43 +405,36 @@ std::string Tui::view_hint(bool palette) {
   }
   const auto escape = keybindings_.contains("C-g") ? "Esc / C-g" : "Esc";
   if (url) {
-    return url_review_.reviewed ? "o open in browser · d decline · Esc cancel · PgUp/PgDn scroll"
-                                : "PgDn review URL · d decline · Esc cancel";
+    return view_->url_review.reviewed ? "o open in browser · d decline · Esc cancel · PgUp/PgDn scroll"
+                                      : "PgDn review URL · d decline · Esc cancel";
   }
   if (editor) {
     switch (editor->mode) {
       case FormEditor::Mode::Review:
-        return form_editor_ ? "↑/↓ select · Enter edit or submit · Del clear · Esc cancel"
-                            : "↑/↓ select · Enter edit or insert · Del clear · Esc cancel";
+        return (view_->form_editor || view_->directory_editor)
+                   ? "↑/↓ select · Enter edit or submit · Del clear · Esc cancel"
+                   : "↑/↓ select · Enter edit or insert · Del clear · Esc cancel";
       case FormEditor::Mode::Text:
         return std::format("Enter keep value · {} back · C-c cancel", escape);
       case FormEditor::Mode::Choices:
         return "↑/↓ select · Space toggle multiple · Enter keep · Esc back";
     }
   }
-  if (auth_review_) {
-    return auth_review_->reviewed ? "y run sign-in · Esc cancel · PgUp/PgDn scroll"
-                                  : "PgDn review sign-in · Esc cancel";
+  if (view_->auth_review) {
+    return view_->auth_review->reviewed ? "y run sign-in · Esc cancel · PgUp/PgDn scroll"
+                                        : "PgDn review sign-in · Esc cancel";
   }
-  if (session_browser_) {
-    const auto& browser = *session_browser_;
-    if (browser.confirm_delete) return "y remove · n/Esc keep";
-    if (browser.deleting) return "Removing session…";
-    const bool can_delete = !browser.waiting && !browser.entries.empty() && client_->can_delete_sessions();
-    return std::string("↑/↓ select · Enter open · Tab scope") + (browser.next_cursor ? " · n more" : "") +
-           (can_delete ? " · d remove" : "") + " · Esc close";
-  }
-  if (config_browser_) {
-    if (config_browser_->choice) {
-      return std::format("↑/↓ select · Enter apply · {} {}", escape, config_browser_->direct ? "close" : "back");
+  if (view_->config_browser) {
+    if (view_->config_browser->choice) {
+      return std::format("↑/↓ select · Enter apply · {} {}", escape, view_->config_browser->direct ? "close" : "back");
     }
-    if (client_->state() == State::SettingConfig || config_browser_->options.empty()) {
+    if (client_->state() == State::SettingConfig || view_->config_browser->options.empty()) {
       return std::format("{} close", escape);
     }
     return std::format("↑/↓ select · Enter open · {} close", escape);
   }
-  if (tool_browser_) {
-    const auto& browser = *tool_browser_;
+  if (view_->tool_browser) {
+    const auto& browser = *view_->tool_browser;
     const auto& target = browser.details ? browser.details : browser.selection;
     const bool stoppable =
         target && client_->can_cancel_activity(*target) &&
@@ -436,21 +442,21 @@ std::string Tui::view_hint(bool palette) {
     const auto keys = browser.details ? "PgUp/PgDn scroll" : "↑/↓ select · Enter inspect";
     return std::format("{} · {} {}{}", keys, escape, browser.details ? "back" : "close", stoppable ? " · x stop" : "");
   }
-  if (link_browser_) return "↑/↓ select · Enter open in pager · Tab scope · Esc back";
+  if (view_->link_browser) return "↑/↓ select · Enter open in pager · Tab scope · Esc back";
   if (help_view_) {
     return std::format("{} close · Tab {} · ↑/↓ scroll", escape,
                        help_view_->agent_commands ? "local help" : "agent commands");
   }
   if (palette) return "↑/↓ select · Tab complete · Enter run · Esc close";
-  if (transcript_.selecting_details())
+  if (view_->transcript.selecting_details())
     return std::format("↑/↓ select · Enter/Space toggle · {} back to prompt", escape);
-  if (prompt_history_.searching()) {
+  if (view_->prompt_history.searching()) {
     return std::format("{} history search · {} · Enter keep · {} cancel",
-                       prompt_history_.search_matched() ? "Reverse" : "No match in",
-                       display_text(prompt_history_.search_query(), false), escape);
+                       view_->prompt_history.search_matched() ? "Reverse" : "No match in",
+                       display_text(view_->prompt_history.search_query(), false), escape);
   }
-  if (welcome_ && !welcome_->sessions.empty() && client_->state() == State::Ready && draft_.empty() &&
-      attachments_.empty()) {
+  if (view_->welcome && !view_->welcome->sessions.empty() && client_->state() == State::Ready && draft_.empty() &&
+      view_->attachments.empty()) {
     return "↑/↓ select session · Enter reopen · Esc back to prompt";
   }
 
@@ -465,9 +471,9 @@ std::string Tui::view_hint(bool palette) {
   if (const auto& work = client_->background(); work && !work->empty()) {
     append(std::format("{} background · M-x background", work->size()));
   }
-  if (!attachments_.empty()) append(std::format("{} attached", attachments_.size()));
+  if (!view_->attachments.empty()) append(std::format("{} attached", view_->attachments.size()));
   if (const auto mode = config_label(client_->config_options(), "mode"); !mode.empty()) append("Mode " + mode);
-  if (!transcript_.following()) append("M-> follow new output");
+  if (!view_->transcript.following()) append("M-> follow new output");
   return hint;
 }
 

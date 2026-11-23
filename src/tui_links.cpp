@@ -32,16 +32,16 @@ std::expected<void, std::string> open_in_pager(std::string_view cwd, const Markd
     command.argv.push_back("+" + std::to_string(*link.line));
   }
   command.argv.push_back(file.string());
-  return run_interactive_command(std::move(command), "Pager");
+  return run_interactive_command(std::move(command), "Pager", {}, cwd);
 }
 
 }  // namespace
 
 void Tui::handle_links(const ftxui::Event& event) {
   using namespace ftxui;
-  auto& browser = *link_browser_;
+  auto& browser = *view_->link_browser;
   if (event == Event::Escape || event == Event::CtrlC) {
-    link_browser_.reset();
+    view_->link_browser.reset();
     return;
   }
   const int reply_start = static_cast<int>(browser.links.reply_start);
@@ -62,17 +62,22 @@ void Tui::handle_links(const ftxui::Event& event) {
     browser.error.clear();
   }
   if (event == Event::Return) {
-    const auto& link = links[browser.selected];
+    const auto link = links[browser.selected];
+    const auto handle = active_handle_;
+    const auto operation = ++view_->pager_operation;
     std::expected<void, std::string> opened;
-    const auto cwd = client_->cwd();
+    const auto cwd = std::string(client_->cwd());
     with_external_terminal([&] { opened = open_in_pager(cwd, link, settings_.pager); });
-    if (link_browser_) link_browser_->error = opened ? std::string{} : std::move(opened.error());
+    if (auto found = views_.find(handle);
+        found != views_.end() && found->second.pager_operation == operation && found->second.link_browser) {
+      found->second.link_browser->error = opened ? std::string{} : std::move(opened.error());
+    }
   }
 }
 
 ftxui::Element Tui::render_links(int width) const {
   using namespace ftxui;
-  const auto& browser = *link_browser_;
+  const auto& browser = *view_->link_browser;
   const auto title = browser.all ? "Links · entire conversation" : "Links · current reply";
   Elements view{text(fit_head(title, width)) | color(ACCENT) | bold};
   int menu_height = pane_height_ - 1;

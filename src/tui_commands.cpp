@@ -121,7 +121,7 @@ void Tui::attach(std::string_view file) {
   if (attachment->data) {
     constexpr std::size_t MAX_QUEUED_IMAGE_DATA = 6 * 1024 * 1024;
     auto bytes = attachment->data->size();
-    for (const auto& queued : attachments_) {
+    for (const auto& queued : view_->attachments) {
       if (queued.data) bytes += queued.data->size();
     }
     if (bytes > MAX_QUEUED_IMAGE_DATA) {
@@ -129,7 +129,7 @@ void Tui::attach(std::string_view file) {
       return;
     }
   }
-  attachments_.push_back(std::move(*attachment));
+  view_->attachments.push_back(std::move(*attachment));
   say("Queued " + path.filename().string());
 }
 
@@ -142,7 +142,7 @@ void Tui::retry_prompt(std::string_view argument) {
     if (error != std::errc{} || end != argument.data() + argument.size() || !number) {
       say("Use M-x retry-prompt to review the list, or M-x retry-prompt NUMBER to resend one prompt.");
     } else if (session_command<&acp_v1::Session::retry_prompt>(number)) {
-      if (starts_turn) transcript_.await_prompt();
+      if (starts_turn) view_->transcript.await_prompt();
       say("Retrying prompt " + std::to_string(number) + ".");
     }
     return;
@@ -156,7 +156,7 @@ void Tui::retry_prompt(std::string_view argument) {
   for (const auto& prompt : prompts) {
     text += std::format("\n\n{}  Session {}\n{}", prompt.number, prompt.session_id, prompt.text);
   }
-  if (client_->state() == State::Failed) text += "\n\nUse M-x restart-agent to reconnect.";
+  if (client_->state() == State::Failed) text += "\n\nUse M-x reopen-session to reconnect.";
   text +=
       "\n\nUse M-x retry-prompt NUMBER in its original session. "
       "If the agent forgot the original key, it may run the prompt again.";
@@ -164,7 +164,7 @@ void Tui::retry_prompt(std::string_view argument) {
 }
 
 void Tui::run_local_command(std::string_view command, std::string_view argument) {
-  if (command != "toggle-details") transcript_.leave_details();
+  if (command != "toggle-details") view_->transcript.leave_details();
   if (command == "quit") {
     screen_.Exit();
   } else if (command == "help" || command == "agent-commands") {
@@ -190,10 +190,16 @@ void Tui::run_local_command(std::string_view command, std::string_view argument)
   } else if (command == "retry-prompt") {
     retry_prompt(argument);
   } else if (command == "new-session") {
-    session_command<&acp_v1::Session::new_session>();
+    open_buffer(argument);
   } else if (command == "close-session") {
-    session_command<&acp_v1::Session::close_session>();
+    close_buffer(buffer_picker_.value_or(active_handle_));
+  } else if (command == "switch-session") {
+    show_buffers();
+  } else if (command == "reopen-session") {
+    reopen_buffer();
   } else if (command == "sessions") {
+    ++navigation_sequence_;
+    buffer_picker_.reset();
     if (session_command<&acp_v1::Session::list_sessions>(false, std::nullopt)) {
       session_browser_.emplace();
     }
@@ -203,24 +209,24 @@ void Tui::run_local_command(std::string_view command, std::string_view argument)
     } else if (client_->config_options().empty()) {
       say("The agent did not provide session settings.");
     } else {
-      config_browser_ = ConfigBrowser{client_->config_options()};
+      view_->config_browser = ConfigBrowser{client_->config_options()};
     }
   } else if (command == "tools") {
-    if (transcript_.tools().empty()) {
+    if (view_->transcript.tools().empty()) {
       say("No tool calls in this conversation.");
     } else {
-      tool_browser_.emplace();
+      view_->tool_browser.emplace();
     }
   } else if (command == "background") {
     if (client_->protocol_version() == 2) {
-      tool_browser_ = ToolBrowser{.background_only = true, .selection = {}, .details = {}};
+      view_->tool_browser = ToolBrowser{.background_only = true, .selection = {}, .details = {}};
     } else {
       say("Background work is reported by ACP v2 agents.");
     }
   } else if (command == "toggle-details") {
-    if (!transcript_.select_details()) binding_notice_ = "No expandable headings";
+    if (!view_->transcript.select_details()) binding_notice_ = "No expandable headings";
   } else if (command == "links") {
-    link_browser_ = LinkBrowser{.links = transcript_.file_links()};
+    view_->link_browser = LinkBrowser{.links = view_->transcript.file_links()};
   } else if (command == "plan") {
     std::string summary;
     for (const auto& plan : client_->plans()) {
@@ -247,7 +253,7 @@ void Tui::run_local_command(std::string_view command, std::string_view argument)
       attach(argument);
     }
   } else if (command == "detach") {
-    attachments_.clear();
+    view_->attachments.clear();
   } else if (command == "cancel") {
     session_command<&acp_v1::Session::cancel>();
   } else if (command == "logout") {
@@ -264,20 +270,30 @@ void Tui::open_snippet(const std::filesystem::path& path) {
   } else if (snippet->form.fields.empty()) {
     insert_draft(snippet->text);
   } else {
-    snippet_editor_.emplace(std::move(*snippet));
+    view_->snippet_editor.emplace(std::move(*snippet));
   }
 }
 
 void Tui::edit_prompt() {
+  const auto handle = active_handle_;
+  const auto operation = ++view_->edited;
+  const auto original = draft_;
+  const auto cwd = std::string(client_->cwd());
   std::expected<std::string, std::string> edited;
-  with_external_terminal([&] { edited = edit_prompt_in_editor(draft_, settings_.editor); });
+  with_external_terminal([&] { edited = edit_prompt_in_editor(original, settings_.editor, {}, cwd); });
+  const auto found = views_.find(handle);
+  if (found == views_.end() || found->second.edited != operation) return;
+  auto& buffer = found->second;
   if (!edited) {
-    say(std::move(edited.error()));
+    buffer.welcome.reset();
+    buffer.transcript.add(Message{Message::Role::System, std::move(edited.error())});
     return;
   }
-  if (*edited != draft_) {
-    draft_ = std::move(*edited);
-    cursor_ = static_cast<int>(draft_.size());
+  auto& draft = handle == active_handle_ ? draft_ : buffer.draft;
+  auto& cursor = handle == active_handle_ ? cursor_ : buffer.cursor;
+  if (draft == original && *edited != original) {
+    draft = std::move(*edited);
+    cursor = static_cast<int>(draft.size());
   }
 }
 
@@ -289,8 +305,8 @@ std::optional<std::string_view> Tui::snippet_prefix() const {
 }
 
 void Tui::open_palette(std::string query) {
-  transcript_.leave_details();
-  if (welcome_) welcome_->selected.reset();
+  view_->transcript.leave_details();
+  if (view_->welcome) view_->welcome->selected.reset();
   palette_query_ = std::move(query);
   palette_cursor_ = static_cast<int>(palette_query_.size());
   palette_selected_ = 0;

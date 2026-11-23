@@ -9,14 +9,15 @@
 namespace mitten {
 
 struct SessionTarget {
-  SessionHandle handle;
-  ConnectionGeneration generation;
+  SessionHandle handle = 0;
+  ConnectionGeneration generation = 0;
 
   auto operator<=>(const SessionTarget&) const = default;
 };
 
 class SessionSnapshot {
 public:
+  explicit SessionSnapshot(std::string cwd);
   SessionSnapshot(SessionTarget target, std::uint64_t revision, const acp_v1::Session& session);
 
   SessionTarget target() const { return target_; }
@@ -27,6 +28,7 @@ public:
   std::string_view agent() const { return agent_; }
   std::string_view session_id() const { return session_id_; }
   int protocol_version() const { return protocol_version_; }
+  bool catalog_pending() const { return catalog_pending_; }
   bool can_submit() const { return can_submit_; }
   bool can_cancel() const { return can_cancel_; }
   bool can_delete_sessions() const { return can_delete_sessions_; }
@@ -58,20 +60,21 @@ public:
 
 private:
   SessionTarget target_;
-  std::uint64_t revision_;
-  acp_v1::Session::State state_;
+  std::uint64_t revision_ = 0;
+  acp_v1::Session::State state_ = acp_v1::Session::State::Closed;
   std::string status_;
   std::string cwd_;
   std::string agent_;
   std::string session_id_;
-  int protocol_version_;
-  bool can_submit_;
-  bool can_cancel_;
-  bool can_delete_sessions_;
-  bool can_reopen_sessions_;
-  bool can_authenticate_;
-  bool supports_images_;
-  std::size_t pending_prompt_count_;
+  int protocol_version_ = 1;
+  bool catalog_pending_ = false;
+  bool can_submit_ = false;
+  bool can_cancel_ = false;
+  bool can_delete_sessions_ = false;
+  bool can_reopen_sessions_ = false;
+  bool can_authenticate_ = false;
+  bool supports_images_ = false;
+  std::size_t pending_prompt_count_ = 0;
   std::optional<std::vector<acp_v1::ActivityId>> background_;
   std::set<acp_v1::ActivityId> cancellable_activities_;
   std::vector<acp_v1::Command> commands_;
@@ -108,6 +111,7 @@ public:
   void shutdown();
   void subscribe(std::function<void()> wake);
   Publication read(SessionHandle handle = 0);
+  std::map<SessionHandle, Publication> read_all();
   std::shared_ptr<const SessionSnapshot> snapshot(SessionHandle handle = 0) const;
   std::expected<SessionHandle, std::string> open(SessionTarget invoking, std::string cwd,
                                                  std::optional<acp_v1::SessionInfo> saved = {});
@@ -171,26 +175,34 @@ private:
       -> std::expected<std::invoke_result_t<F, Buffer&>, std::string> {
     using Result = std::invoke_result_t<F, Buffer&>;
     using Reply = std::expected<Result, std::string>;
+    auto reply = dispatch([this, target, operation = std::move(operation), transition_command]() mutable -> Reply {
+      auto entry = buffers_.find(target.handle);
+      if (entry == buffers_.end() || target != entry->second.target) {
+        return std::unexpected("The session connection changed.");
+      }
+      if (transition_ && (!transition_command || transition_->owner != target.handle)) {
+        return std::unexpected("The agent connection is changing.");
+      }
+      auto& buffer = entry->second;
+      if constexpr (std::is_void_v<Result>) {
+        operation(buffer);
+        command_applied(target.handle);
+        return {};
+      } else {
+        auto result = operation(buffer);
+        command_applied(target.handle);
+        return result;
+      }
+    });
+    if (!reply) return std::unexpected(std::move(reply.error()));
+    return std::move(*reply);
+  }
+
+  template <class F>
+  auto dispatch(F operation) -> std::expected<std::invoke_result_t<F>, std::string> {
+    using Reply = std::expected<std::invoke_result_t<F>, std::string>;
     auto task = std::make_shared<std::packaged_task<Reply()>>(
-        [this, target, operation = std::move(operation), transition_command]() mutable -> Reply {
-          auto entry = buffers_.find(target.handle);
-          if (entry == buffers_.end() || target != entry->second.target) {
-            return std::unexpected("The session connection changed.");
-          }
-          if (transition_ && (!transition_command || transition_->owner != target.handle)) {
-            return std::unexpected("The agent connection is changing.");
-          }
-          auto& buffer = entry->second;
-          if constexpr (std::is_void_v<Result>) {
-            operation(buffer);
-            command_applied(target.handle);
-            return {};
-          } else {
-            auto result = operation(buffer);
-            command_applied(target.handle);
-            return result;
-          }
-        });
+        [operation = std::move(operation)]() mutable -> Reply { return operation(); });
     auto future = task->get_future();
     if (!post([task = std::move(task)] { (*task)(); })) {
       return std::unexpected("The session manager is shutting down.");
@@ -216,6 +228,7 @@ private:
   void command_applied(SessionHandle handle);
   void publish_changed();
   void start_next_open();
+  std::expected<SessionHandle, std::string> reserve_open(std::string cwd, std::optional<acp_v1::SessionInfo> saved);
   void disconnect(std::string reason);
   void remove_buffer(SessionHandle handle);
   std::optional<std::string> busy_buffer(SessionHandle invoking) const;
@@ -239,6 +252,7 @@ private:
   std::deque<Open> pending_opens_;
   std::optional<SessionHandle> opening_;
   bool connected_ = false;
+  bool terminal_auth_ = false;
   std::uint64_t revision_ = 0;
 
   mutable std::mutex publication_mutex_;

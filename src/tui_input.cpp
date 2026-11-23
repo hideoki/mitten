@@ -65,15 +65,15 @@ int Tui::move_selection(const Event& event, int selected, int count, int page_si
 void Tui::submit() {
   const bool empty_prompt = draft_.find_first_not_of(" \r\n\t") == std::string::npos;
   const bool starts_turn = client_->state() == State::Ready;
-  if ((empty_prompt && attachments_.empty()) ||
-      !session_command<&acp_v1::Session::submit>(empty_prompt ? "" : draft_, attachments_)) {
+  if ((empty_prompt && view_->attachments.empty()) ||
+      !session_command<&acp_v1::Session::submit>(empty_prompt ? "" : draft_, view_->attachments)) {
     return;
   }
-  prompt_history_.submitted(empty_prompt ? std::string_view{} : std::string_view(draft_));
-  welcome_.reset();
-  attachments_.clear();
-  if (starts_turn) transcript_.await_prompt();
-  transcript_.follow();
+  view_->prompt_history.submitted(empty_prompt ? std::string_view{} : std::string_view(draft_));
+  view_->welcome.reset();
+  view_->attachments.clear();
+  if (starts_turn) view_->transcript.await_prompt();
+  view_->transcript.follow();
   draft_.clear();
   cursor_ = 0;
 }
@@ -94,9 +94,9 @@ void Tui::move_choice(int step) {
   const auto* request = client_->permission();
   if (request) {
     const int size = static_cast<int>(request->options.size());
-    const int current = permission_choice_.value_or(step > 0 ? -1 : size);
-    permission_choice_ = std::clamp(current + step, 0, size - 1);
-    reveal_choice_ = true;
+    const int current = view_->permission_choice.value_or(step > 0 ? -1 : size);
+    view_->permission_choice = std::clamp(current + step, 0, size - 1);
+    view_->reveal_choice = true;
   }
 }
 
@@ -138,20 +138,22 @@ void Tui::handle_sessions(const Event& event) {
   browser.selected =
       move_selection(event, browser.selected, static_cast<int>(browser.entries.size()), std::max(1, pane_height_ / 2));
   if (event == Event::Return) {
-    session_command<&acp_v1::Session::load_session>(browser.entries[browser.selected]);
+    const auto all = browser.all;
+    auto saved = browser.entries[browser.selected];
     session_browser_.reset();
+    open_saved(std::move(saved), all);
   } else if (client_->can_delete_sessions() && (event == Event::Character('d') || event == Event::Delete)) {
     browser.confirm_delete = true;
   }
 }
 
 void Tui::update_config_browser() {
-  if (!config_browser_) return;
+  if (!view_->config_browser) return;
   if (client_->state() != State::Ready && client_->state() != State::SettingConfig) {
-    config_browser_.reset();
+    view_->config_browser.reset();
     return;
   }
-  auto& browser = *config_browser_;
+  auto& browser = *view_->config_browser;
   const auto& options = client_->config_options();
   const auto selected = browser.options.empty() ? options.end()
                                                 : std::ranges::find(options, browser.options[browser.selected].id,
@@ -175,9 +177,9 @@ void Tui::update_config_browser() {
 }
 
 void Tui::handle_config(const Event& event) {
-  auto& browser = *config_browser_;
+  auto& browser = *view_->config_browser;
   if (event == Event::CtrlC || (event == Event::Escape && (browser.direct || !browser.choice))) {
-    config_browser_.reset();
+    view_->config_browser.reset();
     return;
   }
   if (event == Event::Escape) {
@@ -201,7 +203,7 @@ void Tui::handle_config(const Event& event) {
 }
 
 void Tui::select_config_option(int index) {
-  auto& browser = *config_browser_;
+  auto& browser = *view_->config_browser;
   browser.selected = index;
   const auto& selected = browser.options[index];
   const auto current = std::ranges::find(selected.choices, selected.current, &acp_v1::ConfigChoice::value);
@@ -223,7 +225,7 @@ void Tui::handle_agent_setting_shortcut(bool cycle_mode) {
     return;
   }
   if (!cycle_mode) {
-    config_browser_ = ConfigBrowser{.options = options, .direct = true};
+    view_->config_browser = ConfigBrowser{.options = options, .direct = true};
     select_config_option(static_cast<int>(option - options.begin()));
     return;
   }
@@ -234,12 +236,12 @@ void Tui::handle_agent_setting_shortcut(bool cycle_mode) {
 }
 
 void Tui::handle_tools(const Event& event, int scroll) {
-  auto& browser = *tool_browser_;
+  auto& browser = *view_->tool_browser;
   if (event == Event::Escape) {
     if (browser.details) {
       browser.details.reset();
     } else {
-      tool_browser_.reset();
+      view_->tool_browser.reset();
     }
     return;
   }
@@ -256,7 +258,7 @@ void Tui::handle_tools(const Event& event, int scroll) {
   if (browser.details) {
     browser.top = std::clamp(browser.top + scroll, 0, browser.bottom);
   } else if (event == Event::Return) {
-    if (browser.selection && transcript_.tool(*browser.selection)) {
+    if (browser.selection && view_->transcript.tool(*browser.selection)) {
       browser.details = browser.selection;
       browser.top = 0;
     }
@@ -292,24 +294,24 @@ void Tui::handle_help(const Event& event, int scroll) {
 
 void Tui::handle_history_search(const Event& event) {
   if (event == Event::Escape || event == Event::CtrlG || event == Event::CtrlC) {
-    prompt_history_.finish_search(false, draft_, cursor_);
+    view_->prompt_history.finish_search(false, draft_, cursor_);
   } else if (event == Event::Return || event == Event::Tab) {
-    prompt_history_.finish_search(true, draft_, cursor_);
+    view_->prompt_history.finish_search(true, draft_, cursor_);
   } else if (event.is_character() || event == Event::Backspace || event == Event::CtrlH) {
-    auto query = std::string(prompt_history_.search_query());
+    auto query = std::string(view_->prompt_history.search_query());
     if (event.is_character()) {
       query += event.character();
     } else if (!query.empty()) {
       query.resize(GlyphPrevious(query, query.size()));
     }
-    prompt_history_.search_edit(std::move(query), draft_, cursor_);
+    view_->prompt_history.search_edit(std::move(query), draft_, cursor_);
   }
 }
 
 void Tui::run_prompt_binding(std::string_view action) {
   const auto position = static_cast<std::size_t>(cursor_);
   if (action == HISTORY_SEARCH_BINDING) {
-    if (!prompt_history_.search_previous(draft_, cursor_)) binding_notice_ = "No sent prompts to search";
+    if (!view_->prompt_history.search_previous(draft_, cursor_)) binding_notice_ = "No sent prompts to search";
   } else if (action == KILL_LINE_START_BINDING) {
     kill_draft(line_start(draft_, position), position);
   } else if (action == KILL_WORD_BACKWARD_BINDING) {
@@ -330,10 +332,11 @@ bool Tui::handle_keybinding(Event& event, bool local_allowed, bool escape_allowe
     if (sequence == TURN_CANCEL_SEQUENCE && command == "cancel") {
       return (local_allowed || client_->permission()) && client_->can_cancel();
     }
-    if (command == REDRAW_BINDING) return true;
+    if (command == REDRAW_BINDING || command == "switch-session" || command == "sessions") return true;
+    if (command == "close-session" && buffer_picker_) return true;
     if (command == HISTORY_SEARCH_BINDING) return prompt_allowed;
     if (std::ranges::contains(CONTEXT_BINDINGS, command, &ContextBinding::action)) {
-      return prompt_allowed && !prompt_history_.searching();
+      return prompt_allowed && !view_->prompt_history.searching();
     }
     return command == ESCAPE_BINDING ? escape_allowed : local_allowed || command == "quit";
   };
@@ -383,7 +386,7 @@ bool Tui::handle_keybinding(Event& event, bool local_allowed, bool escape_allowe
 bool Tui::handle(Event event) {
   const auto drawn = client_;
   update();
-  if (event == Event::Custom) return true;
+  if (event == Event::Custom || drawn->target().handle != client_->target().handle) return true;
   const bool had_question = drawn->permission_sequence() || drawn->elicitation_sequence();
   if (had_question &&
       (drawn->target() != client_->target() || drawn->permission_sequence() != client_->permission_sequence() ||
@@ -398,22 +401,28 @@ bool Tui::handle(Event event) {
   const auto* permission = client_->permission();
   const auto* url = client_->url_elicitation();
   auto* editor = active_form_editor();
-  const bool modal = permission || url || editor || auth_review_ || session_browser_ || config_browser_ ||
-                     tool_browser_ || link_browser_ || help_view_;
-  const bool prompt = !modal && !palette_open_ && !transcript_.selecting_details();
-  const bool searching = prompt_history_.searching();
-  const bool escape_allowed =
-      modal || palette_open_ || searching || transcript_.selecting_details() || (welcome_ && welcome_->selected);
+  const bool modal = buffer_picker_ || close_confirmation_ || permission || url || editor || view_->auth_review ||
+                     session_browser_ || view_->config_browser || view_->tool_browser || view_->link_browser ||
+                     help_view_;
+  const bool prompt = !modal && !palette_open_ && !view_->transcript.selecting_details();
+  const bool searching = view_->prompt_history.searching();
+  const bool escape_allowed = modal || palette_open_ || searching || view_->transcript.selecting_details() ||
+                              (view_->welcome && view_->welcome->selected);
   if (handle_keybinding(event, !modal && !palette_open_ && !searching, escape_allowed, prompt)) return true;
+  if (handle_buffers(event)) return true;
   if (newline) {
     if (prompt && !searching) {
-      if (welcome_) welcome_->selected.reset();
+      if (view_->welcome) view_->welcome->selected.reset();
       insert_draft("\n");
     }
     return true;
   }
   if (prompt && searching) {
     handle_history_search(event);
+    return true;
+  }
+  if (session_browser_) {
+    handle_sessions(event);
     return true;
   }
   if (url && !permission) {
@@ -424,19 +433,15 @@ bool Tui::handle(Event event) {
     handle_form(event, *editor);
     return true;
   }
-  if (auth_review_ && !permission) {
+  if (view_->auth_review && !permission) {
     handle_auth_review(event);
     return true;
   }
-  if (session_browser_ && !permission) {
-    handle_sessions(event);
-    return true;
-  }
-  if (config_browser_ && !permission) {
+  if (view_->config_browser && !permission) {
     handle_config(event);
     return true;
   }
-  if (link_browser_ && !permission) {
+  if (view_->link_browser && !permission) {
     handle_links(event);
     return true;
   }
@@ -452,13 +457,13 @@ bool Tui::handle(Event event) {
     if (event.is_mouse()) {
       const auto& mouse = event.mouse();
       if (mouse.button == Mouse::Left && mouse.motion == Mouse::Pressed && !mouse.shift && !mouse.meta &&
-          !mouse.control && transcript_.toggle_details_at(mouse.x, mouse.y)) {
+          !mouse.control && view_->transcript.toggle_details_at(mouse.x, mouse.y)) {
         return true;
       }
     }
   }
   int scroll = 0;
-  const int page = std::max(1, (modal || welcome_ ? pane_height_ : transcript_.viewport_height()) - 1);
+  const int page = std::max(1, (modal || view_->welcome ? pane_height_ : view_->transcript.viewport_height()) - 1);
   if (event == Event::PageUp || event == Event::AltV) scroll = -page;
   if (event == Event::PageDown || event == Event::CtrlV) scroll = page;
   if (event.is_mouse() && event.mouse().button == Mouse::WheelUp) scroll = -3;
@@ -470,44 +475,44 @@ bool Tui::handle(Event event) {
   if (event == Event::CtrlG || event == Event::CtrlC) return true;
   if (scroll != 0) {
     if (client_->permission()) {
-      permission_top_ = std::clamp(permission_top_ + scroll, 0, permission_bottom_);
-    } else if (tool_browser_) {
+      view_->permission_top = std::clamp(view_->permission_top + scroll, 0, view_->permission_bottom);
+    } else if (view_->tool_browser) {
       handle_tools(event, scroll);
     } else {
-      transcript_.scroll(scroll);
+      view_->transcript.scroll(scroll);
     }
     return true;
   }
 
   if (client_->permission()) {
     if (event == Event::Escape) {
-      permission_choice_.reset();
-      reveal_choice_ = false;
+      view_->permission_choice.reset();
+      view_->reveal_choice = false;
     }
     if (event == Event::ArrowUp || event == Event::CtrlP) move_choice(-1);
     if (event == Event::ArrowDown || event == Event::CtrlN || event == Event::Tab) move_choice(1);
-    if (event == Event::Return && permission_choice_) {
-      choose_permission(static_cast<std::size_t>(*permission_choice_));
-      permission_choice_.reset();
-      permission_top_ = 0;
+    if (event == Event::Return && view_->permission_choice) {
+      choose_permission(static_cast<std::size_t>(*view_->permission_choice));
+      view_->permission_choice.reset();
+      view_->permission_top = 0;
     }
     return true;
   }
-  if (tool_browser_) {
+  if (view_->tool_browser) {
     handle_tools(event, 0);
     return true;
   }
   if (handle_welcome(event)) return true;
 
   if (event == Event::Special("\x1b>")) {
-    transcript_.follow();
+    view_->transcript.follow();
     return true;
   }
-  if (transcript_.selecting_details()) {
-    if (event == Event::ArrowUp || event == Event::CtrlP) transcript_.move_details(-1);
-    if (event == Event::ArrowDown || event == Event::CtrlN) transcript_.move_details(1);
-    if (event == Event::Return || event == Event::Character(' ')) transcript_.toggle_selected_details();
-    if (event == Event::Escape) transcript_.leave_details();
+  if (view_->transcript.selecting_details()) {
+    if (event == Event::ArrowUp || event == Event::CtrlP) view_->transcript.move_details(-1);
+    if (event == Event::ArrowDown || event == Event::CtrlN) view_->transcript.move_details(1);
+    if (event == Event::Return || event == Event::Character(' ')) view_->transcript.toggle_selected_details();
+    if (event == Event::Escape) view_->transcript.leave_details();
     return true;
   }
   if (event == Event::Character('?') && draft_.empty()) {
@@ -554,8 +559,8 @@ bool Tui::handle(Event event) {
   }
   if (event == Event::CtrlB) return input_->OnEvent(Event::ArrowLeft);
   if (event == Event::CtrlF) return input_->OnEvent(Event::ArrowRight);
-  if (event == Event::CtrlP) return prompt_history_.previous(draft_, cursor_) || input_->OnEvent(Event::ArrowUp);
-  if (event == Event::CtrlN) return prompt_history_.next(draft_, cursor_) || input_->OnEvent(Event::ArrowDown);
+  if (event == Event::CtrlP) return view_->prompt_history.previous(draft_, cursor_) || input_->OnEvent(Event::ArrowUp);
+  if (event == Event::CtrlN) return view_->prompt_history.next(draft_, cursor_) || input_->OnEvent(Event::ArrowDown);
   if (event == Event::AltB) return input_->OnEvent(Event::ArrowLeftCtrl);
   if (event == Event::AltF) return input_->OnEvent(Event::ArrowRightCtrl);
   if (event == Event::CtrlH) return input_->OnEvent(Event::Backspace);

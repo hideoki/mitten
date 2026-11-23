@@ -244,11 +244,16 @@ std::string process_status(int status) {
 }  // namespace
 
 std::expected<void, std::string> run_interactive_command(AgentCommand command, std::string_view action,
-                                                         const std::function<void()>& on_wait) {
+                                                         const std::function<void()>& on_wait, std::string_view cwd) {
   try {
     SpawnOptions options;
     for (const int fd : {STDIN_FILENO, STDOUT_FILENO, STDERR_FILENO}) {
       check_error(posix_spawn_file_actions_adddup2(&options.files, fd, fd), "Inherit terminal descriptor");
+    }
+    const std::string directory(cwd);
+    if (!directory.empty()) {
+      check_error(posix_spawn_file_actions_addchdir_np(&options.files, directory.c_str()),
+                  "Set interactive command directory");
     }
     sigset_t signals;
     sigemptyset(&signals);

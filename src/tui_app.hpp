@@ -113,6 +113,13 @@ private:
     FormEditor form;
   };
 
+  struct DirectoryEditor {
+    explicit DirectoryEditor(acp_v1::SessionInfo saved);
+    acp_v1::SessionInfo saved;
+    ElicitationForm form;
+    FormEditor editor;
+  };
+
   struct UrlReview {
     int top = 0;
     int bottom = 0;
@@ -126,6 +133,51 @@ private:
     int bottom = 0;
     bool reviewed = false;
   };
+
+  struct BufferView {
+    std::shared_ptr<const SessionSnapshot> snapshot;
+    std::string draft;
+    int cursor = 0;
+    std::uint64_t edited = 0;
+    std::uint64_t pager_operation = 0;
+    std::uint64_t visited = 0;
+    Transcript transcript;
+    std::optional<WelcomeView> welcome;
+    std::optional<ConfigBrowser> config_browser;
+    std::optional<ToolBrowser> tool_browser;
+    std::optional<LinkBrowser> link_browser;
+    std::vector<acp_v1::Content> attachments;
+    std::optional<std::uint64_t> elicitation_sequence;
+    std::optional<FormEditor> form_editor;
+    UrlReview url_review;
+    std::optional<AuthReview> auth_review;
+    std::optional<SnippetEditor> snippet_editor;
+    std::optional<DirectoryEditor> directory_editor;
+    PromptHistory prompt_history;
+    int permission_top = 0;
+    int permission_bottom = 0;
+    std::optional<std::uint64_t> permission_sequence;
+    std::optional<int> permission_choice;
+    bool reveal_choice = false;
+  };
+
+  struct Navigation {
+    SessionHandle target;
+    std::uint64_t sequence;
+  };
+
+  void select_buffer(SessionHandle handle);
+  void apply_publication(BufferView& view, SessionManager::Publication& publication);
+  std::expected<void, std::string> request_open(std::string_view path, std::optional<acp_v1::SessionInfo> saved);
+  void open_buffer(std::string_view path, std::optional<acp_v1::SessionInfo> saved = {});
+  void close_buffer(SessionHandle handle, bool discard = false);
+  void reopen_buffer();
+  void show_buffers();
+  bool handle_buffers(const ftxui::Event& event);
+  ftxui::Element render_buffers(int width);
+  void open_saved(acp_v1::SessionInfo session, bool all);
+  void finish_directory(FormEditor& editor, FormAction action);
+  void update_session_browser(SessionManager::Publication& publication);
 
   template <auto Method, class... Args>
   auto session_command(Args&&... args) {
@@ -211,26 +263,22 @@ private:
   LoadAgentCommand load_command_;
   AgentCommand command_;
   const AppSettings settings_;
+  const std::string startup_cwd_;
   std::atomic_bool external_terminal_ = false;
   GitBranchStatus git_branch_status_{[this] { wake_ui(); }};
   SessionManager manager_;
   SessionHandle active_handle_ = 0;
   std::shared_ptr<const SessionSnapshot> client_;
+  std::map<SessionHandle, BufferView> views_;
+  BufferView* view_ = nullptr;
+  std::uint64_t navigation_sequence_ = 0;
+  std::uint64_t visit_sequence_ = 0;
+  std::optional<Navigation> navigation_;
+  std::optional<SessionHandle> buffer_picker_;
+  std::optional<SessionTarget> close_confirmation_;
   std::optional<std::string> restart_session_;
-  Transcript transcript_;
-  std::optional<WelcomeView> welcome_{std::in_place};
-  std::string active_session_;
   std::optional<SessionBrowser> session_browser_;
-  std::optional<ConfigBrowser> config_browser_;
-  std::optional<ToolBrowser> tool_browser_;
-  std::optional<LinkBrowser> link_browser_;
   std::optional<HelpView> help_view_;
-  std::vector<acp_v1::Content> attachments_;
-  std::optional<std::uint64_t> elicitation_sequence_;
-  std::optional<FormEditor> form_editor_;
-  UrlReview url_review_;
-  std::optional<AuthReview> auth_review_;
-  std::optional<SnippetEditor> snippet_editor_;
   std::optional<std::expected<PromptSnippetFiles, std::string>> snippet_files_;
   bool palette_open_ = false;
   std::string palette_query_;
@@ -238,16 +286,10 @@ private:
   int palette_selected_ = 0;
   ftxui::Component palette_input_;
   std::string draft_;
-  PromptHistory prompt_history_;
   std::string kill_buffer_;
   int cursor_ = 0;
   ftxui::Component input_;
   int pane_height_ = 1;
-  int permission_top_ = 0;
-  int permission_bottom_ = 0;
-  std::optional<std::uint64_t> permission_sequence_;
-  std::optional<int> permission_choice_;
-  bool reveal_choice_ = false;
   NamedValues keybindings_ = default_keybindings();
   std::string pending_key_;
   std::string binding_notice_;

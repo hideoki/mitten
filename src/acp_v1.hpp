@@ -71,6 +71,7 @@ public:
   void logout();
   bool list_sessions(bool all, const std::optional<std::string>& cursor = {});
   bool list_recent_sessions();
+  bool catalog_pending() const { return pending_catalog_.has_value(); }
   std::optional<std::vector<SessionInfo>> take_recent_sessions();
   bool new_session();
   bool close_session();
@@ -148,7 +149,7 @@ private:
   void replace_v2_commands(const std::vector<rpc::Raw>& commands);
   void on_response(const rpc::Incoming& message);
   bool on_recent_sessions_response(const rpc::Incoming& message);
-  void on_session_list_response(const rpc::Incoming& message);
+  bool on_session_list_response(const rpc::Incoming& message);
   void on_session_end_response(const rpc::Incoming& message);
   void on_config_response(const rpc::Incoming& message);
   void open_v2_session();
@@ -255,6 +256,7 @@ private:
   std::uint64_t next_elicitation_sequence_ = 0;
   std::optional<rpc::Id> pending_;
   std::optional<rpc::Id> pending_recent_sessions_;
+  std::optional<rpc::Id> pending_catalog_;
   std::vector<Command> commands_;
   std::vector<ConfigOption> config_options_;
   AgentSettings initial_settings_;

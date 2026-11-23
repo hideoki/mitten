@@ -126,28 +126,35 @@ void Tui::handle_form_edit(const Event& event, FormEditor& editor, const FormFie
 }
 
 Tui::FormEditor* Tui::active_form_editor() {
-  if (form_editor_) return &*form_editor_;
-  return snippet_editor_ ? &snippet_editor_->form : nullptr;
+  if (view_->form_editor) return &*view_->form_editor;
+  if (view_->directory_editor) return &view_->directory_editor->editor;
+  return view_->snippet_editor ? &view_->snippet_editor->form : nullptr;
 }
 
 const ElicitationForm& Tui::active_form() const {
-  return form_editor_ ? *client_->form() : snippet_editor_->snippet.form;
+  if (view_->form_editor) return *client_->form();
+  if (view_->directory_editor) return view_->directory_editor->form;
+  return view_->snippet_editor->snippet.form;
 }
 
 void Tui::finish_form(FormEditor& editor, FormAction action) {
-  if (form_editor_) {
+  if (view_->form_editor) {
     if (const auto result = answer_elicitation(action, editor.values); !result) editor.error = result.error();
     return;
   }
+  if (view_->directory_editor) {
+    finish_directory(editor, action);
+    return;
+  }
   if (action == FormAction::Accept) {
-    const auto expanded = expand_prompt_snippet(snippet_editor_->snippet, editor.values);
+    const auto expanded = expand_prompt_snippet(view_->snippet_editor->snippet, editor.values);
     if (!expanded) {
       editor.error = expanded.error();
       return;
     }
     insert_draft(*expanded);
   }
-  snippet_editor_.reset();
+  view_->snippet_editor.reset();
 }
 
 void Tui::handle_form(const Event& event, FormEditor& editor) {
@@ -208,7 +215,7 @@ void Tui::handle_form(const Event& event, FormEditor& editor) {
 
 void Tui::handle_url(const Event& event, const acp_v1::UrlElicitation& request) {
   const auto page = std::max(1, pane_height_ - 1);
-  auto& review = url_review_;
+  auto& review = view_->url_review;
   if (event == Event::PageUp) review.top = std::max(0, review.top - page);
   if (event == Event::PageDown) review.top = std::min(review.bottom, review.top + page);
   std::optional<FormAction> action;
@@ -240,7 +247,7 @@ Element Tui::render_url(int width, const acp_v1::UrlElicitation& request) {
   if (host.starts_with("xn--") || host.contains(".xn--")) {
     wrap(rows, "This hostname contains Punycode. Check the destination carefully.", width, ATTENTION);
   }
-  auto& review = url_review_;
+  auto& review = view_->url_review;
   const auto height = std::max(1, pane_height_ - !review.error.empty());
   review.bottom = last_page(rows.size(), height);
   review.top = std::clamp(review.top, 0, review.bottom);
@@ -252,7 +259,7 @@ Element Tui::render_url(int width, const acp_v1::UrlElicitation& request) {
 
 Element Tui::render_form(int width, const FormEditor& editor) {
   const auto& form = active_form();
-  const bool snippet = !form_editor_;
+  const bool snippet = !view_->form_editor;
   std::vector<Row> rows;
   wrap(rows, snippet ? "Prompt snippet" : "Question from " + agent_name(), width, ACCENT, true);
   wrap(rows, form.message, width);

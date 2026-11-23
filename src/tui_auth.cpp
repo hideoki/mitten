@@ -54,18 +54,18 @@ void Tui::authenticate(std::string_view id) {
   } else if (!valid_terminal_method(*method)) {
     say("The agent provided invalid terminal sign-in arguments or environment variables.");
   } else {
-    auth_review_ = AuthReview{*method};
+    view_->auth_review = AuthReview{*method};
   }
 }
 
 void Tui::handle_auth_review(const ftxui::Event& event) {
   using ftxui::Event;
-  auto& review = *auth_review_;
+  auto& review = *view_->auth_review;
   const auto page = std::max(1, pane_height_ - 1);
   if (event == Event::PageUp) review.top = std::max(0, review.top - page);
   if (event == Event::PageDown) review.top = std::min(review.bottom, review.top + page);
   if (event == Event::Escape || event == Event::CtrlC || event == Event::Character('n')) {
-    auth_review_.reset();
+    view_->auth_review.reset();
     return;
   }
   if (event != Event::Character('y') || !review.reviewed) return;
@@ -77,7 +77,7 @@ void Tui::handle_auth_review(const ftxui::Event& event) {
   if (review.method.env) {
     for (const auto& [name, value] : *review.method.env) command.env.insert_or_assign(name, value);
   }
-  auth_review_.reset();
+  view_->auth_review.reset();
 
   const auto target = client_->target();
   if (auto reserved = manager_.begin_terminal_auth(target); !reserved) {
@@ -100,7 +100,7 @@ void Tui::handle_auth_review(const ftxui::Event& event) {
 }
 
 ftxui::Element Tui::render_auth_review(int width) {
-  auto& review = *auth_review_;
+  auto& review = *view_->auth_review;
   std::vector<Row> rows;
   wrap(rows, "Run terminal sign-in for " + review.method.name, width, ACCENT, true);
   if (review.method.description) wrap(rows, *review.method.description, width);

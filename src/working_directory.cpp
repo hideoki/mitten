@@ -68,10 +68,12 @@ std::string git_branch(const fs::path& directory) {
 GitBranchStatus::GitBranchStatus(std::function<void()> on_change)
     : on_change_(std::move(on_change)), worker_([this](std::stop_token stop) { refresh(stop); }) {}
 
-void GitBranchStatus::set_directory(std::string_view directory) {
+void GitBranchStatus::set_directory(std::string_view directory, std::uint64_t owner) {
   {
     std::lock_guard lock(mutex_);
-    if (directory_ == directory) return;
+    if (directory_ == directory && owner_ == owner) return;
+    owner_ = owner;
+    ++revision_;
     directory_ = directory;
     branch_.clear();
   }
@@ -87,19 +89,20 @@ void GitBranchStatus::refresh(std::stop_token stop) {
   using namespace std::chrono_literals;
   std::unique_lock lock(mutex_);
   while (changed_.wait(lock, stop, [this] { return !directory_.empty(); }) && !stop.stop_requested()) {
+    const auto revision = revision_;
     const auto directory = directory_;
     lock.unlock();
     auto branch = git_branch(directory);
     lock.lock();
     if (stop.stop_requested()) return;
-    if (directory_ != directory) continue;
+    if (revision_ != revision) continue;
     if (branch_ != branch) {
       branch_ = std::move(branch);
       lock.unlock();
       on_change_();
       lock.lock();
     }
-    changed_.wait_for(lock, stop, 1s, [&] { return directory_ != directory; });
+    changed_.wait_for(lock, stop, 1s, [&] { return revision_ != revision; });
   }
 }
 

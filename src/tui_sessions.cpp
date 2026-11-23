@@ -1,0 +1,270 @@
+#include <unistd.h>
+
+#include <algorithm>
+#include <ranges>
+#include <utility>
+
+#include "tui_app.hpp"
+#include "tui_view.hpp"
+
+namespace mitten::tui {
+namespace {
+
+std::expected<std::string, std::string> resolve_directory(std::string_view base, std::string_view path) {
+  if (path.contains('\0')) return std::unexpected("The directory contains an invalid character.");
+  const std::filesystem::path requested = std::filesystem::path(base) / std::filesystem::path(path);
+  std::error_code error;
+  const auto directory = std::filesystem::canonical(requested, error);
+  if (error || !std::filesystem::is_directory(directory, error) || access(directory.c_str(), R_OK | X_OK) != 0) {
+    return std::unexpected("Could not access directory " + requested.string());
+  }
+  return directory.string();
+}
+
+}  // namespace
+
+void Tui::select_buffer(SessionHandle handle) {
+  if (active_handle_ == handle) return;
+  auto& next = views_.at(handle);
+  view_->draft = std::exchange(draft_, std::move(next.draft));
+  view_->cursor = std::exchange(cursor_, next.cursor);
+  active_handle_ = handle;
+  view_ = &next;
+  view_->visited = ++visit_sequence_;
+  if (!handle) view_->welcome.emplace();
+  client_ = view_->snapshot;
+  ++navigation_sequence_;
+  palette_open_ = false;
+  pending_key_.clear();
+  help_view_.reset();
+  session_browser_.reset();
+  close_confirmation_.reset();
+  update_config_browser();
+  git_branch_status_.set_directory(client_->cwd(), active_handle_);
+}
+
+void Tui::apply_publication(BufferView& view, SessionManager::Publication& publication) {
+  const auto& next = publication.snapshot;
+  if (view.snapshot && view.snapshot->revision() == next->revision()) return;
+  const bool generation_changed = !view.snapshot || view.snapshot->target() != next->target();
+  if (&view == view_) {
+    if ((generation_changed || view.snapshot->can_cancel() != next->can_cancel()) &&
+        pending_key_ == TURN_CANCEL_PREFIX) {
+      pending_key_.clear();
+    }
+  }
+  view.snapshot = next;
+  if (publication.reset_transcript) {
+    view.transcript = Transcript{};
+    view.tool_browser.reset();
+    view.link_browser.reset();
+  }
+  for (auto& event : publication.events) view.transcript.add(std::move(event));
+  if (!view.transcript.empty()) view.welcome.reset();
+  if (view.auth_review && !next->can_authenticate()) view.auth_review.reset();
+  if (generation_changed || next->permission_sequence() != view.permission_sequence) {
+    view.permission_sequence = next->permission_sequence();
+    view.permission_choice.reset();
+    view.permission_top = 0;
+    view.reveal_choice = false;
+  }
+  if (generation_changed || next->elicitation_sequence() != view.elicitation_sequence) {
+    view.elicitation_sequence = next->elicitation_sequence();
+    view.url_review = {};
+    if (const auto* form = next->form()) {
+      view.form_editor.emplace(*form);
+    } else {
+      view.form_editor.reset();
+    }
+  }
+}
+
+void Tui::update() {
+  auto publications = manager_.read_all();
+  for (auto& [handle, publication] : publications) apply_publication(views_[handle], publication);
+  if (active_handle_ && !publications.contains(active_handle_)) {
+    SessionHandle recent = 0;
+    for (const auto& [handle, publication] : publications) {
+      if (!recent || views_.at(handle).visited > views_.at(recent).visited) recent = handle;
+    }
+    select_buffer(recent);
+  }
+  std::erase_if(views_, [&](const auto& entry) { return entry.first && !publications.contains(entry.first); });
+
+  if (navigation_) {
+    const auto found = publications.find(navigation_->target);
+    if (found == publications.end() || navigation_->sequence != navigation_sequence_) {
+      navigation_.reset();
+    } else {
+      const auto& snapshot = found->second.snapshot;
+      if (snapshot->state() == State::Failed) {
+        const auto& transcript = views_.at(navigation_->target).transcript;
+        navigation_.reset();
+        if (!transcript.empty()) say("Could not open the session. See its buffer for the agent's diagnostic.");
+      } else if (!snapshot->session_id().empty() && snapshot->state() != State::LoadingSession &&
+                 snapshot->state() != State::Starting) {
+        const auto target = navigation_->target;
+        navigation_.reset();
+        select_buffer(target);
+      }
+    }
+  }
+
+  const bool changed = client_->revision() != view_->snapshot->revision();
+  client_ = view_->snapshot;
+  const auto session_id = client_->session_id();
+  if (restart_session_ && !session_id.empty() && client_->state() != State::Starting &&
+      client_->state() != State::LoadingSession)
+    restart_session_.reset();
+  if (changed) update_config_browser();
+  git_branch_status_.set_directory(client_->cwd(), active_handle_);
+
+  const auto active = publications.find(active_handle_);
+  if (active != publications.end()) {
+    update_session_browser(active->second);
+    update_welcome(std::move(active->second.recent_sessions));
+  }
+}
+
+std::expected<void, std::string> Tui::request_open(std::string_view path, std::optional<acp_v1::SessionInfo> saved) {
+  auto directory = resolve_directory(client_->cwd(), path);
+  if (!directory) return std::unexpected(std::move(directory.error()));
+  if (saved) saved->cwd = *directory;
+  auto opened = manager_.open(client_->target(), std::move(*directory), std::move(saved));
+  if (!opened) return std::unexpected(std::move(opened.error()));
+  navigation_ = Navigation{*opened, ++navigation_sequence_};
+  return {};
+}
+
+void Tui::open_buffer(std::string_view path, std::optional<acp_v1::SessionInfo> saved) {
+  if (auto result = request_open(path, std::move(saved)); !result) say(std::move(result.error()));
+}
+
+Tui::DirectoryEditor::DirectoryEditor(acp_v1::SessionInfo entry)
+    : saved(std::move(entry)),
+      form{"Enter the directory for saved session " + saved.session_id,
+           {FormField{"path", "Directory", {}, FormField::Type::Text, true, {}}}},
+      editor(form) {}
+
+void Tui::open_saved(acp_v1::SessionInfo session, bool all) {
+  for (const auto& [handle, buffer] : views_) {
+    if (handle && buffer.snapshot->target().generation == client_->target().generation &&
+        buffer.snapshot->session_id() == session.session_id && buffer.snapshot->state() != State::Failed) {
+      select_buffer(handle);
+      return;
+    }
+  }
+  if (session.cwd.empty() && all) {
+    view_->directory_editor.emplace(std::move(session));
+    return;
+  }
+  const auto directory = session.cwd;
+  open_buffer(directory, std::move(session));
+}
+
+void Tui::finish_directory(FormEditor& editor, FormAction action) {
+  if (action == FormAction::Accept) {
+    const auto path = editor.values.find("path");
+    if (path == editor.values.end() || std::get<std::string>(path->second).empty()) {
+      editor.error = "Enter a directory.";
+      return;
+    }
+    auto opened = request_open(std::get<std::string>(path->second), view_->directory_editor->saved);
+    if (!opened) {
+      editor.error = std::move(opened.error());
+      return;
+    }
+  }
+  view_->directory_editor.reset();
+}
+
+void Tui::close_buffer(SessionHandle handle, bool discard) {
+  if (!handle) return;
+  const auto found = views_.find(handle);
+  if (found == views_.end()) return;
+  const auto& buffer = found->second;
+  const auto& draft = handle == active_handle_ ? draft_ : buffer.draft;
+  if (!discard && (!draft.empty() || !buffer.attachments.empty())) {
+    close_confirmation_ = buffer.snapshot->target();
+    return;
+  }
+  if (auto result = manager_.close(buffer.snapshot->target()); !result) say(std::move(result.error()));
+}
+
+void Tui::reopen_buffer() {
+  if (auto result = manager_.reopen(client_->target(), terminal_auth_available(command_)); !result) {
+    say(std::move(result.error()));
+  }
+}
+
+void Tui::show_buffers() {
+  ++navigation_sequence_;
+  session_browser_.reset();
+  palette_open_ = false;
+  buffer_picker_ = active_handle_;
+}
+
+bool Tui::handle_buffers(const ftxui::Event& event) {
+  using ftxui::Event;
+  if (close_confirmation_) {
+    if (event == Event::Character('y')) {
+      const auto target = *std::exchange(close_confirmation_, {});
+      if (auto result = manager_.close(target); !result) say(std::move(result.error()));
+    } else if (event == Event::Character('n') || event == Event::Escape || event == Event::CtrlC) {
+      close_confirmation_.reset();
+    }
+    return true;
+  }
+  if (!buffer_picker_) return false;
+  if (event == Event::Escape || event == Event::CtrlC) {
+    buffer_picker_.reset();
+    return true;
+  }
+  auto start = std::next(views_.begin());
+  if (start == views_.end()) return true;
+  auto current = views_.lower_bound(*buffer_picker_);
+  if (current == views_.end()) current = std::prev(views_.end());
+  if (!current->first) current = start;
+  if ((event == Event::ArrowUp || event == Event::CtrlP) && current != start) --current;
+  if ((event == Event::ArrowDown || event == Event::CtrlN) && std::next(current) != views_.end()) ++current;
+  *buffer_picker_ = current->first;
+  if (event == Event::Return) {
+    select_buffer(current->first);
+    buffer_picker_.reset();
+  }
+  return true;
+}
+
+ftxui::Element Tui::render_buffers(int width) {
+  using namespace ftxui;
+  if (close_confirmation_) {
+    std::vector<Row> rows;
+    wrap(rows, "Discard unsent draft and attachments and close this buffer?", width, ATTENTION, true);
+    return render_rows(rows, 0, pane_height_);
+  }
+  std::vector<Row> rows{{"Open buffers", ACCENT, true}};
+  int selected = -1;
+  for (const auto& [handle, view] : views_) {
+    if (!handle) continue;
+    if (*buffer_picker_ == handle || (selected < 0 && *buffer_picker_ < handle)) {
+      selected = static_cast<int>(rows.size());
+    }
+    const auto& snapshot = *view.snapshot;
+    const auto& title = snapshot.session_metadata().title;
+    const auto name = title && !title->empty()        ? *title
+                      : snapshot.session_id().empty() ? std::string("New session")
+                                                      : std::string(snapshot.session_id());
+    const bool question = snapshot.permission() || snapshot.form() || snapshot.url_elicitation() ||
+                          snapshot.state() == State::AuthenticationRequired;
+    const auto status = question ? std::string_view("Action required") : snapshot.status();
+    rows.push_back(
+        {fit_head(display_text((handle == active_handle_ ? "* " : "  ") + name + "  " + std::string(status), false),
+                  width),
+         question ? ATTENTION : Color::Default});
+    rows.push_back({fit_head(display_text(snapshot.cwd(), false), width), MUTED});
+  }
+  if (rows.size() == 1) rows.push_back({"No open sessions", MUTED});
+  return render_menu(rows, pane_height_, selected, 2);
+}
+
+}  // namespace mitten::tui

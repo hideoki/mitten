@@ -343,18 +343,21 @@ bool Session::list_sessions(bool all, const std::optional<std::string>& cursor) 
     report("This agent does not support listing sessions.");
     return false;
   }
-  if (state_ != State::Ready && state_ != State::Closed) {
+  if (pending_catalog_ ||
+      (state_ != State::Ready && state_ != State::Closed && state_ != State::Running && state_ != State::Cancelling)) {
     report("Wait until the agent is ready to list sessions.");
     return false;
   }
   const auto cwd = all ? std::nullopt : std::optional<std::string_view>{cwd_};
-  if (!request("session/list", ListSessionsParams{cwd, cursor})) {
+  if (!request("session/list", ListSessionsParams{cwd, cursor}, pending_catalog_)) {
     transport_error();
     return false;
   }
   session_page_.reset();
-  state_ = State::ListingSessions;
-  status_ = "Listing sessions";
+  if (state_ == State::Ready || state_ == State::Closed) {
+    state_ = State::ListingSessions;
+    status_ = "Listing sessions";
+  }
   return true;
 }
 
@@ -682,7 +685,8 @@ std::optional<SessionPage> read_session_page(std::string_view payload, bool use_
   }
   if (page) {
     std::erase_if(page->sessions, [](const SessionInfo& entry) {
-      return entry.session_id.empty() || !entry.cwd.starts_with('/') || entry.cwd.contains('\0');
+      return entry.session_id.empty() || (!entry.cwd.empty() && !entry.cwd.starts_with('/')) ||
+             entry.cwd.contains('\0');
     });
   }
   return page;
@@ -700,15 +704,23 @@ bool Session::on_recent_sessions_response(const rpc::Incoming& message) {
   return true;
 }
 
-void Session::on_session_list_response(const rpc::Incoming& message) {
-  restore_idle_state();
+bool Session::on_session_list_response(const rpc::Incoming& message) {
+  if (!pending_catalog_ || message.id != pending_catalog_) return false;
+  pending_catalog_.reset();
+  if (!cancel_elicitations(message.id, false)) return true;
+  if (!use_v2() && state_ == State::ListingSessions && message.error && message.error->code == AUTH_REQUIRED) {
+    report_authentication_required("Agent: " + message.error->message);
+    return true;
+  }
+  if (state_ == State::ListingSessions) restore_idle_state();
   if (message.error) {
     if (state_ == State::Ready) status_ = "Ready · list failed";
     report("Agent error " + std::to_string(message.error->code) + ": " + message.error->message);
-    return;
+  } else {
+    session_page_ = read_session_page(message.result.str, use_v2());
+    if (!session_page_) report("Invalid session/list response");
   }
-  session_page_ = read_session_page(message.result.str, use_v2());
-  if (!session_page_) report("Invalid session/list response");
+  return true;
 }
 
 void Session::on_session_end_response(const rpc::Incoming& message) {
@@ -753,7 +765,7 @@ void Session::on_config_response(const rpc::Incoming& message) {
 }
 
 void Session::on_response(const rpc::Incoming& message) {
-  if (on_recent_sessions_response(message)) return;
+  if (on_recent_sessions_response(message) || on_session_list_response(message)) return;
   if (!pending_ || message.id != pending_) {
     return;
   }
@@ -803,10 +815,6 @@ void Session::on_response(const rpc::Incoming& message) {
     return;
   }
 
-  if (state_ == State::ListingSessions) {
-    on_session_list_response(message);
-    return;
-  }
   if (state_ == State::SettingConfig) {
     on_config_response(message);
     return;
@@ -915,6 +923,7 @@ void Session::disconnected(std::string reason) {
   connection_->clear_pending(handle_);
   initial_settings_.clear();
   pending_recent_sessions_.reset();
+  pending_catalog_.reset();
   recent_sessions_.reset();
   permissions_.clear();
   elicitations_.clear();

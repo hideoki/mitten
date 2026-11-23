@@ -31,6 +31,8 @@ std::optional<T> copy_question(const T* question) {
 
 }  // namespace
 
+SessionSnapshot::SessionSnapshot(std::string cwd) : status_("No open session"), cwd_(std::move(cwd)) {}
+
 SessionSnapshot::SessionSnapshot(SessionTarget target, std::uint64_t revision, const Session& session)
     : target_(target),
       revision_(revision),
@@ -40,6 +42,7 @@ SessionSnapshot::SessionSnapshot(SessionTarget target, std::uint64_t revision, c
       agent_(session.agent()),
       session_id_(session.session_id()),
       protocol_version_(session.protocol_version()),
+      catalog_pending_(session.catalog_pending()),
       can_submit_(session.can_submit()),
       can_cancel_(session.can_cancel()),
       can_delete_sessions_(session.can_delete_sessions()),
@@ -96,6 +99,7 @@ SessionManager::~SessionManager() { shutdown(); }
 void SessionManager::start(bool terminal_auth) {
   post([this, terminal_auth] {
     if (connected_) return;
+    terminal_auth_ = terminal_auth;
     start_transport();
     opening_ = primary_handle_;
     primary().session.start(terminal_auth);
@@ -377,34 +381,53 @@ void SessionManager::publish_changed() {
 
 std::expected<SessionHandle, std::string> SessionManager::open(SessionTarget invoking, std::string cwd,
                                                                std::optional<acp_v1::SessionInfo> saved) {
-  auto reply =
-      execute(invoking,
-              [this, cwd = std::move(cwd),
-               saved = std::move(saved)](Buffer&) mutable -> std::expected<SessionHandle, std::string> {
-                if (!connected_) return std::unexpected("The agent is disconnected.");
-                if (saved && saved->session_id.empty()) return std::unexpected("A saved session ID is required.");
-                if (saved) {
-                  if (const auto* attached = find_remote(saved->session_id)) return attached->target.handle;
-                  if (opening_) {
-                    const auto candidate = buffers_.find(*opening_);
-                    if (candidate != buffers_.end() && candidate->second.session.opening_id() == saved->session_id) {
-                      return candidate->first;
-                    }
-                  }
-                  for (const auto& queued : pending_opens_) {
-                    if (queued.saved && queued.saved->session_id == saved->session_id) return queued.handle;
-                  }
-                }
-                const auto handle = next_handle();
-                auto [entry, inserted] = buffers_.try_emplace(handle, SessionTarget{handle, generation_}, connection_,
-                                                              std::move(cwd), std::string{}, command_);
-                pending_opens_.push_back({handle, std::move(saved)});
-                publish(entry->second);
-                start_next_open();
-                return handle;
-              });
+  if (!invoking.handle) {
+    auto reply = dispatch([this, cwd = std::move(cwd), saved = std::move(saved)]() mutable {
+      return reserve_open(std::move(cwd), std::move(saved));
+    });
+    if (!reply) return std::unexpected(std::move(reply.error()));
+    return std::move(*reply);
+  }
+  auto reply = execute(invoking, [this, cwd = std::move(cwd), saved = std::move(saved)](Buffer&) mutable {
+    return reserve_open(std::move(cwd), std::move(saved));
+  });
   if (!reply) return std::unexpected(std::move(reply.error()));
   return std::move(*reply);
+}
+
+std::expected<SessionHandle, std::string> SessionManager::reserve_open(std::string cwd,
+                                                                       std::optional<acp_v1::SessionInfo> saved) {
+  if (transition_) return std::unexpected("The agent connection is changing.");
+  if (saved && saved->session_id.empty()) return std::unexpected("A saved session ID is required.");
+  if (saved) {
+    if (const auto* attached = find_remote(saved->session_id)) return attached->target.handle;
+    if (opening_) {
+      const auto candidate = buffers_.find(*opening_);
+      if (candidate != buffers_.end() && candidate->second.session.opening_id() == saved->session_id) {
+        return candidate->first;
+      }
+    }
+    for (const auto& queued : pending_opens_) {
+      if (queued.saved && queued.saved->session_id == saved->session_id) return queued.handle;
+    }
+  }
+  const auto handle = next_handle();
+  auto [entry, inserted] = buffers_.try_emplace(handle, SessionTarget{handle, generation_}, connection_, std::move(cwd),
+                                                std::string{}, command_);
+  if (!connected_) {
+    stop_transport();
+    connection_.select_protocol(prefer_v2_);
+    auto& buffer = entry->second;
+    reset_connection(buffer);
+    if (saved) buffer.session.prepare_reopen(connection_, *saved, command_.session);
+    buffer.session.start(terminal_auth_);
+    publish(buffer);
+  } else {
+    pending_opens_.push_back({handle, std::move(saved)});
+    publish(entry->second);
+    start_next_open();
+  }
+  return handle;
 }
 
 void SessionManager::start_next_open() {
@@ -495,6 +518,18 @@ SessionManager::Publication SessionManager::read(SessionHandle handle) {
   auto published = std::exchange(entry->second, {});
   entry->second.snapshot = published.snapshot;
   return published;
+}
+
+std::map<SessionHandle, SessionManager::Publication> SessionManager::read_all() {
+  std::lock_guard lock(publication_mutex_);
+  repaint_pending_ = false;
+  std::map<SessionHandle, Publication> result;
+  for (auto& [handle, publication] : publications_) {
+    auto read = std::exchange(publication, {});
+    publication.snapshot = read.snapshot;
+    result.emplace(handle, std::move(read));
+  }
+  return result;
 }
 
 std::shared_ptr<const SessionSnapshot> SessionManager::snapshot(SessionHandle handle) const {

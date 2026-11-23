@@ -64,7 +64,8 @@ TEST_F(AcpV1, AdvertisesSupportedCapabilitiesAndAppliesEarlyCommands) {
 TEST_F(AcpV1, KeepsPreviousCommandsWhenAnUpdateContainsAMalformedCommand) {
   ready();
   update(R"({"sessionUpdate":"available_commands_update","availableCommands":[{"name":"ask","description":"Ask"}]})");
-  update(R"({"sessionUpdate":"available_commands_update","availableCommands":[{"name":"new","description":"New"},false]})");
+  update(
+      R"({"sessionUpdate":"available_commands_update","availableCommands":[{"name":"new","description":"New"},false]})");
   ASSERT_EQ(client.commands().size(), 1);
   EXPECT_EQ(client.commands().front().name, "ask");
 }
@@ -507,7 +508,8 @@ TEST_F(AcpV1, NegotiatesTerminalSignInWithoutSendingAuthenticate) {
     {"id":"invalid","name":"Invalid","type":"terminal","args":42},
     {"id":"login","name":"Terminal","type":"terminal","description":"Interactive sign-in",
      "args":["--login","two words"],"env":{"AUTH_MODE":"interactive"}},
-    {"id":"default","name":"Defaults","type":"terminal","args":null,"env":null}]})", true);
+    {"id":"default","name":"Defaults","type":"terminal","args":null,"env":null}]})",
+             true);
   EXPECT_TRUE(sent[0].contains(R"("auth":{"terminal":true})"));
   ASSERT_EQ(client.auth_methods().size(), 2);
   const auto& terminal = client.auth_methods().front();
@@ -544,8 +546,9 @@ TEST_F(AcpV1, RetriesTheSelectedSessionAfterTerminalSignIn) {
   ASSERT_EQ(client.state(), State::AuthenticationRequired);
   EXPECT_EQ(client.reconnect_after_terminal_authentication(), "second");
   reply(R"({"protocolVersion":1,"agentCapabilities":{"sessionCapabilities":{"resume":{}}}})");
-  EXPECT_EQ(sent.back(),
-            R"({"jsonrpc":"2.0","id":5,"method":"session/resume","params":{"sessionId":"second","cwd":"/other","mcpServers":[]}})");
+  EXPECT_EQ(
+      sent.back(),
+      R"({"jsonrpc":"2.0","id":5,"method":"session/resume","params":{"sessionId":"second","cwd":"/other","mcpServers":[]}})");
   reply("{}");
   EXPECT_EQ(client.state(), State::Ready);
   EXPECT_EQ(client.session_id(), "second");
@@ -612,8 +615,28 @@ TEST_F(AcpV1, SignsOutAndRetriesSessionCreationAfterSigningIn) {
   EXPECT_EQ(client.session_id(), "next");
 }
 
+TEST_F(AcpV1, CorrelatesCatalogAndPromptRepliesWhileTheTurnIsRunning) {
+  initialize(R"({"protocolVersion":1,"agentCapabilities":{"sessionCapabilities":{"list":{}}}})");
+  reply(R"({"sessionId":"session"})");
+  ASSERT_TRUE(client.submit("Input"));
+  const auto prompt = rpc::parse(sent.back());
+  ASSERT_TRUE(prompt && prompt->id);
+  ASSERT_TRUE(client.list_sessions(false));
+  EXPECT_EQ(client.state(), State::Running);
+  reply(R"({"sessions":[{"sessionId":"saved"}]})");
+  ASSERT_EQ(client.state(), State::Running);
+  const auto page = client.take_session_page();
+  ASSERT_TRUE(page);
+  ASSERT_EQ(page->sessions.size(), 1u);
+  EXPECT_EQ(page->sessions[0].session_id, "saved");
+  EXPECT_TRUE(page->sessions[0].cwd.empty());
+  reply_to(*prompt->id, R"({"stopReason":"end_turn"})");
+  EXPECT_EQ(client.state(), State::Ready);
+}
+
 TEST_F(AcpV1, PreservesTheClosedStateAcrossLogoutAndAuthentication) {
-  initialize(R"({"protocolVersion":1,"agentCapabilities":{"auth":{"logout":{}},"sessionCapabilities":{"close":{},"list":{}}},
+  initialize(
+      R"({"protocolVersion":1,"agentCapabilities":{"auth":{"logout":{}},"sessionCapabilities":{"close":{},"list":{}}},
     "authMethods":[{"id":"login","name":"Agent"}]})");
   reply(R"({"sessionId":"session"})");
   ASSERT_TRUE(client.close_session());
@@ -689,7 +712,8 @@ TEST_F(AcpV1Resume, RequiresAnAdvertisedLoadSessionCapability) {
 }
 
 TEST_F(AcpV1Resume, RejectsAnExplicitlyDisabledLoadSessionCapability) {
-  initialize(R"({"protocolVersion":1,"agentCapabilities":{"loadSession":false,"sessionCapabilities":{"resume":null}}})");
+  initialize(
+      R"({"protocolVersion":1,"agentCapabilities":{"loadSession":false,"sessionCapabilities":{"resume":null}}})");
   EXPECT_EQ(client.state(), State::Failed);
   EXPECT_EQ(sent.size(), 1);
 }
@@ -702,8 +726,7 @@ TEST_F(AcpV1Resume, ResumesWithTheAdvertisedCapabilityAndKeepsTheSessionId) {
   EXPECT_EQ(
       sent.back(),
       R"({"jsonrpc":"2.0","id":2,"method":"session/resume","params":{"sessionId":"session","cwd":"/workspace","mcpServers":[]}})");
-  update(
-      R"({"sessionUpdate":"available_commands_update","availableCommands":[{"name":"ask","description":"Ask"}]})");
+  update(R"({"sessionUpdate":"available_commands_update","availableCommands":[{"name":"ask","description":"Ask"}]})");
   EXPECT_TRUE(client.commands().empty());
   reply(R"({"configOptions":[]})");
   ASSERT_EQ(client.state(), State::Ready);
@@ -716,8 +739,7 @@ TEST_F(AcpV1Resume, ResumesWithTheAdvertisedCapabilityAndKeepsTheSessionId) {
 }
 
 TEST_F(AcpV1Resume, PrefersHistoryReplayWhenBothCapabilitiesAreAdvertised) {
-  initialize(
-      R"({"protocolVersion":1,"agentCapabilities":{"loadSession":true,"sessionCapabilities":{"resume":{}}}})");
+  initialize(R"({"protocolVersion":1,"agentCapabilities":{"loadSession":true,"sessionCapabilities":{"resume":{}}}})");
   ASSERT_EQ(client.state(), State::LoadingSession);
   EXPECT_TRUE(client.replays_session_history());
   EXPECT_TRUE(sent.back().contains(R"("method":"session/load")"));
@@ -756,9 +778,11 @@ TEST_F(AcpV1, ReceivesNoticesForTheActiveSessionWithoutChangingReadiness) {
 
 TEST_F(AcpV1Resume, AppliesCompactionChunksAndPatchesToTheSameEntity) {
   begin_loading();
-  update(R"({"sessionUpdate":"compaction_summary_chunk","compactionId":"first","content":{"type":"text","text":"one"}})");
+  update(
+      R"({"sessionUpdate":"compaction_summary_chunk","compactionId":"first","content":{"type":"text","text":"one"}})");
   update(R"({"sessionUpdate":"compaction_update","compactionId":"second","status":"completed"})");
-  update(R"({"sessionUpdate":"compaction_summary_chunk","compactionId":"first","content":{"type":"text","text":"two"}})");
+  update(
+      R"({"sessionUpdate":"compaction_summary_chunk","compactionId":"first","content":{"type":"text","text":"two"}})");
   update(R"({"sessionUpdate":"compaction_update","compactionId":"first","status":"failed","error":"failure"})");
   EXPECT_TRUE(client.take_events().empty());
   reply("{}");
@@ -773,7 +797,8 @@ TEST_F(AcpV1Resume, AppliesCompactionChunksAndPatchesToTheSameEntity) {
   EXPECT_EQ(first.summary, (std::vector<std::string>{"one", "two"}));
   EXPECT_EQ(first.error, "failure");
 
-  update(R"({"sessionUpdate":"compaction_update","compactionId":"first","status":"completed","summary":[false,{"type":"text","text":"replacement"}],"error":null})");
+  update(
+      R"({"sessionUpdate":"compaction_update","compactionId":"first","status":"completed","summary":[false,{"type":"text","text":"replacement"}],"error":null})");
   events = client.take_events();
   ASSERT_EQ(events.size(), 1);
   first.apply(std::get<acp_v1::Compaction>(std::move(events.front())));
@@ -909,8 +934,7 @@ TEST_F(AcpV1, ClosesAnIdleSessionAndCanReopenItFromTheList) {
   reply(R"({"sessionId":"session"})");
   EXPECT_TRUE(client.can_reopen_sessions());
   ASSERT_TRUE(client.close_session());
-  EXPECT_EQ(sent.back(),
-            R"({"jsonrpc":"2.0","id":3,"method":"session/close","params":{"sessionId":"session"}})");
+  EXPECT_EQ(sent.back(), R"({"jsonrpc":"2.0","id":3,"method":"session/close","params":{"sessionId":"session"}})");
   EXPECT_FALSE(client.submit("Too early"));
   EXPECT_EQ(client.session_id(), "session");
   client.receive(R"({"jsonrpc":"2.0","id":3,"error":{"code":-32603,"message":"Close failed"}})");
@@ -952,8 +976,7 @@ TEST_F(AcpV1, DeletesOnlyTheRequestedSessionAndWaitsForAcknowledgment) {
   reply(R"({"sessionId":"session"})");
   ASSERT_TRUE(client.can_delete_sessions());
   ASSERT_TRUE(client.delete_session("past"));
-  EXPECT_EQ(sent.back(),
-            R"({"jsonrpc":"2.0","id":3,"method":"session/delete","params":{"sessionId":"past"}})");
+  EXPECT_EQ(sent.back(), R"({"jsonrpc":"2.0","id":3,"method":"session/delete","params":{"sessionId":"past"}})");
   EXPECT_FALSE(client.take_deleted_session());
   EXPECT_FALSE(client.delete_session("another"));
   reply("{}");

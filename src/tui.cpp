@@ -16,9 +16,17 @@ Tui::Tui(AgentCommand command, LoadAgentCommand load_command, std::string cwd, s
     : load_command_(std::move(load_command)),
       command_(std::move(command)),
       settings_(std::move(settings)),
+      startup_cwd_(cwd),
       manager_(command_, std::move(cwd), resume_id, std::move(protocol_log_path), settings_.acp_version == 2),
       client_(manager_.snapshot()),
       restart_session_(resume_id.empty() ? std::nullopt : std::optional{std::move(resume_id)}) {
+  active_handle_ = client_->target().handle;
+  views_[0].snapshot = std::make_shared<SessionSnapshot>(startup_cwd_);
+  views_[0].welcome.emplace();
+  view_ = &views_[active_handle_];
+  view_->snapshot = client_;
+  view_->welcome.emplace();
+  view_->visited = ++visit_sequence_;
   if (const auto directory = agent_config_directory()) {
     auto bindings = load_keybindings(*directory);
     if (bindings) {
@@ -65,9 +73,14 @@ int Tui::run() {
     }
   }
   manager_.subscribe({});
-  session_command<&acp_v1::Session::cancel>();
+  for (const auto& [handle, publication] : manager_.read_all()) {
+    if (publication.snapshot->can_cancel()) {
+      manager_.command(publication.snapshot->target(), [](auto& session) { session.cancel(); });
+    }
+  }
   manager_.shutdown();
-  return manager_.snapshot(active_handle_)->state() == State::Failed ? 1 : 0;
+  const auto last = active_handle_ ? manager_.snapshot(active_handle_) : nullptr;
+  return last && last->state() == State::Failed ? 1 : 0;
 }
 
 void Tui::wake_ui() {
@@ -112,44 +125,13 @@ void Tui::restart_agent(std::string_view argument) {
     say(restarted.error());
     return;
   }
-  active_handle_ = *restarted;
+  ++navigation_sequence_;
+  if (*restarted != active_handle_) navigation_ = Navigation{*restarted, navigation_sequence_};
   restart_session_ = resume_id;
   command_ = std::move(*command);
-  permission_sequence_.reset();
-  permission_choice_.reset();
-  permission_top_ = 0;
-  reveal_choice_ = false;
-  elicitation_sequence_.reset();
-  form_editor_.reset();
-  url_review_ = {};
 }
 
-void Tui::update() {
-  auto publication = manager_.read(active_handle_);
-  if (publication.snapshot->revision() == client_->revision()) return;
-  const bool generation_changed = publication.snapshot->target() != client_->target();
-  const bool cancel_changed = publication.snapshot->can_cancel() != client_->can_cancel();
-  client_ = std::move(publication.snapshot);
-  if ((generation_changed || cancel_changed) && pending_key_ == TURN_CANCEL_PREFIX) pending_key_.clear();
-  update_config_browser();
-  git_branch_status_.set_directory(client_->cwd());
-  if (auth_review_ && !client_->can_authenticate()) auth_review_.reset();
-  const auto session_id = client_->session_id();
-  const bool restarted = restart_session_ && !session_id.empty();
-  const bool started_fresh = restarted && restart_session_->empty();
-  if (restarted) restart_session_.reset();
-  if (!restart_session_ && (started_fresh || active_session_ != session_id)) {
-    if (!active_session_.empty()) welcome_.reset();
-    active_session_ = session_id;
-    transcript_ = Transcript{};
-    tool_browser_.reset();
-    link_browser_.reset();
-    attachments_.clear();
-  } else if (publication.reset_transcript) {
-    transcript_ = Transcript{};
-    tool_browser_.reset();
-    link_browser_.reset();
-  }
+void Tui::update_session_browser(SessionManager::Publication& publication) {
   const auto& deleted = publication.deleted_session;
   if (session_browser_ && session_browser_->deleting && client_->state() != State::DeletingSession) {
     if (deleted) {
@@ -162,7 +144,7 @@ void Tui::update() {
     }
   }
   auto& page = publication.session_page;
-  if (session_browser_ && session_browser_->waiting && client_->state() != State::ListingSessions) {
+  if (session_browser_ && session_browser_->waiting && !client_->catalog_pending()) {
     if (page) {
       auto& browser = *session_browser_;
       for (auto& entry : page->sessions) {
@@ -175,27 +157,6 @@ void Tui::update() {
       browser.waiting = false;
     } else {
       session_browser_.reset();
-    }
-  }
-  for (auto& event : publication.events) {
-    transcript_.add(std::move(event));
-  }
-  update_welcome(std::move(publication.recent_sessions));
-  const auto sequence = client_->permission_sequence();
-  if (generation_changed || sequence != permission_sequence_) {
-    permission_sequence_ = sequence;
-    permission_choice_.reset();
-    permission_top_ = 0;
-    reveal_choice_ = false;
-  }
-  const auto elicitation_sequence = client_->elicitation_sequence();
-  if (generation_changed || elicitation_sequence != elicitation_sequence_) {
-    elicitation_sequence_ = elicitation_sequence;
-    url_review_ = {};
-    if (const auto* form = client_->form()) {
-      form_editor_.emplace(*form);
-    } else {
-      form_editor_.reset();
     }
   }
 }
@@ -214,8 +175,9 @@ std::expected<void, std::string> Tui::answer_elicitation(FormAction action, std:
 }
 
 void Tui::say(std::string text) {
-  transcript_.add(Message{Message::Role::System, std::move(text)});
-  transcript_.follow();
+  view_->welcome.reset();
+  view_->transcript.add(Message{Message::Role::System, std::move(text)});
+  view_->transcript.follow();
 }
 
 }  // namespace mitten::tui
