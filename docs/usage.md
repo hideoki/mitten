@@ -475,6 +475,7 @@ the original draft and cursor.
 | Exit and stop the agent | C-x C-c or `M-x quit` |
 
 Press M-x (typically Alt+x or Option+x) to open the local command palette.
+The palette and local help list `help` first, then the remaining commands in alphabetical order.
 Type a command name to filter its suggestions. Use Up and Down or C-p and C-n
 to select a suggestion, Tab to complete its name, and Enter to run it.
 For a command that takes an argument, such as `attach`, press Tab and then

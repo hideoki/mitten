@@ -178,9 +178,15 @@ def test(executable):
             send(b"\r", b"Received prompt 4")
             submitted([first, second, third, second])
 
-            send(b"\x1bx", b"Local command")
+            palette = send(b"\x1bx", b"Local command")
             send(b"help\n", b"help")
-            send(b"\r", b"Local commands (M-x)")
+            help_view = send(b"\r", b"Local commands (M-x)")
+            for output, marker in ((palette, b"Local command"), (help_view, b"Local commands (M-x)")):
+                frame = next(part for part in output.split(b"\0") if marker in part)
+                plain = re.sub(rb"\x1b\[[0-9;]*m", b"", frame)
+                entries = re.findall(rb"(?m)^([a-z][a-z-]*) {2,}\S", plain)
+                assert len(entries) >= 4 and entries[0] == b"help", entries
+                assert entries[1:] == sorted(entries[1:]), entries
             send(b"\x07", b"Type a prompt")
 
             send("lost\x15kept\nnaïve foo.bar\x17!\x19\x01\x1bd\x05\na two\x01\x1bd\x05+\x19\r".encode(),
