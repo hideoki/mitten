@@ -17,14 +17,14 @@ namespace mitten::tui {
 using namespace ftxui;
 
 std::string Tui::plan_summary() const {
-  if (client_->state() != State::Running && client_->state() != State::Cancelling) {
+  if (active_session().state() != State::Running && active_session().state() != State::Cancelling) {
     return {};
   }
   std::size_t total = 0;
   std::size_t done = 0;
   const acp_v1::PlanEntry* current = nullptr;
   bool has_markdown = false;
-  for (const auto& plan : client_->plans()) {
+  for (const auto& plan : active_session().plans()) {
     if (const auto* entries = std::get_if<std::vector<acp_v1::PlanEntry>>(&plan.content)) {
       total += entries->size();
       done += std::ranges::count(*entries, "completed", &acp_v1::PlanEntry::status);
@@ -116,11 +116,11 @@ void Tui::draw_spinner() {
 
 Element Tui::render_status_line(int width, bool attention) {
   const bool use_colors = Terminal::ColorSupport() >= Terminal::Palette256;
-  const auto state = client_->state();
-  const bool waiting_for_user = client_->permission() || client_->url_elicitation() || client_->form();
+  const auto state = active_session().state();
+  const bool waiting_for_user = active_session().permission() || active_session().url_elicitation() || active_session().form();
   const bool animated = width >= 3 && !waiting_for_user && (state == State::Running || state == State::Cancelling);
   animate_status_ = animated;
-  auto status = waiting_for_user ? "Action required" : display_text(client_->status(), false);
+  auto status = waiting_for_user ? "Action required" : display_text(active_session().status(), false);
   drawn_spinner_ = animated ? spinner_frame(settings_.spinner_type) : std::string_view{};
   const std::string spinner = animated ? std::string(drawn_spinner_) + ' ' : std::string{};
 
@@ -133,13 +133,13 @@ Element Tui::render_status_line(int width, bool attention) {
 
   Elements bar{text(spinner) | reflect(spinner_box_)};
   if (const int details_space = available - string_width(status) - 2; details_space >= 4) {
-    const auto& options = client_->config_options();
+    const auto& options = active_session().config_options();
     auto model = config_label(options, "model");
     const auto effort = config_label(options, "thought_level", "reasoning_effort");
     if (model.empty()) model = display_text(agent_name(), false);
 
     const auto* home = std::getenv("HOME");
-    auto cwd = display_text(abbreviate_home(client_->cwd(), home ? home : ""), false);
+    auto cwd = display_text(abbreviate_home(active_session().cwd(), home ? home : ""), false);
     const auto branch = display_text(git_branch_status_.branch(), false);
     const int directory_width = string_width(cwd) + (branch.empty() ? 0 : string_width(branch) + 3);
     const int directory_reserve = details_space >= 9 ? std::min(directory_width, (details_space - 3) / 2) : 0;
@@ -181,22 +181,22 @@ Element Tui::render_permission(const acp_v1::PermissionRequest& request, int wid
     const auto& option = request.options[index];
     const int first = static_cast<int>(rows.size());
     wrap(rows, "  " + option.name + " [" + option.kind + "]", width);
-    if (view_->permission_choice == index) {
+    if (active_view().permission_choice == index) {
       start = first;
       end = static_cast<int>(rows.size());
     }
   }
 
-  view_->permission_bottom = last_page(rows.size(), pane_height_);
-  if (std::exchange(view_->reveal_choice, false) && start >= 0) {
-    if (start < view_->permission_top || end - start > pane_height_) {
-      view_->permission_top = start;
-    } else if (end > view_->permission_top + pane_height_) {
-      view_->permission_top = end - pane_height_;
+  active_view().permission_bottom = last_page(rows.size(), pane_height_);
+  if (std::exchange(active_view().reveal_choice, false) && start >= 0) {
+    if (start < active_view().permission_top || end - start > pane_height_) {
+      active_view().permission_top = start;
+    } else if (end > active_view().permission_top + pane_height_) {
+      active_view().permission_top = end - pane_height_;
     }
   }
-  view_->permission_top = std::clamp(view_->permission_top, 0, view_->permission_bottom);
-  return render_rows(rows, view_->permission_top, pane_height_, start, end);
+  active_view().permission_top = std::clamp(active_view().permission_top, 0, active_view().permission_bottom);
+  return render_rows(rows, active_view().permission_top, pane_height_, start, end);
 }
 
 Element Tui::render_sessions(int width) const {
@@ -239,9 +239,9 @@ Element Tui::render_sessions(int width) const {
     rows.push_back({browser.waiting ? "Loading sessions…" : "No sessions found", MUTED});
   }
   const int first = static_cast<int>(rows.size());
-  const auto& metadata = client_->session_metadata();
+  const auto& metadata = active_session().session_metadata();
   for (const auto& entry : browser.entries) {
-    const bool active = entry.session_id == client_->session_id();
+    const bool active = entry.session_id == active_session().session_id();
     const auto& title = active && metadata.title ? metadata.title : entry.title;
     const auto& timestamp = active && metadata.updated_at ? metadata.updated_at : entry.updated_at;
     rows.push_back({display_text(title && !title->empty() ? *title : entry.session_id, false)});
@@ -254,7 +254,7 @@ Element Tui::render_sessions(int width) const {
 }
 
 Element Tui::render_config() const {
-  const auto& browser = *view_->config_browser;
+  const auto& browser = *active_view().config_browser;
   std::vector<Row> rows;
   if (browser.choice) {
     const auto& option = browser.options[browser.selected];
@@ -279,14 +279,14 @@ Element Tui::render_config() const {
 }
 
 std::vector<acp_v1::ActivityId> Tui::tool_choices() const {
-  if (!view_->tool_browser->background_only) return view_->transcript.tools();
-  return client_->background().value_or(std::vector<acp_v1::ActivityId>{});
+  if (!active_view().tool_browser->background_only) return active_view().transcript.tools();
+  return active_session().background().value_or(std::vector<acp_v1::ActivityId>{});
 }
 
 Element Tui::render_tools(int width) {
-  auto& browser = *view_->tool_browser;
+  auto& browser = *active_view().tool_browser;
   std::vector<Row> rows;
-  const auto* tool = browser.details ? view_->transcript.tool(*browser.details) : nullptr;
+  const auto* tool = browser.details ? active_view().transcript.tool(*browser.details) : nullptr;
   if (!tool) {
     browser.details.reset();
     const auto tools = tool_choices();
@@ -294,7 +294,7 @@ Element Tui::render_tools(int width) {
     if (tools.empty()) {
       browser.selection.reset();
       const auto message = !browser.background_only ? "No tool calls in this conversation."
-                           : client_->background()  ? "No background work."
+                           : active_session().background()  ? "No background work."
                                                     : "The agent has not reported background work.";
       rows.push_back({message, MUTED});
       return render_rows(rows, 0, pane_height_);
@@ -306,7 +306,7 @@ Element Tui::render_tools(int width) {
     browser.selected = std::clamp(browser.selected, 0, static_cast<int>(tools.size()) - 1);
     browser.selection = tools[browser.selected];
     for (const auto& id : tools) {
-      const auto* entry = view_->transcript.tool(id);
+      const auto* entry = active_view().transcript.tool(id);
       auto label = std::string(activity_label(id.kind));
       if (entry)
         label += " · " + activity_status(*entry) + " · " + entry->title.value_or(id.id);
@@ -329,16 +329,16 @@ Element Tui::render() {
   const auto [columns, lines] = Terminal::Size();
   const int width = std::max(1, columns);
   const auto* interaction = interaction_view();
-  const auto* permission = session_browser_ ? nullptr : client_->permission();
+  const auto* permission = session_browser_ ? nullptr : active_session().permission();
   const auto* url = interaction ? interaction->url() : nullptr;
   const auto* editor = active_form_editor();
   const bool auth_review = interaction && interaction->auth_review;
   const bool choosing_buffer = buffer_picker_ || close_confirmation_;
-  const bool closing = client_->state() == State::ClosingSession;
+  const bool closing = active_session().state() == State::ClosingSession;
   const bool modal = closing || choosing_buffer || permission || url || editor || auth_review || session_browser_ ||
-                     view_->config_browser || view_->tool_browser || view_->link_browser || help_view_;
+                     active_view().config_browser || active_view().tool_browser || active_view().link_browser || help_view_;
   const bool palette = palette_open_ && !modal;
-  const auto matches = modal || view_->prompt_history.searching() ? std::vector<CommandSuggestion>{}
+  const auto matches = modal || active_view().prompt_history.searching() ? std::vector<CommandSuggestion>{}
                        : palette                                  ? local_suggestions()
                                                                   : agent_suggestions();
   const int draft_height =
@@ -351,7 +351,7 @@ Element Tui::render() {
       std::min(palette && matches.empty() ? 1 : static_cast<int>(matches.size()),
                std::clamp(lines - input_height - hint_height - divider_height - 2, 0, std::min(lines / 6, 5)));
   pane_height_ = std::max(1, lines - 1 - input_height - matches_height - hint_height - divider_height);
-  const bool working = client_->state() == State::Running || client_->state() == State::Cancelling;
+  const bool working = active_session().state() == State::Running || active_session().state() == State::Cancelling;
   Elements layout;
   if (lines > 1) {
     layout.push_back(choosing_buffer         ? render_buffers(width)
@@ -360,13 +360,13 @@ Element Tui::render() {
                      : editor                ? render_form(width, *editor)
                      : auth_review           ? render_auth_review(width)
                      : session_browser_      ? render_sessions(width)
-                     : closing               ? view_->transcript.render(width, pane_height_, false)
-                     : view_->config_browser ? render_config()
-                     : view_->tool_browser   ? render_tools(width)
-                     : view_->link_browser   ? render_links(width)
+                     : closing               ? active_view().transcript.render(width, pane_height_, false)
+                     : active_view().config_browser ? render_config()
+                     : active_view().tool_browser   ? render_tools(width)
+                     : active_view().link_browser   ? render_links(width)
                      : help_view_            ? render_help(width)
-                     : view_->welcome        ? render_welcome(width)
-                                             : view_->transcript.render(width, pane_height_, working));
+                     : active_view().welcome        ? render_welcome(width)
+                                             : active_view().transcript.render(width, pane_height_, working));
   }
   if (divider_height) layout.push_back(separator());
   if (hint_height) layout.push_back(text(fit_head(hint, width)) | color(MUTED));
@@ -400,7 +400,7 @@ Element Tui::render() {
                      size(HEIGHT, EQUAL, input_height));
   }
 
-  const bool attention = permission || url || editor || auth_review || client_->state() == State::Failed;
+  const bool attention = permission || url || editor || auth_review || active_session().state() == State::Failed;
   auto status = render_status_line(width, attention);
   if (layout.empty()) return status;
   return vbox({vbox(std::move(layout)), std::move(status)});
@@ -409,7 +409,7 @@ Element Tui::render() {
 std::string Tui::view_hint(bool palette) {
   const auto stop = keybindings_.find(TURN_CANCEL_SEQUENCE);
   const bool default_turn_cancel = stop != keybindings_.end() && stop->second == "cancel";
-  if (pending_key_ == TURN_CANCEL_PREFIX && default_turn_cancel && client_->can_cancel()) {
+  if (pending_key_ == TURN_CANCEL_PREFIX && default_turn_cancel && active_session().can_cancel()) {
     return "C-c again stops the turn · C-g / Esc backs out";
   }
   if (!pending_key_.empty()) return pending_key_ + " …";
@@ -417,7 +417,7 @@ std::string Tui::view_hint(bool palette) {
   if (close_confirmation_) return "y discard and close · n/Esc keep";
   if (buffer_picker_) return "↑/↓ select · Enter switch · Esc close";
   const auto* interaction = interaction_view();
-  const auto* permission = session_browser_ ? nullptr : client_->permission();
+  const auto* permission = session_browser_ ? nullptr : active_session().permission();
   const auto* url = interaction ? interaction->url() : nullptr;
   const auto* editor = active_form_editor();
   const bool auth_review = interaction && interaction->auth_review;
@@ -449,7 +449,7 @@ std::string Tui::view_hint(bool palette) {
   if (editor) {
     switch (editor->mode) {
       case FormEditor::Mode::Review:
-        return (interaction->form_editor || view_->directory_editor)
+        return (interaction->form_editor || active_view().directory_editor)
                    ? "↑/↓ select · Enter edit or submit · Del clear · Esc cancel"
                    : "↑/↓ select · Enter edit or insert · Del clear · Esc cancel";
       case FormEditor::Mode::Text:
@@ -462,40 +462,40 @@ std::string Tui::view_hint(bool palette) {
     return interaction->auth_review->reviewed ? "y run sign-in · Esc cancel · PgUp/PgDn scroll"
                                                : "PgDn review sign-in · Esc cancel";
   }
-  if (client_->state() == State::ClosingSession) return {};
-  if (view_->config_browser) {
-    if (view_->config_browser->choice) {
-      return std::format("↑/↓ select · Enter apply · {} {}", escape, view_->config_browser->direct ? "close" : "back");
+  if (active_session().state() == State::ClosingSession) return {};
+  if (active_view().config_browser) {
+    if (active_view().config_browser->choice) {
+      return std::format("↑/↓ select · Enter apply · {} {}", escape, active_view().config_browser->direct ? "close" : "back");
     }
-    if (client_->state() == State::SettingConfig || view_->config_browser->options.empty()) {
+    if (active_session().state() == State::SettingConfig || active_view().config_browser->options.empty()) {
       return std::format("{} close", escape);
     }
     return std::format("↑/↓ select · Enter open · {} close", escape);
   }
-  if (view_->tool_browser) {
-    const auto& browser = *view_->tool_browser;
+  if (active_view().tool_browser) {
+    const auto& browser = *active_view().tool_browser;
     const auto& target = browser.details ? browser.details : browser.selection;
     const bool stoppable =
-        target && client_->can_cancel_activity(*target) &&
-        (!browser.background_only || (client_->background() && std::ranges::contains(*client_->background(), *target)));
+        target && active_session().can_cancel_activity(*target) &&
+        (!browser.background_only || (active_session().background() && std::ranges::contains(*active_session().background(), *target)));
     const auto keys = browser.details ? "PgUp/PgDn scroll" : "↑/↓ select · Enter inspect";
     return std::format("{} · {} {}{}", keys, escape, browser.details ? "back" : "close", stoppable ? " · x stop" : "");
   }
-  if (view_->link_browser) return "↑/↓ select · Enter open in pager · Tab scope · Esc back";
+  if (active_view().link_browser) return "↑/↓ select · Enter open in pager · Tab scope · Esc back";
   if (help_view_) {
     return std::format("{} close · Tab {} · ↑/↓ scroll", escape,
                        help_view_->agent_commands ? "local help" : "agent commands");
   }
   if (palette) return "↑/↓ select · Tab complete · Enter run · Esc close";
-  if (view_->transcript.selecting_details())
+  if (active_view().transcript.selecting_details())
     return std::format("↑/↓ select · Enter/Space toggle · {} back to prompt", escape);
-  if (view_->prompt_history.searching()) {
+  if (active_view().prompt_history.searching()) {
     return std::format("{} history search · {} · Enter keep · {} cancel",
-                       view_->prompt_history.search_matched() ? "Reverse" : "No match in",
-                       display_text(view_->prompt_history.search_query(), false), escape);
+                       active_view().prompt_history.search_matched() ? "Reverse" : "No match in",
+                       display_text(active_view().prompt_history.search_query(), false), escape);
   }
-  if (view_->welcome && !view_->welcome->sessions.empty() && client_->state() == State::Ready && draft_.empty() &&
-      view_->attachments.empty()) {
+  if (active_view().welcome && !active_view().welcome->sessions.empty() && active_session().state() == State::Ready && draft_.empty() &&
+      active_view().attachments.empty()) {
     return "↑/↓ select session · Enter reopen · Esc back to prompt";
   }
 
@@ -504,15 +504,15 @@ std::string Tui::view_hint(bool palette) {
     if (!hint.empty()) hint += " · ";
     hint += detail;
   };
-  if (const auto pending = client_->pending_prompt_count(); pending > 0) {
+  if (const auto pending = active_session().pending_prompt_count(); pending > 0) {
     append(std::format("{} awaiting acceptance", pending));
   }
-  if (const auto& work = client_->background(); work && !work->empty()) {
+  if (const auto& work = active_session().background(); work && !work->empty()) {
     append(std::format("{} background · M-x background", work->size()));
   }
-  if (!view_->attachments.empty()) append(std::format("{} attached", view_->attachments.size()));
-  if (const auto mode = config_label(client_->config_options(), "mode"); !mode.empty()) append("Mode " + mode);
-  if (!view_->transcript.following()) append("M-> follow new output");
+  if (!active_view().attachments.empty()) append(std::format("{} attached", active_view().attachments.size()));
+  if (const auto mode = config_label(active_session().config_options(), "mode"); !mode.empty()) append("Mode " + mode);
+  if (!active_view().transcript.following()) append("M-> follow new output");
   return hint;
 }
 

@@ -39,9 +39,9 @@ std::expected<void, std::string> open_in_pager(std::string_view cwd, const Markd
 
 void Tui::handle_links(const ftxui::Event& event) {
   using namespace ftxui;
-  auto& browser = *view_->link_browser;
+  auto& browser = *active_view().link_browser;
   if (event == Event::Escape || event == Event::CtrlC) {
-    view_->link_browser.reset();
+    active_view().link_browser.reset();
     return;
   }
   const int reply_start = static_cast<int>(browser.links.reply_start);
@@ -64,9 +64,9 @@ void Tui::handle_links(const ftxui::Event& event) {
   if (event == Event::Return) {
     const auto link = links[browser.selected];
     const auto handle = active_handle_;
-    const auto operation = ++view_->pager_operation;
+    const auto operation = ++active_view().pager_operation;
     std::expected<void, std::string> opened;
-    const auto cwd = std::string(client_->cwd());
+    const auto cwd = std::string(active_session().cwd());
     with_external_terminal([&] { opened = open_in_pager(cwd, link, settings_.pager); });
     if (auto found = views_.find(handle);
         found != views_.end() && found->second.pager_operation == operation && found->second.link_browser) {
@@ -77,7 +77,7 @@ void Tui::handle_links(const ftxui::Event& event) {
 
 ftxui::Element Tui::render_links(int width) const {
   using namespace ftxui;
-  const auto& browser = *view_->link_browser;
+  const auto& browser = *active_view().link_browser;
   const auto title = browser.all ? "Links · entire conversation" : "Links · current reply";
   Elements view{text(fit_head(title, width)) | color(ACCENT) | bold};
   int menu_height = pane_height_ - 1;

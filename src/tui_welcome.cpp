@@ -41,13 +41,13 @@ std::optional<std::pair<std::time_t, std::string_view>> activity_time(const acp_
 }  // namespace
 
 void Tui::update_welcome(std::optional<std::vector<acp_v1::SessionInfo>> sessions) {
-  if (!view_->welcome) return;
-  if (!view_->transcript.empty()) {
-    view_->welcome.reset();
+  if (!active_view().welcome) return;
+  if (!active_view().transcript.empty()) {
+    active_view().welcome.reset();
     return;
   }
-  if (!view_->welcome->requested && client_->state() == State::Ready) {
-    view_->welcome->requested = true;
+  if (!active_view().welcome->requested && active_session().state() == State::Ready) {
+    active_view().welcome->requested = true;
     session_command<&acp_v1::Session::list_recent_sessions>();
   }
   if (!sessions) return;
@@ -55,22 +55,22 @@ void Tui::update_welcome(std::optional<std::vector<acp_v1::SessionInfo>> session
   std::stable_sort(sessions->begin(), sessions->end(),
                    [](const auto& left, const auto& right) { return activity_time(left) > activity_time(right); });
   for (auto& session : *sessions) {
-    if (session.session_id == client_->session_id() ||
-        std::ranges::contains(view_->welcome->sessions, session.session_id, &acp_v1::SessionInfo::session_id)) {
+    if (session.session_id == active_session().session_id() ||
+        std::ranges::contains(active_view().welcome->sessions, session.session_id, &acp_v1::SessionInfo::session_id)) {
       continue;
     }
-    view_->welcome->sessions.push_back(std::move(session));
-    if (view_->welcome->sessions.size() == RECENT_LIMIT) break;
+    active_view().welcome->sessions.push_back(std::move(session));
+    if (active_view().welcome->sessions.size() == RECENT_LIMIT) break;
   }
 }
 
 bool Tui::handle_welcome(const ftxui::Event& event) {
   using ftxui::Event;
-  if (!view_->welcome || view_->welcome->sessions.empty() || client_->state() != State::Ready || !draft_.empty() ||
-      !view_->attachments.empty() || event.is_mouse()) {
+  if (!active_view().welcome || active_view().welcome->sessions.empty() || active_session().state() != State::Ready || !draft_.empty() ||
+      !active_view().attachments.empty() || event.is_mouse()) {
     return false;
   }
-  auto& view = *view_->welcome;
+  auto& view = *active_view().welcome;
   if (event == Event::ArrowUp || event == Event::ArrowDown) {
     view.selected =
         view.selected ? move_selection(event, *view.selected, static_cast<int>(view.sessions.size()), 1) : 0;
@@ -94,11 +94,11 @@ ftxui::Element Tui::render_welcome(int width) const {
     rows.push_back({"No open sessions", MUTED});
     rows.push_back({"M-x new-session  Start a conversation", MUTED});
   }
-  if (!view_->welcome->sessions.empty()) {
+  if (!active_view().welcome->sessions.empty()) {
     rows.push_back({});
     rows.push_back({"Recent sessions", ACCENT, true});
-    if (view_->welcome->selected) selected = static_cast<int>(rows.size()) + *view_->welcome->selected;
-    for (const auto& session : view_->welcome->sessions) {
+    if (active_view().welcome->selected) selected = static_cast<int>(rows.size()) + *active_view().welcome->selected;
+    for (const auto& session : active_view().welcome->sessions) {
       const auto& title = session.title && !session.title->empty() ? *session.title : session.session_id;
       rows.push_back({fit_head(display_text(title, false), width)});
     }

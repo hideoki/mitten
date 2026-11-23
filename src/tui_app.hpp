@@ -205,7 +205,7 @@ private:
 
   template <auto Method, class... Args>
   auto session_command(Args&&... args) {
-    auto result = manager_.command(client_->target(), [&](acp_v1::Session& session) {
+    auto result = manager_.command(active_session().target(), [&](acp_v1::Session& session) {
       return std::invoke(Method, session, std::forward<Args>(args)...);
     });
     if (!result) say(result.error());
@@ -221,7 +221,7 @@ private:
   void update_config_browser();
   void update_welcome(std::optional<std::vector<acp_v1::SessionInfo>> sessions);
   void say(std::string text);
-  std::string agent_name() const { return agent_name(*client_); }
+  std::string agent_name() const { return agent_name(active_session()); }
   std::string agent_name(const SessionSnapshot& snapshot) const;
   std::string context_label(bool detailed = false) const;
   std::string plan_summary() const;
@@ -294,9 +294,10 @@ private:
   GitBranchStatus git_branch_status_{[this] { wake_ui(); }};
   SessionManager manager_;
   SessionHandle active_handle_ = 0;
-  std::shared_ptr<const SessionSnapshot> client_;
   std::map<SessionHandle, BufferView> views_;
-  BufferView* view_ = nullptr;
+  BufferView& active_view() { return views_.at(active_handle_); }
+  const BufferView& active_view() const { return views_.at(active_handle_); }
+  const SessionSnapshot& active_session() const { return *active_view().snapshot; }
   std::uint64_t navigation_sequence_ = 0;
   std::uint64_t visit_sequence_ = 0;
   std::optional<Navigation> navigation_;

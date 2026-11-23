@@ -26,13 +26,11 @@ std::expected<std::string, std::string> resolve_directory(std::string_view base,
 void Tui::select_buffer(SessionHandle handle) {
   if (active_handle_ == handle) return;
   auto& next = views_.at(handle);
-  view_->draft = std::exchange(draft_, std::move(next.draft));
-  view_->cursor = std::exchange(cursor_, next.cursor);
+  active_view().draft = std::exchange(draft_, std::move(next.draft));
+  active_view().cursor = std::exchange(cursor_, next.cursor);
   active_handle_ = handle;
-  view_ = &next;
-  view_->visited = ++visit_sequence_;
-  if (!handle) view_->welcome.emplace();
-  client_ = view_->snapshot;
+  active_view().visited = ++visit_sequence_;
+  if (!handle) active_view().welcome.emplace();
   ++navigation_sequence_;
   palette_open_ = false;
   pending_key_.clear();
@@ -40,7 +38,7 @@ void Tui::select_buffer(SessionHandle handle) {
   dismiss_catalog();
   close_confirmation_.reset();
   update_config_browser();
-  git_branch_status_.set_directory(client_->cwd(), active_handle_);
+  git_branch_status_.set_directory(active_session().cwd(), active_handle_);
 }
 
 const acp_v1::Elicitation* Tui::InteractionView::question() const {
@@ -82,7 +80,7 @@ void Tui::apply_publication(BufferView& view, SessionManager::Publication& publi
   const auto& next = publication.snapshot;
   if (view.snapshot && view.snapshot->revision() == next->revision()) return;
   const bool generation_changed = !view.snapshot || view.snapshot->target() != next->target();
-  if (&view == view_) {
+  if (&view == &active_view()) {
     if ((generation_changed || view.snapshot->can_cancel() != next->can_cancel()) &&
         pending_key_ == TURN_CANCEL_PREFIX) {
       pending_key_.clear();
@@ -105,6 +103,7 @@ void Tui::apply_publication(BufferView& view, SessionManager::Publication& publi
 }
 
 void Tui::update() {
+  const auto previous = active_view().snapshot;
   auto publications = manager_.read_all();
   for (auto& [handle, publication] : publications) {
     if (!publication.snapshot->catalog_only()) apply_publication(views_[handle], publication);
@@ -138,10 +137,8 @@ void Tui::update() {
     }
   }
 
-  const bool changed = client_->revision() != view_->snapshot->revision();
-  client_ = view_->snapshot;
-  if (changed) update_config_browser();
-  git_branch_status_.set_directory(client_->cwd(), active_handle_);
+  if (previous->target().handle == active_handle_ && previous->revision() != active_view().snapshot->revision()) update_config_browser();
+  git_branch_status_.set_directory(active_session().cwd(), active_handle_);
 
   if (session_browser_) {
     if (const auto catalog = publications.find(session_browser_->target.handle); catalog != publications.end()) {
@@ -157,10 +154,10 @@ void Tui::update() {
 }
 
 std::expected<void, std::string> Tui::request_open(std::string_view path, std::optional<acp_v1::SessionInfo> saved) {
-  auto directory = resolve_directory(client_->cwd(), path);
+  auto directory = resolve_directory(active_session().cwd(), path);
   if (!directory) return std::unexpected(std::move(directory.error()));
   if (saved) saved->cwd = *directory;
-  auto opened = manager_.open(client_->target(), std::move(*directory), std::move(saved));
+  auto opened = manager_.open(active_session().target(), std::move(*directory), std::move(saved));
   if (!opened) return std::unexpected(std::move(opened.error()));
   navigation_ = Navigation{*opened, ++navigation_sequence_};
   return {};
@@ -192,7 +189,7 @@ void Tui::open_saved(acp_v1::SessionInfo session, bool all) {
     if (attached) {
       select_buffer(*attached);
     } else {
-      view_->directory_editor.emplace(std::move(session));
+      active_view().directory_editor.emplace(std::move(session));
     }
     return;
   }
@@ -207,13 +204,13 @@ void Tui::finish_directory(FormEditor& editor, FormAction action) {
       editor.error = "Enter a directory.";
       return;
     }
-    auto opened = request_open(std::get<std::string>(path->second), view_->directory_editor->saved);
+    auto opened = request_open(std::get<std::string>(path->second), active_view().directory_editor->saved);
     if (!opened) {
       editor.error = std::move(opened.error());
       return;
     }
   }
-  view_->directory_editor.reset();
+  active_view().directory_editor.reset();
 }
 
 void Tui::close_buffer(SessionHandle handle, bool discard) {
@@ -230,7 +227,7 @@ void Tui::close_buffer(SessionHandle handle, bool discard) {
 }
 
 void Tui::reopen_buffer() {
-  if (auto result = manager_.reopen(client_->target(), terminal_auth_available(command_)); !result) {
+  if (auto result = manager_.reopen(active_session().target(), terminal_auth_available(command_)); !result) {
     say(std::move(result.error()));
   }
 }
@@ -239,12 +236,12 @@ void Tui::show_catalog() {
   ++navigation_sequence_;
   buffer_picker_.reset();
   dismiss_catalog();
-  auto target = manager_.open_catalog(client_->target(), std::string(client_->cwd()));
+  auto target = manager_.open_catalog(active_session().target(), std::string(active_session().cwd()));
   if (!target) {
     say(std::move(target.error()));
     return;
   }
-  session_browser_.emplace(*target, std::string(client_->cwd()));
+  session_browser_.emplace(*target, std::string(active_session().cwd()));
 }
 
 void Tui::dismiss_catalog() {
@@ -323,7 +320,7 @@ void Tui::update_session_browser(SessionManager::Publication& publication) {
 }
 
 Tui::InteractionView* Tui::interaction_view() {
-  if (!session_browser_) return view_;
+  if (!session_browser_) return &active_view();
   auto& browser = *session_browser_;
   return browser.snapshot() ? &browser.interaction : nullptr;
 }

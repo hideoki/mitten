@@ -18,15 +18,14 @@ Tui::Tui(AgentCommand command, LoadAgentCommand load_command, std::string cwd, s
       settings_(std::move(settings)),
       startup_cwd_(cwd),
       manager_(command_, std::move(cwd), std::move(resume_id), std::move(protocol_log_path),
-               settings_.acp_version == 2),
-      client_(manager_.snapshot()) {
-  active_handle_ = client_->target().handle;
+               settings_.acp_version == 2) {
+  auto initial = manager_.snapshot();
+  active_handle_ = initial->target().handle;
   views_[0].snapshot = std::make_shared<SessionSnapshot>(startup_cwd_);
   views_[0].welcome.emplace();
-  view_ = &views_[active_handle_];
-  view_->snapshot = client_;
-  view_->welcome.emplace();
-  view_->visited = ++visit_sequence_;
+  views_[active_handle_].snapshot = std::move(initial);
+  active_view().welcome.emplace();
+  active_view().visited = ++visit_sequence_;
   if (const auto directory = agent_config_directory()) {
     auto bindings = load_keybindings(*directory);
     if (bindings) {
@@ -102,13 +101,13 @@ void Tui::restart_agent(std::string_view argument) {
     say("Use M-x restart-agent to reopen the session, or M-x restart-agent new to start a new one.");
     return;
   }
-  const auto state = client_->state();
+  const auto state = active_session().state();
   if (state != State::Ready && state != State::Closed && state != State::Failed &&
       state != State::AuthenticationRequired) {
     say("Wait until the agent is idle to restart it.");
     return;
   }
-  if (state == State::Ready && argument.empty() && !client_->can_reopen_sessions()) {
+  if (state == State::Ready && argument.empty() && !active_session().can_reopen_sessions()) {
     say("This agent does not support reopening sessions. Use M-x restart-agent new to start a new conversation.");
     return;
   }
@@ -119,7 +118,7 @@ void Tui::restart_agent(std::string_view argument) {
   }
 
   const auto mode = argument == "new" ? SessionManager::RestartMode::NewSession : SessionManager::RestartMode::Reopen;
-  const auto restarted = manager_.restart(client_->target(), *command, mode, terminal_auth_available(*command));
+  const auto restarted = manager_.restart(active_session().target(), *command, mode, terminal_auth_available(*command));
   if (!restarted) {
     say(restarted.error());
     return;
@@ -130,8 +129,8 @@ void Tui::restart_agent(std::string_view argument) {
 }
 
 void Tui::choose_permission(std::size_t index) {
-  if (const auto sequence = client_->permission_sequence()) {
-    auto result = manager_.choose_permission(client_->target(), *sequence, index);
+  if (const auto sequence = active_session().permission_sequence()) {
+    auto result = manager_.choose_permission(active_session().target(), *sequence, index);
     if (!result) say(std::move(result.error()));
   }
 }
@@ -144,9 +143,9 @@ std::expected<void, std::string> Tui::answer_elicitation(FormAction action, std:
 }
 
 void Tui::say(std::string text) {
-  view_->welcome.reset();
-  view_->transcript.add(Message{Message::Role::System, std::move(text)});
-  view_->transcript.follow();
+  active_view().welcome.reset();
+  active_view().transcript.add(Message{Message::Role::System, std::move(text)});
+  active_view().transcript.follow();
 }
 
 }  // namespace mitten::tui
