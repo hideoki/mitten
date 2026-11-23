@@ -211,6 +211,7 @@ TEST(SessionManager, CoalescesLoadsAndPreservesTheRunningSessionWhenLoadFails) {
   manager.start(false);
   const auto a = wait_for_snapshot(manager, [](const auto& snapshot) { return snapshot.state() == State::Ready; });
   ASSERT_TRUE(a);
+  EXPECT_EQ(manager.open(a->target(), "/other", acp_v1::SessionInfo{"a", "/other", {}, {}}), a->target().handle);
   ASSERT_TRUE(manager.command(a->target(), [](auto& session) { return session.submit("Prompt A"); }).value_or(false));
 
   const acp_v1::SessionInfo saved{"b", "/workspace other", "Saved B", {}};

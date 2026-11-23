@@ -57,6 +57,15 @@ if(Python3_Interpreter_FOUND)
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_multi_session_test.py" "$<TARGET_FILE:mitten>" dedicated)
     set_tests_properties(Mitten.MultiSession.DedicatedLifecycle PROPERTIES TIMEOUT 60)
 
+    foreach(version IN ITEMS 1 2)
+        foreach(mode IN ITEMS shared per-session)
+            add_test(NAME Mitten.MultiSession.Matrix.v${version}.${mode}
+                COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_multi_session_test.py"
+                    "$<TARGET_FILE:mitten>" matrix "${version}" "${mode}")
+            set_tests_properties(Mitten.MultiSession.Matrix.v${version}.${mode} PROPERTIES TIMEOUT 30)
+        endforeach()
+    endforeach()
+
     foreach(mode IN ITEMS editor pager)
         add_test(NAME Mitten.ExternalTerminal.${mode}
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_external_terminal_test.py"

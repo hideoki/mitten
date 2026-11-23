@@ -24,9 +24,10 @@ preset name.
 ./build/mitten --protocol-log=acp.log -- codex-acp
 ```
 
-Mitten appends one line per complete frame, with `->` for messages to the
-agent and `<-` for messages from the agent. The same file is used across
-agent restarts. Mitten reports file errors as transport failures. New log
+Mitten appends one line per complete frame. Each line starts with a
+connection generation in brackets, followed by `->` for messages to the
+agent or `<-` for messages from it. One file can record multiple children
+and restarts. Mitten reports file errors as transport failures. New log
 files have owner-only permissions. Raw payloads can contain prompts, file
 contents, and credentials.
 
@@ -43,8 +44,8 @@ startup version. `--acp-version 1` or `--acp-version 2` overrides the file.
 Mitten restarts it with the full v1 initialization. The v2 preview supports
 text streaming, foreground cancellation, browsing and reopening saved
 sessions, editing session settings, and attaching files. It also displays
-reported context usage, plans, agent commands, and live tool details. Use
-`M-x tools` to inspect streamed output and structured file changes. Use v1
+reported context usage, plans, agent commands, and live tool details. It
+also supports form and URL questions. Use `M-x tools` to inspect streamed output and structured file changes. Use v1
 for preset MCP servers, system prompts, extra workspace roots, sign-in, and
 tool permission prompts.
 
@@ -61,12 +62,14 @@ in arrival order. The indicator next to the prompt counts submissions still
 awaiting an acceptance response. A prompt appears in the conversation when
 the agent reports its insertion. Press C-c C-c to cancel foreground work and
 withdraw prompts that the agent received before cancellation and has yet to
-insert. If the connection drops, use `M-x restart-agent` to reopen the
-session, then `M-x retry-prompt` to review unanswered prompts. To resend one,
-use `M-x retry-prompt NUMBER` in its original session. Mitten resends the
-original prompt blocks and idempotency key. If the agent has forgotten the
-key, it may run the prompt again. Unanswered prompts are kept for the
-current Mitten process.
+insert.
+
+After a disconnect, use `M-x reopen-session` to reconnect the buffer. Use
+`M-x retry-prompt` to review prompts with uncertain delivery and
+`M-x retry-prompt NUMBER` to resend one in its original session. Mitten
+resends the original blocks and, for ACP v2, the same idempotency key.
+The agent may run a resent prompt again. Unanswered prompts stay in memory
+for the current Mitten process.
 
 Use `M-x auth` to list the agent's sign-in methods and `M-x auth ID` to select
 one. If the agent offers no method, sign in with the agent directly and use
@@ -80,8 +83,11 @@ when the agent supports reopening, or starts a new session otherwise.
 Use an executable agent or script to enable terminal sign-in. Common shell and
 remote-command wrappers disable the capability.
 
-Use `M-x logout` while the agent is idle if it supports ACP sign-out. The
-agent decides whether its open sessions remain usable after signing out.
+Use `M-x logout` if the agent supports ACP sign-out. Logout and terminal
+sign-in require every buffer on the affected connection to be idle and free
+of pending questions. With dedicated connections, other children can keep
+working. The agent decides whether its open sessions remain usable after
+signing out.
 Use `M-x auth ID` to sign in again. Mitten retries a new or reopened session
 that was waiting for sign-in. You can repeat other operations after signing in.
 
@@ -136,6 +142,23 @@ of the agent process.
 For presets, Mitten checks `config.yaml`, `config.yml`, and `config.json` in
 that order. A `config.yml` containing only Mitten settings lets Mitten
 continue to `config.json` for presets.
+
+### Connection mode
+
+The default `connection-mode: shared` uses one agent child for the open
+buffers. The agent determines whether its turns run concurrently. Set
+`connection-mode: per-session` for an agent limited to one session per child.
+
+```yaml
+agents:
+  isolated:
+    command: my-agent-acp
+    connection-mode: per-session
+```
+
+Each dedicated child initializes independently and may require sign-in.
+Opening a saved conversation requires an agent that can reopen its history
+from a fresh process. Explicit commands after `--` use shared mode.
 
 ### Initial agent settings
 
@@ -216,42 +239,28 @@ The default transport is `stdio` and requires an absolute command path. Its
 `env` is an optional map. HTTP and SSE require a URL and support an optional
 `headers` map. The agent must advertise support for each remote transport used.
 
-## Restart the agent
+## Open and switch buffers
 
-Use `M-x restart-agent` while the agent is idle, disconnected, or waiting
-for authentication. The command is also available after you close a session.
-Mitten reloads the preset, restarts the agent, and reopens the session with
-the updated MCP configuration. If mitten cannot load the preset, it keeps
-the current agent running. If you launched with an explicit command, mitten
-starts that command again with the same arguments.
+Use `M-x new-session` to start a conversation in the current buffer's
+directory. Add a directory to work elsewhere. For example, enter
+`M-x new-session ../another project`. Mitten treats the entire argument
+as one path and resolves it from the invoking buffer. At the empty welcome
+screen it uses the startup directory.
 
-Reopening requires `session/load` or `session/resume`. ACP v1
-`session/load` and ACP v2 `session/resume` replay the transcript.
-With ACP v1 `session/resume`, mitten keeps the transcript already on screen.
-If the current agent is idle and does not support either method, mitten
-keeps it running.
+Use `C-x b` or `M-x switch-session` to see open buffers. The picker shows
+the title, working directory, attention requests, and activity. Use Up or
+Down and Enter to switch. You can switch while turns run, while working on
+a form, or after disconnect. Each buffer keeps its draft, queued attachments,
+scroll position, and unfinished answers.
 
-If reopening fails, use the error message to diagnose the failure and retry
-`M-x restart-agent`. Use `M-x restart-agent new` to restart the agent and start
-a new conversation. Mitten clears the previous transcript and queued
-attachments when the new session opens. If there is no session to reopen,
-`M-x restart-agent` also starts a new conversation.
+Use `C-x C-f`, `C-x C-b`, or `M-x sessions` to browse saved sessions.
+Tab switches between the invoking directory and all directories. Press
+`n` to request the next page or Escape to leave. An entry that is already
+open selects its buffer. For a saved entry, Mitten uses the reported
+directory and asks for it when an all-directory entry omits it.
 
-## Resume a session
-
-The welcome screen shows the quit and help shortcuts. If the agent supports
-listing and reopening sessions, it loads up to five recent sessions from the
-first page for the current directory. With an empty prompt, press Up or Down
-to select a session and Enter to reopen it. Escape clears the selection.
-You can type and send a prompt while the list loads.
-
-Use `M-x sessions` while the agent is idle to browse conversations for the current
-directory. Use Up or Down to select a conversation and Enter to reopen it. Press
-Tab to switch between the current directory and all directories, `n` to fetch
-the next page when available, or Escape to leave the list.
-
-Run `M-x status` in an open conversation to see its session ID. To resume it,
-start mitten from the session's working directory and use the same agent.
+Run `M-x status` in a buffer to see its session ID. To reopen it at startup,
+run Mitten from the session's working directory with the same agent.
 
 ```sh
 ./build/mitten --resume SESSION_ID codex
@@ -259,38 +268,52 @@ start mitten from the session's working directory and use the same agent.
 ./build/mitten --acp-v2 --resume SESSION_ID -- codex-acp
 ```
 
-Browsing requires the agent's session-list capability in ACP v1 or the
-baseline session capability in ACP v2. In v1, mitten prefers `session/load`
-so the transcript includes earlier messages. With the v1
-`sessionCapabilities.resume` capability alone, the agent retains context and
-the transcript starts with new messages. In v2, mitten requests
-`session/resume` with full history replay and uses the reported foreground
-state after replay.
-A successful switch replaces the transcript and clears queued attachments. If
-the switch fails, the current conversation and queued attachments stay
-available. While creating or reopening a session, mitten buffers up to
-65,536 updates and 64 MiB of session IDs and update payloads.
-Exceeding either limit fails the operation.
+On startup, the welcome screen can show up to five recent entries for the
+startup directory. The agent must support listing and reopening. When the
+prompt is empty, use Up or Down and Enter to open an entry.
 
-## Start, close, or remove a session
+ACP v1 uses `session/load` when available and otherwise uses negotiated
+`session/resume`. ACP v2 requests full replay and displays the foreground
+state the agent reports after replay.
 
-Use `M-x new-session` while the agent is idle, including after closing a
-session. The new conversation uses the current session directory and the same
-agent and MCP configuration. After creation succeeds, Mitten switches the
-transcript to the new conversation. The previous session remains available
-through the agent's session list when supported.
+## Close a buffer or remove saved history
 
-If the agent supports `session/close`, use `M-x close-session` while the
-agent is idle to close the active session and release its resources. If the
-agent supports reopening, use `--resume` to reopen the saved conversation.
-If it also supports listing, you can select the session in `M-x sessions`.
+Use `C-x k` or `M-x close-session` to close an idle buffer. Confirm if it
+has an unsent draft or queued attachments. With remote close support the
+agent can release the live session. Otherwise Mitten detaches the buffer
+locally and the shared agent may retain it. Closing a dedicated buffer
+also stops its child. Saved history stays available for reopening when
+the agent supports it.
 
-If the agent supports `session/delete`, highlight a saved session in
-`M-x sessions` and press `d`. Check the title, session ID, and directory.
-Press `y` to remove the session from the list, or press `n` or Escape to keep
-it. The agent may keep the conversation data after removing the session
-from the list. If you remove the active session, mitten clears the
-conversation view.
+Close a background buffer by highlighting it in the open-buffer picker
+and pressing `C-x k`. After closing the active buffer, Mitten selects
+the most recently visited remaining buffer. Closing the last buffer
+returns to the welcome screen.
+
+To remove saved history, close the corresponding buffer first. If the
+agent supports `session/delete`, highlight the saved entry in the catalog,
+press `d`, and confirm with `y`. The agent decides how it retains data
+after removing the entry from the catalog.
+
+## Restart or reconnect
+
+Use `M-x restart-agent` to reload the configured preset and restart the
+child that serves the current buffer. The child must be idle across all
+its attached sessions. Mitten keeps the current child running if the
+preset cannot be loaded. A launch with an explicit command reuses its
+original argument list.
+
+On a shared connection, Mitten reopens the invoking buffer on the new
+child and keeps the other buffers readable in their disconnected state.
+Use `M-x reopen-session` inside a disconnected buffer to reconnect it.
+The buffer retains its draft and attachments. A successful replay
+replaces the transcript. ACP v1 resume without replay keeps the local
+transcript. With dedicated connections, restarting a child leaves other
+children running.
+
+Use `M-x restart-agent new` to restart and open a fresh buffer. The existing
+buffers on the restarted connection remain readable. Changes to
+`connection-mode` apply to newly started children.
 
 ## Session settings
 
@@ -416,8 +439,8 @@ The default opener on Debian requires `xdg-open` and a graphical browser session
 ## Edit a prompt in an external editor
 
 Press C-x C-e or use `M-x edit-prompt` to open the current draft in your
-editor. Paste or edit multiple lines there, then save and exit to return
-the text to mitten. Press Enter to send it. If the editor exits with an
+editor in the buffer's working directory. Paste or edit multiple lines
+there, then save and exit to return the text to Mitten. Press Enter to send it. If the editor exits with an
 error or the file cannot be read, mitten keeps the original draft.
 
 Mitten uses the `editor` setting, then `VISUAL`, then `EDITOR`, then `vi`.
@@ -426,7 +449,7 @@ Use an editor command that waits for editing to finish before it exits.
 ## Recall a prompt
 
 From the first line of the prompt input, press C-p to recall the most recent
-prompt you sent during this run of mitten. Press C-p again to go farther back
+prompt you sent in the current buffer. Press C-p again to go farther back
 or C-n to move toward newer prompts. After the newest entry, C-n restores the
 draft and cursor position you had before browsing. You can edit a recalled
 prompt before submitting it. The history stores prompt text in memory.
@@ -461,7 +484,8 @@ the original draft and cursor.
 | Follow new output | M-> or scroll to the end |
 | Open the local command palette | M-x |
 | Open help | `?` from an empty prompt, or `M-x help` |
-| Browse saved sessions | C-x b or C-x C-b |
+| Switch open buffers | C-x b |
+| Browse saved sessions | C-x C-f or C-x C-b |
 | Browse Markdown file links | C-x l |
 | Select a conversation heading | C-x t, then Up or Down |
 | Toggle the selected heading | Enter or Space |
@@ -472,7 +496,7 @@ the original draft and cursor.
 | Complete the selected local command or first agent slash command | Tab |
 | Go back or close the active view | Esc or C-g |
 | Cancel the current turn | C-c C-c |
-| Exit and stop the agent | C-x C-c or `M-x quit` |
+| Exit and stop the agent processes | C-x C-c or `M-x quit` |
 
 Press M-x (typically Alt+x or Option+x) to open the local command palette.
 The palette and local help list `help` first, then the remaining commands in alphabetical order.
@@ -528,8 +552,8 @@ scroll long requests. No option is selected when the request opens. Escape or
 the default C-g alias clears the selection and keeps the request open. Use
 C-c C-c to cancel the turn and its pending permission requests.
 
-The transcript stays in memory until you switch conversations or exit. Tool rows
-show the most recent reported status. The status bar shows when the agent is
+The transcript stays in memory while its buffer is open. Tool rows show
+the most recent reported status. The status bar shows when the agent is
 ready for another prompt and displays stop reasons such as `cancelled`.
 
 ### Custom keybindings
@@ -558,8 +582,8 @@ The `escape` action follows Escape in views that can be dismissed. Its
 default binding is `"C-g": escape`. Set `"C-g": ""` to remove that alias.
 The built-in cursor movement, newline, turn cancellation, and palette keys
 are reserved.
-Local commands run from the conversation, and `quit` also works in other
-views. Commands that take an argument open the palette with their name
+Local commands run from the conversation. Buffer switching, saved session
+browsing, and quitting also work during agent questions. Commands that take an argument open the palette with their name
 filled in.
 
 The actions `search-history`, `kill-line-start`, `kill-word-backward`,

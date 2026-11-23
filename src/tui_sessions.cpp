@@ -156,15 +156,23 @@ Tui::DirectoryEditor::DirectoryEditor(acp_v1::SessionInfo entry)
       editor(form) {}
 
 void Tui::open_saved(acp_v1::SessionInfo session, bool all) {
-  for (const auto& [handle, buffer] : views_) {
-    if (handle && session.cwd.empty() && buffer.snapshot->session_id() == session.session_id &&
-        buffer.snapshot->state() != State::Failed) {
-      select_buffer(handle);
-      return;
-    }
-  }
   if (session.cwd.empty() && all) {
-    view_->directory_editor.emplace(std::move(session));
+    std::optional<SessionHandle> attached;
+    for (const auto& [handle, buffer] : views_) {
+      if (!handle || buffer.snapshot->session_id() != session.session_id || buffer.snapshot->state() == State::Failed) {
+        continue;
+      }
+      if (attached) {
+        attached.reset();
+        break;
+      }
+      attached = handle;
+    }
+    if (attached) {
+      select_buffer(*attached);
+    } else {
+      view_->directory_editor.emplace(std::move(session));
+    }
     return;
   }
   const auto directory = session.cwd;
@@ -264,7 +272,9 @@ void Tui::update_session_browser(SessionManager::Publication& publication) {
   if (!browser.waiting || publication.snapshot->catalog_pending()) return;
   if (auto& page = publication.session_page) {
     for (auto& entry : page->sessions) {
-      if (!std::ranges::contains(browser.entries, entry.session_id, &acp_v1::SessionInfo::session_id)) {
+      if (std::ranges::none_of(browser.entries, [&](const auto& existing) {
+            return existing.session_id == entry.session_id && existing.cwd == entry.cwd;
+          })) {
         browser.entries.push_back(std::move(entry));
       }
     }

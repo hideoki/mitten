@@ -1,109 +1,102 @@
 # Design
 
-mitten starts one agent process and displays one active ACP v1 session at a
-time. On startup it creates or loads a session in the current working directory.
-The user can then switch to a conversation listed by the agent. The transcript,
-queued attachments, permission requests, and form answers are held in memory.
+Mitten runs a session manager independently of the terminal. Each conversation
+has a local handle and a working directory. The TUI can display any open
+buffer while the manager continues processing output and questions for other
+buffers. The selected preset normally uses one shared agent process.
+A preset can use a dedicated process per session when its agent requires it.
 
 ## Components
 
 | Component | Responsibility |
 | --- | --- |
-| `agent_config` | Load Mitten settings from `config.yml`. Read YAML or JSON presets and validate the agent command, arguments, environment, and MCP server definitions. |
-| `stdio_transport` | Start the subprocess, frame messages by newline, and exchange queued input and output on a worker thread. |
-| `json_rpc` | Decode and validate JSON-RPC envelopes. Encode requests, notifications, and responses with typed parameters and results. |
-| `acp_v1` | Negotiate capabilities, route JSON-RPC messages, and manage session and request state. |
-| `acp_v1_turn` | Submit and cancel prompts, handle permission and form requests, and complete turns. |
-| `acp_v1_updates` | Route session updates and apply message, tool, plan, context, settings, and metadata changes. |
-| `prompt_attachment` | Resolve local files against the active working directory and prepare resource links or base64 image blocks. |
-| `prompt_snippet` | Find saved prompts, collect placeholder definitions, and expand answers into draft text. |
-| `elicitation` | Decode form schemas and validate answers before submission. |
-| `line_diff` | Compare the lines in a tool's proposed edit, preserving final newlines. |
-| `markdown_link` | Extract local file links and line numbers from inline Markdown. |
-| `tui` | Own the FTXUI app and connect it to the transport and ACP client. Drain incoming frames, handle restart, and update view state. |
-| `tui_auth` | List sign-in methods, review terminal launch details, and reconnect after interactive sign-in. |
-| `tui_input`, `tui_commands`, `tui_form` | Route keyboard input in the active view and handle local commands, prompt editing, and form answers. |
-| `tui_render`, `tui_transcript` | Lay out the terminal views, merge transcript events, and display tool details and diffs. |
-| `tui_links` | Browse transcript links and hand the terminal to the pager for the selected file. |
-| `tui_welcome` | Show startup shortcuts and offer recently active sessions while the prompt remains available. |
+| `stdio_transport` | Spawn and reap a child, frame messages by newline, and exchange queued input and output on a worker thread. |
+| `agent_connection` | Own the transport, negotiate a protocol version, decode envelopes, cache capabilities, and correlate replies with outbound RPCs. |
+| `session_manager` | Own connections and session handles. Serialize commands, route frames, stage opens, and publish state and transcript changes. |
+| `session_manager_lifecycle` | Manage close, detach, reopen, catalog lifetimes, restart, and sign-in reconnect. |
+| `acp_v1`, `acp_v2` | Apply protocol operations to each session. Store effective settings, transcript content, activity, usage, questions, and prompt delivery state. |
+| `transcript_content` | Merge message chunks, activity updates, notices, and compaction summaries without a terminal dependency. |
+| `tui`, `tui_sessions` | Select a buffer, display open buffers and the saved catalog, and manage drafts, attachments, and questions by handle. |
+| `tui_render`, `tui_transcript` | Wrap transcript rows and render the conversation, menus, and status. |
+| `tui_auth`, `tui_links`, `tui_commands` | Handle sign-in review, pager and editor handoff, and local commands. |
+| `agent_config` | Resolve the agent command, environment, connection mode, and session options from the startup preset. |
 
-The transport starts the agent directly with `posix_spawnp`. Each command-line
-argument reaches the agent as a separate argument. Preset environment values
-are applied to the child. The worker uses nonblocking pipes for stdin,
-stdout, and stderr. It queues complete stdout frames and invokes a callback
-that posts an FTXUI event. The UI thread drains the queue, passes the frames
-to the ACP client, and applies the resulting events to the view. The UI
-processes any complete frames in a batch before handling its disconnect.
-The transcript shows the exit status and up to the last 4 KiB of stderr for
-a started process, including diagnostics written during shutdown.
+`mitten_core` contains the manager, session handlers, transport, and transcript
+model. It has no dependency on FTXUI. Tests can inspect a session's transcript
+and answer a question without a view.
 
-On exit, mitten gives queued messages a short interval to reach the agent and
-closes stdin. It then signals the agent's process group and reaps the child.
-When a write fails, the transport rejects further sends and gives stdout a
-short interval to finish delivering frames. It limits each JSON-RPC message
-to 8 MiB and bounds its pending queues.
+## Execution and routing
 
-With `--protocol-log`, the transport appends raw inbound frames before
-parsing and outbound frames after writing them to the agent. The JSON-RPC
-envelope and transport code are independent of ACP session methods.
+The manager executor alternates targeted commands with bounded batches of
+transport frames. Each batch preserves wire order. It applies all complete
+frames before publishing an EOF or child exit. Transport errors include the
+connection generation and, for a started child, the exit status and up to
+the final 4 KiB of stderr. The transport rejects new writes after a pipe
+failure and briefly drains any remaining output.
 
-## Protocol and session state
+Each child has a generation. Its outbound RPC table records the owner and
+method before a reply can be applied. Its inbound request table maps an
+agent request ID to the owner that can answer it. The tables are independent
+and preserve the type of each ID. Session notifications use the remote ID
+within that generation. A request-scoped elicitation uses the parent outbound
+RPC to find its owner. The manager verifies the generation and question token
+when the user responds.
 
-Glaze decodes the JSON-RPC envelope first. The method or session-update tag
-selects a typed DTO for the fields mitten uses. Raw JSON is retained for
-deferred decoding and for the agent's tool input, whose schema varies by tool.
-Glaze maps the C++ member names to the case used by the ACP v1 wire format.
+The manager publishes immutable session snapshots with revisions and ordered
+transcript changes. The UI can pause repaint notifications during terminal
+handoff and then receive the latest state and accumulated changes. Buffer
+selection changes only the view. Each view retains its draft, attachments,
+cursor, transcript position, and unsubmitted answers. Delayed editor work
+targets the handle that launched it.
 
-The client requests protocol version 1 and advertises the capabilities it
-implements. It requires the agent to select version 1 before it opens a
-session. The client includes the preset's MCP servers in `session/new`,
-`session/load`, and `session/resume` requests. During `session/new` the client
-applies updates for the current session and buffers updates for other IDs
-until the agent identifies the new session. It discards buffered updates for
-unrelated sessions.
+The transport limits each frame to 8 MiB and bounds its pending queues.
+With `--protocol-log`, it serializes complete records across transport
+workers. Each record starts with the connection generation in brackets,
+followed by the direction and raw JSON.
 
-Agent-driven sign-in and sign-out use `authenticate` and `logout` on the
-ACP connection. Terminal sign-in restores the terminal and starts a separate
-process with the current agent invocation followed by the approved arguments
-and environment overrides. A successful exit triggers initialization on a new
-ACP connection.
+## Opening and closing
 
-The session browser uses `session/list` when the agent supports it. Both the
-browser and `--resume` prefer `session/load` for agents that advertise
-`loadSession` and use `session/resume` for agents that only advertise
-`sessionCapabilities.resume`. During a switch the client continues applying
-live updates to the active session while buffering updates for the target.
-A successful switch replaces the displayed transcript, clears queued
-attachments, and adopts the target's working directory. A failed switch
-preserves the current conversation.
+New and reopened conversations use the same manager path as startup. The
+manager reserves a local handle before sending an open request. It serializes
+open requests on each connection and continues routing live events to sessions
+that are already attached. An open transaction can stage up to 65,536 updates
+and 64 MiB of session IDs and update payloads. Only the matching session's
+events are applied after a successful open. On failure, the pending history
+is discarded and the other buffers retain their state.
 
-While waiting for `session/new`, `session/load`, or `session/resume`, the client
-buffers up to 65,536 updates and 64 MiB of session IDs and update payloads.
-Exceeding either limit fails the operation. Replay includes user messages.
-The client displays live user prompts when you submit them.
+ACP v1 prefers `session/load` and can fall back to negotiated
+`session/resume`. ACP v1 resume retains the in-memory transcript when
+reopening a disconnected buffer. ACP v2 requests full replay and adopts the
+foreground snapshot that follows `replay_complete`. In ACP v2 a prompt
+response acknowledges insertion. Foreground updates determine when work ends.
 
-The client advertises session notices and compaction support. Notices appear
-as live transcript entries. Compaction updates and streamed summary blocks
-patch the entry for their ID at its original position. Session metadata
-updates apply to the active session. Omitted fields retain their values and
-explicit nulls clear them.
+The saved catalog runs on the invoking connection when possible. It can use
+a temporary child when no live buffer is available. Selecting an already
+open entry focuses its buffer. A delayed load can complete after the user
+switches away, in which case its result remains available in the buffer list.
 
-mitten allows one prompt at a time. `session/cancel` moves the turn to
-`Cancelling`, marks unfinished tools as cancelled, and answers pending
-permission requests with the `cancelled` outcome. It also sends the `cancel`
-action for outstanding elicitations and those received during cancellation.
-The UI resumes accepting prompts when the agent finishes the cancelled turn.
-Permission requests retain the agent's JSON-RPC ID and the options it supplied.
+Closing an idle buffer sends `session/close` if supported and waits for the
+agent's result. On agents without remote close, Mitten detaches the local
+buffer and discards further notification traffic for that remote ID in the
+same generation. A dedicated child is reaped when its buffer closes.
+Deleting a saved entry is a separate catalog operation.
 
-`Tui::make_client` binds the v1 client to the transport. The transcript
-consumes message, tool, notice, and compaction events. The UI submits permission
-selections and form values to the client, which replies with the original
-JSON-RPC request ID.
+## Connection recovery
 
-Form validation checks required fields, choices, lengths, numeric bounds, and
-supported string formats. Integer fields use signed 64-bit values throughout
-editing and serialization. Agents can enforce additional string constraints
-such as regular expression patterns when processing the answer.
+Restart, terminal sign-in reconnect, and logout check for active work and
+questions on the affected connection. Restart reloads a named preset or
+reuses the original explicit arguments. A new child receives a fresh
+generation. A plain restart reopens the invoking session and leaves its
+previous connection's other buffers readable and disconnected. Manual
+reopen retains the local handle and replaces the transcript only after a
+successful replay. An agent that resumes without replay can continue from
+the local transcript.
 
-For the wire contract, see the [ACP v1 schema](https://github.com/agentclientprotocol/agent-client-protocol/blob/main/schema/v1/schema.json)
-and [stdio transport specification](https://agentclientprotocol.com/protocol/v1/transports).
+On disconnect, pending prompts with uncertain delivery stay with their
+buffer. The user can retry explicitly after reopening the original session.
+Mitten sends the original blocks and reuses the idempotency key in ACP v2.
+On quit, Mitten detaches the UI subscriber, stops admitting commands, drains
+the children, and joins its workers.
+
+See the [multi-session design](multi-session-design.md) for the routing and
+lifecycle requirements and [Usage](usage.md) for the commands and settings.

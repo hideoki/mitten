@@ -486,6 +486,9 @@ std::expected<SessionHandle, std::string> SessionManager::reserve_open(const Age
   }
   auto connection = command.connection_mode == ConnectionMode::Shared ? find_shared_connection(agent) : nullptr;
   if (connection && connection->transition) return std::unexpected("The agent connection is changing.");
+  if (connection && saved) {
+    if (const auto* attached = find_remote(*connection, saved->session_id)) return attached->target.handle;
+  }
   const bool initialize = !connection;
   if (!connection) connection = make_connection(command);
   const auto handle = next_handle();
@@ -510,6 +513,11 @@ void SessionManager::start_next_open(Connection& connection) {
     auto open = std::move(connection.pending_opens.front());
     connection.pending_opens.pop_front();
     auto& buffer = buffers_.at(open.handle);
+    if (open.saved && find_remote(connection, open.saved->session_id)) {
+      buffer.session.reject_open("The saved session became attached while this open was queued.");
+      publish(buffer);
+      continue;
+    }
     if (open.saved && connection.detached_ids.erase(open.saved->session_id)) {
       buffer.reopening_detached_id = open.saved->session_id;
     }

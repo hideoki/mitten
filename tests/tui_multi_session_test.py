@@ -93,7 +93,8 @@ def agent():
         if version == 2:
             send({"id": request_id, "method": "elicitation/create",
                   "params": {"sessionId": "A", "mode": "form", "message": title,
-                             "requestedSchema": {"type": "object"}}})
+                             "requestedSchema": {"type": "object", "required": ["answer"],
+                                                 "properties": {"answer": {"type": "string"}}}}})
         else:
             send({"id": request_id, "method": "session/request_permission",
                   "params": {"sessionId": "A", "toolCall": {"toolCallId": request_id, "title": title},
@@ -535,11 +536,96 @@ def shared_rejection(executable):
             tty.cleanup()
 
 
+def matrix(executable, version, mode):
+    with TemporaryDirectory(prefix=f"mitten-v{version}-{mode}-") as temporary:
+        root = Path(temporary).resolve()
+        setup(root)
+        write_preset(root, mode)
+        preset = version == 2 or mode == "per-session"
+        resume = version == 2
+        tty = Terminal(executable, root, version=version, mode=mode, preset=preset, resume=resume)
+        try:
+            startup = tty.wait("Ready")
+            initialized = watch(root, "initialize")
+            assert initialized["params"]["protocolVersion"] == version, initialized
+            if resume:
+                opened = watch(root, "session/resume")
+                assert opened["params"]["sessionId"] == "A", opened
+                assert opened["params"]["replayFrom"] == {"type": "start"}, opened
+                assert b"Replayed A" in startup, startup[-1500:]
+            else:
+                opened = watch(root, "session/new")
+            assert opened["params"]["cwd"] == str(root / FIRST), opened
+
+            tty.send(b"Matrix A\r")
+            tty.wait("Job A started")
+            first = watch(root, "session/prompt", lambda e: e["params"]["sessionId"] == "A")
+            tty.cmd("new-session ../second folder")
+            tty.wait("second folder")
+            second_open = watch(root, "session/new", lambda e: e["params"]["cwd"] == str(root / SECOND))
+            tty.cmd("attach data with spaces.txt")
+            tty.wait("Queued data with spaces.txt")
+            tty.send(b"Matrix B\r")
+            tty.wait("Job B started")
+            second = watch(root, "session/prompt", lambda e: e["params"]["sessionId"] == "B")
+            assert second["pid"] == second_open["pid"]
+            assert (first["pid"] == second["pid"]) == (mode == "shared")
+            assert second["params"]["prompt"][0] == {"type": "text", "text": "Matrix B"}
+            assert second["params"]["prompt"][1]["uri"] == (root / SECOND / "data with spaces.txt").as_uri()
+            assert not any(e.get("method") == "mock/finished" for e in records(root))
+
+            (root / "request-a").touch()
+            tty.send(b"\x18b")
+            tty.wait("Action required")
+            tty.send(b"\x1b[A\r")
+            tty.wait("Approve job A")
+            if version == 1:
+                tty.send(b"\t")
+                tty.wait("Allow once")
+            else:
+                tty.send(b"\x1b[13u")
+                tty.send(b"Matrix answer")
+                tty.wait("Matrix answer")
+                tty.switch(b"\x1b[B")
+                tty.wait("Job B started")
+                tty.switch(b"\x1b[A")
+                tty.wait("Matrix answer")
+                tty.send(b"\x1b[13u")
+                tty.wait("Submit answer")
+                tty.send(b"\x0e")
+            tty.send(b"\x1b[13u")
+            answer = eventually(lambda: next((e for e in records(root) if e.get("id") == "question-a"), None))
+            assert answer["pid"] == first["pid"], answer
+            if version == 1:
+                assert answer["result"]["outcome"]["optionId"] == "allow-a", answer
+            else:
+                assert answer["result"] == {"action": "accept", "content": {"answer": "Matrix answer"}}, answer
+
+            (root / "complete-b").touch()
+            watch(root, "mock/finished", lambda e: e["session"] == "B")
+            assert not any(e.get("method") == "mock/finished" and e["session"] == "A" for e in records(root))
+            tty.switch(b"\x1b[B")
+            result = tty.wait("Job B completed")
+            assert b"Ready" in result and b"Job A completed" not in result[-3500:], result[-3500:]
+            (root / "complete-a").touch()
+            watch(root, "mock/finished", lambda e: e["session"] == "A")
+            tty.switch(b"\x1b[A")
+            result = tty.wait("Job A completed")
+            assert b"Ready" in result and b"Job B completed" not in result[-3500:], result[-3500:]
+            tty.close()
+            for pid in {first["pid"], second["pid"]}:
+                eventually(lambda: exited(pid))
+        finally:
+            tty.cleanup()
+
+
 if __name__ == "__main__":
     if sys.argv[1] == "--agent":
         agent()
     elif sys.argv[1] == "--edit":
         edit(sys.argv[2])
+    elif len(sys.argv) > 2 and sys.argv[2] == "matrix":
+        matrix(sys.argv[1], int(sys.argv[3]), sys.argv[4])
     elif len(sys.argv) > 2 and sys.argv[2] == "dedicated":
         dedicated_tui(sys.argv[1])
         shared_rejection(sys.argv[1])

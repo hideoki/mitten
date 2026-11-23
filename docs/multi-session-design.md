@@ -98,3 +98,38 @@ Implement preset parsing and validation for `connection-mode`. Reuse the connect
 Run the two-directory workflow through the built executable for ACP v1 and v2 in both connection modes. Use mock synchronization points to establish overlapping work and explicit completion before assertions. Exercise startup with a preset, an explicit command and `--resume`. Update the design and usage guides with commands, configuration, detach behavior and restart scope.
 
 **Exit condition.** All four protocol/mode combinations pass the PTY workflow, the full suite passes from a fresh test-enabled build, and documented commands and examples match the executable. Record real-agent smoke results separately when available, including the agent, protocol and observed concurrency. The final report identifies which checks used mocks and which used real agents.
+
+## Verification results
+
+A clean Ninja build on macOS used Python 3 and the cached FetchContent
+sources. The commands below built the executable and test targets, checked
+PTY registration, and ran the full suite.
+
+```sh
+cmake -S . -B cmake-build-multi-session-final -G Ninja -DBUILD_TESTING=ON \
+  -DPython3_EXECUTABLE=/usr/bin/python3 \
+  -DFETCHCONTENT_SOURCE_DIR_FTXUI="$PWD/build/_deps/ftxui-src" \
+  -DFETCHCONTENT_SOURCE_DIR_GLAZE="$PWD/build/_deps/glaze-src" \
+  -DFETCHCONTENT_SOURCE_DIR_CLI20="$PWD/build/_deps/cli20-src" \
+  -DFETCHCONTENT_SOURCE_DIR_GOOGLETEST="$PWD/build/_deps/googletest-src"
+cmake --build cmake-build-multi-session-final --parallel 8
+ctest --test-dir cmake-build-multi-session-final -N
+ctest --test-dir cmake-build-multi-session-final --output-on-failure
+```
+
+All 221 tests passed, including 15 PTY tests. The matrix scenarios use mock
+agents that wait on explicit release signals. They check the working
+directories, child identity, simultaneous outstanding prompts, attachment
+URI, answer ID, and completion in both buffers. The v2 scenarios also
+check that switching buffers preserves unfinished form input.
+
+| ACP version | Shared child | Child per session |
+| --- | --- | --- |
+| v1 | Explicit command | Named preset |
+| v2 | Named preset with `--resume` | Named preset with `--resume` |
+
+A separate smoke run used `codex-acp` 2.8.0 in shared mode. ACP v1 and v2
+each opened two directories, had two submissions outstanding at the same
+time, and settled both without a protocol error. The run measured ACP
+submission and completion order. It did not measure the agent's internal
+execution schedule or exercise interactive authentication.
