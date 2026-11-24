@@ -223,6 +223,7 @@ void Tui::edit_prompt() {
   if (*edited != draft_) {
     draft_ = std::move(*edited);
     cursor_ = static_cast<int>(draft_.size());
+    if (vi_mode_) vi_prompt_.normalize(draft_, cursor_);
   }
 }
 

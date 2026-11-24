@@ -10,14 +10,16 @@ namespace mitten::tui {
 
 using namespace ftxui;
 
-Tui::Tui(AgentCommand command, LoadAgentCommand load_command, std::string cwd, std::string resume_id, bool prefer_v2)
+Tui::Tui(AgentCommand command, LoadAgentCommand load_command, std::string cwd, std::string resume_id,
+         bool prefer_v2, bool vi_mode)
     : load_command_(std::move(load_command)),
       command_(std::move(command)),
       prefer_v2_(prefer_v2),
       transport_(std::in_place, AgentCommand{command_.argv, command_.env},
                  [this] { screen_.PostEvent(Event::Custom); }),
       client_(make_client(std::move(cwd), resume_id, command_.session)),
-      restart_session_(resume_id.empty() ? std::nullopt : std::optional{std::move(resume_id)}) {
+      restart_session_(resume_id.empty() ? std::nullopt : std::optional{std::move(resume_id)}),
+      vi_mode_(vi_mode) {
   if (const auto directory = agent_config_directory()) {
     auto bindings = load_keybindings(*directory);
     if (bindings) {
@@ -183,8 +185,9 @@ void Tui::say(std::string text) {
 namespace mitten {
 
 int run_tui(AgentCommand command, LoadAgentCommand load_command, std::string cwd, std::string resume_id,
-            bool prefer_v2) {
-  return tui::Tui(std::move(command), std::move(load_command), std::move(cwd), std::move(resume_id), prefer_v2).run();
+            bool prefer_v2, bool vi_mode) {
+  return tui::Tui(std::move(command), std::move(load_command), std::move(cwd), std::move(resume_id), prefer_v2, vi_mode)
+      .run();
 }
 
 }  // namespace mitten

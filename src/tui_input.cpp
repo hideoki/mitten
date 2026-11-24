@@ -47,11 +47,13 @@ void Tui::submit() {
   transcript_.follow();
   draft_.clear();
   cursor_ = 0;
+  vi_prompt_.reset();
 }
 
 void Tui::insert_draft(std::string_view text) {
   draft_.insert(static_cast<std::size_t>(cursor_), text);
   cursor_ += static_cast<int>(text.size());
+  if (vi_mode_) vi_prompt_.normalize(draft_, cursor_);
 }
 
 void Tui::move_choice(int step) {
@@ -302,8 +304,33 @@ bool Tui::handle(Event event) {
         draft_ += ' ';
       }
       cursor_ = static_cast<int>(draft_.size());
+      if (vi_mode_) vi_prompt_.normalize(draft_, cursor_);
     }
     return true;
+  }
+
+  if (vi_mode_) {
+    if (event == Event::Escape) {
+      vi_prompt_.escape(draft_, cursor_);
+      return true;
+    }
+    if (!vi_prompt_.inserting()) {
+      const bool down = event == Event::Character('j') || event == Event::ArrowDown;
+      const bool up = event == Event::Character('k') || event == Event::ArrowUp;
+      if (down || up) {
+        vi_prompt_.escape(draft_, cursor_);
+        const auto position = static_cast<std::size_t>(cursor_);
+        const bool has_line = down ? draft_.find('\n', position) != std::string::npos
+                                   : position > 0 && draft_.rfind('\n', position - 1) != std::string::npos;
+        if (has_line) input_->OnEvent(down ? Event::ArrowDown : Event::ArrowUp);
+        vi_prompt_.normalize(draft_, cursor_);
+      } else if (event == Event::ArrowLeft || event == Event::ArrowRight) {
+        vi_prompt_.command(event == Event::ArrowLeft ? 'h' : 'l', draft_, cursor_);
+      } else if (event.is_character()) {
+        vi_prompt_.command(event.input().size() == 1 ? event.input().front() : '\0', draft_, cursor_);
+      }
+      return true;
+    }
   }
 
   if (event == Event::CtrlO) {

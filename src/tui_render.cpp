@@ -428,11 +428,13 @@ std::string Tui::view_hint(bool palette) {
   }
   if (palette) return "↑/↓ select · Tab complete · Enter run · Esc close";
 
-  auto hint = plan_summary();
+  auto hint = vi_mode_ ? std::string(vi_prompt_.inserting() ? "INSERT" : "NORMAL") : std::string{};
   const auto append = [&hint](std::string_view detail) {
     if (!hint.empty()) hint += " · ";
     hint += detail;
   };
+  const auto plan = plan_summary();
+  if (!plan.empty()) append(plan);
   if (!attachments_.empty()) append(std::format("{} attached", attachments_.size()));
   if (!transcript_.following()) append("M-> follow new output");
   return hint;

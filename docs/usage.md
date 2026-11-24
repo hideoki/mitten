@@ -328,6 +328,27 @@ The transcript stays in memory until you switch conversations or exit. Tool rows
 show the most recent reported status. The status bar shows when the agent is
 ready for another prompt and displays stop reasons such as `cancelled`.
 
+### Vi prompt editing
+
+Launch with `mitten --vi PRESET` or `mitten --vi -- AGENT [ARG ...]`.
+The prompt starts in Insert mode. Press Escape to switch to Normal mode.
+The prompt hint shows the current mode.
+
+| Normal mode action | Keys |
+| --- | --- |
+| Move by character or line | h, j, k, l or arrow keys |
+| Move by word or to a line boundary | w, b, 0, $ |
+| Insert at or after the cursor | i, a |
+| Insert at the start or end of a line | I, A |
+| Open a line below or above | o, O |
+| Delete a character, to end of line, or a whole line | x, D, dd |
+| Yank a whole line | yy |
+| Delete or yank with a motion | d or y followed by h, l, w, b, 0, or $ |
+| Paste after or before the cursor or line | p, P |
+
+Enter sends the prompt in either mode and returns to Insert mode on success.
+The local command palette and other views keep their existing keybindings.
+
 ### Custom keybindings
 
 Add a `bindings` map to `~/.config/mitten/keybindings.yml` to bind keys to

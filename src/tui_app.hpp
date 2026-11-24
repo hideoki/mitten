@@ -11,6 +11,7 @@
 
 #include "acp_v1.hpp"
 #include "keybindings.hpp"
+#include "vi_prompt.hpp"
 #include "prompt_snippet.hpp"
 #include "stdio_transport.hpp"
 #include "tui.hpp"
@@ -30,7 +31,8 @@ inline constexpr auto SPINNER_INTERVAL = std::chrono::milliseconds(120);
 
 class Tui {
 public:
-  Tui(AgentCommand command, LoadAgentCommand load_command, std::string cwd, std::string resume_id, bool prefer_v2);
+  Tui(AgentCommand command, LoadAgentCommand load_command, std::string cwd, std::string resume_id,
+    bool prefer_v2, bool vi_mode);
   int run();
 
 private:
@@ -179,6 +181,8 @@ private:
   int palette_cursor_ = 0;
   int palette_selected_ = 0;
   ftxui::Component palette_input_;
+  bool vi_mode_;
+  ViPrompt vi_prompt_;
   std::string draft_;
   std::string kill_buffer_;
   int cursor_ = 0;
