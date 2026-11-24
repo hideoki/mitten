@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <glaze/yaml/read.hpp>
+#include <utility>
 
 #include "tui_commands.hpp"
 
@@ -11,6 +12,7 @@ namespace config {
 
 struct KeybindingFile {
   NamedValues bindings;
+  std::string prompt_mode = "emacs";
 };
 
 }  // namespace config
@@ -51,18 +53,23 @@ NamedValues default_keybindings() {
           {"C-x C-c", "quit"}};
 }
 
-std::expected<NamedValues, std::string> load_keybindings(const std::filesystem::path& directory) {
+std::expected<KeybindingSettings, std::string> load_keybindings(const std::filesystem::path& directory) {
   auto bindings = default_keybindings();
   const auto path = directory / "keybindings.yml";
   std::error_code error;
   const auto status = std::filesystem::symlink_status(path, error);
-  if (error == std::errc::no_such_file_or_directory || (!error && !std::filesystem::exists(status))) return bindings;
+  if (error == std::errc::no_such_file_or_directory || (!error && !std::filesystem::exists(status))) {
+    return KeybindingSettings{std::move(bindings)};
+  }
   if (error) return std::unexpected("Could not check keybindings.yml (" + error.message() + ")");
 
   config::KeybindingFile file;
   std::string contents;
   if (const auto read_error = glz::read_file_yaml(file, path.string(), contents)) {
     return std::unexpected("Could not read keybindings.yml (" + glz::format_error(read_error.ec) + ")");
+  }
+  if (file.prompt_mode != "emacs" && file.prompt_mode != "vi") {
+    return std::unexpected("Invalid prompt_mode in keybindings.yml. Expected emacs or vi.");
   }
   for (const auto& [sequence, command] : file.bindings) {
     if (!valid_sequence(sequence)) return std::unexpected("Invalid key sequence in keybindings.yml: " + sequence);
@@ -80,7 +87,7 @@ std::expected<NamedValues, std::string> load_keybindings(const std::filesystem::
       return std::unexpected("Key sequence conflicts with its prefix in keybindings.yml: " + sequence);
     }
   }
-  return bindings;
+  return KeybindingSettings{std::move(bindings), file.prompt_mode == "vi"};
 }
 
 }  // namespace mitten::tui

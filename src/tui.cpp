@@ -21,11 +21,12 @@ Tui::Tui(AgentCommand command, LoadAgentCommand load_command, std::string cwd, s
       restart_session_(resume_id.empty() ? std::nullopt : std::optional{std::move(resume_id)}),
       vi_mode_(vi_mode) {
   if (const auto directory = agent_config_directory()) {
-    auto bindings = load_keybindings(*directory);
-    if (bindings) {
-      keybindings_ = std::move(*bindings);
+    auto settings = load_keybindings(*directory);
+    if (settings) {
+      vi_mode_ = vi_mode_ || settings->vi_mode;
+      keybindings_ = std::move(settings->bindings);
     } else {
-      binding_notice_ = std::move(bindings.error());
+      binding_notice_ = std::move(settings.error());
     }
   }
   screen_.ForceHandleCtrlC(false);

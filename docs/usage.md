@@ -330,7 +330,17 @@ ready for another prompt and displays stop reasons such as `cancelled`.
 
 ### Vi prompt editing
 
-Launch with `mitten --vi PRESET` or `mitten --vi -- AGENT [ARG ...]`.
+Set `prompt_mode: vi` in `~/.config/mitten/keybindings.yml` to enable vi
+editing at startup. With an absolute `XDG_CONFIG_HOME`, use
+`$XDG_CONFIG_HOME/mitten/keybindings.yml`. Keep any existing `bindings` map
+alongside this setting.
+
+```yaml
+prompt_mode: vi
+```
+
+Use `prompt_mode: emacs` to select the default Emacs bindings. The `--vi`
+flag enables vi editing for the current launch regardless of the setting.
 The prompt starts in Insert mode. Press Escape to switch to Normal mode.
 The prompt hint shows the current mode.
 

@@ -33,16 +33,18 @@ protected:
 TEST_F(AgentConfig, UsesDefaultKeybindingsWithoutAFile) {
   const auto bindings = tui::load_keybindings(directory);
   ASSERT_TRUE(bindings) << bindings.error();
-  EXPECT_EQ(bindings->at("C-x b"), "sessions");
-  EXPECT_EQ(bindings->at("C-x C-b"), "sessions");
-  EXPECT_EQ(bindings->at("C-x k"), "close-session");
-  EXPECT_EQ(bindings->at("C-x c"), "config");
-  EXPECT_EQ(bindings->at("C-x C-e"), "edit-prompt");
-  EXPECT_EQ(bindings->at("C-x C-c"), "quit");
+  EXPECT_FALSE(bindings->vi_mode);
+  EXPECT_EQ(bindings->bindings.at("C-x b"), "sessions");
+  EXPECT_EQ(bindings->bindings.at("C-x C-b"), "sessions");
+  EXPECT_EQ(bindings->bindings.at("C-x k"), "close-session");
+  EXPECT_EQ(bindings->bindings.at("C-x c"), "config");
+  EXPECT_EQ(bindings->bindings.at("C-x C-e"), "edit-prompt");
+  EXPECT_EQ(bindings->bindings.at("C-x C-c"), "quit");
 }
 
 TEST_F(AgentConfig, AddsReplacesAndRemovesKeybindings) {
   write(R"(
+prompt_mode: vi
 bindings:
   "F2": config
   "M-s a": attach
@@ -52,16 +54,29 @@ bindings:
         "keybindings.yml");
   const auto bindings = tui::load_keybindings(directory);
   ASSERT_TRUE(bindings) << bindings.error();
-  EXPECT_EQ(bindings->at("F2"), "config");
-  EXPECT_EQ(bindings->at("M-s a"), "attach");
-  EXPECT_EQ(bindings->at("C-x b"), "status");
-  EXPECT_EQ(bindings->at("C-x C-b"), "sessions");
-  EXPECT_FALSE(bindings->contains("C-x c"));
+  EXPECT_TRUE(bindings->vi_mode);
+  EXPECT_EQ(bindings->bindings.at("F2"), "config");
+  EXPECT_EQ(bindings->bindings.at("M-s a"), "attach");
+  EXPECT_EQ(bindings->bindings.at("C-x b"), "status");
+  EXPECT_EQ(bindings->bindings.at("C-x C-b"), "sessions");
+  EXPECT_FALSE(bindings->bindings.contains("C-x c"));
+}
+
+TEST_F(AgentConfig, ReadsPromptModeWithDefaultShortcuts) {
+  for (const auto mode : {"emacs", "vi"}) {
+    write("prompt_mode: " + std::string(mode), "keybindings.yml");
+    const auto settings = tui::load_keybindings(directory);
+    ASSERT_TRUE(settings) << settings.error();
+    EXPECT_EQ(settings->vi_mode, std::string_view(mode) == "vi");
+    EXPECT_EQ(settings->bindings, tui::default_keybindings());
+  }
 }
 
 TEST_F(AgentConfig, RejectsInvalidKeybindingFiles) {
   for (const auto yaml : {
            "bindings: [",
+           "prompt_mode: vim",
+           "prompt_mode: ''",
            "bindings: {F2: made-up-command}",
            "bindings: {C-x: config}",
            "bindings: {C-a: config}",
