@@ -2,6 +2,7 @@
 
 #include <atomic>
 #include <iterator>
+#include <signal.h>
 #include <utility>
 
 #include "acp_v1_wire.hpp"
@@ -29,25 +30,36 @@ std::optional<T> copy_question(const T* question) {
   return *question;
 }
 
+std::string stop_signal_name(int signal) {
+  switch (signal) {
+    case SIGSTOP: return "SIGSTOP";
+    case SIGTSTP: return "SIGTSTP";
+    case SIGTTIN: return "SIGTTIN";
+    case SIGTTOU: return "SIGTTOU";
+    default: return "signal " + std::to_string(signal);
+  }
+}
+
 }  // namespace
 
 SessionSnapshot::SessionSnapshot(std::string cwd) : status_("No open session"), cwd_(std::move(cwd)) {}
 
 SessionSnapshot::SessionSnapshot(SessionTarget target, std::uint64_t revision, const Session& session,
-                                 bool catalog_only)
+                                 bool catalog_only, bool agent_stopped)
     : target_(target),
       revision_(revision),
       state_(session.state()),
       completed_turns_(session.completed_turns()),
       awaiting_first_prompt_(session.awaiting_first_prompt()),
-      status_(session.status()),
+      status_(agent_stopped ? "Agent stopped" : session.status()),
       cwd_(session.cwd()),
       agent_(session.agent()),
       session_id_(session.session_id()),
       protocol_version_(session.protocol_version()),
       catalog_only_(catalog_only),
-      can_submit_(session.can_submit()),
-      can_cancel_(session.can_cancel()),
+      agent_stopped_(agent_stopped),
+      can_submit_(!agent_stopped && session.can_submit()),
+      can_cancel_(!agent_stopped && session.can_cancel()),
       can_delete_sessions_(session.can_delete_sessions()),
       can_reopen_sessions_(session.can_reopen_sessions()),
       can_authenticate_(session.can_authenticate()),
@@ -170,10 +182,12 @@ void SessionManager::start_transport(Connection& connection) {
   connection.protocol.replace_transport(
       connection.command, [this, generation] { wake_transport(generation); }, protocol_log_path_, generation);
   connection.active = true;
+  connection.agent_stopped = false;
 }
 
 void SessionManager::stop_transport(Connection& connection) {
   connection.active = false;
+  connection.agent_stopped = false;
   auto batch = connection.protocol.stop_transport();
   apply_batch(connection, batch);
 }
@@ -221,15 +235,31 @@ void SessionManager::apply_batch(Connection& connection, StdioTransport::Batch& 
       buffer.session.start_v1_fallback();
       batch.more = false;
       batch.disconnect_reason.clear();
+      batch.job_control.reset();
       break;
     }
   }
-  if (!batch.disconnect_reason.empty()) disconnect(connection, std::move(batch.disconnect_reason));
+  if (!batch.disconnect_reason.empty()) {
+    disconnect(connection, std::move(batch.disconnect_reason));
+  } else if (batch.job_control && connection.active) {
+    const int signal = batch.job_control->stop_signal;
+    connection.agent_stopped = signal != 0;
+    const auto message = signal == 0
+                             ? "Agent continued."
+                             : "Agent stopped by " + stop_signal_name(signal) +
+                                   ". Use M-x restart-agent to recover (M-x restart-agent new for a fresh session).";
+    for (auto& [handle, buffer] : buffers_) {
+      if (buffer.connection.get() != &connection) continue;
+      buffer.session.report(message);
+      changed_.insert(handle);
+    }
+  }
   publish_changed();
 }
 
 void SessionManager::disconnect(Connection& connection, std::string reason) {
   connection.active = false;
+  connection.agent_stopped = false;
   connection.opening.reset();
   const auto queued = std::exchange(connection.pending_opens, {});
   connection.remote_routes.clear();
@@ -581,7 +611,8 @@ void SessionManager::run() {
 
 void SessionManager::publish(Buffer& buffer) {
   Publication next{.snapshot = std::make_shared<SessionSnapshot>(buffer.target, ++revision_, buffer.session,
-                                                                 buffer.connection->catalog_only),
+                                                                 buffer.connection->catalog_only,
+                                                                 buffer.connection->agent_stopped),
                    .events = buffer.session.take_events(),
                    .reset_transcript = std::exchange(buffer.transcript_epoch, buffer.session.transcript_epoch()) !=
                                        buffer.session.transcript_epoch(),

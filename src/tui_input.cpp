@@ -63,6 +63,7 @@ int Tui::move_selection(const Event& event, int selected, int count, int page_si
 }
 
 void Tui::submit() {
+  if (active_session().agent_stopped()) return;
   const bool empty_prompt = draft_.find_first_not_of(" \r\n\t") == std::string::npos;
   const bool starts_turn = active_session().state() == State::Ready;
   if ((empty_prompt && active_view().attachments.empty()) ||
@@ -372,6 +373,16 @@ bool Tui::handle(Event event) {
                               (active_view().welcome && active_view().welcome->selected);
   if (handle_keybinding(event, !modal && !palette_open_ && !searching, escape_allowed, prompt)) return true;
   if (handle_buffers(event)) return true;
+  if (active_session().agent_stopped() && !session_browser_ && !buffer_picker_ && !close_confirmation_) {
+    if (event == Event::AltX) {
+      open_palette();
+      return true;
+    }
+    if (palette_open_) {
+      handle_palette(event);
+      return true;
+    }
+  }
   if (newline) {
     if (prompt && !searching) {
       if (active_view().welcome) active_view().welcome->selected.reset();

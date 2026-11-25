@@ -310,8 +310,10 @@ attachments while reconnecting. A successful replay replaces the transcript.
 ACP v1 resume without replay keeps the local transcript.
 
 To restart the child that serves the current buffer, run `M-x restart-agent`.
-The child must be idle across its attached sessions. Mitten reloads the
-preset or reuses the original explicit arguments. If the preset fails to
+The child must be idle across its attached sessions, or stopped by a signal.
+When stopped, Mitten shows the signal and keeps the connection open. The
+restart command can replace the stopped child even during a pending turn.
+Mitten reloads the preset or reuses the original explicit arguments. If the preset fails to
 load, the existing child keeps running.
 
 On a shared connection, Mitten reopens the invoking buffer and leaves the

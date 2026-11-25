@@ -117,6 +117,13 @@ if(Python3_Interpreter_FOUND)
         endforeach()
     endforeach()
 
+    foreach(mode IN ITEMS ssh auth)
+        add_test(NAME Mitten.AgentJobControl.${mode}
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_job_control_test.py"
+                "$<TARGET_FILE:mitten>" "${mode}")
+        set_tests_properties(Mitten.AgentJobControl.${mode} PROPERTIES TIMEOUT 30)
+    endforeach()
+
     foreach(mode IN ITEMS editor pager)
         add_test(NAME Mitten.ExternalTerminal.${mode}
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_external_terminal_test.py"

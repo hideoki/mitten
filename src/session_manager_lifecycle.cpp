@@ -144,7 +144,9 @@ std::expected<SessionHandle, std::string> SessionManager::restart(SessionTarget 
       target,
       [this, command = std::move(command), mode,
        terminal_auth](Buffer& buffer) mutable -> std::expected<SessionHandle, std::string> {
-        if (auto busy = busy_buffer(buffer)) return std::unexpected(std::move(*busy));
+        if (!buffer.connection->agent_stopped) {
+          if (auto busy = busy_buffer(buffer)) return std::unexpected(std::move(*busy));
+        }
         auto& session = buffer.session;
         std::optional<acp_v1::SessionInfo> saved;
         if (mode == RestartMode::Reopen) {
@@ -157,7 +159,7 @@ std::expected<SessionHandle, std::string> SessionManager::restart(SessionTarget 
           if (find_saved_buffer(buffer.identity, *saved, nullptr, buffer.target.handle)) {
             return std::unexpected("This saved session is already open or opening in another buffer.");
           }
-          if (session.state() == State::Ready && !session.can_reopen_sessions()) {
+          if ((session.state() == State::Ready || buffer.connection->agent_stopped) && !session.can_reopen_sessions()) {
             return std::unexpected(
                 "This agent does not support reopening sessions. Use M-x restart-agent new to start a new "
                 "conversation.");
@@ -181,7 +183,8 @@ std::expected<SessionHandle, std::string> SessionManager::restart(SessionTarget 
         }
         publish_changed();
         return handle;
-      });
+      },
+      TransitionAccess::RestartStopped);
   if (!reply) return std::unexpected(std::move(reply.error()));
   return std::move(*reply);
 }
@@ -316,7 +319,7 @@ std::expected<void, std::string> SessionManager::finish_terminal_auth(SessionTar
         publish_changed();
         return {};
       },
-      true);
+      TransitionAccess::Owner);
   if (!reply) return std::unexpected(std::move(reply.error()));
   return std::move(*reply);
 }
@@ -344,7 +347,7 @@ std::expected<void, std::string> SessionManager::choose_permission(SessionTarget
         buffer.session.choose_permission(option);
         return {};
       },
-      true);
+      TransitionAccess::Owner);
   if (!reply) return std::unexpected(std::move(reply.error()));
   return std::move(*reply);
 }
@@ -357,7 +360,7 @@ std::expected<void, std::string> SessionManager::answer_elicitation(SessionTarge
       [sequence, action, values = std::move(values)](Buffer& buffer) mutable -> std::expected<void, std::string> {
         return buffer.session.answer_elicitation(sequence, action, std::move(values));
       },
-      true);
+      TransitionAccess::Owner);
   if (!reply) return std::unexpected(std::move(reply.error()));
   return std::move(*reply);
 }

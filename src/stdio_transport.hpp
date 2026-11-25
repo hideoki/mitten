@@ -5,6 +5,7 @@
 #include <functional>
 #include <limits>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 
@@ -16,10 +17,15 @@ class StdioTransport {
 public:
   static constexpr std::size_t MAX_FRAME_BYTES = 8 * 1024 * 1024;
 
+  struct JobControl {
+    int stop_signal = 0;  // A zero signal denotes continuation.
+  };
+
   struct Batch {
     std::deque<std::string> messages;
     std::string disconnect_reason;
     bool more = false;
+    std::optional<JobControl> job_control{};
   };
 
   StdioTransport(AgentCommand command, std::function<void()> wake_ui, std::string protocol_log_path = {},
@@ -36,6 +42,7 @@ private:
   bool receive_queue_full();
   void stop_sending();
   void report_disconnect(std::string reason);
+  void report_job_control(JobControl event);
 
   std::function<void()> wake_ui_;
   const std::string log_prefix_;

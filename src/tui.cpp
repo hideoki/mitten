@@ -102,8 +102,8 @@ void Tui::restart_agent(std::string_view argument) {
     return;
   }
   const auto state = active_session().state();
-  if (state != State::Ready && state != State::Closed && state != State::Failed &&
-      state != State::AuthenticationRequired) {
+  if (!active_session().agent_stopped() && state != State::Ready && state != State::Closed &&
+      state != State::Failed && state != State::AuthenticationRequired) {
     say("Wait until the agent is idle to restart it.");
     return;
   }

@@ -18,7 +18,8 @@ struct SessionTarget {
 class SessionSnapshot {
 public:
   explicit SessionSnapshot(std::string cwd);
-  SessionSnapshot(SessionTarget target, std::uint64_t revision, const acp_v1::Session& session, bool catalog_only);
+  SessionSnapshot(SessionTarget target, std::uint64_t revision, const acp_v1::Session& session, bool catalog_only,
+                  bool agent_stopped);
 
   SessionTarget target() const { return target_; }
   std::uint64_t revision() const { return revision_; }
@@ -31,6 +32,7 @@ public:
   std::string_view session_id() const { return session_id_; }
   int protocol_version() const { return protocol_version_; }
   bool catalog_only() const { return catalog_only_; }
+  bool agent_stopped() const { return agent_stopped_; }
   bool can_submit() const { return can_submit_; }
   bool can_cancel() const { return can_cancel_; }
   bool can_delete_sessions() const { return can_delete_sessions_; }
@@ -78,6 +80,7 @@ private:
   std::string session_id_;
   int protocol_version_ = 1;
   bool catalog_only_ = false;
+  bool agent_stopped_ = false;
   bool can_submit_ = false;
   bool can_cancel_ = false;
   bool can_delete_sessions_ = false;
@@ -158,6 +161,7 @@ private:
   static acp_v1::SessionInfo saved_info(const acp_v1::Session& session);
 
   enum class TransitionKind { TerminalAuth, Logout };
+  enum class TransitionAccess { None, Owner, RestartStopped };
   struct Transition {
     SessionHandle owner;
     TransitionKind kind;
@@ -178,6 +182,7 @@ private:
     acp_v1::AgentConnection protocol;
     bool catalog_only;
     bool active = false;
+    bool agent_stopped = false;
     std::map<std::string, SessionHandle, std::less<>> remote_routes;
     std::map<rpc::Id, SessionHandle> inbound_routes;
     std::set<std::string, std::less<>> detached_ids;
@@ -202,17 +207,20 @@ private:
   };
 
   template <class F>
-  auto execute(SessionTarget target, F operation, bool transition_command = false)
+  auto execute(SessionTarget target, F operation, TransitionAccess access = TransitionAccess::None)
       -> std::expected<std::invoke_result_t<F, Buffer&>, std::string> {
     using Result = std::invoke_result_t<F, Buffer&>;
     using Reply = std::expected<Result, std::string>;
-    auto reply = dispatch([this, target, operation = std::move(operation), transition_command]() mutable -> Reply {
+    auto reply = dispatch([this, target, operation = std::move(operation), access]() mutable -> Reply {
       auto entry = buffers_.find(target.handle);
       if (entry == buffers_.end() || target != entry->second.target) {
         return std::unexpected("The session connection changed.");
       }
-      const auto& transition = entry->second.connection->transition;
-      if (transition && (!transition_command || transition->owner != target.handle)) {
+      const auto& connection = *entry->second.connection;
+      const auto& transition = connection.transition;
+      const bool restart_stopped = access == TransitionAccess::RestartStopped && connection.agent_stopped;
+      if (transition && !(access == TransitionAccess::Owner && transition->owner == target.handle) &&
+          !(restart_stopped && transition->kind == TransitionKind::Logout)) {
         return std::unexpected("The agent connection is changing.");
       }
       auto& buffer = entry->second;
