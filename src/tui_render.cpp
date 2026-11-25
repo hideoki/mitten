@@ -448,7 +448,7 @@ std::string Tui::view_hint(bool palette) {
                        help_view_->agent_commands ? "local help" : "agent commands");
   }
   if (palette && palette_mode_ == PaletteMode::FileMention) {
-    return "↑/↓ select · Tab complete · Enter link · Esc cancel · @@ insert @";
+    return "↑/↓ select · Tab complete · Enter insert · Esc cancel · @@ insert @";
   }
   if (palette) return "↑/↓ select · Tab complete · Enter run · Esc close";
   if (active_view().transcript.selecting_details())

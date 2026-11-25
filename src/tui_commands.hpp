@@ -23,7 +23,7 @@ inline constexpr std::array LOCAL_COMMANDS{
     CommandSuggestion{"build-info", "Show build information"},
     CommandSuggestion{"cancel", "Cancel the current turn"},
     CommandSuggestion{"close-session", "Close the current session and keep its history"},
-    CommandSuggestion{"detach", "Clear file links and attachments from the next prompt"},
+    CommandSuggestion{"detach", "Clear explicit attachments from the next prompt"},
     CommandSuggestion{"edit-prompt", "Edit the draft in an external editor"},
     CommandSuggestion{"links", "Open files linked in the conversation"},
     CommandSuggestion{"logout", "Sign out of the agent"},

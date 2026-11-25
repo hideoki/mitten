@@ -6,6 +6,7 @@
 
 #include "acp_v1.hpp"
 #include "acp_v1_wire.hpp"
+#include "prompt_attachment.hpp"
 
 namespace mitten::acp_v1::wire {
 
@@ -115,7 +116,7 @@ bool Session::submit(std::string prompt, std::span<const Content> attachments) {
   }
   PromptParams params{session_id_, {}};
   if (!prompt.empty() || attachments.empty()) {
-    params.prompt.push_back(Content{"text", prompt, {}});
+    params.prompt = prompt_with_file_mentions(cwd_, prompt);
   }
   for (const auto& attachment : attachments) params.prompt.push_back(attachment);
   for (const auto& attachment : attachments) {

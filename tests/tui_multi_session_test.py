@@ -277,7 +277,7 @@ def edit(file):
     root = Path(os.environ["MITTEN_TEST_ROOT"])
     assert Path.cwd() == root / SECOND
     draft = Path(file)
-    assert draft.read_text() == "B draft with spaces"
+    assert draft.read_text() == '@"data with spaces.txt" B draft with spaces'
     (root / "complete-a").touch()
     eventually(lambda: (root / "a-completed").exists())
     draft.write_text("Edited B draft", encoding="utf-8")
@@ -393,8 +393,8 @@ def shared_tui(executable):
             tty.send(b"@")
             tty.wait("data with spaces.txt")
             tty.send(b"data\t\r")
-            tty.wait("Linked data with spaces.txt")
-            tty.send(b"B draft with spaces")
+            tty.wait('@"data with spaces.txt"')
+            tty.send(b" B draft with spaces")
             tty.wait("B draft with spaces")
 
             (root / "request-a").touch()
@@ -426,8 +426,7 @@ def shared_tui(executable):
             watch(root, "mock/finished", lambda e: e["session"] == "A")
             tty.send(b"\r")
             sent = watch(root, "session/prompt", lambda e: e["params"]["sessionId"] == "B")
-            assert sent["params"]["prompt"][0]["text"] == "Edited B draft", sent
-            assert sent["params"]["prompt"][1]["uri"] == (root / SECOND / "data with spaces.txt").as_uri(), sent
+            assert sent["params"]["prompt"] == [{"type": "text", "text": "Edited B draft"}], sent
             (root / "complete-b").touch()
             tty.wait("Job B completed")
 

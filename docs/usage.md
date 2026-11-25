@@ -152,17 +152,23 @@ draft and cursor.
 
 ### Mention or attach files
 
-Type `@` at the start of the prompt or after whitespace. Type part of a path
-to filter the suggestions, use Up or Down to select one, and press Tab to
-complete it. Completing a directory adds `/` and lists its contents. Enter
-queues the selected file as an ACP resource link for the next prompt and
-returns to your draft. This sends the file URI and name for every file type,
-including images. Escape cancels, and `@@` inserts a literal `@`.
+Type `@` at the start of the prompt or after whitespace, then type part of a
+path. Use Up or Down to highlight a match and Enter to insert it at the cursor,
+for example `@"src/main.cpp"`. Tab completes the path in the picker. Tab on
+a directory opens its contents, and Enter can insert the directory itself.
+Escape cancels, and `@@` inserts a literal `@`.
 
-Run `M-x attach PATH` to embed a PNG, JPEG, GIF, or WebP image when the agent
-supports image prompts. Other files are sent as resource links. Enter paths
-as written, including spaces. Relative paths use the session's working
-directory. `M-x detach` clears queued file links and attachments.
+A mention is editable draft text. On submission Mitten resolves each quoted
+path and sends its ACP resource link immediately after that mention in the
+text. The path stays readable in the prompt, including if it no longer
+resolves. File and directory mentions send a URI and name. Relative paths
+use the session's working directory.
+
+Use `M-x attach PATH` to supply an explicit attachment at the end of the
+prompt. Mitten embeds PNG, JPEG, GIF, or WebP when the agent supports image
+prompts and uses resource links for other attachments. Enter paths as written,
+including spaces. `M-x detach` clears explicit attachments. To remove a mention,
+delete it from the draft.
 
 Embedded images may be up to 4 MiB each, with up to 6 MiB of total base64
 image data. The complete JSON-RPC message must fit within 8 MiB.

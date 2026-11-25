@@ -236,6 +236,8 @@ def test_attachment(executable, version):
         (folder / "notes first.txt").write_text("other attachment", encoding="utf-8")
         fixture = folder / "notes with spaces.txt"
         fixture.write_text("attachment", encoding="utf-8")
+        edited = folder / "review.png"
+        edited.touch()
         image = folder / "preview.png"
         image_data = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jX1sAAAAASUVORK5CYII="
         image.write_bytes(b64decode(image_data))
@@ -247,22 +249,35 @@ def test_attachment(executable, version):
             send(b"@", b"@ File path")
             send(b"@literal user@example.test ", b"user@example.test")
             send(b"@", b"@ File path")
-            output = send(b"missing.txt\r", b"Could not find a regular file")
+            output = send(b"missing.txt\r", b"Could not find a file or directory")
             assert b"@ File path" in output, output
             send(b"\x1b", b"@literal user@example.test")
-            send(b"@", b"project notes/")
-            send(b"pro\t", b"project notes/notes with spaces.txt")
-            send(b"notes\x1b[B\t\r", b"1 linked")
-            send(b"@project notes/preview.png\r", b"2 linked")
+
+            send(b"Use  as a reference", b"as a reference")
+            os.write(fd, b"\x01" + b"\x06" * len("@literal user@example.test Use "))
+            send(b"@pro\tnotes", b"project notes/notes with spaces.txt")
+            send(b'\x1b[B\r', b'@"project notes/notes with spaces.txt"')
+
+            send(b"\x05 and modify @project notes/preview.png\r", b'@"project notes/preview.png"')
+            os.write(fd, b"\x02" * len('preview.png"') + b"\x04")
+            # Replace the original image path with a different file of the same role.
+            os.write(fd, b"\x04" * len("review") + b"review\x05")
+            send(b" under @pro\t\r", b'@"project notes/"')
+
+            send(b" @project notes/preview.png\r", b'@"project notes/preview.png"')
+            os.write(fd, b"\x7f" * len(' @"project notes/preview.png"'))
             send(b"\x1bxattach project notes/preview.png\r", b"1 attached")
-            send(b"read this\r", b"Received prompt 1")
+            send(b"\r", b"Received prompt 1")
 
         prompts = json.loads(Path(directory, "prompts.json").read_text(encoding="utf-8"))
         prompt, = prompts
         assert prompt == [
-            {"type": "text", "text": "@literal user@example.test read this"},
+            {"type": "text", "text": '@literal user@example.test Use @"project notes/notes with spaces.txt"'},
             {"type": "resource_link", "uri": fixture.resolve().as_uri(), "name": fixture.name},
-            {"type": "resource_link", "uri": image.resolve().as_uri(), "name": image.name},
+            {"type": "text", "text": ' as a reference and modify @"project notes/review.png"'},
+            {"type": "resource_link", "uri": edited.resolve().as_uri(), "name": edited.name},
+            {"type": "text", "text": ' under @"project notes/"'},
+            {"type": "resource_link", "uri": folder.resolve().as_uri() + "/", "name": folder.name},
             {"type": "image", "mimeType": "image/png", "data": image_data, "uri": image.resolve().as_uri()},
         ], prompt
 

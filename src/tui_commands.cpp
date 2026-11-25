@@ -108,18 +108,16 @@ Element Tui::render_help(int width) {
   return render_rows(rows, view.top, pane_height_);
 }
 
-bool Tui::queue_file(std::string_view file, FileMode mode) {
+void Tui::attach(std::string_view file) {
   if (!active_session().can_submit()) {
-    say(mode == FileMode::Mention ? "Wait until the agent is ready to link a file."
-                                  : "Wait until the agent is ready to attach a file.");
-    return false;
+    say("Wait until the agent is ready to attach a file.");
+    return;
   }
   const std::filesystem::path path(file);
-  const bool embed_image = mode == FileMode::Attachment && active_session().supports_images();
-  auto attachment = prepare_attachment(active_session().cwd(), path, embed_image);
+  auto attachment = prepare_attachment(active_session().cwd(), path, active_session().supports_images());
   if (!attachment) {
     say(attachment.error());
-    return false;
+    return;
   }
   if (attachment->data) {
     constexpr std::size_t MAX_QUEUED_BASE64_BYTES = 6 * 1024 * 1024;
@@ -129,13 +127,11 @@ bool Tui::queue_file(std::string_view file, FileMode mode) {
     }
     if (bytes > MAX_QUEUED_BASE64_BYTES) {
       say("Too much image data for one prompt. Send or detach the queued images first.");
-      return false;
+      return;
     }
   }
-  const auto notice = mode == FileMode::Mention ? "Linked " : "Queued ";
   active_view().attachments.push_back(std::move(*attachment));
-  say(notice + path.filename().string());
-  return true;
+  say("Queued " + path.filename().string());
 }
 
 void Tui::retry_prompt(std::string_view argument) {
@@ -251,7 +247,7 @@ void Tui::run_local_command(std::string_view command, std::string_view argument)
     if (argument.empty()) {
       say("Use M-x attach PATH to attach a file to the next prompt.");
     } else {
-      queue_file(argument, FileMode::Attachment);
+      attach(argument);
     }
   } else if (command == "detach") {
     active_view().attachments.clear();
@@ -320,6 +316,7 @@ void Tui::open_palette(std::string query, PaletteMode mode) {
 
 void Tui::update_mention_matches() {
   mention_matches_ = complete_attachment_path(active_session().cwd(), palette_query_);
+  mention_selection_moved_ = false;
   palette_selected_ = 0;
 }
 
@@ -361,7 +358,17 @@ void Tui::handle_palette(Event event) {
       event == Event::ArrowUp || event == Event::CtrlP || event == Event::ArrowDown || event == Event::CtrlN;
   if (palette_mode_ == PaletteMode::FileMention) {
     if (event == Event::Return) {
-      if (!palette_query_.empty() && queue_file(palette_query_, FileMode::Mention)) palette_open_ = false;
+      if (palette_query_.empty() && mention_matches_.empty()) return;
+      auto reference = format_file_mention(active_session().cwd(), palette_query_);
+      if (!mention_matches_.empty() && (mention_selection_moved_ || !reference)) {
+        reference = format_file_mention(active_session().cwd(), mention_matches_[palette_selected_]);
+      }
+      if (reference) {
+        insert_draft(*reference);
+        palette_open_ = false;
+      } else {
+        say(reference.error());
+      }
       return;
     }
     if (palette_query_.empty() && event == Event::Character('@')) {
@@ -373,6 +380,7 @@ void Tui::handle_palette(Event event) {
       if (mention_matches_.empty()) return;
       if (selecting) {
         palette_selected_ = move_selection(event, palette_selected_, static_cast<int>(mention_matches_.size()), 1);
+        mention_selection_moved_ = true;
       } else {
         palette_query_ = mention_matches_[palette_selected_];
         palette_cursor_ = static_cast<int>(palette_query_.size());

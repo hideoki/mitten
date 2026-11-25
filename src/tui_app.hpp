@@ -246,8 +246,7 @@ private:
 
   std::vector<CommandSuggestion> agent_suggestions() const;
   std::vector<CommandSuggestion> local_suggestions();
-  enum class FileMode { Attachment, Mention };
-  bool queue_file(std::string_view file, FileMode mode);
+  void attach(std::string_view file);
   void retry_prompt(std::string_view argument);
   void run_local_command(std::string_view command, std::string_view argument);
   void open_snippet(const std::filesystem::path& path);
@@ -332,6 +331,7 @@ private:
   std::string palette_query_;
   std::string palette_placeholder_;
   std::vector<std::string> mention_matches_;
+  bool mention_selection_moved_ = false;
   int palette_cursor_ = 0;
   int palette_selected_ = 0;
   ftxui::Component palette_input_;
