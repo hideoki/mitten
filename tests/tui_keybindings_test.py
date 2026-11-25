@@ -231,6 +231,7 @@ def test(executable):
 
 def test_attachment(executable, version):
     with TemporaryDirectory(prefix="mitten-attachment-keys-") as directory:
+        Path(directory, "project archive").mkdir()
         folder = Path(directory, "project notes")
         folder.mkdir()
         (folder / "notes first.txt").write_text("other attachment", encoding="utf-8")
@@ -255,14 +256,16 @@ def test_attachment(executable, version):
 
             send(b"Use  as a reference", b"as a reference")
             os.write(fd, b"\x01" + b"\x06" * len("@literal user@example.test Use "))
-            send(b"@pro\tnotes", b"project notes/notes with spaces.txt")
-            send(b'\x1b[B\r', b'@"project notes/notes with spaces.txt"')
+            send(b"@pro", b"project archive/")
+            output = send(b"\x1b[B\r", b"project notes/notes with spaces.txt")
+            assert b"@ File path" in output and b'@"project notes/"' not in output, output
+            send(b'notes\x1b[B\r', b'@"project notes/notes with spaces.txt"')
 
             send(b"\x05 and modify @project notes/preview.png\r", b'@"project notes/preview.png"')
             os.write(fd, b"\x02" * len('preview.png"') + b"\x04")
             # Replace the original image path with a different file of the same role.
             os.write(fd, b"\x04" * len("review") + b"review\x05")
-            send(b" under @pro\t\r", b'@"project notes/"')
+            send(b" under @project notes/\r", b'@"project notes/"')
 
             send(b" @project notes/preview.png\r", b'@"project notes/preview.png"')
             os.write(fd, b"\x7f" * len(' @"project notes/preview.png"'))

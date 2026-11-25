@@ -153,10 +153,11 @@ draft and cursor.
 ### Mention or attach files
 
 Type `@` at the start of the prompt or after whitespace, then type part of a
-path. Use Up or Down to highlight a match and Enter to insert it at the cursor,
-for example `@"src/main.cpp"`. Tab completes the path in the picker. Tab on
-a directory opens its contents, and Enter can insert the directory itself.
-Escape cancels, and `@@` inserts a literal `@`.
+path. Use Up or Down to highlight a match. Enter inserts a highlighted file
+at the cursor, for example `@"src/main.cpp"`, or opens a highlighted directory
+to show its contents. Tab completes the highlighted path in the picker.
+To insert a directory reference, type its full path or complete it with Tab,
+then press Enter. Escape cancels, and `@@` inserts a literal `@`.
 
 A mention is editable draft text. On submission Mitten resolves each quoted
 path and sends its ACP resource link immediately after that mention in the

@@ -357,17 +357,25 @@ void Tui::handle_palette(Event event) {
   const bool selecting =
       event == Event::ArrowUp || event == Event::CtrlP || event == Event::ArrowDown || event == Event::CtrlN;
   if (palette_mode_ == PaletteMode::FileMention) {
+    const auto complete_selection = [&] {
+      palette_query_ = mention_matches_[palette_selected_];
+      palette_cursor_ = static_cast<int>(palette_query_.size());
+      update_mention_matches();
+    };
     if (event == Event::Return) {
       if (palette_query_.empty() && mention_matches_.empty()) return;
       auto reference = format_file_mention(active_session().cwd(), palette_query_);
-      if (!mention_matches_.empty() && (mention_selection_moved_ || !reference)) {
+      const bool use_selection = !mention_matches_.empty() && (mention_selection_moved_ || !reference);
+      if (use_selection) {
         reference = format_file_mention(active_session().cwd(), mention_matches_[palette_selected_]);
       }
-      if (reference) {
+      if (!reference) {
+        say(reference.error());
+      } else if (use_selection && mention_matches_[palette_selected_].ends_with('/')) {
+        complete_selection();
+      } else {
         insert_draft(*reference);
         palette_open_ = false;
-      } else {
-        say(reference.error());
       }
       return;
     }
@@ -382,9 +390,7 @@ void Tui::handle_palette(Event event) {
         palette_selected_ = move_selection(event, palette_selected_, static_cast<int>(mention_matches_.size()), 1);
         mention_selection_moved_ = true;
       } else {
-        palette_query_ = mention_matches_[palette_selected_];
-        palette_cursor_ = static_cast<int>(palette_query_.size());
-        update_mention_matches();
+        complete_selection();
       }
       return;
     }
