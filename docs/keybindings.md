@@ -35,7 +35,7 @@ selected palette action.
 | --- | --- |
 | Switch buffers or open a saved session | C-x b |
 | Browse saved sessions | C-x C-f or C-x C-b |
-| Search saved sessions or fetch the next search page | C-s in the session catalog |
+| Search sessions or fetch the next search page | C-s in the switcher or catalog |
 | Remove a highlighted saved session | d, or C-x d while searching |
 | Close a buffer and keep its saved history | C-x k |
 | Open session settings | C-x c |
@@ -106,9 +106,10 @@ an argument open the palette with the command name filled in.
 
 `search-history`, `cycle-mode`, and `select-model` apply at the prompt.
 `kill-line-start`, `kill-word-backward`, and `kill-word-forward` apply in
-editable text fields. `search-sessions` and `delete-saved-session` apply in
-the saved session catalog. `redraw` applies in all views. Custom shortcuts
-and sequence prefixes take precedence over the defaults for these actions.
+editable text fields. `search-sessions` applies in the switcher and catalog.
+`delete-saved-session` applies in the saved session catalog. `redraw` applies
+in all views. Custom shortcuts and sequence prefixes take precedence over
+the defaults for these actions.
 
 Mitten reads the file at startup. If the file is invalid, Mitten shows an
 error above the prompt and uses the defaults.

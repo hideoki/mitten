@@ -69,9 +69,13 @@ directory, run a command such as `M-x new-session ../another project`. Mitten
 treats the entire argument as a path and resolves it from the invoking buffer.
 
 Press `C-x b` or run `M-x switch-session` to see open buffers and saved sessions.
-Use Up and Down to select an entry, Enter to switch or open it, and `n` for
-the next page when available. Each open buffer keeps its draft, attachments,
-scroll position, and unfinished answers.
+The switcher starts with all directories. Press Tab to restrict both lists to
+the current directory. Press `C-s` and type to filter by title, working
+directory, or session ID. Press `C-s` again while searching, or `n` outside
+search, to fetch the next page of saved sessions. Escape or `C-g` clears the
+search. Use Up and Down to select an entry and Enter to switch or open it.
+Each open buffer keeps its draft, attachments, scroll position, and unfinished
+answers.
 
 The switcher shows which buffers are working or waiting for an answer.
 `(new session)` identifies a conversation before its first prompt.

@@ -774,6 +774,17 @@ def combined_switcher(executable, version):
             (root / "switch-paged").touch()
             tty.send(b"\x18b")
             tty.wait("n more")
+            tty.send(b"\x13XSECOND FOLDER")
+            tty.wait("No matching open buffers")
+            tty.send(b"\x01\x04")
+            tty.wait("Second workspace  Running")
+            tty.send(b"\t")
+            frame = tty.wait("No matching open buffers").rsplit(b"\0", 2)[-2]
+            assert "Switch session · current directory".encode() in frame and b"SECOND FOLDER" in frame, frame
+            tty.send(b"\t")
+            tty.wait("Second workspace  Running")
+            tty.send(b"\x07")
+            tty.wait("n more")
             tty.send(b"n")
             frame = tty.wait("Saved workspace").split(b"\0")[-2]
             assert frame.find(b"Open buffers") < frame.find(b"Saved sessions") < frame.find(b"Saved workspace"), frame
@@ -786,15 +797,20 @@ def combined_switcher(executable, version):
 
             (root / "complete-b").touch()
             tty.wait("Second workspace  Ready · unseen")
-            tty.send(b"\x1b[B\r")
+            tty.send(b"\x13sEcOnD wOrKsPaCe\r")
             tty.wait("Job B completed")
 
             tty.send(b"\x18b")
             tty.wait("n more")
-            tty.send(b"n")
+            tty.send(b"\x13SAVED")
+            tty.wait("No matches on loaded pages")
+            tty.send(b"\t\x13")
+            tty.wait("No matching saved sessions")
+            tty.send(b"\t")
             frame = tty.wait("Saved workspace").split(b"\0")[-2]
-            assert b"Second workspace  Ready" in frame and b"Ready \xc2\xb7 unseen" not in frame, frame
-            tty.send(b"\x1b[B\x18k\r")
+            assert "Switch session · all directories".encode() in frame, frame
+            assert b"SAVED" in frame and b"Second workspace" not in frame, frame
+            tty.send(b"\x18k\r")
             tty.wait("Replayed C")
             load = watch(root, "session/load" if version == 1 else "session/resume")
             assert load["pid"] == running["pid"], load
@@ -821,6 +837,8 @@ def catalog_interactions(executable, combined=False):
             tty.send(b"\x18b" if combined else b"\x18\x06")
             if combined:
                 tty.wait("Sign in to list sessions")
+                tty.send(b"\x13unmatched query")
+                tty.wait("unmatched query")
                 tty.send(b"\r")
             tty.wait("Fixture sign-in")
             catalog = watch(root, "session/list", lambda e: e["pid"] != original["pid"])
@@ -837,6 +855,9 @@ def catalog_interactions(executable, combined=False):
             assert retry["params"] == catalog["params"], retry
 
             tty.send(b"\x07")
+            if combined:
+                tty.wait("No matching saved sessions")
+                tty.send(b"\x07")
             tty.wait("Signed-in catalog entry")
             canceled = eventually(lambda: next((e for e in records(root) if e.get("id") == "catalog-url"), None))
             assert canceled["pid"] == catalog["pid"] and canceled["result"]["action"] == "cancel", canceled

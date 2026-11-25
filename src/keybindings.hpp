@@ -33,7 +33,7 @@ inline constexpr std::array CONTEXT_BINDINGS{
     ContextBinding{"C-l", REDRAW_BINDING, "Redraw the terminal"},
     ContextBinding{"Shift-Tab", CYCLE_MODE_BINDING, "Cycle the agent's session modes"},
     ContextBinding{"M-p", SELECT_MODEL_BINDING, "Open the agent's model choices"},
-    ContextBinding{"C-s", CATALOG_SEARCH_BINDING, "Search saved sessions or fetch the next search page"},
+    ContextBinding{"C-s", CATALOG_SEARCH_BINDING, "Search sessions or fetch the next search page"},
     ContextBinding{"C-x d", CATALOG_DELETE_BINDING, "Remove the selected saved session"},
 };
 

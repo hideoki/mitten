@@ -169,27 +169,41 @@ private:
     ftxui::Component input;
   };
 
-  struct SessionBrowser {
-    SessionTarget target;
+  struct CatalogFilter {
     std::string cwd;
     std::filesystem::path normalized_cwd;
+    bool all;
+    std::optional<CatalogSearch> search{};
+
+    bool in_current_directory(std::string_view directory) const;
+    bool matches(std::string_view id, std::string_view directory, std::string_view title) const;
+    bool filtering() const { return search && !search->text.empty(); }
+  };
+
+  struct CatalogEntry {
+    acp_v1::SessionInfo session;
+    bool in_current_directory;
+  };
+
+  static bool same_catalog_entry(const acp_v1::SessionInfo& left, const acp_v1::SessionInfo& right);
+
+  struct SessionBrowser {
+    SessionTarget target;
     InteractionView interaction{.catalog = true};
     bool requested = false;
     std::optional<rpc::Id> query{};
     std::optional<std::string> request_cursor{};
     std::string error{};
-    bool all = false;
     bool waiting = true;
     std::optional<acp_v1::SessionInfo> confirm_delete{};
     bool deleting = false;
-    std::vector<acp_v1::SessionInfo> entries{};
+    std::vector<CatalogEntry> entries{};
     std::optional<std::string> next_cursor{};
     std::optional<acp_v1::SessionInfo> selection{};
-    std::optional<CatalogSearch> search{};
     int auth_selected = 0;
 
     const SessionSnapshot* snapshot() const { return interaction.snapshot.get(); }
-    std::vector<const acp_v1::SessionInfo*> matches(std::string_view active_id,
+    std::vector<const acp_v1::SessionInfo*> matches(const CatalogFilter& filter, std::string_view active_id,
                                                    const acp_v1::SessionMetadata& metadata) const;
     int selected_index(std::span<const acp_v1::SessionInfo* const> matches) const;
     bool can_delete() const {
@@ -205,13 +219,12 @@ private:
 
   struct BufferChoice {
     SessionHandle handle = 0;
-    std::optional<std::size_t> saved_index{};
-
-    bool operator==(const BufferChoice&) const = default;
+    const acp_v1::SessionInfo* saved = nullptr;
   };
 
   struct BufferPicker {
-    BufferChoice selected;
+    SessionHandle selected_handle;
+    std::optional<acp_v1::SessionInfo> selected_saved{};
     bool catalog_interaction = false;
     std::string error{};
   };
@@ -227,16 +240,20 @@ private:
   ftxui::Element render_buffers(int width);
   std::vector<BufferChoice> buffer_choices() const;
   int selected_buffer_choice(std::span<const BufferChoice> choices) const;
+  SessionHandle highlighted_buffer() const;
   void open_saved(acp_v1::SessionInfo session, bool all);
   void finish_directory(FormEditor& editor, FormAction action);
   void show_catalog();
   void start_catalog(bool all);
   void dismiss_catalog();
   bool catalog_needs_attention() const;
+  bool showing_buffer_picker() const { return buffer_picker_ && !buffer_picker_->catalog_interaction; }
   bool catalog_search_available() const;
-  bool query_catalog(bool all, const std::optional<std::string>& cursor = {});
+  bool query_catalog(const std::optional<std::string>& cursor = {});
   void load_more_sessions();
   void run_catalog_binding(std::string_view action);
+  bool handle_catalog_filter(const ftxui::Event& event);
+  ftxui::Elements render_catalog_filter(std::string_view heading, int width, int& height) const;
   void update_session_browser(SessionManager::Publication& publication);
   InteractionView* interaction_view();
   std::vector<const acp_v1::AuthMethod*> catalog_auth_methods() const;
@@ -354,6 +371,7 @@ private:
   std::optional<Navigation> navigation_;
   std::optional<BufferPicker> buffer_picker_;
   std::optional<SessionTarget> close_confirmation_;
+  std::optional<CatalogFilter> catalog_filter_;
   std::optional<SessionBrowser> session_browser_;
   std::optional<HelpView> help_view_;
   std::optional<std::expected<PromptSnippetFiles, std::string>> snippet_files_;

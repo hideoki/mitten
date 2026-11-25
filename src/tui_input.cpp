@@ -343,8 +343,9 @@ bool Tui::handle_keybinding(Event& event, bool local_allowed, bool escape_allowe
     }
     if (command == REDRAW_BINDING || command == "switch-session" || command == "sessions") return true;
     if (command == "close-session" && buffer_picker_) return true;
-    if (command == CATALOG_SEARCH_BINDING || command == CATALOG_DELETE_BINDING) {
-      return catalog_search_available() && (command == CATALOG_SEARCH_BINDING || session_browser_->can_delete());
+    if (command == CATALOG_SEARCH_BINDING) return catalog_search_available();
+    if (command == CATALOG_DELETE_BINDING) {
+      return !showing_buffer_picker() && catalog_search_available() && session_browser_->can_delete();
     }
     if (text_binding(command)) return text_input.has_value();
     if (command == HISTORY_SEARCH_BINDING) return prompt_allowed;
@@ -435,11 +436,11 @@ bool Tui::handle(Event event) {
   const bool escape_allowed = modal || palette_open_ || searching || active_view().transcript.selecting_details() ||
                               (active_view().welcome && active_view().welcome->selected);
   std::optional<TextInput> text_input;
-  const bool choosing_buffer = close_confirmation_ || (buffer_picker_ && !buffer_picker_->catalog_interaction);
+  const bool choosing_buffer = close_confirmation_ || showing_buffer_picker();
   if (editor && editor->mode == FormEditor::Mode::Text && !choosing_buffer && !permission && !url) {
     text_input.emplace(editor->text, editor->cursor, editor->input);
-  } else if (catalog_search_available() && session_browser_->search) {
-    auto& search = *session_browser_->search;
+  } else if (catalog_search_available() && catalog_filter_->search) {
+    auto& search = *catalog_filter_->search;
     text_input.emplace(search.text, search.cursor, search.input);
   } else if (palette_open_ && !modal) {
     text_input.emplace(palette_query_, palette_cursor_, palette_input_);

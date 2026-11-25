@@ -279,7 +279,7 @@ Element Tui::render() {
   const auto* url = interaction ? interaction->url() : nullptr;
   const auto* editor = active_form_editor();
   const bool auth_review = interaction && interaction->auth_review;
-  const bool choosing_buffer = close_confirmation_ || (buffer_picker_ && !buffer_picker_->catalog_interaction);
+  const bool choosing_buffer = close_confirmation_ || showing_buffer_picker();
   const bool closing = active_session().state() == State::ClosingSession;
   const bool modal = closing || choosing_buffer || permission || url || editor || auth_review || session_browser_ ||
                      active_view().config_browser || active_view().tool_browser || active_view().link_browser || help_view_;
@@ -373,24 +373,23 @@ std::string Tui::view_hint(bool palette) {
   if (!pending_key_.empty()) return pending_key_ + " …";
   if (!binding_notice_.empty()) return display_text(binding_notice_, false);
   if (close_confirmation_) return "y discard and close · n/Esc keep";
-  if (buffer_picker_ && !buffer_picker_->catalog_interaction) {
-    return session_browser_ && session_browser_->next_cursor ? "↑/↓ select · Enter open · n more · Esc close"
-                                                             : "↑/↓ select · Enter open · Esc close";
-  }
+  const bool picker = showing_buffer_picker();
   const auto* interaction = interaction_view();
   const auto* permission = session_browser_ ? nullptr : active_session().permission();
   const auto* url = interaction ? interaction->url() : nullptr;
   const auto* editor = active_form_editor();
   const bool auth_review = interaction && interaction->auth_review;
-  if (session_browser_ && !url && !editor && !auth_review) {
-    const auto& browser = *session_browser_;
-    if (browser.confirm_delete) return "y remove · n/Esc keep";
-    if (browser.deleting) return "Removing session…";
-    if (browser.snapshot() && browser.snapshot()->catalog_only()) {
-      const auto state = browser.snapshot()->state();
-      if (state == State::Authenticating) return "Esc close";
-      if (state == State::AuthenticationRequired) {
-        return catalog_auth_methods().empty() ? "Esc close" : "↑/↓ select · Enter sign in · Esc close";
+  if (picker || (session_browser_ && !url && !editor && !auth_review)) {
+    const auto* browser = session_browser_ ? &*session_browser_ : nullptr;
+    if (!picker) {
+      if (browser->confirm_delete) return "y remove · n/Esc keep";
+      if (browser->deleting) return "Removing session…";
+      if (browser->snapshot() && browser->snapshot()->catalog_only()) {
+        const auto state = browser->snapshot()->state();
+        if (state == State::Authenticating) return "Esc close";
+        if (state == State::AuthenticationRequired) {
+          return catalog_auth_methods().empty() ? "Esc close" : "↑/↓ select · Enter sign in · Esc close";
+        }
       }
     }
     const auto shortcut = [&](std::string_view action) -> std::string {
@@ -401,10 +400,11 @@ std::string Tui::view_hint(bool palette) {
     };
     const auto search_key = shortcut(CATALOG_SEARCH_BINDING);
     const auto delete_key = shortcut(CATALOG_DELETE_BINDING);
-    const bool can_delete = !browser.entries.empty() && browser.can_delete();
-    if (browser.search) {
+    const bool more = browser && browser->next_cursor;
+    const bool can_delete = !picker && !browser->entries.empty() && browser->can_delete();
+    if (catalog_filter_->search) {
       auto hint = std::string("Tab scope");
-      if (browser.next_cursor && !search_key.empty()) hint += " · " + search_key + " more";
+      if (more && !search_key.empty()) hint += " · " + search_key + " more";
       hint += keybindings_.contains("C-g") ? " · Esc/C-g clear" : " · Esc clear";
       hint += " · ↑/↓ select · Enter open";
       if (can_delete && !delete_key.empty()) hint += " · " + delete_key + " remove";
@@ -412,7 +412,7 @@ std::string Tui::view_hint(bool palette) {
     }
     auto hint = std::string("Tab scope");
     if (!search_key.empty()) hint += " · " + search_key + " search";
-    if (browser.next_cursor) hint += " · n more";
+    if (more) hint += " · n more";
     hint += " · ↑/↓ select · Enter open";
     if (can_delete) hint += " · d remove";
     return hint + " · Esc close";

@@ -194,7 +194,7 @@ void Tui::run_local_command(std::string_view command, std::string_view argument)
   } else if (command == "new-session") {
     open_buffer(argument);
   } else if (command == "close-session") {
-    close_buffer(buffer_picker_ ? buffer_picker_->selected.handle : active_handle_);
+    close_buffer(highlighted_buffer());
   } else if (command == "switch-session") {
     show_buffers();
   } else if (command == "reopen-session") {
