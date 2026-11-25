@@ -346,5 +346,10 @@ mitten --protocol-log=acp.log -- codex-acp
 Mitten appends one line per complete frame, with the connection generation
 and a `->` (to agent) or `<-` (from agent) marker. The file can include
 multiple agent processes and restarts. Mitten creates new log files with
-owner-only permissions and reports file errors as transport failures.
-Raw frames can contain prompts, file contents, and credentials.
+owner-only permissions. To append to an existing log, use a file you own
+with owner-only permissions (`chmod 600 FILE`). An unsafe log path prevents
+the agent connection from starting.
+
+Raw frames can contain prompts, file contents, and credentials. Log files
+grow with traffic. Use a fresh filename per run, or archive and remove the
+log after Mitten exits.
