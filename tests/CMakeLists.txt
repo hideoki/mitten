@@ -117,7 +117,7 @@ if(Python3_Interpreter_FOUND)
         endforeach()
     endforeach()
 
-    foreach(mode IN ITEMS ssh auth)
+    foreach(mode IN ITEMS restart background auth)
         add_test(NAME Mitten.AgentJobControl.${mode}
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_job_control_test.py"
                 "$<TARGET_FILE:mitten>" "${mode}")

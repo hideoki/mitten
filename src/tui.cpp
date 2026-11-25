@@ -52,10 +52,10 @@ Tui::Tui(AgentCommand command, LoadAgentCommand load_command, std::string cwd, s
 
 int Tui::run() {
   manager_.subscribe([this] { wake_ui(); });
-  manager_.start(terminal_auth_available(command_));
   auto component = Renderer(input_, [this] { return render(); });
   {
     Loop loop(&screen_, CatchEvent(component, [this](Event event) { return handle(std::move(event)); }));
+    manager_.start(terminal_auth_available(command_));
     std::atomic_bool spinner_tick_pending = false;
     std::jthread status_timer([this, &spinner_tick_pending](std::stop_token stop) {
       while (!stop.stop_requested()) {

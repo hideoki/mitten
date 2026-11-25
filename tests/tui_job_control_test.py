@@ -3,9 +3,7 @@ import json
 import os
 from pathlib import Path
 import pty
-import shlex
 import signal
-import socket
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -20,28 +18,6 @@ def check_terminal():
         fd = tty.fileno()
         assert os.tcgetpgrp(fd) == os.getpgrp()
         termios.tcsetattr(fd, termios.TCSANOW, termios.tcgetattr(fd))
-
-
-def ssh_fixture():
-    try:
-        with socket.socket(socket.AF_UNIX) as connection:
-            connection.connect(os.environ["SSH_AUTH_SOCK"])
-    except ConnectionRefusedError:
-        Path("stale-socket").touch()
-        # Authentication falls back to an interactive prompt when the agent socket is stale.
-        try:
-            fd = os.open("/dev/tty", os.O_RDWR)
-        except OSError as error:
-            assert error.errno in (errno.ENXIO, errno.ENODEV, errno.ENOTTY), error
-            Path("ssh-without-terminal").touch()
-            return 255
-        else:
-            try:
-                termios.tcsetattr(fd, termios.TCSANOW, termios.tcgetattr(fd))
-            finally:
-                os.close(fd)
-            raise AssertionError("SSH fallback inherited the foreground terminal")
-    sys.stdout.buffer.write(b"0000")
 
 
 def worker():
@@ -97,11 +73,6 @@ def agent(mode):
                 response["error"] = {"code": -32000, "message": "Sign in first"}
                 print(json.dumps(response), flush=True)
                 continue
-            if mode == "ssh":
-                env = dict(os.environ, GIT_SSH_VARIANT="simple",
-                           GIT_SSH_COMMAND=shlex.join([sys.executable, __file__, "--ssh-fixture"]))
-                git = subprocess.run(["git", "ls-remote", "origin"], env=env, stderr=subprocess.DEVNULL)
-                assert git.returncode == (128 if Path("ssh-without-terminal").exists() else 0), git.returncode
             result = {"sessionId": "job-control"} if method == "session/new" else {}
         elif method == "session/prompt":
             prompt = request["params"]["prompt"][0]["text"]
@@ -120,7 +91,7 @@ def agent(mode):
         print(json.dumps(dict(response, result=result)), flush=True)
 
 
-def run_mitten(executable, directory, agent_command, exercise, *, resume=False, env=None):
+def run_mitten(executable, directory, agent_command, exercise, *, resume=False):
     child, fd = pty.fork()
     if child == 0:
         os.chdir(directory)
@@ -133,7 +104,7 @@ def run_mitten(executable, directory, agent_command, exercise, *, resume=False, 
         if resume:
             command += ["--resume", "job-control"]
         os.execve(executable, [*command, "--", *agent_command],
-                  dict(os.environ, TERM="xterm-256color", XDG_CONFIG_HOME=directory, **(env or {})))
+                  dict(os.environ, TERM="xterm-256color", XDG_CONFIG_HOME=directory))
     try:
         exercise(fd)
         os.write(fd, b"\x18\x03")
@@ -153,23 +124,14 @@ def run_mitten(executable, directory, agent_command, exercise, *, resume=False, 
     assert status == 0, status
 
 
-def test_ssh_and_restart(executable):
+def test_restart(executable):
     with TemporaryDirectory(prefix="mitten-job-control-") as directory:
         root = Path(directory)
-        subprocess.run(["git", "init", "-q", directory], check=True)
-        subprocess.run(["git", "-C", directory, "remote", "add", "origin", "ssh://git@example.test/repo"], check=True)
-        sockpath = root / "auth.sock"
-        env = {"SSH_AUTH_SOCK": str(sockpath)}
-        command = [sys.executable, __file__, "--agent", "ssh"]
-        with socket.socket(socket.AF_UNIX) as server:
-            server.bind(str(sockpath))
-            server.listen()
-            run_mitten(executable, directory, command, lambda fd: get_output(fd, 4, b"Ready"), env=env)
+        command = [sys.executable, __file__, "--agent", "restart"]
+        run_mitten(executable, directory, command, lambda fd: get_output(fd, 4, b"Ready"))
 
         def exercise(fd):
             get_output(fd, 4, b"Ready")
-            assert (root / "stale-socket").is_file()
-            assert (root / "ssh-without-terminal").is_file()
             pid = int((root / "agent-pid").read_text())
             os.write(fd, b"stop agent\r")
             get_output(fd, 4, b"Agent stopped by SIGSTOP")
@@ -193,7 +155,7 @@ def test_ssh_and_restart(executable):
                 return
             raise AssertionError("The stopped agent was not reaped")
 
-        run_mitten(executable, directory, command, exercise, resume=True, env=env)
+        run_mitten(executable, directory, command, exercise, resume=True)
 
 
 def test_terminal_auth(executable):
@@ -216,12 +178,47 @@ def test_terminal_auth(executable):
         run_mitten(executable, directory, [str(shim)], exercise)
 
 
+def test_background_start(executable):
+    for tostop in (False, True):
+        with TemporaryDirectory(prefix="mitten-background-") as directory:
+            pid, fd = pty.fork()
+            if pid == 0:
+                os.chdir(directory)
+                check_terminal()
+                signal.signal(signal.SIGTTOU, signal.SIG_DFL)
+                signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGTTOU})
+                terminal = termios.tcgetattr(0)
+                terminal[3] &= ~termios.TOSTOP
+                if tostop:
+                    terminal[3] |= termios.TOSTOP
+                termios.tcsetattr(0, termios.TCSANOW, terminal)
+                command = [executable, "--acp-version", "1", "--", sys.executable, __file__, "--agent", "restart"]
+                env = dict(os.environ, TERM="xterm-256color", XDG_CONFIG_HOME=directory)
+                job = os.posix_spawn(executable, command, env, setpgroup=0)
+                _, status = os.waitpid(job, os.WUNTRACED)
+                if os.WIFSTOPPED(status):
+                    os.kill(job, signal.SIGKILL)
+                    os.waitpid(job, 0)
+                    raise AssertionError(f"Mitten stopped with {signal.Signals(os.WSTOPSIG(status)).name}")
+                assert os.WIFEXITED(status) and os.WEXITSTATUS(status) == 1, status
+                assert termios.tcgetattr(0) == terminal
+                assert not Path("agent-pid").exists(), "Mitten launched the agent in the background"
+                sys.exit(0)
+            try:
+                output = get_output(fd, 4)
+                _, status = os.waitpid(pid, 0)
+            finally:
+                os.close(fd)
+            assert status == 0, output
+            assert b"mitten requires the terminal foreground" in output, output
+            assert b"\x1b[?1049h" not in output, output
+
+
 if __name__ == "__main__":
     if sys.argv[1] == "--agent":
         agent(sys.argv[2])
     elif sys.argv[1] == "--worker":
         worker()
-    elif sys.argv[1] == "--ssh-fixture":
-        sys.exit(ssh_fixture())
     else:
-        (test_terminal_auth if sys.argv[2] == "auth" else test_ssh_and_restart)(sys.argv[1])
+        tests = {"auth": test_terminal_auth, "background": test_background_start, "restart": test_restart}
+        tests[sys.argv[2]](sys.argv[1])

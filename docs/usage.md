@@ -11,6 +11,9 @@
 
 ## Start Mitten
 
+Mitten requires a foreground terminal. If launched as a background job, it
+exits before changing terminal settings or starting the agent.
+
 [Build and install Mitten](../README.md#build-and-install), then run it from the
 project directory. Install your agent's ACP adapter and put it on your `PATH`.
 Choose a launch command for your setup.
