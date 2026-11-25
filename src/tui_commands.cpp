@@ -18,7 +18,7 @@ namespace {
 
 constexpr std::array KEY_HELP{
     CommandSuggestion{"Enter", "Send the prompt"},
-    CommandSuggestion{"@", "Attach a file from the prompt"},
+    CommandSuggestion{"@", "Mention a file from the prompt"},
     CommandSuggestion{"C-o / C-j / Shift-Enter", "Insert a newline (Shift-Enter depends on your terminal)"},
     CommandSuggestion{"?", "Open help from an empty prompt"},
     CommandSuggestion{"C-a / C-e", "Move to the start or end of the line"},
@@ -108,13 +108,15 @@ Element Tui::render_help(int width) {
   return render_rows(rows, view.top, pane_height_);
 }
 
-bool Tui::attach(std::string_view file) {
+bool Tui::queue_file(std::string_view file, FileMode mode) {
   if (!active_session().can_submit()) {
-    say("Wait until the agent is ready to attach a file.");
+    say(mode == FileMode::Mention ? "Wait until the agent is ready to link a file."
+                                  : "Wait until the agent is ready to attach a file.");
     return false;
   }
   const std::filesystem::path path(file);
-  auto attachment = prepare_attachment(active_session().cwd(), path, active_session().supports_images());
+  const bool embed_image = mode == FileMode::Attachment && active_session().supports_images();
+  auto attachment = prepare_attachment(active_session().cwd(), path, embed_image);
   if (!attachment) {
     say(attachment.error());
     return false;
@@ -130,8 +132,9 @@ bool Tui::attach(std::string_view file) {
       return false;
     }
   }
+  const auto notice = mode == FileMode::Mention ? "Linked " : "Queued ";
   active_view().attachments.push_back(std::move(*attachment));
-  say("Queued " + path.filename().string());
+  say(notice + path.filename().string());
   return true;
 }
 
@@ -248,7 +251,7 @@ void Tui::run_local_command(std::string_view command, std::string_view argument)
     if (argument.empty()) {
       say("Use M-x attach PATH to attach a file to the next prompt.");
     } else {
-      attach(argument);
+      queue_file(argument, FileMode::Attachment);
     }
   } else if (command == "detach") {
     active_view().attachments.clear();
@@ -312,11 +315,11 @@ void Tui::open_palette(std::string query, PaletteMode mode) {
   palette_mode_ = mode;
   palette_placeholder_ = mode == PaletteMode::Commands ? "Local command" : "";
   palette_open_ = true;
-  if (mode == PaletteMode::Attachment) update_attachment_matches();
+  if (mode == PaletteMode::FileMention) update_mention_matches();
 }
 
-void Tui::update_attachment_matches() {
-  attachment_matches_ = complete_attachment_path(active_session().cwd(), palette_query_);
+void Tui::update_mention_matches() {
+  mention_matches_ = complete_attachment_path(active_session().cwd(), palette_query_);
   palette_selected_ = 0;
 }
 
@@ -356,9 +359,9 @@ void Tui::handle_palette(Event event) {
   }
   const bool selecting =
       event == Event::ArrowUp || event == Event::CtrlP || event == Event::ArrowDown || event == Event::CtrlN;
-  if (palette_mode_ == PaletteMode::Attachment) {
+  if (palette_mode_ == PaletteMode::FileMention) {
     if (event == Event::Return) {
-      if (!palette_query_.empty() && attach(palette_query_)) palette_open_ = false;
+      if (!palette_query_.empty() && queue_file(palette_query_, FileMode::Mention)) palette_open_ = false;
       return;
     }
     if (palette_query_.empty() && event == Event::Character('@')) {
@@ -367,13 +370,13 @@ void Tui::handle_palette(Event event) {
       return;
     }
     if (selecting || event == Event::Tab) {
-      if (attachment_matches_.empty()) return;
+      if (mention_matches_.empty()) return;
       if (selecting) {
-        palette_selected_ = move_selection(event, palette_selected_, static_cast<int>(attachment_matches_.size()), 1);
+        palette_selected_ = move_selection(event, palette_selected_, static_cast<int>(mention_matches_.size()), 1);
       } else {
-        palette_query_ = attachment_matches_[palette_selected_];
+        palette_query_ = mention_matches_[palette_selected_];
         palette_cursor_ = static_cast<int>(palette_query_.size());
-        update_attachment_matches();
+        update_mention_matches();
       }
       return;
     }
@@ -414,8 +417,8 @@ void Tui::handle_palette(Event event) {
   if (event == Event::CtrlD) event = Event::Delete;
   palette_input_->OnEvent(event);
   if (palette_query_ != previous) {
-    if (palette_mode_ == PaletteMode::Attachment) {
-      update_attachment_matches();
+    if (palette_mode_ == PaletteMode::FileMention) {
+      update_mention_matches();
     } else {
       palette_selected_ = 0;
     }

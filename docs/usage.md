@@ -150,22 +150,22 @@ Backspace to edit the query, and press `C-r` again for an older match. Enter
 or Tab puts the match in the draft. Escape, `C-g`, or `C-c` restores the original
 draft and cursor.
 
-### Attach files
+### Mention or attach files
 
 Type `@` at the start of the prompt or after whitespace. Type part of a path
 to filter the suggestions, use Up or Down to select one, and press Tab to
 complete it. Completing a directory adds `/` and lists its contents. Enter
-queues the selected file and returns to your draft. Escape cancels, and
-`@@` inserts a literal `@`.
+queues the selected file as an ACP resource link for the next prompt and
+returns to your draft. This sends the file URI and name for every file type,
+including images. Escape cancels, and `@@` inserts a literal `@`.
 
-You can also run `M-x attach PATH`. Enter paths as written, including spaces.
-Relative paths use the session's working directory. `M-x detach` clears the
-queued files.
+Run `M-x attach PATH` to embed a PNG, JPEG, GIF, or WebP image when the agent
+supports image prompts. Other files are sent as resource links. Enter paths
+as written, including spaces. Relative paths use the session's working
+directory. `M-x detach` clears queued file links and attachments.
 
-Mitten sends files as resource links. If the agent supports image prompts,
-Mitten embeds PNG, JPEG, GIF, and WebP files up to 4 MiB each. Total base64
-image data can be up to 6 MiB, and the complete JSON-RPC message must fit
-within 8 MiB.
+Embedded images may be up to 4 MiB each, with up to 6 MiB of total base64
+image data. The complete JSON-RPC message must fit within 8 MiB.
 
 ### Insert prompt snippets
 

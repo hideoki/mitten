@@ -535,7 +535,7 @@ TEST_F(AcpV2, SupportsResourceLinksWithoutImageCapability) {
   error_reply(-32602, "Resource unavailable");
   const auto events = client.take_events();
   ASSERT_EQ(events.size(), 1);
-  EXPECT_TRUE(std::get<Message>(events[0]).text.ends_with("[Attached: notes.txt]"));
+  EXPECT_TRUE(std::get<Message>(events[0]).text.ends_with("[Linked: notes.txt]"));
 }
 
 TEST_F(AcpV2, SendsImagesOnlyWhenAdvertised) {

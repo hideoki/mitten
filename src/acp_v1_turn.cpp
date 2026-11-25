@@ -120,7 +120,8 @@ bool Session::submit(std::string prompt, std::span<const Content> attachments) {
   for (const auto& attachment : attachments) params.prompt.push_back(attachment);
   for (const auto& attachment : attachments) {
     if (!prompt.empty()) prompt += '\n';
-    prompt += "[Attached: " + attachment.name.value_or(attachment.mime_type.value_or(attachment.type)) + "]";
+    prompt += attachment.type == "resource_link" ? "[Linked: " : "[Attached: ";
+    prompt += attachment.name.value_or(attachment.mime_type.value_or(attachment.type)) + "]";
   }
   if (use_v2()) {
     return submit_v2(std::move(params.prompt), std::move(prompt));

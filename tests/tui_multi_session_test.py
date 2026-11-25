@@ -393,7 +393,7 @@ def shared_tui(executable):
             tty.send(b"@")
             tty.wait("data with spaces.txt")
             tty.send(b"data\t\r")
-            tty.wait("Queued data with spaces.txt")
+            tty.wait("Linked data with spaces.txt")
             tty.send(b"B draft with spaces")
             tty.wait("B draft with spaces")
 

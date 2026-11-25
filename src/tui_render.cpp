@@ -284,17 +284,17 @@ Element Tui::render() {
   const bool modal = closing || choosing_buffer || permission || url || editor || auth_review || session_browser_ ||
                      active_view().config_browser || active_view().tool_browser || active_view().link_browser || help_view_;
   const bool palette = palette_open_ && !modal;
-  const bool attach = palette && palette_mode_ == PaletteMode::Attachment;
-  const auto matches = modal || attach || active_view().prompt_history.searching() ? std::vector<CommandSuggestion>{}
-                       : palette                                                   ? local_suggestions()
-                                                                                   : agent_suggestions();
+  const bool mention = palette && palette_mode_ == PaletteMode::FileMention;
+  const auto matches = modal || mention || active_view().prompt_history.searching() ? std::vector<CommandSuggestion>{}
+                       : palette                                                    ? local_suggestions()
+                                                                                    : agent_suggestions();
   const int draft_height =
       std::clamp(static_cast<int>(std::ranges::count(draft_, '\n')) + 1, 1, std::clamp(lines / 4, 1, 5));
   const auto hint = view_hint(palette);
   const int input_height = modal || lines < 3 ? 0 : palette ? 1 : draft_height;
   const int hint_height = !hint.empty() && lines > input_height + 2 ? 1 : 0;
   const int divider_height = input_height > 0 && lines > input_height + hint_height + 2 ? 1 : 0;
-  const int match_count = attach                       ? static_cast<int>(attachment_matches_.size())
+  const int match_count = mention                      ? static_cast<int>(mention_matches_.size())
                           : palette && matches.empty() ? 1
                                                        : static_cast<int>(matches.size());
   const int matches_height = std::min(
@@ -319,10 +319,10 @@ Element Tui::render() {
   }
   if (divider_height) layout.push_back(separator());
   if (hint_height) layout.push_back(text(fit_head(hint, width)) | color(MUTED));
-  if (attach && input_height) {
+  if (mention && input_height) {
     if (matches_height > 0) {
       std::vector<Row> rows;
-      for (const auto& match : attachment_matches_) {
+      for (const auto& match : mention_matches_) {
         rows.push_back({fit_tail(display_text(match, false), width), MUTED});
       }
       layout.push_back(render_menu(rows, matches_height, palette_selected_));
@@ -447,8 +447,8 @@ std::string Tui::view_hint(bool palette) {
     return std::format("{} close · Tab {} · ↑/↓ scroll", escape,
                        help_view_->agent_commands ? "local help" : "agent commands");
   }
-  if (palette && palette_mode_ == PaletteMode::Attachment) {
-    return "↑/↓ select · Tab complete · Enter attach · Esc cancel · @@ insert @";
+  if (palette && palette_mode_ == PaletteMode::FileMention) {
+    return "↑/↓ select · Tab complete · Enter link · Esc cancel · @@ insert @";
   }
   if (palette) return "↑/↓ select · Tab complete · Enter run · Esc close";
   if (active_view().transcript.selecting_details())
@@ -474,7 +474,10 @@ std::string Tui::view_hint(bool palette) {
   if (const auto& work = active_session().background(); work && !work->empty()) {
     append(std::format("{} background · M-x background", work->size()));
   }
-  if (!active_view().attachments.empty()) append(std::format("{} attached", active_view().attachments.size()));
+  const auto& files = active_view().attachments;
+  const auto links = std::ranges::count(files, "resource_link", &acp_v1::Content::type);
+  if (links > 0) append(std::format("{} linked", links));
+  if (const auto images = std::ssize(files) - links; images > 0) append(std::format("{} attached", images));
   if (const auto mode = config_label(active_session().config_options(), "mode"); !mode.empty()) append("Mode " + mode);
   if (!active_view().transcript.following()) append("M-> follow new output");
   return hint;

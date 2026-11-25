@@ -484,7 +484,7 @@ bool Tui::handle(Event event) {
   }
   if (event == Event::Character('@') && active_session().can_submit() &&
       (cursor_ == 0 || std::string_view(" \t\r\n").contains(draft_[cursor_ - 1]))) {
-    open_palette({}, PaletteMode::Attachment);
+    open_palette({}, PaletteMode::FileMention);
     return true;
   }
   if (event == Event::Return) {
