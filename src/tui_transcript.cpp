@@ -303,7 +303,7 @@ void Transcript::toggle_details(std::size_t entry) {
   invalidate(entry);
 }
 
-TranscriptLinks Transcript::file_links() const {
+TranscriptLinks Transcript::links() const {
   TranscriptLinks result;
   const auto is_reply = [](const auto& event) {
     const auto* message = std::get_if<Message>(&event);
@@ -330,14 +330,14 @@ TranscriptLinks Transcript::file_links() const {
   for (std::size_t index = 0; index < content_.entries().size(); ++index) {
     const auto* message = std::get_if<Message>(&content_.entries()[index]);
     if (!message || (message->role != Message::Role::Agent && message->role != Message::Role::User)) continue;
-    auto links = markdown_file_links(message->text);
+    auto links = markdown_links(message->text);
     if (index == reply) {
       result.reply_start = result.entries.size();
       result.reply_count = links.size();
       if (!links.empty() && index < row_offsets_.size()) {
         const auto start = heading_row(index);
         if (top > start) {
-          const auto visible = std::ranges::partition_point(links, [&](const MarkdownFileLink& link) {
+          const auto visible = std::ranges::partition_point(links, [&](const MarkdownLink& link) {
             std::vector<Row> prefix;
             wrap(prefix, std::string_view(message->text).substr(0, link.offset + 1), width_, Color::Default, false,
                  REPLY_PREFIX);

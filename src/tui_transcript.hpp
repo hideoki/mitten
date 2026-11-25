@@ -14,7 +14,7 @@ std::string_view activity_label(acp_v1::ActivityKind kind);
 std::string activity_status(const acp_v1::ToolCall& tool);
 
 struct TranscriptLinks {
-  std::vector<MarkdownFileLink> entries;
+  std::vector<MarkdownLink> entries;
   std::size_t reply_start = 0;
   std::size_t reply_count = 0;
   int selected = 0;
@@ -37,7 +37,7 @@ public:
   bool toggle_details_at(int x, int y);
   std::vector<acp_v1::ActivityId> tools() const { return content_.tools(); }
   const acp_v1::ToolCall* tool(const acp_v1::ActivityId& id) const { return content_.tool(id); }
-  TranscriptLinks file_links() const;
+  TranscriptLinks links() const;
   ftxui::Element render(int width, int height, bool working = false);
 
 private:

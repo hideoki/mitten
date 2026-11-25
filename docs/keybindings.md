@@ -35,7 +35,7 @@ Word cuts use the same word boundaries as M-b and M-f.
 | Open session settings | C-x c |
 | Cycle the agent's session modes | Shift-Tab |
 | Open the agent's model picker | M-p |
-| Browse Markdown file links | C-x l |
+| Browse Markdown links | C-x l |
 | Select a conversation heading | C-x t, then Up or Down |
 | Toggle the selected heading | Enter or Space |
 | Scroll the conversation | M-v, C-v, Page Up, Page Down, or mouse wheel |

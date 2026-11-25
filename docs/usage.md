@@ -238,18 +238,19 @@ work. Run `M-x background` to inspect it. Press `x` on an item if the agent
 allows you to stop it. Mitten updates its state from the agent's reports.
 V2 terminal output is plain text, with up to 256 KiB retained per terminal.
 
-### Open linked files
+### Open Markdown links
 
-Press `C-x l` or run `M-x links` to browse local Markdown links from the reply
+Press `C-x l` or run `M-x links` to browse Markdown links from the reply
 at the current scroll position. Tab switches between that reply and the
 whole conversation. Use Up or Down to select a link, then Enter to open it.
-The picker keeps the selection when the pager exits. Escape returns to
-the conversation and draft.
+HTTP and HTTPS links open in the browser using `open-url-cmnd`. Local file
+links open in the pager. The picker keeps the selection after opening a link.
+Escape returns to the conversation and draft.
 
 Relative paths resolve from the session's working directory. Links may use
 local `file://` URLs or paths such as `src/main.cpp:42` and `src/main.cpp#L42`.
 With `less`, Mitten opens the file at the specified line.
-[Configure the pager](configuration.md#external-commands).
+[Configure the pager or browser opener](configuration.md#external-commands).
 
 ## Respond to the agent
 

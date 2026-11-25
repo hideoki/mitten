@@ -442,7 +442,7 @@ std::string Tui::view_hint(bool palette) {
     const auto keys = browser.details ? "PgUp/PgDn scroll" : "↑/↓ select · Enter inspect";
     return std::format("{} · {} {}{}", keys, escape, browser.details ? "back" : "close", stoppable ? " · x stop" : "");
   }
-  if (active_view().link_browser) return "↑/↓ select · Enter open in pager · Tab scope · Esc back";
+  if (active_view().link_browser) return "↑/↓ select · Enter open link · Tab scope · Esc back";
   if (help_view_) {
     return std::format("{} close · Tab {} · ↑/↓ scroll", escape,
                        help_view_->agent_commands ? "local help" : "agent commands");

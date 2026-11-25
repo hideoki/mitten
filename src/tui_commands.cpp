@@ -224,7 +224,7 @@ void Tui::run_local_command(std::string_view command, std::string_view argument)
   } else if (command == "toggle-details") {
     if (!active_view().transcript.select_details()) binding_notice_ = "No expandable headings";
   } else if (command == "links") {
-    active_view().link_browser = LinkBrowser{.links = active_view().transcript.file_links()};
+    active_view().link_browser = LinkBrowser{.links = active_view().transcript.links()};
   } else if (command == "plan") {
     std::string summary;
     for (const auto& plan : active_session().plans()) {

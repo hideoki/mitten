@@ -10,6 +10,9 @@ sys.dont_write_bytecode = True
 from tui_spinner_test import get_output, set_size, wait_for_file
 
 
+WEB_URL = "https://example.test/docs?q=a%20b&view=full#usage"
+
+
 def agent():
     def send(message):
         print(json.dumps({"jsonrpc": "2.0", **message}))
@@ -23,7 +26,8 @@ def agent():
             },
         })
 
-    show_link = os.environ["MITTEN_TEST_EXTERNAL"] == "pager"
+    mode = os.environ["MITTEN_TEST_EXTERNAL"]
+    show_link = mode in ("pager", "browser")
     for line in sys.stdin:
         request = json.loads(line)
         method = request["method"]
@@ -34,7 +38,10 @@ def agent():
         elif show_link:
             assert method == "session/prompt", method
             Path("fixture.txt").touch()
-            chunk("agent_message_chunk", "Open [fixture](fixture.txt).")
+            text = "Open [fixture](fixture.txt)."
+            if mode == "browser":
+                text += f" See [browser docs]({WEB_URL})."
+            chunk("agent_message_chunk", text)
             result = {"stopReason": "end_turn"}
             show_link = False
         else:
@@ -51,6 +58,10 @@ def agent():
 
 
 def external(mode, file):
+    if mode == "browser":
+        assert file == WEB_URL, file
+        Path("browser-open").touch()
+        return
     Path("external-open").touch()
     wait_for_file("agent-finished")
     if mode == "editor":
@@ -64,7 +75,8 @@ def test(executable, mode):
         config = Path(directory, "mitten")
         config.mkdir()
         argv = json.dumps([sys.executable, __file__, "--external", mode])
-        (config / "config.yml").write_text(f"{mode}: {argv}\n", encoding="utf-8")
+        key = "open-url-cmnd" if mode == "browser" else mode
+        (config / "config.yml").write_text(f"{key}: {argv}\n", encoding="utf-8")
         child, fd = pty.fork()
         if child == 0:
             os.chdir(directory)
@@ -74,23 +86,32 @@ def test(executable, mode):
             os.execve(executable, command, env)
         try:
             get_output(fd, 4, b"Ready")
-            if mode == "pager":
+            if mode in ("pager", "browser"):
                 os.write(fd, b"show link\r")
                 get_output(fd, 4, b"Open [fixture](fixture.txt).")
-            os.write(fd, b"probe\r")
-            get_output(fd, 4, b"Running")
-            if mode == "editor":
-                os.write(fd, b"\x18\x05")
-                output = get_output(fd, 7, b"Edited while streaming")
-                assert b"Stream finished" in output, output
-            else:
+            if mode == "browser":
                 os.write(fd, b"\x18l")
-                get_output(fd, 4, b"fixture.txt")
-                os.write(fd, b"\r")
-                get_output(fd, 7, b"Ready")
+                get_output(fd, 4, WEB_URL.encode())
+                assert not Path(directory, "browser-open").exists()
+                os.write(fd, b"\x1b[B\r")
+                wait_for_file(Path(directory, "browser-open"))
                 os.write(fd, b"\x07")
-                output = get_output(fd, 4, b"Stream finished")
-            assert b"Ready" in output and b"Disconnected" not in output, output
+                get_output(fd, 4, b"Open [fixture](fixture.txt).")
+            else:
+                os.write(fd, b"probe\r")
+                get_output(fd, 4, b"Running")
+                if mode == "editor":
+                    os.write(fd, b"\x18\x05")
+                    output = get_output(fd, 7, b"Edited while streaming")
+                    assert b"Stream finished" in output, output
+                else:
+                    os.write(fd, b"\x18l")
+                    get_output(fd, 4, b"fixture.txt")
+                    os.write(fd, b"\r")
+                    get_output(fd, 7, b"Ready")
+                    os.write(fd, b"\x07")
+                    output = get_output(fd, 4, b"Stream finished")
+                assert b"Ready" in output and b"Disconnected" not in output, output
             os.write(fd, b"\x18\x03")
             get_output(fd, 4, b"\x1b[?1049l")
         except BaseException:

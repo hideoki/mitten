@@ -67,8 +67,8 @@ private:
     int selected = links.selected;
     std::string error{};
 
-    std::span<const MarkdownFileLink> choices() const {
-      const std::span<const MarkdownFileLink> entries(links.entries);
+    std::span<const MarkdownLink> choices() const {
+      const std::span<const MarkdownLink> entries(links.entries);
       return all ? entries : entries.subspan(links.reply_start, links.reply_count);
     }
   };

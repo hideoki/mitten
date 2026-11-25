@@ -117,7 +117,7 @@ if(Python3_Interpreter_FOUND)
         endforeach()
     endforeach()
 
-    foreach(mode IN ITEMS editor pager)
+    foreach(mode IN ITEMS editor pager browser)
         add_test(NAME Mitten.ExternalTerminal.${mode}
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_external_terminal_test.py"
                 "$<TARGET_FILE:mitten>" "${mode}"

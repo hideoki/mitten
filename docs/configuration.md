@@ -15,7 +15,7 @@ contains `spinner-type: braille`. Restart Mitten to apply these settings.
 | --- | --- |
 | `spinner-type` | `braille` (default), `line` (ASCII), or `circle` (rotating half-filled circles). Mitten reports invalid values and uses the default. |
 | `acp-version` | `1` (default) or `2` (preview). `--acp-version 1`, `--acp-version 2`, or `--acp-v2` overrides the file for a single launch. |
-| `editor`, `pager`, `open-url-cmnd` | Executables for editing drafts, opening local files, and opening agent URLs. See [External commands](#external-commands). |
+| `editor`, `pager`, `open-url-cmnd` | Executables for editing drafts, opening local files, and opening URLs. See [External commands](#external-commands). |
 
 ### External commands
 

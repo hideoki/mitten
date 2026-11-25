@@ -78,6 +78,7 @@ add_library(mitten_core STATIC
     src/agent_config.cpp
     src/agent_connection.cpp
     src/elicitation.cpp
+    src/http_url.cpp
     src/interactive_command.cpp
     src/json_rpc.cpp
     src/keybindings.cpp
@@ -99,6 +100,7 @@ target_link_libraries(mitten_core PUBLIC glaze::glaze Threads::Threads)
 target_compile_definitions(mitten_core PRIVATE MITTEN_VERSION="${PROJECT_VERSION}")
 
 add_executable(${PROJECT_NAME}
+    src/browser.cpp
     src/main.cpp
     src/tui.cpp
     src/tui_catalog.cpp
