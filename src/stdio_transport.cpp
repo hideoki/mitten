@@ -8,6 +8,10 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#if defined(__APPLE__)
+#include <sys/acl.h>
+#endif
+
 #include <array>
 #include <cerrno>
 #include <chrono>
@@ -46,6 +50,23 @@ public:
 private:
   int fd_;
 };
+
+#if defined(__APPLE__)
+void check_protocol_log_acl(int fd, const std::string& path) {
+  const auto acl = acl_get_fd_np(fd, ACL_TYPE_EXTENDED);
+  if (acl == nullptr) {
+    const int error = errno;
+    if (error != ENOENT && error != ENOTSUP) check_error(error, "Inspect protocol log ACL " + path);
+    return;
+  }
+  acl_entry_t entry;
+  const bool has_entries = acl_get_entry(acl, ACL_FIRST_ENTRY, &entry) == 0;
+  acl_free(acl);
+  if (has_entries) {
+    check_error(EACCES, "Unsafe protocol log " + path + ". Use a file without an extended ACL (chmod -N)");
+  }
+}
+#endif
 
 void log_frame(int fd, std::string_view prefix, std::string_view direction, std::string_view frame) {
   if (fd == -1 || frame.empty()) return;
@@ -276,6 +297,9 @@ void StdioTransport::run(std::stop_token stop, AgentCommand command, const std::
       check_error(EACCES, "Unsafe protocol log " + protocol_log_path +
                               ". Use a file you own with owner-only permissions (chmod 600)");
     }
+#if defined(__APPLE__)
+    check_protocol_log_acl(fd, protocol_log_path);
+#endif
   }
 
   Pipe input;

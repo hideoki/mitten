@@ -3,6 +3,10 @@
 #include <gtest/gtest.h>
 #include <sys/stat.h>
 
+#if defined(__APPLE__)
+#include <sys/acl.h>
+#endif
+
 #include <atomic>
 #include <chrono>
 #include <cstdlib>
@@ -195,6 +199,25 @@ TEST_F(ProtocolLog, RefusesUnsafeExistingLogBeforeSpawningTheAgent) {
     EXPECT_EQ(info.st_mode & 0777, mode);
   }
 }
+
+#if defined(__APPLE__)
+TEST_F(ProtocolLog, RefusesAnExtendedAclEvenWithOwnerOnlyMode) {
+  const auto path = directory / "extended.log";
+  std::ofstream(path) << "Existing contents\n";
+  ASSERT_EQ(chmod(path.c_str(), 0600), 0);
+  const auto acl = acl_from_text("!#acl 1\ngroup:ABCDEFAB-CDEF-ABCD-EFAB-CDEF0000000C:everyone:12:allow:read\n");
+  ASSERT_NE(acl, nullptr);
+  const int set = acl_set_file(path.c_str(), ACL_TYPE_EXTENDED, acl);
+  acl_free(acl);
+  ASSERT_EQ(set, 0);
+  struct stat info{};
+  ASSERT_EQ(stat(path.c_str(), &info), 0);
+  ASSERT_EQ(info.st_mode & 0777, 0600);
+
+  StdioTransport transport({.argv = {"/bin/cat"}}, [] {}, path.string());
+  EXPECT_TRUE(collect(transport, 0, true).disconnect_reason.contains("Unsafe protocol log"));
+}
+#endif
 
 TEST_F(ProtocolLog, ReportsAnUnwritablePathBeforeSpawningTheAgent) {
   const auto path = directory / "missing" / "protocol.log";
