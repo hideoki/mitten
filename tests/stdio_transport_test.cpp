@@ -177,6 +177,25 @@ TEST_F(ProtocolLog, AppendsCompleteFramesInBothDirectionsAcrossConnections) {
   EXPECT_TRUE(contents() == exchange + "<- invalid JSON\n");
 }
 
+TEST_F(ProtocolLog, RefusesUnsafeExistingLogBeforeSpawningTheAgent) {
+  const auto path = directory / "existing.log";
+  const auto started = directory / "started";
+  std::ofstream(path) << "Existing contents\n";
+  for (const auto mode : {0640, 0604}) {
+    ASSERT_EQ(chmod(path.c_str(), mode), 0);
+    StdioTransport transport({.argv = {"/bin/sh", "-c", R"(touch "$1"; printf 'sensitive\n')", "sh", started.string()}},
+                             [] {}, path.string());
+    const auto batch = collect(transport, 0, true);
+    EXPECT_TRUE(batch.disconnect_reason.contains("Unsafe protocol log"));
+    EXPECT_FALSE(std::filesystem::exists(started));
+    std::ifstream input(path);
+    EXPECT_EQ(std::string(std::istreambuf_iterator<char>(input), {}), "Existing contents\n");
+    struct stat info{};
+    ASSERT_EQ(stat(path.c_str(), &info), 0);
+    EXPECT_EQ(info.st_mode & 0777, mode);
+  }
+}
+
 TEST_F(ProtocolLog, ReportsAnUnwritablePathBeforeSpawningTheAgent) {
   const auto path = directory / "missing" / "protocol.log";
   const auto started = directory / "started";

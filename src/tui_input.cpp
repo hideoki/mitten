@@ -84,11 +84,70 @@ void Tui::insert_draft(std::string_view text) {
   cursor_ += static_cast<int>(text.size());
 }
 
-void Tui::kill_draft(std::size_t begin, std::size_t end) {
+ftxui::InputOption Tui::text_input_options(int& cursor, bool multiline) {
+  auto options = InputOption::Default();
+  options.cursor_position = &cursor;
+  options.multiline = multiline;
+  options.transform = [](InputState state) {
+    if (state.is_placeholder) state.element |= dim;
+    if (state.hovered && !state.focused) state.element |= underlined;
+    return state.element;
+  };
+  return options;
+}
+
+void Tui::kill_text(TextInput input, std::size_t begin, std::size_t end) {
   if (begin == end) return;
-  kill_buffer_ = draft_.substr(begin, end - begin);
-  draft_.erase(begin, end - begin);
-  cursor_ = static_cast<int>(begin);
+  kill_buffer_ = input.text.substr(begin, end - begin);
+  input.text.erase(begin, end - begin);
+  input.cursor = static_cast<int>(begin);
+}
+
+bool Tui::handle_text_editing(const Event& event, TextInput input) {
+  if (event == Event::CtrlA || event == Event::CtrlE || event == Event::CtrlK) {
+    const auto position = static_cast<std::size_t>(input.cursor);
+    const auto newline = input.text.find('\n', position);
+    const auto end = std::min(input.text.size(), newline);
+    if (event == Event::CtrlA) {
+      input.cursor = static_cast<int>(line_start(input.text, position));
+    } else if (event == Event::CtrlE) {
+      input.cursor = static_cast<int>(end);
+    } else {
+      kill_text(input, position, end + (end == position && newline != std::string::npos ? 1 : 0));
+    }
+    return true;
+  }
+  if (event == Event::CtrlY) {
+    auto text = kill_buffer_;
+    if (!input.multiline) std::ranges::replace_if(text, [](char ch) { return ch == '\r' || ch == '\n'; }, ' ');
+    input.text.insert(static_cast<std::size_t>(input.cursor), text);
+    input.cursor += static_cast<int>(text.size());
+    return true;
+  }
+  if (event == Event::CtrlB) return input.component->OnEvent(Event::ArrowLeft);
+  if (event == Event::CtrlF) return input.component->OnEvent(Event::ArrowRight);
+  if (event == Event::AltB) return input.component->OnEvent(Event::ArrowLeftCtrl);
+  if (event == Event::AltF) return input.component->OnEvent(Event::ArrowRightCtrl);
+  if (event == Event::CtrlH) return input.component->OnEvent(Event::Backspace);
+  if (event == Event::CtrlD) return input.component->OnEvent(Event::Delete);
+  return false;
+}
+
+void Tui::run_text_binding(std::string_view action, TextInput input) {
+  const auto position = static_cast<std::size_t>(input.cursor);
+  const auto before = input.text.size();
+  if (action == KILL_LINE_START_BINDING) {
+    kill_text(input, line_start(input.text, position), position);
+  } else if (action == KILL_WORD_BACKWARD_BINDING) {
+    input.component->OnEvent(Event::ArrowLeftCtrl);
+    kill_text(input, static_cast<std::size_t>(input.cursor), position);
+  } else if (action == KILL_WORD_FORWARD_BINDING) {
+    kill_text(input, position, forward_word_end(input.text, position));
+  }
+  if (&input.text == &palette_query_ && input.text.size() != before) {
+    palette_selected_ = 0;
+    if (palette_mode_ == PaletteMode::Attachment) update_attachment_matches();
+  }
 }
 
 void Tui::move_choice(int step) {
@@ -263,31 +322,33 @@ void Tui::handle_history_search(const Event& event) {
 }
 
 void Tui::run_prompt_binding(std::string_view action) {
-  const auto position = static_cast<std::size_t>(cursor_);
   if (action == HISTORY_SEARCH_BINDING) {
     if (!active_view().prompt_history.search_previous(draft_, cursor_)) binding_notice_ = "No sent prompts to search";
-  } else if (action == KILL_LINE_START_BINDING) {
-    kill_draft(line_start(draft_, position), position);
-  } else if (action == KILL_WORD_BACKWARD_BINDING) {
-    input_->OnEvent(Event::ArrowLeftCtrl);
-    kill_draft(static_cast<std::size_t>(cursor_), position);
-  } else if (action == KILL_WORD_FORWARD_BINDING) {
-    kill_draft(position, forward_word_end(draft_, position));
   } else if (action == CYCLE_MODE_BINDING || action == SELECT_MODEL_BINDING) {
     handle_agent_setting_shortcut(action == CYCLE_MODE_BINDING);
   }
 }
 
-bool Tui::handle_keybinding(Event& event, bool local_allowed, bool escape_allowed, bool prompt_allowed) {
+bool Tui::handle_keybinding(Event& event, bool local_allowed, bool escape_allowed, bool prompt_allowed,
+                            const std::optional<TextInput>& text_input) {
   if (event.is_mouse() || event.is_cursor_position() || event.is_cursor_shape()) return false;
   const auto stroke = keybinding_stroke(event);
-  const auto available = [this, local_allowed, escape_allowed, prompt_allowed](const auto& binding) {
+  const auto text_binding = [](std::string_view action) {
+    return action == KILL_LINE_START_BINDING || action == KILL_WORD_BACKWARD_BINDING ||
+           action == KILL_WORD_FORWARD_BINDING;
+  };
+  const auto available = [&](const auto& binding) {
     const auto& [sequence, command] = binding;
     if (sequence == TURN_CANCEL_SEQUENCE && command == "cancel") {
       return (local_allowed || active_session().permission()) && active_session().can_cancel();
     }
     if (command == REDRAW_BINDING || command == "switch-session" || command == "sessions") return true;
     if (command == "close-session" && buffer_picker_) return true;
+    if (command == CATALOG_SEARCH_BINDING) return catalog_search_available();
+    if (command == CATALOG_DELETE_BINDING) {
+      return !showing_buffer_picker() && catalog_search_available() && session_browser_->can_delete();
+    }
+    if (text_binding(command)) return text_input.has_value();
     if (command == HISTORY_SEARCH_BINDING) return prompt_allowed;
     if (std::ranges::contains(CONTEXT_BINDINGS, command, &ContextBinding::action)) {
       return prompt_allowed && !active_view().prompt_history.searching();
@@ -308,7 +369,11 @@ bool Tui::handle_keybinding(Event& event, bool local_allowed, bool escape_allowe
       return false;
     }
     const auto command = std::ranges::find(LOCAL_COMMANDS, binding->second, &CommandSuggestion::name);
-    if (command == LOCAL_COMMANDS.end()) {
+    if (text_binding(binding->second)) {
+      run_text_binding(binding->second, *text_input);
+    } else if (binding->second == CATALOG_SEARCH_BINDING || binding->second == CATALOG_DELETE_BINDING) {
+      run_catalog_binding(binding->second);
+    } else if (command == LOCAL_COMMANDS.end()) {
       run_prompt_binding(binding->second);
     } else if (command->accepts_argument) {
       open_palette(binding->second + " ");
@@ -371,7 +436,19 @@ bool Tui::handle(Event event) {
   const bool searching = active_view().prompt_history.searching();
   const bool escape_allowed = modal || palette_open_ || searching || active_view().transcript.selecting_details() ||
                               (active_view().welcome && active_view().welcome->selected);
-  if (handle_keybinding(event, !modal && !palette_open_ && !searching, escape_allowed, prompt)) return true;
+  std::optional<TextInput> text_input;
+  const bool choosing_buffer = close_confirmation_ || showing_buffer_picker();
+  if (editor && editor->mode == FormEditor::Mode::Text && !choosing_buffer && !permission && !url) {
+    text_input.emplace(editor->text, editor->cursor, editor->input);
+  } else if (catalog_search_available() && catalog_filter_->search) {
+    auto& search = *catalog_filter_->search;
+    text_input.emplace(search.text, search.cursor, search.input);
+  } else if (palette_open_ && !modal) {
+    text_input.emplace(palette_query_, palette_cursor_, palette_input_);
+  } else if (prompt && !searching) {
+    text_input.emplace(draft_, cursor_, input_, true);
+  }
+  if (handle_keybinding(event, !modal && !palette_open_ && !searching, escape_allowed, prompt, text_input)) return true;
   if (handle_buffers(event)) return true;
   if (!session_browser_ && !buffer_picker_) {
     if (palette_open_ && palette_mode_ == PaletteMode::Recovery) {
@@ -529,32 +606,9 @@ bool Tui::handle(Event event) {
     insert_draft("\n");
     return true;
   }
-  if (event == Event::CtrlA || event == Event::CtrlE || event == Event::CtrlK) {
-    const auto position = static_cast<std::size_t>(cursor_);
-    const auto newline = draft_.find('\n', position);
-    const auto end = std::min(draft_.size(), newline);
-    if (event == Event::CtrlA) {
-      cursor_ = static_cast<int>(line_start(draft_, position));
-    } else if (event == Event::CtrlE) {
-      cursor_ = static_cast<int>(end);
-    } else {
-      kill_draft(position, end + (end == position && newline != std::string::npos ? 1 : 0));
-    }
-    return true;
-  }
-  if (event == Event::CtrlY) {
-    insert_draft(kill_buffer_);
-    return true;
-  }
-  if (event == Event::CtrlB) return input_->OnEvent(Event::ArrowLeft);
-  if (event == Event::CtrlF) return input_->OnEvent(Event::ArrowRight);
   if (event == Event::CtrlP) return active_view().prompt_history.previous(draft_, cursor_) || input_->OnEvent(Event::ArrowUp);
   if (event == Event::CtrlN) return active_view().prompt_history.next(draft_, cursor_) || input_->OnEvent(Event::ArrowDown);
-  if (event == Event::AltB) return input_->OnEvent(Event::ArrowLeftCtrl);
-  if (event == Event::AltF) return input_->OnEvent(Event::ArrowRightCtrl);
-  if (event == Event::CtrlH) return input_->OnEvent(Event::Backspace);
-  if (event == Event::CtrlD) return input_->OnEvent(Event::Delete);
-  return false;
+  return handle_text_editing(event, {draft_, cursor_, input_, true});
 }
 
 }  // namespace mitten::tui

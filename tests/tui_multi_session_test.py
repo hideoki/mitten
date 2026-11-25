@@ -67,6 +67,7 @@ def agent():
     catalog_url = None
     catalog_question = None
     catalog_signed_in = False
+    removed_sessions = set()
     delayed_close = None
     received = b""
 
@@ -114,7 +115,7 @@ def agent():
                 update(session, "replay_complete")
                 update(session, "state_update", state="idle")
         reply(request, {"sessionId": session})
-        update(session, "session_info_update", title=titles[session])
+        update(session, "session_info_update", title=titles.get(session, session))
 
     while True:
         readable = select.select([0], [], [], 0.02)[0]
@@ -141,12 +142,13 @@ def agent():
                         catalog_signed_in = True
                     elif request["id"] == "catalog-url":
                         assert catalog_url and request["result"] == {"action": "cancel"}, request
-                        reply(catalog_url, {"sessions": [{"sessionId": "C", "cwd": str(root / SAVED),
+                        cwd = catalog_url["params"].get("cwd", str(root / SAVED))
+                        reply(catalog_url, {"sessions": [{"sessionId": "C", "cwd": cwd,
                                                            "title": "Signed-in catalog entry"}]})
                         catalog_url = None
                     elif request["id"] == "catalog-over-turn":
                         assert catalog_question and request["result"] == {"action": "accept", "content": {}}, request
-                        reply(catalog_question, {"sessions": [{"sessionId": "C", "cwd": str(root / SAVED),
+                        reply(catalog_question, {"sessions": [{"sessionId": "C", "cwd": catalog_question["params"]["cwd"],
                                                                 "title": "Catalog after answer"}]})
                         catalog_question = None
                 elif method == "initialize":
@@ -157,10 +159,13 @@ def agent():
                                                         "sessionCapabilities": {"list": {}, "close": {}}}}
                         if (root / "catalog-auth").exists():
                             result["authMethods"] = [{"name": "Fixture sign-in", "id": "login"}]
+                        if (root / "catalog-search").exists():
+                            result["agentCapabilities"]["sessionCapabilities"]["delete"] = {}
                         reply(request, result)
                     else:
+                        capabilities = {"delete": {}} if (root / "catalog-search").exists() else {}
                         reply(request, {"protocolVersion": 2, "info": {"name": "fixture", "version": "2"},
-                                        "capabilities": {"session": {}}})
+                                        "capabilities": {"session": capabilities}})
                 elif method == "session/list":
                     if (root / "catalog-auth").exists():
                         if not catalog_signed_in:
@@ -183,6 +188,20 @@ def agent():
                             for old in catalog_queries[:-1]:
                                 reply(old, {"sessions": [{"sessionId": "old", "title": "Obsolete catalog entry"}]})
                             reply(request, {"sessions": [{"sessionId": "latest", "title": "Latest catalog entry"}]})
+                    elif (root / "catalog-search").exists():
+                        if params.get("cursor") == "page-two":
+                            reply(request, {"sessions": [{"sessionId": "page-two-id", "cwd": f"{root}/{FIRST}/../{FIRST}/",
+                                                          "title": "Local Needle"}]})
+                        else:
+                            entries = [
+                                {"sessionId": "catalog-alpha", "cwd": f"{root}/{FIRST}/.//", "title": "Local Alpha"},
+                                {"sessionId": "catalog-kept", "cwd": f"{root}/first alias/", "title": "Local Keeper"},
+                                {"sessionId": "other-id", "cwd": str(root / SECOND), "title": "Other catalog entry"},
+                                {"sessionId": "missing-id", "title": "Unknown catalog entry"},
+                            ]
+                            reply(request, {"sessions": [entry for entry in entries
+                                                         if entry["sessionId"] not in removed_sessions],
+                                            "nextCursor": "page-two"})
                     else:
                         entries = [{"sessionId": value, "cwd": str(root / folder), "title": titles[value]}
                                    for folder, value in ids.items()]
@@ -239,6 +258,9 @@ def agent():
                     else:
                         sessions.discard(params["sessionId"])
                         reply(request, {})
+                elif method == "session/delete" and (root / "catalog-search").exists():
+                    removed_sessions.add(params["sessionId"])
+                    reply(request, {})
                 elif method == "session/cancel":
                     pass
                 else:
@@ -485,10 +507,14 @@ def shared_tui(executable):
             tty.wait("Job B completed")
 
             tty.send(b"\x18\x06")
-            assert b"Sessions" in tty.wait("Saved workspace")
+            tty.wait("Sessions · current directory")
+            scope = {"cwd": str(root / SECOND)}
+            first_catalog = watch(root, "session/list", lambda e: e["id"] > sent["id"] and e["params"] == scope)
             tty.send(b"\x07")
             tty.send(b"\x18\x02")
-            assert b"Sessions" in tty.wait("Saved workspace")
+            watch(root, "session/list", lambda e: e["id"] > first_catalog["id"] and e["params"] == scope)
+            tty.send(b"\t")
+            assert "Sessions · all directories".encode() in tty.wait("Saved workspace")
             (root / "delay-load").touch()
             tty.send(b"\x1b[B\x1b[B\r")
             watch(root, "session/load", lambda e: e["params"]["sessionId"] == "C")
@@ -599,6 +625,8 @@ def dedicated_tui(executable):
             tty.wait("Job B completed")
 
             tty.send(b"\x18\x06")
+            watch(root, "session/list", lambda e: e["pid"] == second["pid"] and e["id"] > second["id"])
+            tty.send(b"\t")
             tty.wait("First workspace")
             tty.send(b"\r")
             tty.wait("Replayed A")
@@ -624,9 +652,10 @@ def dedicated_tui(executable):
             eventually(lambda: exited(second["pid"]))
 
             tty.send(b"\x18\x06")
-            tty.wait("Saved workspace")
             catalog = watch(root, "session/list", lambda e: e["pid"] not in
                             {first["pid"], second["pid"], replacement["pid"], failed["pid"]})
+            tty.send(b"\t")
+            tty.wait("Saved workspace")
             assert not any(e["pid"] == catalog["pid"] and e.get("method") in
                            {"session/new", "session/load", "session/resume"} for e in records(root))
             tty.send(b"\x07")
@@ -704,6 +733,77 @@ def catalog_isolation(executable):
             tty.cleanup()
 
 
+def catalog_search(executable, version):
+    with TemporaryDirectory(prefix="mitten-catalog-search-") as temporary:
+        root = Path(temporary).resolve()
+        setup(root)
+        (root / "catalog-search").touch()
+        (root / "first alias").symlink_to(root / FIRST, target_is_directory=True)
+        tty = Terminal(executable, root, version=version)
+        try:
+            tty.wait("Ready")
+            recent = watch(root, "session/list")
+            tty.send(b"\x18\x06")
+            first = watch(root, "session/list", lambda event: event["id"] > recent["id"])
+            assert first["params"] == {"cwd": str(root / FIRST)}, first
+            frame = tty.wait("n more").rsplit(b"\0", 2)[-2]
+            assert "Sessions · current directory".encode() in frame, frame[-3500:]
+            assert os.fsencode(root / FIRST) in frame, frame[-3500:]
+            assert b"Local Alpha" in frame and b"Local Keeper" in frame, frame[-3500:]
+            assert b"Other catalog entry" not in frame and b"Unknown catalog entry" not in frame, frame[-3500:]
+
+            tty.send(b"\x0e\x13XLoCaL")
+            tty.wait("No matches on loaded pages")
+            assert not any(e.get("params", {}).get("cursor") for e in records(root)), records(root)
+            tty.send(b"\x01\x04")
+            tty.wait("Local Keeper")
+            tty.send(b"\x13")
+            tty.wait("Local Needle")
+            page = watch(root, "session/list", lambda e: e["params"].get("cursor") == "page-two")
+            assert page["params"] == {"cwd": str(root / FIRST), "cursor": "page-two"}, page
+
+            tty.send(b"\x18d")
+            tty.wait("Remove this session from the session list?")
+            tty.send(b"y")
+            assert watch(root, "session/delete")["params"] == {"sessionId": "catalog-kept"}
+            tty.wait("C-x d remove")
+
+            tty.send(b"\x07")
+            tty.wait("C-s search")
+            tty.send(b"\x13PAGE-TWO-ID\r")
+            reopen = "session/load" if version == 1 else "session/resume"
+            saved = watch(root, reopen)
+            assert saved["params"]["sessionId"] == "page-two-id", saved
+            assert saved["params"]["cwd"] == str(root / FIRST), saved
+            tty.wait("Replayed page-two-id")
+
+            tty.send(b"\x18\x06\x13SECOND FOLDER")
+            tty.wait("No matches on loaded pages")
+            tty.send(b"\x13")
+            tty.wait("No matching sessions")
+            tty.send(b"\t")
+            frame = tty.wait("Other catalog entry")
+            assert "Sessions · all directories".encode() in frame, frame[-3500:]
+            tty.send(b"\x1b")
+            tty.wait("Unknown catalog entry")
+            tty.send(b"n")
+            tty.wait("page-two-id")
+            watch(root, "session/list", lambda e: e["params"] == {"cursor": "page-two"})
+            tty.send(b"\x13MISSING-ID\r")
+            tty.wait("Enter the directory for saved session missing-id")
+            assert not any(e.get("params", {}).get("sessionId") == "missing-id" and e.get("method") == reopen
+                           for e in records(root)), records(root)
+            tty.send(b"\r")
+            tty.wait("Enter keep value")
+            tty.send(os.fsencode(root / SECOND) + b"\r\x0e\r")
+            missing = watch(root, reopen, lambda e: e["params"]["sessionId"] == "missing-id")
+            assert missing["params"]["cwd"] == str(root / SECOND), missing
+            tty.wait("Replayed missing-id")
+            tty.close()
+        finally:
+            tty.cleanup()
+
+
 def combined_switcher(executable, version):
     with TemporaryDirectory(prefix="mitten-combined-switcher-") as temporary:
         root = Path(temporary).resolve()
@@ -727,6 +827,17 @@ def combined_switcher(executable, version):
             (root / "switch-paged").touch()
             tty.send(b"\x18b")
             tty.wait("n more")
+            tty.send(b"\x13XSECOND FOLDER")
+            tty.wait("No matching open buffers")
+            tty.send(b"\x01\x04")
+            tty.wait("Second workspace  Running")
+            tty.send(b"\t")
+            frame = tty.wait("No matching open buffers").rsplit(b"\0", 2)[-2]
+            assert "Switch session · current directory".encode() in frame and b"SECOND FOLDER" in frame, frame
+            tty.send(b"\t")
+            tty.wait("Second workspace  Running")
+            tty.send(b"\x07")
+            tty.wait("n more")
             tty.send(b"n")
             frame = tty.wait("Saved workspace").split(b"\0")[-2]
             assert frame.find(b"Open buffers") < frame.find(b"Saved sessions") < frame.find(b"Saved workspace"), frame
@@ -739,15 +850,20 @@ def combined_switcher(executable, version):
 
             (root / "complete-b").touch()
             tty.wait("Second workspace  Ready · unseen")
-            tty.send(b"\x1b[B\r")
+            tty.send(b"\x13sEcOnD wOrKsPaCe\r")
             tty.wait("Job B completed")
 
             tty.send(b"\x18b")
             tty.wait("n more")
-            tty.send(b"n")
+            tty.send(b"\x13SAVED")
+            tty.wait("No matches on loaded pages")
+            tty.send(b"\t\x13")
+            tty.wait("No matching saved sessions")
+            tty.send(b"\t")
             frame = tty.wait("Saved workspace").split(b"\0")[-2]
-            assert b"Second workspace  Ready" in frame and b"Ready \xc2\xb7 unseen" not in frame, frame
-            tty.send(b"\x1b[B\x18k\r")
+            assert "Switch session · all directories".encode() in frame, frame
+            assert b"SAVED" in frame and b"Second workspace" not in frame, frame
+            tty.send(b"\x18k\r")
             tty.wait("Replayed C")
             load = watch(root, "session/load" if version == 1 else "session/resume")
             assert load["pid"] == running["pid"], load
@@ -774,6 +890,8 @@ def catalog_interactions(executable, combined=False):
             tty.send(b"\x18b" if combined else b"\x18\x06")
             if combined:
                 tty.wait("Sign in to list sessions")
+                tty.send(b"\x13unmatched query")
+                tty.wait("unmatched query")
                 tty.send(b"\r")
             tty.wait("Fixture sign-in")
             catalog = watch(root, "session/list", lambda e: e["pid"] != original["pid"])
@@ -790,6 +908,9 @@ def catalog_interactions(executable, combined=False):
             assert retry["params"] == catalog["params"], retry
 
             tty.send(b"\x07")
+            if combined:
+                tty.wait("No matching saved sessions")
+                tty.send(b"\x07")
             tty.wait("Signed-in catalog entry")
             canceled = eventually(lambda: next((e for e in records(root) if e.get("id") == "catalog-url"), None))
             assert canceled["pid"] == catalog["pid"] and canceled["result"]["action"] == "cancel", canceled
@@ -1093,6 +1214,8 @@ if __name__ == "__main__":
         shared_rejection(sys.argv[1])
     elif len(sys.argv) > 2 and sys.argv[2] == "catalog-isolation":
         catalog_isolation(sys.argv[1])
+    elif len(sys.argv) > 2 and sys.argv[2] == "catalog-search":
+        catalog_search(sys.argv[1], int(sys.argv[3]))
     elif len(sys.argv) > 2 and sys.argv[2] == "catalog-interactions":
         catalog_interactions(sys.argv[1])
     elif len(sys.argv) > 2 and sys.argv[2] == "combined-switcher":

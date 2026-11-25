@@ -23,7 +23,11 @@ send Escape. `M-x help` or `?` from an empty prompt lists active shortcuts.
 | Cut the previous or next word | C-w, M-d |
 | Paste the most recent cut | C-y |
 
-Word cuts use the same word boundaries as M-b and M-f.
+Word cuts use the same word boundaries as M-b and M-f. The character and
+word motions, line motions, cuts, paste, and character deletion also work
+in text fields, catalog search, and the command and file palettes. In palettes, Up and Down
+and C-p and C-n select suggestions. Enter confirms a form field or runs the
+selected palette action.
 
 ## Sessions and conversation
 
@@ -31,6 +35,8 @@ Word cuts use the same word boundaries as M-b and M-f.
 | --- | --- |
 | Switch buffers or open a saved session | C-x b |
 | Browse saved sessions | C-x C-f or C-x C-b |
+| Search sessions or fetch the next search page | C-s in the switcher or catalog |
+| Remove a highlighted saved session | d, or C-x d while searching |
 | Close a buffer and keep its saved history | C-x k |
 | Open session settings | C-x c |
 | Cycle the agent's session modes | Shift-Tab |
@@ -98,10 +104,12 @@ Local commands run from the conversation. Buffer switching, saved session
 browsing, and quitting also work during agent questions. Commands that take
 an argument open the palette with the command name filled in.
 
-`search-history`, `kill-line-start`, `kill-word-backward`, `kill-word-forward`,
-`cycle-mode`, and `select-model` apply at the prompt. `redraw` applies in all
-views. Custom shortcuts and sequence prefixes take precedence over the
-defaults for these actions.
+`search-history`, `cycle-mode`, and `select-model` apply at the prompt.
+`kill-line-start`, `kill-word-backward`, and `kill-word-forward` apply in
+editable text fields. `search-sessions` applies in the switcher and catalog.
+`delete-saved-session` applies in the saved session catalog. `redraw` applies
+in all views. Custom shortcuts and sequence prefixes take precedence over
+the defaults for these actions.
 
 Mitten reads the file at startup. If the file is invalid, Mitten shows an
 error above the prompt and uses the defaults.

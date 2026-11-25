@@ -272,6 +272,10 @@ void StdioTransport::run(std::stop_token stop, AgentCommand command, const std::
     if (!S_ISREG(info.st_mode)) {
       check_error(EINVAL, "Use a regular file for the protocol log " + protocol_log_path);
     }
+    if (info.st_uid != geteuid() || (info.st_mode & (S_IRWXG | S_IRWXO)) != 0) {
+      check_error(EACCES, "Unsafe protocol log " + protocol_log_path +
+                              ". Use a file you own with owner-only permissions (chmod 600)");
+    }
   }
 
   Pipe input;

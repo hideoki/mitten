@@ -10,7 +10,7 @@ import sys
 from tempfile import TemporaryDirectory
 
 sys.dont_write_bytecode = True
-from tui_spinner_test import get_output, set_size
+from tui_spinner_test import get_output, set_size, wait_for_file
 
 
 def agent(version):
@@ -55,6 +55,118 @@ def agent(version):
         else:
             raise AssertionError(method)
         print(json.dumps({"jsonrpc": "2.0", "id": request["id"], "result": result}), flush=True)
+
+
+FORM_VALUE = "界 tail " + "z" * 60
+
+
+def text_input_agent():
+    pending = None
+
+    def send(**fields):
+        print(json.dumps({"jsonrpc": "2.0", **fields}), flush=True)
+
+    def record(name, value):
+        pending_file = Path(name + ".tmp")
+        pending_file.write_text(json.dumps(value), encoding="utf-8")
+        pending_file.rename(name)
+
+    for line in sys.stdin:
+        request = json.loads(line)
+        method = request.get("method")
+        if method == "initialize":
+            result = {"protocolVersion": 1, "agentCapabilities": {
+                "loadSession": True, "sessionCapabilities": {"list": {}}}}
+        elif method == "session/new":
+            result = {"sessionId": "keybindings-form"}
+        elif method == "session/list":
+            result = {"sessions": [{"sessionId": "saved", "title": "Saved without directory"}]}
+        elif method == "session/load":
+            record("load.json", request["params"])
+            result = {}
+        elif method == "session/prompt":
+            pending = request["id"]
+            send(id="edit", method="elicitation/create", params={
+                "sessionId": "keybindings-form", "mode": "form", "message": "Edit existing value",
+                "requestedSchema": {"type": "object", "properties": {
+                    "value": {"type": "string", "default": FORM_VALUE, "title": "Test value"}}}
+            })
+            continue
+        elif request["id"] == "edit":
+            record("answer.json", request["result"])
+            send(id=pending, result={"stopReason": "end_turn"})
+            continue
+        else:
+            raise AssertionError(request)
+        send(id=request["id"], result=result)
+
+
+def caret_column(output, columns):
+    frame = output.rsplit(b"\0", 1)[0].rsplit(b"\0", 1)[-1]
+    cursor = re.search(rb"(?:\x1b\[(\d+)D)?\x1b\[\?25h\x1b\[2 q\x1b\[\?2026l$", frame)
+    assert cursor, frame
+    column = columns - 1 - int(cursor[1] or 0)
+    assert 0 <= column < columns, frame
+    return column
+
+
+def test_text_inputs(executable):
+    with TemporaryDirectory(prefix="mitten-form-keys-") as directory:
+        root = Path(directory).resolve()
+        snippets = root / "mitten" / "prompts"
+        snippets.mkdir(parents=True)
+        (snippets / "edit.md").write_text("Snippet result {{word}}", encoding="utf-8")
+        with running_mitten(executable, directory, agent_args=("--text-input-agent",)) as fd:
+            def send(keys, marker):
+                os.write(fd, keys)
+                return get_output(fd, 4, marker)
+
+            send(b"\x1bxXstatus\x01\x04\r", b"Session  keybindings-form")
+            send(b"open form\r", b"Edit existing value")
+            assert caret_column(send(b"\r", b"Enter keep value"), 108) > 4
+            assert caret_column(send(b"\x01", b"Enter keep value"), 108) == 2
+            assert caret_column(send(b"\x06", b"Enter keep value"), 108) == 4
+            send(b"\x08" + "漢".encode() + b"\x0b\x19\x05", b"Enter keep value")
+
+            set_size(fd, 15, 36)
+            resized = get_output(fd, 4, b"Enter keep value")
+            assert caret_column(resized, 36) > 4
+            assert b"zzzzzzzz" in resized
+            assert caret_column(send(b"\x01", b"Enter keep value"), 36) == 2
+            set_size(fd, 2, 36)
+            assert caret_column(get_output(fd, 4, "漢 tail".encode()), 36) == 2
+            set_size(fd, 25, 108)
+            get_output(fd, 4, b"Enter keep value")
+            send(b"\r", b"Submit answer")
+            os.write(fd, b"\x1b[B\r")
+            wait_for_file(root / "answer.json")
+            get_output(fd, 4, b"Ready")
+            assert json.loads((root / "answer.json").read_text()) == {
+                "action": "accept", "content": {"value": "漢" + FORM_VALUE[1:]},
+            }
+
+            (root / "answer.json").unlink()
+            send(b"open another form\r", b"Edit existing value")
+            send(b"\r", b"Enter keep value")
+            send(b"\x1b", b"Submit answer")
+            send(b"\r", b"Enter keep value")
+            os.write(fd, b"\x03")
+            wait_for_file(root / "answer.json")
+            get_output(fd, 4, b"Ready")
+            assert json.loads((root / "answer.json").read_text()) == {"action": "cancel"}
+
+            send(b"\x1bxsnippet edit\r", b"Insert into prompt")
+            send(b"\r", b"Enter keep value")
+            send(b"prefix\x15\x19\x01\x1bdfinal\r", b"Insert into prompt")
+            send(b"\x1b[B\r", b"Snippet result final")
+
+            send(b"\x18b", b"Saved without directory")
+            send(b"\x1b[B\r", b"Enter the directory")
+            send(b"\r", b"Enter keep value")
+            send(b"X" + os.fsencode(root) + b"\x01\x04\r", b"Insert into prompt")
+            send(b"\x1b[B\r", b"Ready")
+            wait_for_file(root / "load.json")
+            assert json.loads((root / "load.json").read_text())["cwd"] == str(root)
 
 
 def settings_agent(version):
@@ -256,7 +368,7 @@ def test_attachment(executable, version):
 
             send(b"Use  as a reference", b"as a reference")
             os.write(fd, b"\x01" + b"\x06" * len("@literal user@example.test Use "))
-            send(b"@pro", b"project archive/")
+            send(b"@Xpro\x01\x04", b"project archive/")
             output = send(b"\x1b[B\r", b"project notes/notes with spaces.txt")
             assert b"@ File path" in output and b'@"project notes/"' not in output, output
             send(b'notes\x1b[B\r', b'@"project notes/notes with spaces.txt"')
@@ -342,6 +454,10 @@ def test_settings(executable, version):
 if __name__ == "__main__":
     if sys.argv[1] == "--agent":
         agent(int(sys.argv[2]) if len(sys.argv) > 2 else 1)
+    elif sys.argv[1] == "--text-input-agent":
+        text_input_agent()
+    elif len(sys.argv) > 2 and sys.argv[2] == "--text-inputs":
+        test_text_inputs(sys.argv[1])
     elif sys.argv[1] == "--settings-agent":
         settings_agent(int(sys.argv[2]))
     elif len(sys.argv) > 2 and sys.argv[2] == "--attachment":

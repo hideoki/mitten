@@ -79,9 +79,7 @@ std::string form_value_label(const FormField& field, const FormValue& value) {
 }  // namespace
 
 Tui::FormEditor::FormEditor(const ElicitationForm& form) {
-  auto options = InputOption::Default();
-  options.cursor_position = &cursor;
-  input = Input(&text, "Enter a value", options);
+  input = Input(&text, "Enter a value", text_input_options(cursor));
   for (const auto& field : form.fields) {
     if (field.initial) values.emplace(field.name, *field.initial);
   }
@@ -100,7 +98,7 @@ void Tui::store_form_value(FormEditor& editor, const FormField& field, FormValue
 void Tui::handle_form_edit(const Event& event, FormEditor& editor, const FormField& field) {
   if (editor.mode == FormEditor::Mode::Text) {
     if (event != Event::Return) {
-      editor.input->OnEvent(event);
+      if (!handle_text_editing(event, {editor.text, editor.cursor, editor.input})) editor.input->OnEvent(event);
     } else if (field.type == FormField::Type::Text) {
       store_form_value(editor, field, editor.text);
     } else if (const auto number = acp_v1::read_form_value(field.type, editor.text)) {
@@ -295,11 +293,12 @@ Element Tui::render_form(int width, const FormEditor& editor) {
       rows.push_back({prefix + display_text(choice.title, false)});
     }
   }
-  const bool error = !editor.error.empty();
-  const auto height = std::max(1, pane_height_ - editing_text - error);
-  Elements layout{render_menu(rows, height, selection)};
+  const bool error = !editor.error.empty() && pane_height_ > editing_text;
+  const auto height = pane_height_ - editing_text - error;
+  Elements layout;
+  if (height > 0) layout.push_back(render_menu(rows, height, selection));
   if (editing_text) {
-    layout.push_back(hbox({text("› ") | color(ACCENT), editor.input->Render() | flex}));
+    layout.push_back(hbox({text("› ") | color(ACCENT), editor.input->Render() | flex}) | size(HEIGHT, EQUAL, 1));
   }
   if (error) layout.push_back(text(display_text(editor.error, false)) | color(ATTENTION));
   return vbox(std::move(layout));

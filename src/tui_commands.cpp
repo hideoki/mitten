@@ -193,7 +193,7 @@ void Tui::run_local_command(std::string_view command, std::string_view argument)
   } else if (command == "new-session") {
     open_buffer(argument);
   } else if (command == "close-session") {
-    close_buffer(buffer_picker_ ? buffer_picker_->selected.handle : active_handle_);
+    close_buffer(highlighted_buffer());
   } else if (command == "switch-session") {
     show_buffers();
   } else if (command == "reopen-session") {
@@ -429,9 +429,7 @@ void Tui::handle_palette(Event event) {
   }
 
   const auto previous = palette_query_;
-  if (event == Event::CtrlH) event = Event::Backspace;
-  if (event == Event::CtrlD) event = Event::Delete;
-  palette_input_->OnEvent(event);
+  if (!handle_text_editing(event, {palette_query_, palette_cursor_, palette_input_})) palette_input_->OnEvent(event);
   if (palette_query_ != previous) {
     if (palette_mode_ == PaletteMode::FileMention) {
       update_mention_matches();

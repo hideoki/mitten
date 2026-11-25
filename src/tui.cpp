@@ -35,19 +35,8 @@ Tui::Tui(AgentCommand command, LoadAgentCommand load_command, std::string cwd, s
     }
   }
   screen_.ForceHandleCtrlC(false);
-  auto prompt_options = InputOption::Default();
-  prompt_options.cursor_position = &cursor_;
-  prompt_options.transform = [](InputState state) {
-    if (state.is_placeholder) state.element |= dim;
-    if (state.hovered && !state.focused) state.element |= underlined;
-    return state.element;
-  };
-  input_ = Input(&draft_, "Type a prompt", std::move(prompt_options));
-
-  auto palette_options = InputOption::Default();
-  palette_options.cursor_position = &palette_cursor_;
-  palette_options.multiline = false;
-  palette_input_ = Input(&palette_query_, &palette_placeholder_, std::move(palette_options));
+  input_ = Input(&draft_, "Type a prompt", text_input_options(cursor_, true));
+  palette_input_ = Input(&palette_query_, &palette_placeholder_, text_input_options(palette_cursor_));
 }
 
 int Tui::run() {

@@ -72,9 +72,13 @@ directory, run a command such as `M-x new-session ../another project`. Mitten
 treats the entire argument as a path and resolves it from the invoking buffer.
 
 Press `C-x b` or run `M-x switch-session` to see open buffers and saved sessions.
-Use Up and Down to select an entry, Enter to switch or open it, and `n` for
-the next page when available. Each open buffer keeps its draft, attachments,
-scroll position, and unfinished answers.
+The switcher starts with all directories. Press Tab to restrict both lists to
+the current directory. Press `C-s` and type to filter by title, working
+directory, or session ID. Press `C-s` again while searching, or `n` outside
+search, to fetch the next page of saved sessions. Escape or `C-g` clears the
+search. Use Up and Down to select an entry and Enter to switch or open it.
+Each open buffer keeps its draft, attachments, scroll position, and unfinished
+answers.
 
 The switcher shows which buffers are working or waiting for an answer.
 `(new session)` identifies a conversation before its first prompt.
@@ -84,10 +88,22 @@ Visiting the buffer clears the marker.
 ### Browse and resume saved sessions
 
 Press `C-x C-f` or `C-x C-b`, or run `M-x sessions`, to open the saved session
-catalog. Tab switches between the active directory and all directories.
-Press `n` for the next page or Escape to leave, including while a request is
-pending. Selecting an already open session switches to its buffer. If an
-all-directory result omits the working directory, Mitten asks for it.
+catalog. It starts in the active buffer's directory, which is shown in the
+catalog. Tab switches between that directory and all directories. Mitten
+compares normalized paths, including local symlink targets. Sessions with
+an unknown working directory appear only in all-directory results. Mitten
+asks for the directory when needed to reopen one of those sessions.
+
+Press `C-s` and type to filter by title, working directory, or session ID.
+The search ignores case for ASCII letters. Up and Down or `C-p` and `C-n`
+select a result. Enter opens it or switches to its buffer if already open.
+Tab keeps the query when you switch scopes. Escape or `C-g` clears the
+search and returns to the catalog.
+
+Search covers the pages already loaded. When more pages are available,
+press `C-s` again while searching, or `n` outside search, to fetch the next
+page. This also works when the loaded pages have no matches. Escape leaves
+the catalog when the search field is closed, including during a request.
 
 The catalog displays its own agent questions and keeps unfinished answers
 in your conversation. From the welcome screen it uses a temporary agent
@@ -120,8 +136,9 @@ remaining buffer or returns to the welcome screen. You can reopen saved
 history if the agent supports it.
 
 To remove a saved entry, close its buffer first, then highlight it in the
-saved session catalog, press `d`, and confirm with `y`. The agent must support
-`session/delete` and decides what data to retain.
+saved session catalog, press `d` (or `C-x d` while searching), and confirm
+with `y`. The agent must support `session/delete` and decides what data to
+retain.
 
 ### Session settings
 
@@ -371,5 +388,10 @@ mitten --protocol-log=acp.log -- codex-acp
 Mitten appends one line per complete frame, with the connection generation
 and a `->` (to agent) or `<-` (from agent) marker. The file can include
 multiple agent processes and restarts. Mitten creates new log files with
-owner-only permissions and reports file errors as transport failures.
-Raw frames can contain prompts, file contents, and credentials.
+owner-only permissions. To append to an existing log, use a file you own
+with owner-only permissions (`chmod 600 FILE`). An unsafe log path prevents
+the agent connection from starting.
+
+Raw frames can contain prompts, file contents, and credentials. Log files
+grow with traffic. Use a fresh filename per run, or archive and remove the
+log after Mitten exits.
