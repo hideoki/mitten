@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <ftxui/component/app.hpp>
 #include <ftxui/component/component_base.hpp>
+#include <ftxui/component/component_options.hpp>
 #include <ftxui/component/event.hpp>
 #include <ftxui/dom/elements.hpp>
 #include <ftxui/screen/box.hpp>
@@ -264,10 +265,21 @@ private:
   void submit();
   void edit_prompt();
   void insert_draft(std::string_view text);
-  void kill_draft(std::size_t begin, std::size_t end);
+  struct TextInput {
+    std::string& text;
+    int& cursor;
+    const ftxui::Component& component;
+    bool multiline = false;
+  };
+
+  static ftxui::InputOption text_input_options(int& cursor, bool multiline = false);
+  bool handle_text_editing(const ftxui::Event& event, TextInput input);
+  void kill_text(TextInput input, std::size_t begin, std::size_t end);
+  void run_text_binding(std::string_view action, TextInput input);
   bool handle(ftxui::Event event);
   bool handle_welcome(const ftxui::Event& event);
-  bool handle_keybinding(ftxui::Event& event, bool local_allowed, bool escape_allowed, bool prompt_allowed);
+  bool handle_keybinding(ftxui::Event& event, bool local_allowed, bool escape_allowed, bool prompt_allowed,
+                         const std::optional<TextInput>& text_input);
   void run_prompt_binding(std::string_view action);
   void handle_history_search(const ftxui::Event& event);
   static int move_selection(const ftxui::Event& event, int selected, int count, int page_size);

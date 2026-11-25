@@ -25,9 +25,9 @@ struct ContextBinding {
 
 inline constexpr std::array CONTEXT_BINDINGS{
     ContextBinding{"C-r", HISTORY_SEARCH_BINDING, "Search sent prompts or find an older match"},
-    ContextBinding{"C-u", KILL_LINE_START_BINDING, "Cut to the start of the prompt line"},
-    ContextBinding{"C-w", KILL_WORD_BACKWARD_BINDING, "Cut the previous word in the prompt"},
-    ContextBinding{"M-d", KILL_WORD_FORWARD_BINDING, "Cut the next word in the prompt"},
+    ContextBinding{"C-u", KILL_LINE_START_BINDING, "Cut to the start of the input line"},
+    ContextBinding{"C-w", KILL_WORD_BACKWARD_BINDING, "Cut the previous word"},
+    ContextBinding{"M-d", KILL_WORD_FORWARD_BINDING, "Cut the next word"},
     ContextBinding{"C-l", REDRAW_BINDING, "Redraw the terminal"},
     ContextBinding{"Shift-Tab", CYCLE_MODE_BINDING, "Cycle the agent's session modes"},
     ContextBinding{"M-p", SELECT_MODEL_BINDING, "Open the agent's model choices"},

@@ -410,9 +410,7 @@ void Tui::handle_palette(Event event) {
   }
 
   const auto previous = palette_query_;
-  if (event == Event::CtrlH) event = Event::Backspace;
-  if (event == Event::CtrlD) event = Event::Delete;
-  palette_input_->OnEvent(event);
+  if (!handle_text_editing(event, {palette_query_, palette_cursor_, palette_input_})) palette_input_->OnEvent(event);
   if (palette_query_ != previous) {
     if (palette_mode_ == PaletteMode::Attachment) {
       update_attachment_matches();
