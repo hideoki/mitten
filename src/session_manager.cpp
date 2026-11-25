@@ -2,6 +2,7 @@
 
 #include <atomic>
 #include <iterator>
+#include <signal.h>
 #include <utility>
 
 #include "acp_v1_wire.hpp"
@@ -29,25 +30,37 @@ std::optional<T> copy_question(const T* question) {
   return *question;
 }
 
+std::string stop_signal_name(int signal) {
+  switch (signal) {
+    case SIGSTOP: return "SIGSTOP";
+    case SIGTSTP: return "SIGTSTP";
+    case SIGTTIN: return "SIGTTIN";
+    case SIGTTOU: return "SIGTTOU";
+    default: return "signal " + std::to_string(signal);
+  }
+}
+
 }  // namespace
 
 SessionSnapshot::SessionSnapshot(std::string cwd) : status_("No open session"), cwd_(std::move(cwd)) {}
 
 SessionSnapshot::SessionSnapshot(SessionTarget target, std::uint64_t revision, const Session& session,
-                                 bool catalog_only)
+                                 bool catalog_only, bool agent_stopped, bool cancel_timed_out)
     : target_(target),
       revision_(revision),
       state_(session.state()),
       completed_turns_(session.completed_turns()),
       awaiting_first_prompt_(session.awaiting_first_prompt()),
-      status_(session.status()),
+      status_(agent_stopped ? "Agent stopped" : cancel_timed_out ? "Cancel timed out" : session.status()),
       cwd_(session.cwd()),
       agent_(session.agent()),
       session_id_(session.session_id()),
       protocol_version_(session.protocol_version()),
       catalog_only_(catalog_only),
-      can_submit_(session.can_submit()),
-      can_cancel_(session.can_cancel()),
+      agent_stopped_(agent_stopped),
+      cancel_timed_out_(cancel_timed_out),
+      can_submit_(!agent_stopped && session.can_submit()),
+      can_cancel_(!agent_stopped && session.can_cancel()),
       can_delete_sessions_(session.can_delete_sessions()),
       can_reopen_sessions_(session.can_reopen_sessions()),
       can_authenticate_(session.can_authenticate()),
@@ -77,11 +90,11 @@ SessionSnapshot::SessionSnapshot(SessionTarget target, std::uint64_t revision, c
 }
 
 SessionManager::Connection::Connection(ConnectionGeneration generation, AgentCommand command, bool prefer_v2,
-                                       bool catalog_only)
+                                       bool catalog_only, AgentDeadlines deadlines)
     : generation(generation),
       command(std::move(command)),
       identity(SessionManager::identity(this->command)),
-      protocol(prefer_v2),
+      protocol(prefer_v2, deadlines),
       catalog_only(catalog_only) {}
 
 SessionManager::Buffer::Buffer(SessionHandle handle, std::shared_ptr<Connection> connection, std::string cwd,
@@ -93,11 +106,12 @@ SessionManager::Buffer::Buffer(SessionHandle handle, std::shared_ptr<Connection>
       identity(this->connection->identity) {}
 
 SessionManager::SessionManager(AgentCommand command, std::string cwd, std::string resume_id,
-                               std::string protocol_log_path, bool prefer_v2)
+                               std::string protocol_log_path, bool prefer_v2, AgentDeadlines deadlines)
     : command_(std::move(command)),
       startup_cwd_(std::move(cwd)),
       protocol_log_path_(std::move(protocol_log_path)),
       prefer_v2_(prefer_v2),
+      deadlines_(deadlines),
       primary_handle_(next_handle()) {
   auto connection = make_connection(command_);
   const auto entry =
@@ -141,7 +155,7 @@ bool SessionManager::post(std::function<void()> operation) {
 std::shared_ptr<SessionManager::Connection> SessionManager::make_connection(const AgentCommand& command,
                                                                             bool catalog_only) {
   const auto generation = next_generation();
-  auto connection = std::make_shared<Connection>(generation, command, prefer_v2_, catalog_only);
+  auto connection = std::make_shared<Connection>(generation, command, prefer_v2_, catalog_only, deadlines_);
   connections_.emplace(generation, connection);
   return connection;
 }
@@ -170,10 +184,12 @@ void SessionManager::start_transport(Connection& connection) {
   connection.protocol.replace_transport(
       connection.command, [this, generation] { wake_transport(generation); }, protocol_log_path_, generation);
   connection.active = true;
+  connection.agent_stopped = false;
 }
 
 void SessionManager::stop_transport(Connection& connection) {
   connection.active = false;
+  connection.agent_stopped = false;
   auto batch = connection.protocol.stop_transport();
   apply_batch(connection, batch);
 }
@@ -184,12 +200,11 @@ void SessionManager::retire_connection(Connection& connection) {
   connections_.erase(connection.generation);
 }
 
-void SessionManager::drain(ConnectionGeneration generation) {
+void SessionManager::drain(ConnectionGeneration generation, std::size_t limit) {
   const auto found = connections_.find(generation);
   if (found == connections_.end()) return;
   const auto connection = found->second;
-  constexpr std::size_t BATCH_LIMIT = 64;
-  auto batch = connection->protocol.drain(BATCH_LIMIT);
+  auto batch = connection->protocol.drain(limit);
   apply_batch(*connection, batch);
   if (!connection->active) {
     retire_connection(*connection);
@@ -221,15 +236,36 @@ void SessionManager::apply_batch(Connection& connection, StdioTransport::Batch& 
       buffer.session.start_v1_fallback();
       batch.more = false;
       batch.disconnect_reason.clear();
+      batch.job_control.reset();
       break;
     }
   }
-  if (!batch.disconnect_reason.empty()) disconnect(connection, std::move(batch.disconnect_reason));
+  if (!batch.disconnect_reason.empty()) {
+    disconnect(connection, std::move(batch.disconnect_reason));
+  } else if (batch.job_control && connection.active) {
+    const int signal = batch.job_control->stop_signal;
+    if (signal == 0 && connection.agent_stopped) {
+      connection.protocol.extend_deadlines(Clock::now() - connection.stopped_at);
+    } else if (signal != 0 && !connection.agent_stopped) {
+      connection.stopped_at = Clock::now();
+    }
+    connection.agent_stopped = signal != 0;
+    const auto message = signal == 0
+                             ? "Agent continued."
+                             : "Agent stopped by " + stop_signal_name(signal) +
+                                   ". Use M-x restart-agent to recover (M-x restart-agent new for a fresh session).";
+    for (auto& [handle, buffer] : buffers_) {
+      if (buffer.connection.get() != &connection) continue;
+      buffer.session.report(message);
+      changed_.insert(handle);
+    }
+  }
   publish_changed();
 }
 
 void SessionManager::disconnect(Connection& connection, std::string reason) {
   connection.active = false;
+  connection.agent_stopped = false;
   connection.opening.reset();
   const auto queued = std::exchange(connection.pending_opens, {});
   connection.remote_routes.clear();
@@ -555,13 +591,80 @@ void SessionManager::start_next_open(Connection& connection) {
   }
 }
 
+SessionManager::Clock::time_point SessionManager::next_cancellation(const Connection& connection) const {
+  auto deadline = Clock::time_point::max();
+  for (const auto& [handle, buffer] : buffers_) {
+    if (buffer.connection.get() == &connection && buffer.cancel_deadline) {
+      deadline = std::min(deadline, *buffer.cancel_deadline);
+    }
+  }
+  return deadline;
+}
+
+SessionManager::Clock::time_point SessionManager::next_deadline() const {
+  auto deadline = Clock::time_point::max();
+  for (const auto& [generation, connection] : connections_) {
+    if (!connection->active || connection->agent_stopped) continue;
+    deadline = std::min({deadline, connection->protocol.next_deadline(), next_cancellation(*connection)});
+  }
+  return deadline;
+}
+
+void SessionManager::expire_deadlines() {
+  const auto now = Clock::now();
+  std::vector<ConnectionGeneration> due;
+  for (const auto& [generation, connection] : connections_) {
+    if (connection->active && !connection->agent_stopped &&
+        std::min(connection->protocol.next_deadline(), next_cancellation(*connection)) <= now) {
+      due.push_back(generation);
+    }
+  }
+  for (const auto generation : due) {
+    // A response may already be waiting behind other frames received by the transport.
+    drain(generation, std::numeric_limits<std::size_t>::max());
+    const auto found = connections_.find(generation);
+    if (found == connections_.end() || !found->second->active || found->second->agent_stopped) continue;
+    const auto connection = found->second;
+    while (connection->active) {
+      auto expired = connection->protocol.take_expired_request(now);
+      if (!expired) break;
+      auto& [id, request] = *expired;
+      auto reason = "No response to " + request.method + " before its deadline.";
+      if (request.method == "session/list") {
+        // Listing is read-only. Fail the query and let the connection finish other work.
+        route_response(*connection, request,
+                       rpc::Incoming{.jsonrpc = "2.0", .id = id, .method = {}, .params = {}, .result = {},
+                                     .error = rpc::Error{.code = -32001, .message = std::move(reason)}});
+      } else {
+        // The remote state is uncertain after a control request times out.
+        disconnect(*connection, reason + " Use M-x restart-agent to recover.");
+        retire_connection(*connection);
+      }
+    }
+    for (auto& [handle, buffer] : buffers_) {
+      if (!connection->active || buffer.connection != connection || !buffer.cancel_deadline ||
+          *buffer.cancel_deadline > now) continue;
+      buffer.cancel_deadline.reset();
+      buffer.cancel_timed_out = true;
+      buffer.session.report("The agent did not finish cancelling. Use M-x restart-agent force to recover.");
+      changed_.insert(handle);
+    }
+  }
+  publish_changed();
+}
+
 void SessionManager::run() {
   for (;;) {
     std::function<void()> operation;
     std::optional<ConnectionGeneration> transport;
     {
       std::unique_lock lock(queue_mutex_);
-      work_.wait(lock, [&] { return stopping_ || !transport_pending_.empty() || !queue_.empty(); });
+      const auto ready = [&] { return stopping_ || !transport_pending_.empty() || !queue_.empty(); };
+      const auto deadline = next_deadline();
+      if (deadline == Clock::time_point::max())
+        work_.wait(lock, ready);
+      else
+        work_.wait_until(lock, deadline, ready);
       if (queue_.empty() && stopping_) break;
       if (!transport_pending_.empty()) {
         transport = transport_pending_.front();
@@ -575,13 +678,24 @@ void SessionManager::run() {
     }
     if (transport) drain(*transport);
     if (operation) operation();
+    if (next_deadline() <= Clock::now()) expire_deadlines();
   }
   for (const auto& [generation, connection] : std::exchange(connections_, {})) stop_transport(*connection);
 }
 
 void SessionManager::publish(Buffer& buffer) {
+  if (buffer.session.state() != State::Cancelling) {
+    buffer.cancel_deadline.reset();
+    buffer.cancel_timed_out = false;
+  } else if (buffer.connection->agent_stopped) {
+    buffer.cancel_deadline.reset();
+  } else if (!buffer.cancel_deadline && !buffer.cancel_timed_out) {
+    buffer.cancel_deadline = Clock::now() + deadlines_.cancellation;
+  }
   Publication next{.snapshot = std::make_shared<SessionSnapshot>(buffer.target, ++revision_, buffer.session,
-                                                                 buffer.connection->catalog_only),
+                                                                 buffer.connection->catalog_only,
+                                                                 buffer.connection->agent_stopped,
+                                                                 buffer.cancel_timed_out),
                    .events = buffer.session.take_events(),
                    .reset_transcript = std::exchange(buffer.transcript_epoch, buffer.session.transcript_epoch()) !=
                                        buffer.session.transcript_epoch(),

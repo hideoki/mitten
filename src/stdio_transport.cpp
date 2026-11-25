@@ -94,6 +94,17 @@ bool exited(pid_t pid) {
   return result == 0 && info.si_pid != 0;
 }
 
+std::optional<StdioTransport::JobControl> job_control_change(pid_t pid) {
+  siginfo_t info{};
+  // Consume stop/continue notifications while leaving exit status available for reaping.
+  if (waitid(P_PID, static_cast<id_t>(pid), &info, WSTOPPED | WCONTINUED | WNOHANG) != 0 || info.si_pid == 0) {
+    return {};
+  }
+  if (info.si_code == CLD_STOPPED) return StdioTransport::JobControl{info.si_status};
+  if (info.si_code == CLD_CONTINUED) return StdioTransport::JobControl{};
+  return {};
+}
+
 struct AgentStderr {
   FileDescriptor& pipe;
   std::string tail;
@@ -126,7 +137,10 @@ struct Child {
   int finish() {
     // Keep the group leader unreaped until after signaling its process group.
     wait_for_exit(150ms);
-    kill(-pid, SIGTERM);
+    if (kill(-pid, SIGTERM) == 0) {
+      // Continue stopped group members only after requesting termination, so they can handle SIGTERM.
+      kill(-pid, SIGCONT);
+    }
     wait_for_exit(250ms);
     kill(-pid, SIGKILL);
     int status = 0;
@@ -239,6 +253,14 @@ void StdioTransport::report_disconnect(std::string reason) {
   wake_ui_();
 }
 
+void StdioTransport::report_job_control(JobControl event) {
+  {
+    std::lock_guard lock(mutex_);
+    incoming_.job_control = event;
+  }
+  wake_ui_();
+}
+
 void StdioTransport::run(std::stop_token stop, AgentCommand command, const std::string& protocol_log_path) {
   FileDescriptor protocol_log;
   if (!protocol_log_path.empty()) {
@@ -268,8 +290,13 @@ void StdioTransport::run(std::stop_token stop, AgentCommand command, const std::
               "Redirect stdout");
   check_error(posix_spawn_file_actions_adddup2(&options.files, errors.write_end.get(), STDERR_FILENO),
               "Redirect stderr");
-  check_error(posix_spawnattr_setpgroup(&options.attributes, 0), "Set agent process group");
-  options.set_flags(POSIX_SPAWN_SETPGROUP);
+  sigset_t signals;
+  sigemptyset(&signals);
+  check_error(posix_spawnattr_setsigmask(&options.attributes, &signals), "Clear agent signal mask");
+  for (int signal : {SIGTERM, SIGPIPE, SIGTSTP, SIGTTIN, SIGTTOU, SIGCONT}) sigaddset(&signals, signal);
+  check_error(posix_spawnattr_setsigdefault(&options.attributes, &signals), "Reset agent signal dispositions");
+  // A session leader has its own process group and starts without a controlling terminal.
+  options.set_flags(POSIX_SPAWN_SETSID | POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK);
   const auto pid = options.spawn(command);
   AgentStderr agent_stderr{errors.read_end, {}};
   Child child{pid, agent_stderr};
@@ -279,7 +306,6 @@ void StdioTransport::run(std::stop_token stop, AgentCommand command, const std::
 
 #if defined(__linux__)
   // Keep SIGPIPE blocked until this worker exits so writes report EPIPE.
-  // Block it after spawning so the agent inherits the original signal mask.
   sigset_t blocked;
   sigemptyset(&blocked);
   sigaddset(&blocked, SIGPIPE);
@@ -290,6 +316,7 @@ void StdioTransport::run(std::stop_token stop, AgentCommand command, const std::
   std::size_t written = 0;
   std::string partial;
   std::string failure;
+  int stopped_signal = 0;
   std::array<char, 8192> buffer;
   auto shutdown_deadline = Clock::time_point::max();
   auto output_deadline = Clock::time_point::max();
@@ -332,6 +359,11 @@ void StdioTransport::run(std::stop_token stop, AgentCommand command, const std::
       }
       failure = "Poll agent pipes: " + std::string(std::strerror(errno));
       break;
+    }
+
+    if (const auto change = job_control_change(pid)) {
+      stopped_signal = change->stop_signal;
+      if (!stop.stop_requested()) report_job_control(*change);
     }
 
     if (fds[1].revents) {
@@ -389,6 +421,7 @@ void StdioTransport::run(std::stop_token stop, AgentCommand command, const std::
     if (failure.empty()) {
       failure = partial.empty() ? "Agent disconnected" : "Agent disconnected during a JSON-RPC message";
     }
+    if (stopped_signal != 0) failure += " while stopped by signal " + std::to_string(stopped_signal);
     failure += " (" + process_status(status) + ")";
     if (!agent_stderr.tail.empty()) {
       failure += "\nAgent stderr:\n" + agent_stderr.tail;

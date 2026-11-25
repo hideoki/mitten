@@ -33,6 +33,138 @@ std::shared_ptr<const SessionSnapshot> wait_for_snapshot(const SessionManager& m
   return {};
 }
 
+TEST(SessionManager, TimesOutInitializationAndSessionLoad) {
+  for (const bool hang_on_load : {false, true}) {
+    const std::string script = hang_on_load ? R"(
+      IFS= read -r initialize
+      printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true}}}'
+      IFS= read -r load
+      cat >/dev/null
+    )" : "cat >/dev/null";
+    SessionManager manager({{"/bin/sh", "-c", script}, {}}, "/workspace", hang_on_load ? "saved" : "", {}, false,
+                           {.control = hang_on_load ? 1s : 80ms, .session_setup = 80ms});
+    manager.start(false);
+    const auto failed = wait_for_snapshot(manager, [](const auto& s) { return s.state() == State::Failed; });
+    ASSERT_TRUE(failed);
+    const std::string_view method = hang_on_load ? "session/load" : "initialize";
+    const auto events = manager.read().events;
+    EXPECT_TRUE(std::ranges::any_of(events, [&](const auto& event) {
+      const auto* message = std::get_if<Message>(&event);
+      return message && message->text.contains("No response to " + std::string(method));
+    }));
+  }
+}
+
+TEST(SessionManager, TimesOutCloseAndKeepsTheDisconnectedBuffer) {
+  const std::string script = R"(
+    IFS= read -r initialize
+    printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{"sessionCapabilities":{"close":{}}}}}'
+    IFS= read -r open
+    printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"s"}}'
+    IFS= read -r close
+    cat >/dev/null
+  )";
+  SessionManager manager({{"/bin/sh", "-c", script}, {}}, "/workspace", {}, {}, false, {.control = 350ms});
+  manager.start(false);
+  const auto ready = wait_for_snapshot(manager, [](const auto& s) { return s.state() == State::Ready; });
+  ASSERT_TRUE(ready);
+  ASSERT_TRUE(manager.close(ready->target()));
+  const auto failed = wait_for_snapshot(manager, [](const auto& s) { return s.state() == State::Failed; });
+  ASSERT_TRUE(failed);
+  EXPECT_EQ(failed->session_id(), "s");
+  const auto events = manager.read().events;
+  EXPECT_TRUE(std::ranges::any_of(events, [](const auto& event) {
+    const auto* message = std::get_if<Message>(&event);
+    return message && message->text.contains("No response to session/close");
+  }));
+}
+
+TEST(SessionManager, RetriesATimedOutListAndIgnoresItsLateResponse) {
+  const std::string script = R"(
+    IFS= read -r initialize
+    printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{"sessionCapabilities":{"list":{}}}}}'
+    IFS= read -r open
+    printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"s"}}'
+    IFS= read -r first_list
+    IFS= read -r second_list
+    printf '%s\n' '{"jsonrpc":"2.0","id":3,"result":{"sessions":[{"sessionId":"late","cwd":"/workspace"}]}}'
+    printf '%s\n' '{"jsonrpc":"2.0","id":4,"result":{"sessions":[{"sessionId":"current","cwd":"/workspace"}]}}'
+    cat >/dev/null
+  )";
+  SessionManager manager({{"/bin/sh", "-c", script}, {}}, "/workspace", {}, {}, false, {.control = 300ms});
+  manager.start(false);
+  const auto ready = wait_for_snapshot(manager, [](const auto& s) { return s.state() == State::Ready; });
+  ASSERT_TRUE(ready);
+  const auto query = [&] { return manager.command(ready->target(), [](auto& session) { return session.list_sessions(true); }); };
+  const auto reply = [&]() -> std::optional<acp_v1::CatalogReply> {
+    const auto deadline = std::chrono::steady_clock::now() + 3s;
+    do {
+      auto update = manager.read();
+      if (update.catalog_reply) return std::move(update.catalog_reply);
+      std::this_thread::sleep_for(5ms);
+    } while (std::chrono::steady_clock::now() < deadline);
+    return {};
+  };
+
+  const auto first = query();
+  ASSERT_TRUE(first && *first);
+  const auto expired = reply();
+  ASSERT_TRUE(expired);
+  EXPECT_EQ(expired->query, **first);
+  ASSERT_FALSE(expired->result);
+  EXPECT_TRUE(expired->result.error().contains("No response to session/list"));
+
+  const auto second = query();
+  ASSERT_TRUE(second && *second);
+  const auto current = reply();
+  ASSERT_TRUE(current && current->result);
+  EXPECT_EQ(current->query, **second);
+  ASSERT_EQ(current->result->sessions.size(), 1u);
+  EXPECT_EQ(current->result->sessions.front().session_id, "current");
+  EXPECT_EQ(manager.snapshot()->target(), ready->target());
+}
+
+TEST(SessionManager, ReportsStalledCancellationAndAcceptsLateCompletionInBothVersions) {
+  for (const bool v2 : {false, true}) {
+    const std::string script = v2 ? R"(
+      IFS= read -r initialize
+      printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":2,"info":{"name":"fixture","version":"1"},"capabilities":{"session":{}}}}'
+      IFS= read -r open
+      printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"s"}}'
+      IFS= read -r prompt
+      printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s","update":{"sessionUpdate":"state_update","state":"running"}}}'
+      printf '%s\n' '{"jsonrpc":"2.0","id":3,"result":{"messageId":"p"}}'
+      IFS= read -r cancel
+      sleep 0.5
+      printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s","update":{"sessionUpdate":"state_update","state":"idle","stopReason":"cancelled"}}}'
+      cat >/dev/null
+    )" : std::string(STARTUP) + R"(
+      IFS= read -r prompt
+      IFS= read -r cancel
+      sleep 0.5
+      printf '%s\n' '{"jsonrpc":"2.0","id":3,"result":{"stopReason":"cancelled"}}'
+      cat >/dev/null
+    )";
+    SCOPED_TRACE(v2);
+    SessionManager manager({{"/bin/sh", "-c", script}, {}}, "/workspace", {}, {}, v2,
+                           {.control = 250ms, .cancellation = 50ms});
+    manager.start(false);
+    const auto ready = wait_for_snapshot(manager, [](const auto& s) { return s.state() == State::Ready; });
+    ASSERT_TRUE(ready);
+    ASSERT_TRUE(manager.command(ready->target(), [](auto& s) { return s.submit("Long prompt"); }).value_or(false));
+    std::this_thread::sleep_for(300ms);
+    ASSERT_EQ(manager.snapshot()->state(), State::Running);
+    ASSERT_TRUE(manager.command(ready->target(), [](auto& s) { s.cancel(); }));
+    const auto stalled = wait_for_snapshot(manager, [](const auto& s) { return s.cancel_timed_out(); });
+    ASSERT_TRUE(stalled);
+    EXPECT_EQ(stalled->state(), State::Cancelling);
+    const auto completed = wait_for_snapshot(manager, [](const auto& s) { return s.state() == State::Ready; });
+    ASSERT_TRUE(completed);
+    EXPECT_FALSE(completed->cancel_timed_out());
+    EXPECT_EQ(completed->target(), ready->target());
+  }
+}
+
 TEST(SessionManager, ProcessesCompletionAndQuestionWhileSubscriberIsPausedAndDrainsBeforeEof) {
   const std::string script = std::string(STARTUP) + R"(
     IFS= read -r prompt || exit 4

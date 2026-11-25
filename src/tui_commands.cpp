@@ -296,6 +296,7 @@ void Tui::edit_prompt() {
 }
 
 std::optional<std::string_view> Tui::snippet_prefix() const {
+  if (palette_mode_ == PaletteMode::Recovery) return std::nullopt;
   const auto separator = palette_query_.find_first_of(" \t");
   const std::string_view query(palette_query_);
   if (separator == std::string::npos || query.substr(0, separator) != "snippet") return std::nullopt;
@@ -310,7 +311,7 @@ void Tui::open_palette(std::string query, PaletteMode mode) {
   palette_selected_ = 0;
   snippet_files_.reset();
   palette_mode_ = mode;
-  palette_placeholder_ = mode == PaletteMode::Commands ? "Local command" : "";
+  palette_placeholder_ = mode == PaletteMode::Attachment ? "" : "Local command";
   palette_open_ = true;
   if (mode == PaletteMode::Attachment) update_attachment_matches();
 }
@@ -341,6 +342,7 @@ std::vector<CommandSuggestion> Tui::local_suggestions() {
   const bool has_argument = palette_query_.find_first_not_of(" \t", separator) != std::string::npos;
   std::vector<CommandSuggestion> matches;
   for (const auto& entry : LOCAL_COMMANDS) {
+    if (palette_mode_ == PaletteMode::Recovery && entry.name != "restart-agent") continue;
     if (separator == std::string::npos ? entry.name.starts_with(name)
                                        : entry.name == name && (!has_argument || entry.accepts_argument)) {
       matches.push_back(entry);

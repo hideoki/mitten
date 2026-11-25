@@ -1,5 +1,6 @@
 #pragma once
 
+#include <chrono>
 #include <map>
 
 #include "acp_types.hpp"
@@ -10,12 +11,19 @@ namespace mitten {
 using SessionHandle = std::uint64_t;
 using ConnectionGeneration = std::uint64_t;
 
+struct AgentDeadlines {
+  std::chrono::milliseconds control{30'000};
+  std::chrono::milliseconds session_setup{120'000};
+  std::chrono::milliseconds cancellation{10'000};
+};
+
 }  // namespace mitten
 
 namespace mitten::acp_v1 {
 
 class AgentConnection {
 public:
+  using Clock = std::chrono::steady_clock;
   using Send = std::function<bool(std::string)>;
 
   struct Capabilities {
@@ -32,7 +40,7 @@ public:
     bool sse_mcp = false;
   };
 
-  explicit AgentConnection(bool prefer_v2 = false);
+  explicit AgentConnection(bool prefer_v2 = false, AgentDeadlines deadlines = {});
   AgentConnection(Send send, bool prefer_v2 = false);
   void replace_transport(const AgentCommand& command, std::function<void()> notify, const std::string& log_path,
                          ConnectionGeneration generation);
@@ -50,7 +58,7 @@ public:
     const rpc::Id id = ++next_id_;
     auto sent = send_checked(rpc::Request<Params>{.id = id, .method = method, .params = params});
     if (!sent) return std::unexpected(sent.error());
-    pending_.emplace(id, PendingRpc{owner, std::string(method)});
+    pending_.emplace(id, PendingRpc{owner, std::string(method), request_deadline(method)});
     return id;
   }
 
@@ -63,7 +71,12 @@ public:
   struct PendingRpc {
     SessionHandle owner;
     std::string method;
+    Clock::time_point deadline;
   };
+
+  Clock::time_point next_deadline() const;
+  std::optional<std::pair<rpc::Id, PendingRpc>> take_expired_request(Clock::time_point now);
+  void extend_deadlines(Clock::duration pause);
 
   struct Decoded {
     std::optional<rpc::Incoming> message{};
@@ -105,6 +118,9 @@ private:
   std::optional<PendingRpc> take_response(const std::optional<rpc::Id>& id);
   std::expected<void, std::string> negotiate_v2(std::string_view payload);
 
+  Clock::time_point request_deadline(std::string_view method) const;
+
+  const AgentDeadlines deadlines_;
   Send send_;
   bool use_v2_ = false;
   bool fallback_ = false;

@@ -1,3 +1,5 @@
+#include <pthread.h>
+#include <signal.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -29,6 +31,30 @@ struct Args {
   cli::Positional<std::string, cli::nargs::one_or_more> agent{
       {.help = "Agent preset or command and arguments", .presence = cli::required}};
 };
+
+bool check_terminal() {
+  if (!isatty(STDIN_FILENO) || !isatty(STDOUT_FILENO)) {
+    std::cerr << "mitten requires an interactive terminal.\n";
+    return false;
+  }
+
+  const auto group = getpgrp();
+  for (const int fd : {STDIN_FILENO, STDOUT_FILENO}) {
+    const auto foreground = tcgetpgrp(fd);
+    if (foreground == -1 || foreground == group) continue;
+
+    // TOSTOP can stop background writes. Block SIGTTOU only for this diagnostic.
+    sigset_t blocked, previous;
+    sigemptyset(&blocked);
+    sigaddset(&blocked, SIGTTOU);
+    if (pthread_sigmask(SIG_BLOCK, &blocked, &previous) == 0) {
+      std::cerr << "mitten requires the terminal foreground. Run it in the foreground.\n";
+      pthread_sigmask(SIG_SETMASK, &previous, nullptr);
+    }
+    return false;
+  }
+  return true;
+}
 
 std::expected<mitten::AgentCommand, std::string> resolve_command(bool explicit_command, const std::vector<std::string>& args) {
   if (explicit_command) {
@@ -67,6 +93,8 @@ int main(int argc, char** argv) {
     }
   }
 
+  if (!check_terminal()) return 1;
+
   mitten::AppSettings settings;
   if (const auto directory = mitten::agent_config_directory()) {
     if (auto loaded = mitten::load_app_settings(*directory)) {
@@ -90,11 +118,6 @@ int main(int argc, char** argv) {
   auto command = load_command();
   if (!command) {
     std::cerr << command.error() << '\n';
-    return 1;
-  }
-
-  if (!isatty(STDIN_FILENO) || !isatty(STDOUT_FILENO)) {
-    std::cerr << "mitten requires an interactive terminal.\n";
     return 1;
   }
 

@@ -235,6 +235,14 @@ private:
   void choose_permission(std::size_t index);
   std::expected<void, std::string> answer_elicitation(FormAction action, std::optional<acp_v1::FormValues> values);
   void restart_agent(std::string_view argument);
+  void perform_restart(SessionTarget target, SessionManager::RestartMode mode, bool force);
+
+  struct RestartConfirmation {
+    SessionTarget target;
+    SessionManager::RestartMode mode;
+    int top = 0;
+    int bottom = 0;
+  };
   void update();
   void update_config_browser();
   void update_welcome(std::optional<std::vector<acp_v1::SessionInfo>> sessions);
@@ -250,7 +258,7 @@ private:
   void retry_prompt(std::string_view argument);
   void run_local_command(std::string_view command, std::string_view argument);
   void open_snippet(const std::filesystem::path& path);
-  enum class PaletteMode { Commands, Attachment };
+  enum class PaletteMode { Commands, Attachment, Recovery };
   void open_palette(std::string query = {}, PaletteMode mode = PaletteMode::Commands);
   void update_attachment_matches();
   std::optional<std::string_view> snippet_prefix() const;
@@ -323,6 +331,7 @@ private:
   std::optional<Navigation> navigation_;
   std::optional<BufferPicker> buffer_picker_;
   std::optional<SessionTarget> close_confirmation_;
+  std::optional<RestartConfirmation> restart_confirmation_;
   std::optional<SessionBrowser> session_browser_;
   std::optional<HelpView> help_view_;
   std::optional<std::expected<PromptSnippetFiles, std::string>> snippet_files_;
