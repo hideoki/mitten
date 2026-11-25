@@ -254,13 +254,13 @@ private:
 
   std::vector<CommandSuggestion> agent_suggestions() const;
   std::vector<CommandSuggestion> local_suggestions();
-  bool attach(std::string_view file);
+  void attach(std::string_view file);
   void retry_prompt(std::string_view argument);
   void run_local_command(std::string_view command, std::string_view argument);
   void open_snippet(const std::filesystem::path& path);
-  enum class PaletteMode { Commands, Attachment, Recovery };
+  enum class PaletteMode { Commands, FileMention, Recovery };
   void open_palette(std::string query = {}, PaletteMode mode = PaletteMode::Commands);
-  void update_attachment_matches();
+  void update_mention_matches();
   std::optional<std::string_view> snippet_prefix() const;
   void handle_palette(ftxui::Event event);
   static bool terminal_auth_available(const AgentCommand& command);
@@ -339,7 +339,8 @@ private:
   PaletteMode palette_mode_ = PaletteMode::Commands;
   std::string palette_query_;
   std::string palette_placeholder_;
-  std::vector<std::string> attachment_matches_;
+  std::vector<std::string> mention_matches_;
+  bool mention_selection_moved_ = false;
   int palette_cursor_ = 0;
   int palette_selected_ = 0;
   ftxui::Component palette_input_;

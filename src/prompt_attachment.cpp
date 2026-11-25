@@ -3,6 +3,9 @@
 #include <algorithm>
 #include <cctype>
 #include <fstream>
+#include <iomanip>
+#include <sstream>
+#include <utility>
 
 namespace mitten {
 namespace {
@@ -21,6 +24,21 @@ std::string file_uri(const std::filesystem::path& path) {
     }
   }
   return uri;
+}
+
+std::optional<acp_v1::Content> file_reference(const std::filesystem::path& cwd, std::string_view value) {
+  if (value.empty() || std::ranges::any_of(value, [](unsigned char ch) { return ch < 32 || ch == 127; })) return {};
+  std::error_code error;
+  const auto path = std::filesystem::canonical(cwd / std::filesystem::path(value), error);
+  if (error) return {};
+  const auto status = std::filesystem::status(path, error);
+  if (error || (!std::filesystem::is_regular_file(status) && !std::filesystem::is_directory(status))) return {};
+  auto uri = file_uri(path);
+  if (std::filesystem::is_directory(status) && !uri.ends_with('/')) uri += '/';
+  return acp_v1::Content{.type = "resource_link",
+                         .text = {},
+                         .uri = std::move(uri),
+                         .name = path.has_filename() ? path.filename().string() : path.string()};
 }
 
 std::string_view image_mime_type(const std::filesystem::path& path) {
@@ -78,6 +96,44 @@ std::vector<std::string> complete_attachment_path(const std::filesystem::path& c
   }
   std::ranges::sort(matches);
   return matches;
+}
+
+std::expected<std::string, std::string> format_file_mention(const std::filesystem::path& cwd, std::string_view path) {
+  if (!file_reference(cwd, path)) return std::unexpected("Could not find a file or directory at " + std::string(path));
+  std::ostringstream mention;
+  mention << '@' << std::quoted(path);
+  return mention.str();
+}
+
+std::vector<acp_v1::Content> prompt_with_file_mentions(const std::filesystem::path& cwd, std::string_view text) {
+  std::vector<acp_v1::Content> blocks;
+  std::size_t segment = 0;
+  std::size_t search = 0;
+  while (true) {
+    const auto at = text.find("@\"", search);
+    if (at == text.npos) break;
+    search = at + 2;
+    if (at > 0 && !std::string_view(" \t\r\n").contains(text[at - 1])) continue;
+    std::string path;
+    for (auto pos = at + 2; pos < text.size() && text[pos] != '\n' && text[pos] != '\r'; ++pos) {
+      if (text[pos] == '"') {
+        if (auto link = file_reference(cwd, path)) {
+          // Keep the visible path in text for agents that consume only text blocks.
+          blocks.push_back({.type = "text", .text = std::string(text.substr(segment, pos + 1 - segment)), .uri = {}});
+          blocks.push_back(std::move(*link));
+          segment = pos + 1;
+          search = segment;
+        }
+        break;
+      }
+      if (text[pos] == '\\' && pos + 1 < text.size() && (text[pos + 1] == '\\' || text[pos + 1] == '"')) ++pos;
+      path += text[pos];
+    }
+  }
+  if (segment < text.size() || blocks.empty()) {
+    blocks.push_back({.type = "text", .text = std::string(text.substr(segment)), .uri = {}});
+  }
+  return blocks;
 }
 
 std::expected<acp_v1::Content, std::string> prepare_attachment(const std::filesystem::path& cwd,

@@ -53,6 +53,34 @@ TEST_F(PromptAttachment, EncodesResourceUrisAndPreservesTheUserVisibleName) {
   EXPECT_FALSE(prepare_attachment(directory, ".", true));
 }
 
+TEST_F(PromptAttachment, EscapesMentionPathsAndResolvesThemAtTheirTextPosition) {
+  const std::string name = "a \"quote\"\\.png";
+  std::ofstream(directory / name) << "image";
+  std::filesystem::create_directory(directory / "sub directory");
+  const auto mention = format_file_mention(directory, name);
+  ASSERT_TRUE(mention) << mention.error();
+  EXPECT_EQ(*mention, R"(@"a \"quote\"\\.png")");
+  const auto blocks = prompt_with_file_mentions(directory, "Look at " + *mention + R"( under @"sub directory/" now)");
+  ASSERT_EQ(blocks.size(), 5u);
+  EXPECT_EQ(blocks[0].text, "Look at " + *mention);
+  EXPECT_EQ(blocks[1].type, "resource_link");
+  EXPECT_EQ(blocks[1].name, name);
+  EXPECT_FALSE(blocks[1].data);
+  EXPECT_EQ(blocks[2].text, R"( under @"sub directory/")");
+  EXPECT_EQ(blocks[3].type, "resource_link");
+  ASSERT_TRUE(blocks[3].uri);
+  EXPECT_TRUE(blocks[3].uri->ends_with("/sub%20directory/"));
+  EXPECT_EQ(blocks[4].text, " now");
+}
+
+TEST_F(PromptAttachment, LeavesLiteralAndUnresolvableMentionsInText) {
+  std::ofstream(directory / "file.txt") << "file";
+  const std::string text = "user@example.test " R"(@literal prefix@"file.txt" @"deleted.txt" @"unfinished)";
+  const auto blocks = prompt_with_file_mentions(directory, text);
+  ASSERT_EQ(blocks.size(), 1u);
+  EXPECT_EQ(blocks[0].text, text);
+}
+
 TEST_F(PromptAttachment, EmbedsAnImageOnlyWhenSupportedAndCapsItsSize) {
   const auto image_path = directory / "image.PNG";
   std::ofstream(image_path, std::ios::binary).write("\xff\x00", 2);

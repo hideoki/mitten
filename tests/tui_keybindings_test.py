@@ -1,3 +1,4 @@
+from base64 import b64decode
 from contextlib import contextmanager
 import json
 import os
@@ -25,7 +26,10 @@ def agent(version):
         if method == "initialize":
             result = {"protocolVersion": version}
             if version == 2:
-                result.update(info={"name": "Fixture", "version": "1"}, capabilities={"session": {}})
+                result.update(info={"name": "Fixture", "version": "1"},
+                              capabilities={"session": {"prompt": {"image": {}}}})
+            else:
+                result["agentCapabilities"] = {"promptCapabilities": {"image": True}}
         elif method == "session/new":
             result = {"sessionId": "keybindings-test"}
         elif method == "session/list":
@@ -227,11 +231,17 @@ def test(executable):
 
 def test_attachment(executable, version):
     with TemporaryDirectory(prefix="mitten-attachment-keys-") as directory:
+        Path(directory, "project archive").mkdir()
         folder = Path(directory, "project notes")
         folder.mkdir()
         (folder / "notes first.txt").write_text("other attachment", encoding="utf-8")
         fixture = folder / "notes with spaces.txt"
         fixture.write_text("attachment", encoding="utf-8")
+        edited = folder / "review.png"
+        edited.touch()
+        image = folder / "preview.png"
+        image_data = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jX1sAAAAASUVORK5CYII="
+        image.write_bytes(b64decode(image_data))
         with running_mitten(executable, directory, version, ("--agent", str(version))) as fd:
             def send(keys, marker):
                 os.write(fd, keys)
@@ -240,20 +250,39 @@ def test_attachment(executable, version):
             send(b"@", b"@ File path")
             send(b"@literal user@example.test ", b"user@example.test")
             send(b"@", b"@ File path")
-            output = send(b"missing.txt\r", b"Could not find a regular file")
+            output = send(b"missing.txt\r", b"Could not find a file or directory")
             assert b"@ File path" in output, output
             send(b"\x1b", b"@literal user@example.test")
-            send(b"@", b"project notes/")
-            send(b"pro\t", b"project notes/notes with spaces.txt")
-            send(b"notes\x1b[B\t\r", b"1 attached")
-            send(b"read this\r", b"Received prompt 1")
+
+            send(b"Use  as a reference", b"as a reference")
+            os.write(fd, b"\x01" + b"\x06" * len("@literal user@example.test Use "))
+            send(b"@pro", b"project archive/")
+            output = send(b"\x1b[B\r", b"project notes/notes with spaces.txt")
+            assert b"@ File path" in output and b'@"project notes/"' not in output, output
+            send(b'notes\x1b[B\r', b'@"project notes/notes with spaces.txt"')
+
+            send(b"\x05 and modify @project notes/preview.png\r", b'@"project notes/preview.png"')
+            os.write(fd, b"\x02" * len('preview.png"') + b"\x04")
+            # Replace the original image path with a different file of the same role.
+            os.write(fd, b"\x04" * len("review") + b"review\x05")
+            send(b" under @project notes/\r", b'@"project notes/"')
+
+            send(b" @project notes/preview.png\r", b'@"project notes/preview.png"')
+            os.write(fd, b"\x7f" * len(' @"project notes/preview.png"'))
+            send(b"\x1bxattach project notes/preview.png\r", b"1 attached")
+            send(b"\r", b"Received prompt 1")
 
         prompts = json.loads(Path(directory, "prompts.json").read_text(encoding="utf-8"))
         prompt, = prompts
-        message, attachment = prompt
-        assert message["type"] == "text" and message["text"] == "@literal user@example.test read this", message
-        assert attachment["type"] == "resource_link", attachment
-        assert attachment["uri"] == fixture.resolve().as_uri() and attachment["name"] == fixture.name, attachment
+        assert prompt == [
+            {"type": "text", "text": '@literal user@example.test Use @"project notes/notes with spaces.txt"'},
+            {"type": "resource_link", "uri": fixture.resolve().as_uri(), "name": fixture.name},
+            {"type": "text", "text": ' as a reference and modify @"project notes/review.png"'},
+            {"type": "resource_link", "uri": edited.resolve().as_uri(), "name": edited.name},
+            {"type": "text", "text": ' under @"project notes/"'},
+            {"type": "resource_link", "uri": folder.resolve().as_uri() + "/", "name": folder.name},
+            {"type": "image", "mimeType": "image/png", "data": image_data, "uri": image.resolve().as_uri()},
+        ], prompt
 
 
 def test_settings(executable, version):
