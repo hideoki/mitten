@@ -7,7 +7,7 @@ output and questions while the user views another buffer or uses an
 external editor.
 
 - [Concurrent sessions](multi-session-design.md) covers connection modes,
-  routing, and session recovery.
+  routing, session states, and recovery.
 - [ACP v2 preview](acp-v2.md) covers negotiation, replay, prompt delivery,
   and background activity.
 - [Multi-session review history](multi-session-implementation-issues.md)
@@ -58,21 +58,54 @@ front end adds FTXUI and the executable uses CLI20. [Startup](../src/main.cpp),
 2. The manager checks the target on its executor and delegates to the
    session. The connection records the owner and method of each outbound
    RPC so replies can return to the originating operation.
-3. Workers queue complete incoming frames and wake the manager. An executor
-   iteration can drain up to 64 frames for one generation and then run a
-   queued command. This preserves wire order on each connection and lets
-   commands proceed during busy streams.
-4. The manager publishes an immutable snapshot with a revision and ordered
-   transcript events. It can coalesce repaint notifications while preserving
-   the accumulated events. A transcript reset supersedes earlier events
-   when a replay replaces that transcript.
+3. Workers queue complete frames and wake the manager. A normal executor
+   iteration drains up to 64 frames for one generation, then runs a queued
+   command if present. It drains all queued frames for a generation before
+   expiring its requests. Frames are processed in wire order within each
+   connection.
+4. The manager publishes a new snapshot and the events for each changed
+   buffer. The TUI consumes those events and renders the buffers it owns.
 
-Only the manager executor mutates protocol state. The TUI can pause repaint
-notifications during an external editor, pager, or terminal sign-in and
-read accumulated changes when it resumes. Switching buffers changes the
-view. An in-progress turn continues to receive output in its owning session,
-and editor results go to the buffer that opened the editor.
+## Threads and synchronization
+
+The TUI thread owns FTXUI, drafts, and the presentation of each buffer. The
+manager executor owns the mutable sessions, connection and routing tables,
+and deadlines. Each stdio worker owns its child, pipe I/O, and frame
+assembly. The worker notifies the executor about a connection generation.
+The executor looks up that generation before draining it, so a wake from a
+retired child cannot deliver frames to its replacement.
+
+| Lock | Protects | Boundary |
+| --- | --- | --- |
+| Manager queue mutex | Commands, pending transport wakes, and the shutdown flag | Release it before draining a transport or executing a command. The condition variable releases it while waiting. |
+| Transport mutex | Inbound frames and status, outbound frames, and queue accounting | Release it before notifying the manager. The wake callback acquires the manager queue mutex. |
+| Publication mutex | Snapshots, unread events, catalog replies, and the subscriber | The subscriber runs under this lock and only posts a UI event. It must not call back into the manager or wait for the UI thread. |
+| Protocol log mutex | Writes of complete log records across transport workers | Log I/O runs on the worker outside the transport queue lock. |
+
+Keep these locks in separate critical sections. Synchronous manager commands
+post work and wait on a future after releasing the queue lock. They wait
+for the executor to accept or reject the command. Agent replies arrive
+asynchronously. Replacing or stopping a transport can block the executor
+while it joins the worker and the worker cleans up its child. Shutdown sets
+the queue flag, releases the lock, and joins the executor.
+
+### Publication and delivery guarantees
+
+- A published snapshot is immutable. Revisions increase as the executor
+  publishes changes. Publication is per buffer, so one buffer can expose
+  its new state before another buffer from the same transport batch.
+- Repaint notifications can coalesce. The manager retains transcript events
+  in order until `read` or `read_all` consumes them. Readers can still obtain
+  the latest snapshot after consumption. A transcript reset supersedes
+  earlier unread events for that buffer. Catalog replies and other
+  result slots retain their latest values until read.
+- The TUI unsubscribes while the editor, pager, or terminal sign-in command
+  uses the foreground terminal. The executor and workers continue to
+  process updates. After resubscribing, the TUI reads accumulated changes.
+  An editor result goes to the buffer that opened the editor.
+
 [Manager executor and publication](../src/session_manager.cpp),
+[Command dispatch](../src/session_manager.hpp),
 [Terminal handoff](../src/tui.cpp), [Buffer updates](../src/tui_sessions.cpp).
 
 ## Transport and shutdown
@@ -89,8 +122,9 @@ with the generation and direction. On quit, Mitten detaches the UI subscriber,
 stops admitting commands, stops and reaps its children, and joins the workers.
 Stdio agents start in a separate POSIX session, with a fresh signal mask and
 default job-control signal dispositions. Mitten reports when agents stop or
-continue, and reports their exits separately. During shutdown it sends TERM and CONT to the process
-group, then kills any remaining group members before reaping the leader.
+continue, and reports their exits separately. During shutdown it sends
+TERM and CONT to the process group, then kills any remaining group members
+before reaping the leader.
 Terminal sign-in, the editor, and the pager use Mitten's foreground terminal.
 
 [Transport](../src/stdio_transport.cpp), [Shutdown](../src/session_manager.cpp).

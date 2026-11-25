@@ -1,6 +1,6 @@
 # Concurrent sessions
 
-[Mitten design](design.md) · [Usage](usage.md#work-with-sessions)
+[Mitten design](design.md) · [Threads and synchronization](design.md#threads-and-synchronization) · [Usage](usage.md#work-with-sessions)
 
 ## Buffers and connections
 
@@ -42,6 +42,58 @@ stable. A failed saved-session load keeps its own target ID and directory for
 restart.
 [Buffer navigation](../src/tui_sessions.cpp),
 [Restart and reopen](../src/session_manager_lifecycle.cpp).
+
+## Session states and transitions
+
+The table describes the states published by `Session`. A connection can
+have several buffers in different states. Open reservations, connection
+transitions, and pending catalog requests track work outside this state
+enumeration.
+
+| State | Entry and exit |
+| --- | --- |
+| `Starting` | A buffer is reserved or a child is initializing. Successful negotiation starts a new or saved open, or makes a catalog-only context `Closed`. An ACP v2 fallback starts a fresh child with ACP v1. Initialization failure leads to `Failed`. |
+| `CreatingSession` | Starts with `session/new`. A valid reply establishes the remote ID and enters `Ready`. Creation failure follows the open failure rules below. |
+| `LoadingSession` | Starts with `session/load` or `session/resume`. The buffer adopts the session only after a valid reply and the replay required by the negotiated protocol. Load failure follows the open failure rules below. |
+| `Ready` | An attached session can accept prompts and idle commands. A prompt enters `Running`. Close, delete, settings, and sign-out each have their own state. |
+| `Running` | A v1 prompt is outstanding, or v2 work or a submission is outstanding. Follow-up prompts are possible on v2. A turn finishes under the rules below. A cancel request can enter `Cancelling`. |
+| `Cancelling` | Mitten sends `session/cancel` to request an end to foreground work. The session settles when the v1 reply arrives or v2 foreground state and pending submissions settle. The cancellation timer can flag an unresponsive agent while the session is still cancelling. |
+| `AuthenticationRequired` | A supported v1 operation reports that sign-in is required. An affected open retains its target and reservation. Agent sign-in enters `Authenticating`. A successful terminal sign-in starts a replacement child. |
+| `Authenticating` | A v1 `authenticate` request is in flight. Success retries an open blocked by sign-in or restores idle state. Failure returns to `AuthenticationRequired` when sign-in was required, or restores the previous idle state for optional sign-in. |
+| `LoggingOut` | A capability-gated `logout` request reserves the connection. Its response releases that reservation and restores idle state. |
+| `SettingConfig` | A configuration write is in flight. Its response restores idle state. On success Mitten applies the returned options. Initial preset settings can repeat this step before accepting a prompt. |
+| `ClosingSession` | A capable agent is closing an idle session. Success or an already-absent session clears the binding and lets the manager remove the buffer. A rejected close keeps the buffer. |
+| `DeletingSession` | The catalog asked a capable agent to delete saved history. The result returns to the prior idle state and updates the catalog on success or an already-absent session. Deleting the context's own remote session clears its binding. |
+| `Closed` | There is no attached remote session in this context. A catalog-only child uses this state after initialization and can still list sessions when supported. |
+| `Failed` | Setup cannot settle successfully, or the transport or protocol connection failed. Depending on the retained target and available capabilities, the user can reopen the saved session, restart the child, or start a new session. |
+
+In ACP v1, the prompt RPC reply settles the turn, including a cancellation
+or a prompt error. In ACP v2, the prompt reply acknowledges insertion and
+the agent publishes foreground work in `state_update`. Pending insertions
+and foreground state both affect when the client returns to `Ready`.
+Background work can outlive that state and still block connection-wide
+operations. Permission requests and elicitation have their own identities
+and can coexist with lifecycle states. See [ACP v2 prompts and
+activity](acp-v2.md#deliver-a-prompt-and-follow-foreground-work).
+
+A rejected first open fails its buffer. A failed reopen preserves the
+existing transcript and saved target. When switching on a context that
+already has a usable session, a failed open restores that session and
+discards staged updates. A queued or abandoned open cannot claim the
+remote ID from a late response. The manager consumes the response to
+release the shared opening slot when necessary.
+
+An unrecognized notification or a reply with no pending ID cannot advance a
+session state. Invalid request envelopes or unowned requests can receive
+protocol errors. A malformed matching ACP v2 response can fail the
+connection. Session updates for a detached ID are discarded. The recovery
+path applies to transport failures and control requests whose remote
+outcome became uncertain.
+
+[State enumeration](../src/acp_v1.hpp),
+[ACP v1 transitions](../src/acp_v1.cpp),
+[ACP v2 replay and turn state](../src/acp_v2.cpp),
+[Generation and message validation](../src/agent_connection.cpp).
 
 ## Route wire messages
 
@@ -159,16 +211,72 @@ background work. Independent children can keep working.
 | --- | --- |
 | Restart | Validate the reloaded preset, retire the old child, and reopen the invoking saved session on a new child. Other buffers on the old connection stay readable and disconnected. |
 | Restart into a new session | Start a fresh buffer in the invoking directory. From the empty welcome screen, either restart form starts a new session in the startup directory. |
+| Forced restart | After confirmation, replace the connection despite pending work. The confirmation lists the affected buffers. Their unsent drafts and attachments stay local. |
 | Terminal sign-in | Reserve the connection for the reviewed terminal command. Successful sign-in replaces the child, restores or creates the invoking session, and leaves the old connection's other buffers disconnected. |
 | Manual reopen | Keep the local handle and bind it to a compatible shared connection or a new child. Apply a replay only after a successful open. |
 | Unexpected disconnect | Preserve local transcripts and classify outstanding prompts with unknown delivery as uncertain. Retry requires a user action in the original session. |
+
+### Recover from an unresponsive connection
+
+Initialization and other control requests have a 30-second deadline.
+Session creation, load, resume, and agent authentication have a two-minute
+deadline. An expired `session/list` fails that query and keeps the
+connection. Other control timeouts disconnect the affected connection
+because the remote state is uncertain. The executor checks for queued
+responses before expiring requests.
+
+A normal prompt has no deadline. If cancellation has not settled after
+10 seconds, Mitten shows a recovery hint and continues accepting a late
+completion. A stopped child is reported separately from a disconnect.
+Mitten pauses its control deadlines until the child continues and starts
+a new cancellation timer if the session is still cancelling.
+
+```mermaid
+sequenceDiagram
+    participant UI as TUI
+    participant M as SessionManager
+    participant P as Old child
+    participant N as New child
+
+    UI->>M: Cancel foreground work
+    M->>P: session/cancel
+    alt Agent settles cancellation
+        P-->>M: Turn settles
+        M-->>UI: Publish the new turn state
+    else Cancellation deadline expires
+        M-->>UI: Publish the recovery hint
+        UI->>UI: Confirm affected buffers
+        UI->>M: Confirm forced restart
+        M->>M: Retire the old generation
+        M->>N: Initialize and open
+        N-->>M: Session setup completes
+        M-->>UI: Publish the new binding
+    end
+```
+
+A terminal sign-in reserves the connection while the reviewed interactive
+command runs. If that command fails, the reservation is released and the
+existing child remains available. On success the manager starts a new
+generation and retries the blocked setup or restores the invoking buffer
+as appropriate. Other buffers on the replaced child become disconnected.
 
 [Connection-wide operations](../src/session_manager_lifecycle.cpp),
 [Activity and disconnect state](../src/acp_v1.cpp),
 [Retry rules](acp-v2.md#retry-uncertain-delivery).
 
-The [PTY matrix](../tests/CMakeLists.txt) covers ACP v1 and v2 with shared
-and dedicated children. It uses mock agents and explicit synchronization
-to test two working directories, overlapping submissions, and retained
-buffer state. See the [review history](multi-session-implementation-issues.md)
-for the individual regression cases and the historical real-agent smoke run.
+## Invariants and regression coverage
+
+| Invariant | Coverage |
+| --- | --- |
+| Only the current generation and interaction sequence can answer a question. The same RPC or tool ID can belong to different scopes. | `SessionManager.RoutesConcurrentTurnsAndRequestsOnOneConnection`, `Mitten.MultiSession.CatalogDuringTurnForm` |
+| A connection owns one open handshake at a time. The saved identity remains reserved through initialization, authentication, and replay. | `SessionManager.ReservesDedicatedLoadsThroughInitializationAuthenticationAndReplay`, `SessionManager.ClosingAnAuthenticationRequiredOpenReleasesTheSharedHandshake` |
+| Early updates become visible as history only after a valid open. An abandoned or rejected load cannot install a late transcript. | `SessionManager.AbandonsOverflowingReplayWithoutAdoptingALateResponse`, `SessionManager.SettlesLaterOpensAfterAManualReopenExceedsTheReplayLimit` |
+| The last complete frames reach the session before a disconnect failure. Unsubscribing from repaint notifications keeps protocol work and unread events available. | `SessionManager.ProcessesCompletionAndQuestionWhileSubscriberIsPausedAndDrainsBeforeEof` |
+| A list timeout cannot fail an unrelated turn. Cancellation timeout preserves the ability to process a late completion. | `SessionManager.RetriesATimedOutListAndIgnoresItsLateResponse`, `SessionManager.ReportsStalledCancellationAndAcceptsLateCompletionInBothVersions` |
+| Closing or restarting one connection affects only its buffers. Reopening keeps the saved identity and local draft associated with the invoking handle. | `SessionManager.BlocksDisruptiveActionsOnAWhileBIsBusyAndReopensOnlyAAfterRestart`, [multi-session PTY tests](../tests/tui_multi_session_test.py) |
+
+The [manager test suite](../tests/session_manager_test.cpp) checks routing,
+deadlines, and publication. The [PTY matrix](../tests/CMakeLists.txt) uses
+mock ACP v1 and v2 agents in shared and dedicated modes. See the
+[review history](multi-session-implementation-issues.md) for additional
+regressions and an earlier real-agent smoke run.
