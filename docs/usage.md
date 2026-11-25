@@ -60,7 +60,8 @@ attachments, session settings, plans, usage, tool details, and form and URL
 questions. It also supports follow-up prompts during a turn and inspection of
 reported background work. Use v1 for tool permission prompts, sign-in,
 preset MCP servers, system prompts, and additional workspace roots.
-Individual features depend on what the agent provides.
+See the [agent compatibility matrix](agent-compatibility.md) for tested
+adapter versions and features.
 
 ## Work with sessions
 

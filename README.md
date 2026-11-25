@@ -67,8 +67,8 @@ To try the ACP v2 preview with a compatible agent, pass `--acp-v2` before
 mitten --acp-v2 -- my-agent-acp
 ```
 
-See [Usage](docs/usage.md) for agent presets, keybindings, and the features
-available with ACP v2.
+See [Usage](docs/usage.md) for presets and keybindings, and the
+[agent compatibility matrix](docs/agent-compatibility.md) for tested adapters.
 
 ## Run the tests
 
