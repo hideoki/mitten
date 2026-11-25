@@ -303,7 +303,8 @@ TEST(SessionManager, RoutesConcurrentTurnsAndRequestsOnOneConnection) {
   const auto completed =
       wait_for_snapshot(manager, [](const auto& snapshot) { return snapshot.status() == "Ready · max_turn_requests"; });
   ASSERT_TRUE(completed);
-  EXPECT_EQ(manager.snapshot(*b_handle)->state(), State::Ready);
+  ASSERT_TRUE(wait_for_snapshot(manager, [](const auto& snapshot) { return snapshot.state() == State::Ready; },
+                                *b_handle));
 
   const auto transcript = [&](const auto& target) {
     return manager.command(target, [](auto& session) { return session.transcript(); }).value();
