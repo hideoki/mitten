@@ -117,7 +117,7 @@ private:
   void attach(std::string_view file);
   void run_local_command(std::string_view command, std::string_view argument);
   void open_snippet(const std::filesystem::path& path);
-  void open_palette(std::string query = {});
+  void open_palette(std::string query = {}, bool vi_command = false);
   std::optional<std::string_view> snippet_prefix() const;
   void handle_palette(ftxui::Event event);
   bool terminal_auth_available() const;
@@ -177,6 +177,8 @@ private:
   std::optional<SnippetEditor> snippet_editor_;
   std::optional<std::expected<PromptSnippetFiles, std::string>> snippet_files_;
   bool palette_open_ = false;
+  bool vi_command_palette_ = false;
+  bool vi_pending_g_ = false;
   std::string palette_query_;
   int palette_cursor_ = 0;
   int palette_selected_ = 0;

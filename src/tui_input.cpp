@@ -28,6 +28,14 @@ std::string keybinding_stroke(const Event& event) {
   return {};
 }
 
+Event vi_view_key(const Event& event) {
+  if (event == Event::Character('j')) return Event::ArrowDown;
+  if (event == Event::Character('k')) return Event::ArrowUp;
+  if (event == Event::CtrlF) return Event::PageDown;
+  if (event == Event::CtrlB) return Event::PageUp;
+  return event;
+}
+
 }  // namespace
 
 int Tui::move_selection(const Event& event, int selected, int count, int page_size) {
@@ -217,7 +225,24 @@ bool Tui::handle(Event event) {
   auto* editor = active_form_editor();
   const bool modal =
       permission || url || editor || auth_review_ || session_browser_ || config_browser_ || tool_browser_ || help_view_;
+  const bool pending_g = std::exchange(vi_pending_g_, false);
   if (handle_keybinding(event, !modal && !palette_open_)) return true;
+
+  if (vi_mode_ && modal && (permission || !editor || editor->mode != FormEditor::Mode::Text)) {
+    event = vi_view_key(event);
+  }
+  if (vi_mode_ && !modal && !palette_open_ && !vi_prompt_.inserting()) {
+    if (event == Event::Character(':') || event == Event::Character('g') || event == Event::Character('G')) {
+      vi_prompt_.escape(draft_, cursor_);
+      if (event == Event::Character(':')) open_palette({}, true);
+      if (event == Event::Character('G')) transcript_.follow();
+      if (event == Event::Character('g')) {
+        if (pending_g) transcript_.first_page();
+        else vi_pending_g_ = true;
+      }
+      return true;
+    }
+  }
   if (url && !permission) {
     handle_url(event, *url);
     return true;
@@ -249,6 +274,18 @@ bool Tui::handle(Event event) {
     }
   }
   int scroll = 0;
+  if (vi_mode_ && !modal && !vi_prompt_.inserting()) {
+    if (event == Event::CtrlU) scroll = -std::max(1, pane_height_ / 2);
+    if (event == Event::CtrlD) scroll = std::max(1, pane_height_ / 2);
+    if (event == Event::CtrlY) scroll = -1;
+    if (event == Event::CtrlE) scroll = 1;
+    if (event == Event::CtrlB) event = Event::PageUp;
+    if (event == Event::CtrlF) event = Event::PageDown;
+  }
+  if (vi_mode_ && !permission && tool_browser_ && tool_browser_->details) {
+    if (event == Event::ArrowUp) scroll = -1;
+    if (event == Event::ArrowDown) scroll = 1;
+  }
   if (event == Event::PageUp || event == Event::AltV) scroll = -std::max(1, pane_height_ - 1);
   if (event == Event::PageDown || event == Event::CtrlV) scroll = std::max(1, pane_height_ - 1);
   if (event.is_mouse() && event.mouse().button == Mouse::WheelUp) scroll = -3;

@@ -133,6 +133,10 @@ void Transcript::scroll(int lines) {
   top_ = next < bottom ? std::optional{next} : std::nullopt;
 }
 
+void Transcript::first_page() {
+  if (last_page(rows_.size(), height_) > 0) top_ = 0;
+}
+
 void Transcript::follow() { top_.reset(); }
 bool Transcript::following() const { return !top_; }
 

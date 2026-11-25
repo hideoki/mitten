@@ -364,7 +364,7 @@ Element Tui::render() {
     if (matches_height > 0) {
       layout.push_back(render_menu(rows, matches_height, matches.empty() ? -1 : palette_selected_));
     }
-    layout.push_back(hbox({text("M-x ") | color(ACCENT) | bold, palette_input_->Render() | flex}));
+    layout.push_back(hbox({text(vi_command_palette_ ? ":" : "M-x ") | color(ACCENT) | bold, palette_input_->Render() | flex}));
   } else if (input_height) {
     for (int index = 0; index < matches_height; ++index) {
       const auto& match = matches[index];
@@ -433,6 +433,9 @@ std::string Tui::view_hint(bool palette) {
     if (!hint.empty()) hint += " · ";
     hint += detail;
   };
+  if (vi_mode_ && !vi_prompt_.inserting()) {
+    append(vi_pending_g_ ? "g…" : ": commands · C-u/C-d scroll · gg/G first/latest");
+  }
   const auto plan = plan_summary();
   if (!plan.empty()) append(plan);
   if (!attachments_.empty()) append(std::format("{} attached", attachments_.size()));

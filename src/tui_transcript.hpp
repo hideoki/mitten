@@ -13,6 +13,7 @@ class Transcript {
 public:
   void add(acp_v1::Event event);
   void scroll(int lines);
+  void first_page();
   void follow();
   bool following() const;
   std::vector<const acp_v1::ToolCall*> tools() const;

@@ -234,7 +234,8 @@ std::optional<std::string_view> Tui::snippet_prefix() const {
   return query.substr(separator + 1);
 }
 
-void Tui::open_palette(std::string query) {
+void Tui::open_palette(std::string query, bool vi_command) {
+  vi_command_palette_ = vi_command;
   palette_query_ = std::move(query);
   palette_cursor_ = static_cast<int>(palette_query_.size());
   palette_selected_ = 0;
@@ -275,6 +276,17 @@ void Tui::handle_palette(Event event) {
   if (event == Event::Escape || event == Event::CtrlG || event == Event::CtrlC || event == Event::AltX) {
     palette_open_ = false;
     return;
+  }
+  if (vi_command_palette_ && event == Event::Return) {
+    if (palette_query_.empty()) {
+      palette_open_ = false;
+      return;
+    }
+    if (palette_query_ == "q") {
+      palette_open_ = false;
+      run_local_command("quit", {});
+      return;
+    }
   }
   const bool selecting =
       event == Event::ArrowUp || event == Event::CtrlP || event == Event::ArrowDown || event == Event::CtrlN;

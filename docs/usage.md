@@ -357,7 +357,18 @@ The prompt hint shows the current mode.
 | Paste after or before the cursor or line | p, P |
 
 Enter sends the prompt in either mode and returns to Insert mode on success.
-The local command palette and other views keep their existing keybindings.
+In Normal mode, `:` opens local commands. For example, `:sessions` opens
+saved sessions, `:help` opens help, and `:q` exits. Type the command and press
+Enter. The command field accepts text and supports Tab completion and Escape
+to close.
+
+Use `C-u` / `C-d` to scroll the transcript by half a page, `C-b` / `C-f` by
+a page, or `C-y` / `C-e` by one line. Use `gg` to jump to the beginning and
+`G` to follow the latest output. `j` / `k` move within the draft.
+
+In session and settings lists, tool views, help, and agent dialogs, use
+`j` / `k` to move the selection or scroll. `C-b` / `C-f` act like Page Up
+and Page Down. Text fields accept regular typing.
 
 ### Custom keybindings
 

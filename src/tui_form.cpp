@@ -203,6 +203,8 @@ void Tui::handle_form(const Event& event, FormEditor& editor) {
 void Tui::handle_url(const Event& event, const acp_v1::UrlElicitation& request) {
   const auto page = std::max(1, pane_height_ - 1);
   auto& review = url_review_;
+  if (vi_mode_ && event == Event::ArrowUp) review.top = std::max(0, review.top - 1);
+  if (vi_mode_ && event == Event::ArrowDown) review.top = std::min(review.bottom, review.top + 1);
   if (event == Event::PageUp) review.top = std::max(0, review.top - page);
   if (event == Event::PageDown) review.top = std::min(review.bottom, review.top + page);
   std::optional<FormAction> action;
