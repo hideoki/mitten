@@ -13,8 +13,8 @@ draft ACP v2 protocol is available as an opt-in preview.
   keeps its draft and scroll position.
 - Edit prompts with Emacs-style keybindings, search prompt history, and open
   drafts in an external editor.
-- Attach files with `@` path completion and reuse prompt snippets with
-  placeholders you can fill in before sending.
+- Mention files inline with `@` path completion, attach files and images
+  with `M-x attach`, and reuse prompt snippets with fill-in fields.
 - Follow streaming replies, plans, and reported context usage. Inspect tool
   output and file diffs in the terminal.
 - Review tool permission requests, answer agent questions, and change session

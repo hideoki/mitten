@@ -88,8 +88,8 @@ to 4 KiB of its final stderr when available.
 with the generation and direction. On quit, Mitten detaches the UI subscriber,
 stops admitting commands, stops and reaps its children, and joins the workers.
 Stdio agents start in a separate POSIX session, with a fresh signal mask and
-default job-control signal dispositions. Mitten reports stops and continues
-separately from exits. During shutdown it sends TERM and CONT to the process
+default job-control signal dispositions. Mitten reports when agents stop or
+continue, and reports their exits separately. During shutdown it sends TERM and CONT to the process
 group, then kills any remaining group members before reaping the leader.
 Terminal sign-in, the editor, and the pager use Mitten's foreground terminal.
 

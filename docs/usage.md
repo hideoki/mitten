@@ -340,8 +340,8 @@ To restart the child that serves the current buffer, run `M-x restart-agent`.
 The child must be idle across its attached sessions, or stopped by a signal.
 When stopped, Mitten shows the signal and keeps the connection open. The
 restart command can replace the stopped child even during a pending turn.
-Mitten reloads the preset or reuses the original explicit arguments. If the preset fails to
-load, the existing child keeps running.
+Mitten reloads the preset or reuses the original explicit arguments. If the
+preset fails to load, the existing child keeps running.
 
 On a shared connection, Mitten reopens the invoking buffer and leaves the
 others readable and disconnected. On a dedicated connection, other children
@@ -389,8 +389,10 @@ Mitten appends one line per complete frame, with the connection generation
 and a `->` (to agent) or `<-` (from agent) marker. The file can include
 multiple agent processes and restarts. Mitten creates new log files with
 owner-only permissions. To append to an existing log, use a file you own
-with owner-only permissions (`chmod 600 FILE`). An unsafe log path prevents
-the agent connection from starting.
+with owner-only permissions (`chmod 600 FILE`). On macOS, the file must also
+have no extended access control list. Use `chmod -N FILE` to remove the list
+from a dedicated log file. An unsafe log path prevents the agent connection
+from starting.
 
 Raw frames can contain prompts, file contents, and credentials. Log files
 grow with traffic. Use a fresh filename per run, or archive and remove the

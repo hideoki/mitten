@@ -23,11 +23,10 @@ send Escape. `M-x help` or `?` from an empty prompt lists active shortcuts.
 | Cut the previous or next word | C-w, M-d |
 | Paste the most recent cut | C-y |
 
-Word cuts use the same word boundaries as M-b and M-f. The character and
-word motions, line motions, cuts, paste, and character deletion also work
-in text fields, catalog search, and the command and file palettes. In palettes, Up and Down
-and C-p and C-n select suggestions. Enter confirms a form field or runs the
-selected palette action.
+Word cuts use the same word boundaries as M-b and M-f. The character, word,
+and line-boundary shortcuts also work in form fields, session searches, and
+the command and file palettes. These inputs share one cut buffer. In palettes,
+Up and Down or C-p and C-n select suggestions.
 
 ## Sessions and conversation
 
