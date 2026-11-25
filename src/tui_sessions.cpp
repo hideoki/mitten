@@ -308,8 +308,7 @@ bool Tui::handle_buffers(const ftxui::Event& event) {
   }
   if (event == Event::Character('n') && session_browser_ && session_browser_->next_cursor &&
       !session_browser_->waiting) {
-    auto& browser = *session_browser_;
-    browser.waiting = query_catalog(browser.all, browser.next_cursor);
+    load_more_sessions();
     return true;
   }
   const auto choices = buffer_choices();

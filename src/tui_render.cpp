@@ -393,10 +393,29 @@ std::string Tui::view_hint(bool palette) {
         return catalog_auth_methods().empty() ? "Esc close" : "↑/↓ select · Enter sign in · Esc close";
       }
     }
-    const bool can_delete =
-        !browser.waiting && !browser.entries.empty() && browser.snapshot() && browser.snapshot()->can_delete_sessions();
-    return std::string("↑/↓ select · Enter open · Tab scope") + (browser.next_cursor ? " · n more" : "") +
-           (can_delete ? " · d remove" : "") + " · Esc close";
+    const auto shortcut = [&](std::string_view action) -> std::string {
+      const auto binding = std::ranges::find_if(keybindings_, [action](const auto& binding) {
+        return binding.second == action;
+      });
+      return binding == keybindings_.end() ? "" : binding->first;
+    };
+    const auto search_key = shortcut(CATALOG_SEARCH_BINDING);
+    const auto delete_key = shortcut(CATALOG_DELETE_BINDING);
+    const bool can_delete = !browser.entries.empty() && browser.can_delete();
+    if (browser.search) {
+      auto hint = std::string("Tab scope");
+      if (browser.next_cursor && !search_key.empty()) hint += " · " + search_key + " more";
+      hint += keybindings_.contains("C-g") ? " · Esc/C-g clear" : " · Esc clear";
+      hint += " · ↑/↓ select · Enter open";
+      if (can_delete && !delete_key.empty()) hint += " · " + delete_key + " remove";
+      return hint;
+    }
+    auto hint = std::string("Tab scope");
+    if (!search_key.empty()) hint += " · " + search_key + " search";
+    if (browser.next_cursor) hint += " · n more";
+    hint += " · ↑/↓ select · Enter open";
+    if (can_delete) hint += " · d remove";
+    return hint + " · Esc close";
   }
   if (permission) {
     return default_turn_cancel ? "↑/↓ select · Enter confirm · C-c C-c stop turn"

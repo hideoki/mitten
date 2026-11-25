@@ -81,10 +81,22 @@ Visiting the buffer clears the marker.
 ### Browse and resume saved sessions
 
 Press `C-x C-f` or `C-x C-b`, or run `M-x sessions`, to open the saved session
-catalog. Tab switches between the active directory and all directories.
-Press `n` for the next page or Escape to leave, including while a request is
-pending. Selecting an already open session switches to its buffer. If an
-all-directory result omits the working directory, Mitten asks for it.
+catalog. It starts in the active buffer's directory, which is shown in the
+catalog. Tab switches between that directory and all directories. Mitten
+compares normalized paths, including local symlink targets. Sessions with
+an unknown working directory appear only in all-directory results. Mitten
+asks for the directory when needed to reopen one of those sessions.
+
+Press `C-s` and type to filter by title, working directory, or session ID.
+The search ignores case for ASCII letters. Up and Down or `C-p` and `C-n`
+select a result. Enter opens it or switches to its buffer if already open.
+Tab keeps the query when you switch scopes. Escape or `C-g` clears the
+search and returns to the catalog.
+
+Search covers the pages already loaded. When more pages are available,
+press `C-s` again while searching, or `n` outside search, to fetch the next
+page. This also works when the loaded pages have no matches. Escape leaves
+the catalog when the search field is closed, including during a request.
 
 The catalog displays its own agent questions and keeps unfinished answers
 in your conversation. From the welcome screen it uses a temporary agent
@@ -117,8 +129,9 @@ remaining buffer or returns to the welcome screen. You can reopen saved
 history if the agent supports it.
 
 To remove a saved entry, close its buffer first, then highlight it in the
-saved session catalog, press `d`, and confirm with `y`. The agent must support
-`session/delete` and decides what data to retain.
+saved session catalog, press `d` (or `C-x d` while searching), and confirm
+with `y`. The agent must support `session/delete` and decides what data to
+retain.
 
 ### Session settings
 

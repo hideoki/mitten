@@ -109,6 +109,11 @@ if(Python3_Interpreter_FOUND)
     set_tests_properties(Mitten.MultiSession.PendingClose PROPERTIES TIMEOUT 30)
 
     foreach(version IN ITEMS 1 2)
+        add_test(NAME Mitten.MultiSession.CatalogSearch.v${version}
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_multi_session_test.py"
+                "$<TARGET_FILE:mitten>" catalog-search "${version}")
+        set_tests_properties(Mitten.MultiSession.CatalogSearch.v${version} PROPERTIES TIMEOUT 30)
+
         add_test(NAME Mitten.MultiSession.CombinedSwitcher.v${version}
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_multi_session_test.py"
                 "$<TARGET_FILE:mitten>" combined-switcher "${version}")

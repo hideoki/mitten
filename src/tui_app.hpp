@@ -162,9 +162,17 @@ private:
     bool reveal_choice = false;
   };
 
+  struct CatalogSearch {
+    CatalogSearch();
+    std::string text;
+    int cursor = 0;
+    ftxui::Component input;
+  };
+
   struct SessionBrowser {
     SessionTarget target;
     std::string cwd;
+    std::filesystem::path normalized_cwd;
     InteractionView interaction{.catalog = true};
     bool requested = false;
     std::optional<rpc::Id> query{};
@@ -172,14 +180,22 @@ private:
     std::string error{};
     bool all = false;
     bool waiting = true;
-    bool confirm_delete = false;
+    std::optional<acp_v1::SessionInfo> confirm_delete{};
     bool deleting = false;
     std::vector<acp_v1::SessionInfo> entries{};
     std::optional<std::string> next_cursor{};
-    int selected = 0;
+    std::optional<acp_v1::SessionInfo> selection{};
+    std::optional<CatalogSearch> search{};
     int auth_selected = 0;
 
     const SessionSnapshot* snapshot() const { return interaction.snapshot.get(); }
+    std::vector<const acp_v1::SessionInfo*> matches(std::string_view active_id,
+                                                   const acp_v1::SessionMetadata& metadata) const;
+    int selected_index(std::span<const acp_v1::SessionInfo* const> matches) const;
+    bool can_delete() const {
+      return !waiting && snapshot() && snapshot()->can_delete_sessions() &&
+             (snapshot()->state() == State::Ready || snapshot()->state() == State::Closed);
+    }
   };
 
   struct Navigation {
@@ -217,7 +233,10 @@ private:
   void start_catalog(bool all);
   void dismiss_catalog();
   bool catalog_needs_attention() const;
+  bool catalog_search_available() const;
   bool query_catalog(bool all, const std::optional<std::string>& cursor = {});
+  void load_more_sessions();
+  void run_catalog_binding(std::string_view action);
   void update_session_browser(SessionManager::Publication& publication);
   InteractionView* interaction_view();
   std::vector<const acp_v1::AuthMethod*> catalog_auth_methods() const;

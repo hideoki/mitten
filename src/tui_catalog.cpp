@@ -1,4 +1,6 @@
 #include <algorithm>
+#include <cctype>
+#include <ftxui/component/component.hpp>
 #include <utility>
 
 #include "tui_app.hpp"
@@ -6,6 +8,53 @@
 namespace mitten::tui {
 
 using namespace ftxui;
+
+namespace {
+
+std::filesystem::path normalized_directory(const std::filesystem::path& path) {
+  if (!path.is_absolute()) return {};
+  std::error_code error;
+  auto normalized = std::filesystem::weakly_canonical(path, error);
+  if (error) normalized = path.lexically_normal();
+  if (normalized != normalized.root_path() && normalized.filename().empty()) normalized = normalized.parent_path();
+  return normalized;
+}
+
+bool same_entry(const acp_v1::SessionInfo& left, const acp_v1::SessionInfo& right) {
+  return left.session_id == right.session_id && left.cwd == right.cwd;
+}
+
+bool contains_ignoring_case(std::string_view value, std::string_view query) {
+  return !std::ranges::search(value, query, [](unsigned char a, unsigned char b) {
+    return std::tolower(a) == std::tolower(b);
+  }).empty();
+}
+
+}  // namespace
+
+Tui::CatalogSearch::CatalogSearch() {
+  input = Input(&text, "Title, directory, or session ID", text_input_options(cursor));
+}
+
+std::vector<const acp_v1::SessionInfo*> Tui::SessionBrowser::matches(std::string_view active_id,
+                                                                    const acp_v1::SessionMetadata& metadata) const {
+  const auto query = search ? std::string_view(search->text) : std::string_view{};
+  std::vector<const acp_v1::SessionInfo*> result;
+  for (const auto& entry : entries) {
+    const auto& title = entry.session_id == active_id && metadata.title ? metadata.title : entry.title;
+    if (query.empty() || contains_ignoring_case(entry.session_id, query) || contains_ignoring_case(entry.cwd, query) ||
+        (title && contains_ignoring_case(*title, query))) {
+      result.push_back(&entry);
+    }
+  }
+  return result;
+}
+
+int Tui::SessionBrowser::selected_index(std::span<const acp_v1::SessionInfo* const> matches) const {
+  if (!selection) return 0;
+  const auto found = std::ranges::find_if(matches, [&](const auto* entry) { return same_entry(*entry, *selection); });
+  return found == matches.end() ? 0 : static_cast<int>(found - matches.begin());
+}
 
 void Tui::show_catalog() {
   ++navigation_sequence_;
@@ -24,13 +73,21 @@ void Tui::start_catalog(bool all) {
     }
     return;
   }
-  session_browser_.emplace(*target, std::string(active_session().cwd()));
+  session_browser_.emplace(*target, std::string(active_session().cwd()), normalized_directory(active_session().cwd()));
   session_browser_->all = all;
 }
 
 bool Tui::catalog_needs_attention() const {
   return session_browser_ && (session_browser_->interaction.question() || session_browser_->interaction.auth_review ||
                               !catalog_auth_methods().empty());
+}
+
+bool Tui::catalog_search_available() const {
+  if (!session_browser_ || buffer_picker_ || close_confirmation_ || catalog_needs_attention()) return false;
+  const auto& browser = *session_browser_;
+  if (browser.confirm_delete || browser.deleting) return false;
+  return !browser.snapshot() || (browser.snapshot()->state() != State::AuthenticationRequired &&
+                                  browser.snapshot()->state() != State::Authenticating);
 }
 
 void Tui::dismiss_catalog() {
@@ -52,6 +109,25 @@ bool Tui::query_catalog(bool all, const std::optional<std::string>& cursor) {
   browser.request_cursor = cursor;
   browser.error.clear();
   return true;
+}
+
+void Tui::load_more_sessions() {
+  auto& browser = *session_browser_;
+  if (!browser.waiting && browser.next_cursor) browser.waiting = query_catalog(browser.all, browser.next_cursor);
+}
+
+void Tui::run_catalog_binding(std::string_view action) {
+  auto& browser = *session_browser_;
+  if (action == CATALOG_SEARCH_BINDING) {
+    if (browser.search) {
+      load_more_sessions();
+    } else {
+      browser.search.emplace();
+    }
+  } else {
+    const auto matches = browser.matches(active_session().session_id(), active_session().session_metadata());
+    if (!matches.empty()) browser.confirm_delete = *matches[browser.selected_index(matches)];
+  }
 }
 
 void Tui::update_session_browser(SessionManager::Publication& publication) {
@@ -90,7 +166,7 @@ void Tui::update_session_browser(SessionManager::Publication& publication) {
     if (publication.deleted_session) {
       std::erase_if(browser.entries,
                     [&](const auto& entry) { return entry.session_id == *publication.deleted_session; });
-      browser.selected = std::clamp(browser.selected, 0, std::max(0, static_cast<int>(browser.entries.size()) - 1));
+      if (browser.selection && browser.selection->session_id == *publication.deleted_session) browser.selection.reset();
     }
     browser.deleting = false;
   }
@@ -100,9 +176,11 @@ void Tui::update_session_browser(SessionManager::Publication& publication) {
   browser.request_cursor.reset();
   if (auto& page = reply->result) {
     for (auto& entry : page->sessions) {
-      if (std::ranges::none_of(browser.entries, [&](const auto& existing) {
-            return existing.session_id == entry.session_id && existing.cwd == entry.cwd;
-          })) {
+      if (!browser.all && (browser.normalized_cwd.empty() ||
+                           (entry.cwd != browser.cwd && normalized_directory(entry.cwd) != browser.normalized_cwd))) {
+        continue;
+      }
+      if (std::ranges::none_of(browser.entries, [&](const auto& existing) { return same_entry(existing, entry); })) {
         browser.entries.push_back(std::move(entry));
       }
     }
@@ -117,17 +195,19 @@ void Tui::handle_sessions(const Event& event) {
   auto& browser = *session_browser_;
   if (browser.confirm_delete) {
     if (event == Event::Character('y')) {
-      browser.confirm_delete = false;
-      auto result = manager_.delete_history(browser.target, browser.entries[browser.selected].session_id);
+      auto target = *std::exchange(browser.confirm_delete, {});
+      auto result = manager_.delete_history(browser.target, std::move(target.session_id));
       browser.deleting = result.value_or(false);
-      if (!result) say(std::move(result.error()));
+      if (!result) browser.error = std::move(result.error());
     } else if (event == Event::Escape || event == Event::CtrlC || event == Event::Character('n')) {
-      browser.confirm_delete = false;
+      browser.confirm_delete.reset();
     }
     return;
   }
   if (event == Event::Escape || event == Event::CtrlC) {
-    if (buffer_picker_) {
+    if (event == Event::Escape && browser.search && (catalog_search_available() || browser.deleting)) {
+      browser.search.reset();
+    } else if (buffer_picker_) {
       buffer_picker_->catalog_interaction = false;
     } else {
       dismiss_catalog();
@@ -147,29 +227,38 @@ void Tui::handle_sessions(const Event& event) {
       browser.all = all;
       browser.entries.clear();
       browser.next_cursor.reset();
-      browser.selected = 0;
       browser.waiting = true;
     }
     return;
   }
-  if (browser.waiting) return;
-  if (event == Event::Character('n') && browser.next_cursor) {
-    browser.waiting = query_catalog(browser.all, browser.next_cursor);
+  if (!browser.search && event == Event::Character('n')) {
+    load_more_sessions();
     return;
   }
-  if (browser.entries.empty()) {
+  const bool navigation = event == Event::ArrowUp || event == Event::ArrowDown || event == Event::CtrlP ||
+                          event == Event::CtrlN || event == Event::PageUp || event == Event::PageDown;
+  if (browser.search && !navigation && event != Event::Return) {
+    auto& search = *browser.search;
+    if (!handle_text_editing(event, {search.text, search.cursor, search.input})) search.input->OnEvent(event);
     return;
   }
-  browser.selected =
-      move_selection(event, browser.selected, static_cast<int>(browser.entries.size()), std::max(1, pane_height_ / 2));
+  const bool remove = !browser.search && browser.can_delete() &&
+                      (event == Event::Character('d') || event == Event::Delete);
+  if (!navigation && !remove && event != Event::Return) return;
+  const auto matches = browser.matches(active_session().session_id(), active_session().session_metadata());
+  if (matches.empty()) return;
+  const auto selected = browser.selected_index(matches);
   if (event == Event::Return) {
     const auto all = browser.all;
-    auto saved = browser.entries[browser.selected];
+    auto saved = *matches[selected];
     dismiss_catalog();
     open_saved(std::move(saved), all);
-  } else if ((browser.snapshot() && browser.snapshot()->can_delete_sessions()) &&
-             (event == Event::Character('d') || event == Event::Delete)) {
-    browser.confirm_delete = true;
+  } else if (remove) {
+    browser.confirm_delete = *matches[selected];
+  } else {
+    const auto page_size = std::max(1, (pane_height_ - 2 - browser.search.has_value()) / 2);
+    const auto moved = move_selection(event, selected, static_cast<int>(matches.size()), page_size);
+    if (moved != selected) browser.selection = *matches[moved];
   }
 }
 
@@ -177,7 +266,7 @@ Element Tui::render_sessions(int width) const {
   const auto& browser = *session_browser_;
   std::vector<Row> rows;
   if (browser.confirm_delete) {
-    const auto& target = browser.entries[browser.selected];
+    const auto& target = *browser.confirm_delete;
     wrap(rows, "Remove this session from the session list?", width, ATTENTION, true);
     if (target.title) wrap(rows, *target.title, width);
     wrap(rows, "Session  " + target.session_id, width);
@@ -206,25 +295,49 @@ Element Tui::render_sessions(int width) const {
       return render_menu(rows, pane_height_, -1);
     }
   }
-  rows.push_back({browser.all ? "Sessions · all directories" : "Sessions · current directory", ACCENT, true});
+  Elements layout;
+  int height = pane_height_;
+  if (!browser.search || height > 1) {
+    const auto scope = browser.all ? "Sessions · all directories" : "Sessions · current directory";
+    layout.push_back(text(fit_head(scope, width)) | color(ACCENT) | bold);
+    --height;
+  }
+  if (height > (browser.search ? 2 : 1)) {
+    layout.push_back(text(fit_tail(display_text(browser.cwd, false), width)) | color(MUTED));
+    --height;
+  }
+  if (browser.search) {
+    layout.push_back(hbox({text("Search ") | color(ACCENT) | bold, browser.search->input->Render() | flex}) |
+                     size(HEIGHT, EQUAL, 1));
+    --height;
+  }
+  if (height <= 0) return vbox(std::move(layout));
+  const auto& metadata = active_session().session_metadata();
+  const auto matches = browser.matches(active_session().session_id(), metadata);
   if (!browser.error.empty()) {
     wrap(rows, browser.error, width, ATTENTION);
-  } else if (browser.entries.empty()) {
-    rows.push_back({browser.waiting ? "Loading sessions…" : "No sessions found", MUTED});
+  } else if (matches.empty()) {
+    const bool filtering = browser.search && !browser.search->text.empty();
+    const auto message = browser.waiting       ? "Loading sessions…"
+                         : browser.next_cursor ? "No matches on loaded pages"
+                         : filtering          ? "No matching sessions"
+                                              : "No sessions found";
+    rows.push_back({message, MUTED});
   }
   const int first = static_cast<int>(rows.size());
-  const auto& metadata = active_session().session_metadata();
-  for (const auto& entry : browser.entries) {
-    const bool active = entry.session_id == active_session().session_id();
-    const auto& title = active && metadata.title ? metadata.title : entry.title;
-    const auto& timestamp = active && metadata.updated_at ? metadata.updated_at : entry.updated_at;
-    rows.push_back({display_text(title && !title->empty() ? *title : entry.session_id, false)});
-    auto details = display_text(entry.cwd, false);
+  for (const auto* entry : matches) {
+    const bool active = entry->session_id == active_session().session_id();
+    const auto& title = active && metadata.title ? metadata.title : entry->title;
+    const auto& timestamp = active && metadata.updated_at ? metadata.updated_at : entry->updated_at;
+    rows.push_back({fit_head(display_text(title && !title->empty() ? *title : entry->session_id, false), width)});
+    auto details = display_text(entry->cwd.empty() ? "Directory required" : entry->cwd, false);
     if (timestamp && !timestamp->empty()) details += "  " + display_text(*timestamp, false);
     rows.push_back({fit_tail(std::move(details), width), MUTED});
   }
-  const int selected = browser.entries.empty() ? -1 : first + browser.selected * 2;
-  return render_menu(rows, pane_height_, selected, 2);
+  const int selected = matches.empty() ? -1 : first + browser.selected_index(matches) * 2;
+  const int selection_height = std::min(height, 2);
+  layout.push_back(render_menu(rows, height, selected, selection_height));
+  return vbox(std::move(layout));
 }
 
 }  // namespace mitten::tui
