@@ -329,6 +329,19 @@ previous buffers readable. Changes to `connection-mode` apply to newly
 started children. From the empty welcome screen, either restart command
 starts a fresh session in the startup directory.
 
+Mitten waits up to 30 seconds for control replies such as initialization,
+listing and closing, and up to 2 minutes for session creation, reopening and
+authentication. A timed-out list request can be retried on the same connection.
+Other control timeouts disconnect the affected connection. Regular prompts
+can run indefinitely. If cancellation is still pending after 10 seconds,
+Mitten shows a recovery message.
+
+Use `M-x restart-agent force` to recover a running, cancelling, or otherwise
+unresponsive connection. Mitten lists the affected buffers before asking
+you to confirm with `y`. Use `M-x restart-agent force new` to start a new
+session. Unsent drafts and attachments stay in their buffers. Other shared
+buffers can be reopened with `M-x reopen-session`.
+
 ### Retry a prompt after a disconnect
 
 After reopening the original session, run `M-x retry-prompt` to review

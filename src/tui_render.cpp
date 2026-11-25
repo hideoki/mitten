@@ -119,10 +119,12 @@ Element Tui::render_status_line(int width, bool attention) {
   const auto state = active_session().state();
   const bool waiting_for_user = active_session().permission() || active_session().url_elicitation() || active_session().form();
   const bool stopped = active_session().agent_stopped();
-  const bool animated = width >= 3 && !stopped && !waiting_for_user &&
+  const bool timed_out = active_session().cancel_timed_out();
+  const bool animated = width >= 3 && !stopped && !timed_out && !waiting_for_user &&
                         (state == State::Running || state == State::Cancelling);
   animate_status_ = animated;
-  auto status = waiting_for_user && !stopped ? "Action required" : display_text(active_session().status(), false);
+  auto status = waiting_for_user && !stopped && !timed_out ? "Action required"
+                                                           : display_text(active_session().status(), false);
   drawn_spinner_ = animated ? spinner_frame(settings_.spinner_type) : std::string_view{};
   const std::string spinner = animated ? std::string(drawn_spinner_) + ' ' : std::string{};
 
@@ -281,12 +283,14 @@ Element Tui::render() {
   const auto* url = interaction ? interaction->url() : nullptr;
   const auto* editor = active_form_editor();
   const bool auth_review = interaction && interaction->auth_review;
-  const bool choosing_buffer = close_confirmation_ || (buffer_picker_ && !buffer_picker_->catalog_interaction);
+  const bool choosing_buffer = restart_confirmation_ || close_confirmation_ ||
+                               (buffer_picker_ && !buffer_picker_->catalog_interaction);
   const bool closing = active_session().state() == State::ClosingSession;
   const bool modal = closing || choosing_buffer || permission || url || editor || auth_review || session_browser_ ||
                      active_view().config_browser || active_view().tool_browser || active_view().link_browser || help_view_;
   const bool stopped = active_session().agent_stopped() && !session_browser_ && !choosing_buffer;
-  const bool palette = palette_open_ && (!modal || stopped);
+  const bool recovery = palette_mode_ == PaletteMode::Recovery && !session_browser_ && !choosing_buffer;
+  const bool palette = palette_open_ && (!modal || stopped || recovery);
   const bool attach = palette && palette_mode_ == PaletteMode::Attachment;
   const bool suggest_prompt_commands = !palette && !modal && !active_view().prompt_history.searching();
   const auto matches = palette && !attach     ? local_suggestions()
@@ -377,6 +381,10 @@ std::string Tui::view_hint(bool palette) {
   }
   if (!pending_key_.empty()) return pending_key_ + " …";
   if (!binding_notice_.empty()) return display_text(binding_notice_, false);
+  if (restart_confirmation_) return "y restart · n/Esc keep running · PgUp/PgDn scroll";
+  if (palette && palette_mode_ == PaletteMode::Recovery) return "Type restart-agent force · Enter review · Esc close";
+  if (!palette && active_session().cancel_timed_out() && !session_browser_ && !buffer_picker_ && !close_confirmation_)
+    return "M-x restart-agent force to recover";
   if (active_session().agent_stopped() && !session_browser_ && !buffer_picker_ && !close_confirmation_) {
     if (!palette) return "M-x restart-agent to recover";
     if (palette_mode_ == PaletteMode::Commands) return "Enter run · Esc close";

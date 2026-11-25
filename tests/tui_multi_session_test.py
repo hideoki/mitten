@@ -378,6 +378,60 @@ def setup(root):
     (root / "mitten" / "config.yml").write_text(f"editor: {editor}\n", encoding="utf-8")
 
 
+def forced_restart(executable):
+    with TemporaryDirectory(prefix="mitten-force-restart-") as temporary:
+        root = Path(temporary).resolve()
+        setup(root)
+        tty = Terminal(executable, root)
+        try:
+            tty.wait("Ready")
+            tty.send(b"Hold A\r")
+            tty.wait("Job A started")
+            original = watch(root, "session/prompt", lambda event: event["params"]["sessionId"] == "A")
+            tty.cmd("new-session ../second folder")
+            tty.wait("second folder")
+            tty.cmd("attach data with spaces.txt")
+            tty.wait("Queued data with spaces.txt")
+            tty.send(b"B draft kept")
+            tty.wait("B draft kept")
+            tty.switch(b"\x1b[A")
+            tty.wait("Job A started")
+            tty.send(b"A draft kept")
+            tty.wait("A draft kept")
+            (root / "request-a").touch()
+            tty.wait("Approve job A")
+
+            tty.cmd("restart-agent force")
+            review = tty.wait("Force restart the agent and reopen this session?")
+            assert b"First workspace" in review and b"Second workspace" in review, review
+            tty.send(b"n")
+            tty.wait("Approve job A")
+            assert not any(event["method"] == "initialize" and event["pid"] != original["pid"]
+                           for event in records(root) if "method" in event)
+
+            tty.cmd("restart-agent force")
+            tty.wait("Force restart the agent and reopen this session?")
+            tty.send(b"y")
+            tty.wait("Replayed A")
+            reopened = watch(root, "session/load", lambda event: event["params"]["sessionId"] == "A")
+            assert reopened["pid"] != original["pid"]
+            tty.send(b"!")
+            tty.wait("A draft kept!")
+            tty.switch(b"\x1b[B")
+            tty.wait("B draft kept")
+            tty.cmd("reopen-session")
+            tty.wait("Replayed B")
+            tty.send(b"\r")
+            sent = watch(root, "session/prompt", lambda event: event["params"]["sessionId"] == "B")
+            assert sent["params"]["prompt"][0]["text"] == "B draft kept", sent
+            assert sent["params"]["prompt"][1]["uri"] == (root / SECOND / "data with spaces.txt").as_uri(), sent
+            (root / "complete-b").touch()
+            tty.wait("Job B completed")
+            tty.close()
+        finally:
+            tty.cleanup()
+
+
 def shared_tui(executable):
     with TemporaryDirectory(prefix="mitten-buffers-") as temporary:
         root = Path(temporary).resolve()
@@ -1054,6 +1108,8 @@ if __name__ == "__main__":
         restart_owns_saved_target(sys.argv[1])
     elif len(sys.argv) > 2 and sys.argv[2] == "close-rejected-startup-load":
         close_rejected_startup_load(sys.argv[1])
+    elif len(sys.argv) > 2 and sys.argv[2] == "force-restart":
+        forced_restart(sys.argv[1])
     elif len(sys.argv) > 2 and sys.argv[2] == "pending-close":
         pending_close(sys.argv[1])
     else:

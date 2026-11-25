@@ -38,6 +38,7 @@ void Tui::select_buffer(SessionHandle handle) {
   help_view_.reset();
   if (!buffer_picker_) dismiss_catalog();
   close_confirmation_.reset();
+  restart_confirmation_.reset();
   update_config_browser();
   git_branch_status_.set_directory(active_session().cwd(), active_handle_);
 }
@@ -291,6 +292,19 @@ int Tui::selected_buffer_choice(std::span<const BufferChoice> choices) const {
 
 bool Tui::handle_buffers(const ftxui::Event& event) {
   using ftxui::Event;
+  if (restart_confirmation_) {
+    auto& review = *restart_confirmation_;
+    const auto page = std::max(1, pane_height_ - 1);
+    if (event == Event::PageUp) review.top = std::max(0, review.top - page);
+    if (event == Event::PageDown) review.top = std::min(review.bottom, review.top + page);
+    if (event == Event::Character('y')) {
+      const auto approved = *std::exchange(restart_confirmation_, {});
+      perform_restart(approved.target, approved.mode, true);
+    } else if (event == Event::Character('n') || event == Event::Escape || event == Event::CtrlC) {
+      restart_confirmation_.reset();
+    }
+    return true;
+  }
   if (close_confirmation_) {
     if (event == Event::Character('y')) {
       const auto target = *std::exchange(close_confirmation_, {});
@@ -337,6 +351,26 @@ bool Tui::handle_buffers(const ftxui::Event& event) {
 
 ftxui::Element Tui::render_buffers(int width) {
   using namespace ftxui;
+  if (restart_confirmation_) {
+    auto& review = *restart_confirmation_;
+    std::vector<Row> rows;
+    wrap(rows, review.mode == SessionManager::RestartMode::NewSession
+                   ? "Force restart the agent and start a new session?"
+                   : "Force restart the agent and reopen this session?",
+         width, ATTENTION, true);
+    for (const auto& [handle, view] : views_) {
+      const auto& snapshot = *view.snapshot;
+      if (!handle || snapshot.target().generation != review.target.generation) continue;
+      const auto& title = snapshot.session_metadata().title;
+      const auto label = title && !title->empty() ? *title :
+                        snapshot.session_id().empty() ? "(opening session)" : std::string(snapshot.session_id());
+      wrap(rows, label + "  " + std::string(snapshot.cwd()), width, Color::Default, false, "  ");
+    }
+    wrap(rows, "Unsent drafts and attachments stay in their buffers.", width, MUTED);
+    review.bottom = last_page(rows.size(), pane_height_);
+    review.top = std::clamp(review.top, 0, review.bottom);
+    return render_rows(rows, review.top, pane_height_);
+  }
   if (close_confirmation_) {
     std::vector<Row> rows;
     wrap(rows, "Discard unsent draft and attachments and close this buffer?", width, ATTENTION, true);

@@ -364,7 +364,7 @@ bool Tui::handle(Event event) {
   auto* editor = active_form_editor();
   const bool auth_review = interaction && interaction->auth_review;
   const bool closing = active_session().state() == State::ClosingSession;
-  const bool modal = closing || buffer_picker_ || close_confirmation_ || permission || url || editor || auth_review ||
+  const bool modal = closing || buffer_picker_ || close_confirmation_ || restart_confirmation_ || permission || url || editor || auth_review ||
                      session_browser_ || active_view().config_browser || active_view().tool_browser || active_view().link_browser ||
                      help_view_;
   const bool prompt = !modal && !palette_open_ && !active_view().transcript.selecting_details();
@@ -373,6 +373,16 @@ bool Tui::handle(Event event) {
                               (active_view().welcome && active_view().welcome->selected);
   if (handle_keybinding(event, !modal && !palette_open_ && !searching, escape_allowed, prompt)) return true;
   if (handle_buffers(event)) return true;
+  if (!session_browser_ && !buffer_picker_) {
+    if (palette_open_ && palette_mode_ == PaletteMode::Recovery) {
+      handle_palette(event);
+      return true;
+    }
+    if (event == Event::AltX && (closing || permission || active_session().elicitation())) {
+      open_palette({}, PaletteMode::Recovery);
+      return true;
+    }
+  }
   if (active_session().agent_stopped() && !session_browser_ && !buffer_picker_ && !close_confirmation_) {
     if (event == Event::AltX) {
       open_palette();

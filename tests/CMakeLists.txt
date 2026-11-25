@@ -98,6 +98,11 @@ if(Python3_Interpreter_FOUND)
             "$<TARGET_FILE:mitten>" close-rejected-startup-load)
     set_tests_properties(Mitten.MultiSession.CloseRejectedStartupLoad PROPERTIES TIMEOUT 30)
 
+    add_test(NAME Mitten.MultiSession.ForceRestart
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_multi_session_test.py"
+            "$<TARGET_FILE:mitten>" force-restart)
+    set_tests_properties(Mitten.MultiSession.ForceRestart PROPERTIES TIMEOUT 30)
+
     add_test(NAME Mitten.MultiSession.PendingClose
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_multi_session_test.py"
             "$<TARGET_FILE:mitten>" pending-close)

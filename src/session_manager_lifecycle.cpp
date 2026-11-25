@@ -126,7 +126,7 @@ void SessionManager::bind_buffer(Buffer& buffer, std::shared_ptr<Connection> con
 }
 
 std::expected<SessionHandle, std::string> SessionManager::restart(SessionTarget target, AgentCommand command,
-                                                                  RestartMode mode, bool terminal_auth) {
+                                                                  RestartMode mode, bool terminal_auth, bool force) {
   if (command.argv.empty() || command.argv.front().empty()) return std::unexpected("The agent command is empty.");
   if (!target.handle) {
     return dispatch([this, command = std::move(command), terminal_auth]() mutable {
@@ -142,10 +142,13 @@ std::expected<SessionHandle, std::string> SessionManager::restart(SessionTarget 
   }
   auto reply = execute(
       target,
-      [this, command = std::move(command), mode,
+      [this, command = std::move(command), mode, force,
        terminal_auth](Buffer& buffer) mutable -> std::expected<SessionHandle, std::string> {
-        if (!buffer.connection->agent_stopped) {
-          if (auto busy = busy_buffer(buffer)) return std::unexpected(std::move(*busy));
+        const bool interrupting = force || buffer.connection->agent_stopped;
+        if (!interrupting) {
+          if (auto busy = busy_buffer(buffer)) {
+            return std::unexpected(*busy + " Use M-x restart-agent force to interrupt this connection.");
+          }
         }
         auto& session = buffer.session;
         std::optional<acp_v1::SessionInfo> saved;
@@ -159,15 +162,16 @@ std::expected<SessionHandle, std::string> SessionManager::restart(SessionTarget 
           if (find_saved_buffer(buffer.identity, *saved, nullptr, buffer.target.handle)) {
             return std::unexpected("This saved session is already open or opening in another buffer.");
           }
-          if ((session.state() == State::Ready || buffer.connection->agent_stopped) && !session.can_reopen_sessions()) {
-            return std::unexpected(
-                "This agent does not support reopening sessions. Use M-x restart-agent new to start a new "
-                "conversation.");
+          const bool reopening_live = interrupting && !session.session_id().empty() && buffer.connection->active;
+          if ((session.state() == State::Ready || reopening_live) && !session.can_reopen_sessions()) {
+            return std::unexpected(force
+                ? "This agent does not support reopening sessions. Use M-x restart-agent force new."
+                : "This agent does not support reopening sessions. Use M-x restart-agent new.");
           }
         }
         std::string cwd(session.cwd());
         const auto previous = buffer.connection;
-        stop_transport(*previous);
+        if (!interrupting) stop_transport(*previous);
         disconnect(*previous, "The agent connection restarted. Use M-x reopen-session to reconnect this buffer.");
         retire_connection(*previous);
         command_ = std::move(command);
@@ -184,7 +188,7 @@ std::expected<SessionHandle, std::string> SessionManager::restart(SessionTarget 
         publish_changed();
         return handle;
       },
-      TransitionAccess::RestartStopped);
+      force ? TransitionAccess::ForceRestart : TransitionAccess::RestartStopped);
   if (!reply) return std::unexpected(std::move(reply.error()));
   return std::move(*reply);
 }

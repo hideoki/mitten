@@ -19,7 +19,7 @@ class SessionSnapshot {
 public:
   explicit SessionSnapshot(std::string cwd);
   SessionSnapshot(SessionTarget target, std::uint64_t revision, const acp_v1::Session& session, bool catalog_only,
-                  bool agent_stopped);
+                  bool agent_stopped, bool cancel_timed_out);
 
   SessionTarget target() const { return target_; }
   std::uint64_t revision() const { return revision_; }
@@ -33,6 +33,7 @@ public:
   int protocol_version() const { return protocol_version_; }
   bool catalog_only() const { return catalog_only_; }
   bool agent_stopped() const { return agent_stopped_; }
+  bool cancel_timed_out() const { return cancel_timed_out_; }
   bool can_submit() const { return can_submit_; }
   bool can_cancel() const { return can_cancel_; }
   bool can_delete_sessions() const { return can_delete_sessions_; }
@@ -81,6 +82,7 @@ private:
   int protocol_version_ = 1;
   bool catalog_only_ = false;
   bool agent_stopped_ = false;
+  bool cancel_timed_out_ = false;
   bool can_submit_ = false;
   bool can_cancel_ = false;
   bool can_delete_sessions_ = false;
@@ -116,7 +118,7 @@ public:
   };
 
   SessionManager(AgentCommand command, std::string cwd, std::string resume_id, std::string protocol_log_path,
-                 bool prefer_v2);
+                 bool prefer_v2, AgentDeadlines deadlines = {});
   ~SessionManager();
 
   void start(bool terminal_auth);
@@ -138,7 +140,7 @@ public:
   enum class RestartMode { Reopen, NewSession };
 
   std::expected<SessionHandle, std::string> restart(SessionTarget target, AgentCommand command, RestartMode mode,
-                                                    bool terminal_auth);
+                                                    bool terminal_auth, bool force = false);
   std::expected<void, std::string> close(SessionTarget target);
   std::expected<SessionTarget, std::string> open_catalog(SessionTarget invoking, std::string cwd);
   void close_catalog(SessionTarget target, std::optional<rpc::Id> query);
@@ -161,7 +163,8 @@ private:
   static acp_v1::SessionInfo saved_info(const acp_v1::Session& session);
 
   enum class TransitionKind { TerminalAuth, Logout };
-  enum class TransitionAccess { None, Owner, RestartStopped };
+  enum class TransitionAccess { None, Owner, RestartStopped, ForceRestart };
+  using Clock = acp_v1::AgentConnection::Clock;
   struct Transition {
     SessionHandle owner;
     TransitionKind kind;
@@ -174,7 +177,8 @@ private:
   };
 
   struct Connection {
-    Connection(ConnectionGeneration generation, AgentCommand command, bool prefer_v2, bool catalog_only);
+    Connection(ConnectionGeneration generation, AgentCommand command, bool prefer_v2, bool catalog_only,
+               AgentDeadlines deadlines);
 
     ConnectionGeneration generation;
     AgentCommand command;
@@ -183,6 +187,7 @@ private:
     bool catalog_only;
     bool active = false;
     bool agent_stopped = false;
+    Clock::time_point stopped_at{};
     std::map<std::string, SessionHandle, std::less<>> remote_routes;
     std::map<rpc::Id, SessionHandle> inbound_routes;
     std::set<std::string, std::less<>> detached_ids;
@@ -200,6 +205,8 @@ private:
     std::uint64_t transcript_epoch = 0;
     AgentIdentity identity;
     bool close_requested = false;
+    std::optional<Clock::time_point> cancel_deadline;
+    bool cancel_timed_out = false;
     std::optional<std::string> reopening_detached_id;
     std::optional<bool> reset_after_open;
     std::string remote_id;
@@ -218,9 +225,10 @@ private:
       }
       const auto& connection = *entry->second.connection;
       const auto& transition = connection.transition;
-      const bool restart_stopped = access == TransitionAccess::RestartStopped && connection.agent_stopped;
+      const bool restart_busy = access == TransitionAccess::ForceRestart ||
+                                (access == TransitionAccess::RestartStopped && connection.agent_stopped);
       if (transition && !(access == TransitionAccess::Owner && transition->owner == target.handle) &&
-          !(restart_stopped && transition->kind == TransitionKind::Logout)) {
+          !(restart_busy && transition->kind == TransitionKind::Logout)) {
         return std::unexpected("The agent connection is changing.");
       }
       auto& buffer = entry->second;
@@ -260,7 +268,10 @@ private:
   void notify_subscriber();
   void stop_transport(Connection& connection);
   void retire_connection(Connection& connection);
-  void drain(ConnectionGeneration generation);
+  void drain(ConnectionGeneration generation, std::size_t limit = 64);
+  Clock::time_point next_deadline() const;
+  Clock::time_point next_cancellation(const Connection& connection) const;
+  void expire_deadlines();
   void apply_batch(Connection& connection, StdioTransport::Batch& batch);
   void route(Connection& connection, std::string_view line);
   void route_response(Connection& connection, const acp_v1::AgentConnection::PendingRpc& request,
@@ -290,6 +301,7 @@ private:
   const std::string startup_cwd_;
   const std::string protocol_log_path_;
   const bool prefer_v2_;
+  const AgentDeadlines deadlines_;
   const SessionHandle primary_handle_;
   std::map<ConnectionGeneration, std::shared_ptr<Connection>> connections_;
   std::map<SessionHandle, Buffer> buffers_;

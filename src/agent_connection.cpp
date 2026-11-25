@@ -202,7 +202,8 @@ std::vector<AuthMethod> read_auth_methods(const std::optional<rpc::Raw>& raw, bo
 
 using namespace wire;
 
-AgentConnection::AgentConnection(bool prefer_v2) : use_v2_(prefer_v2) {}
+AgentConnection::AgentConnection(bool prefer_v2, AgentDeadlines deadlines)
+    : deadlines_(deadlines), use_v2_(prefer_v2) {}
 
 AgentConnection::AgentConnection(Send send, bool prefer_v2) : send_(std::move(send)), use_v2_(prefer_v2) {}
 
@@ -288,6 +289,33 @@ AgentConnection::Decoded AgentConnection::reject_v2(std::optional<rpc::Id> id, s
                        : send(v2::InvalidRequestResponse{.error = error});
   if (sent) return {};
   return {.diagnostic = "Could not send a JSON-RPC message to the agent", .fatal = true};
+}
+
+AgentConnection::Clock::time_point AgentConnection::request_deadline(std::string_view method) const {
+  if (method == "session/prompt") return Clock::time_point::max();
+  const bool setup = method == "session/new" || method == "session/load" || method == "session/resume" ||
+                     method == "authenticate";
+  return Clock::now() + (setup ? deadlines_.session_setup : deadlines_.control);
+}
+
+AgentConnection::Clock::time_point AgentConnection::next_deadline() const {
+  auto deadline = Clock::time_point::max();
+  for (const auto& [id, request] : pending_) deadline = std::min(deadline, request.deadline);
+  return deadline;
+}
+
+std::optional<std::pair<rpc::Id, AgentConnection::PendingRpc>> AgentConnection::take_expired_request(
+    Clock::time_point now) {
+  const auto first = std::ranges::min_element(pending_, {}, [](const auto& item) { return item.second.deadline; });
+  if (first == pending_.end() || first->second.deadline > now) return {};
+  auto node = pending_.extract(first);
+  return std::pair{std::move(node.key()), std::move(node.mapped())};
+}
+
+void AgentConnection::extend_deadlines(Clock::duration pause) {
+  for (auto& [id, request] : pending_) {
+    if (request.deadline != Clock::time_point::max()) request.deadline += pause;
+  }
 }
 
 const AgentConnection::PendingRpc* AgentConnection::pending(const rpc::Id& id) const {

@@ -97,28 +97,38 @@ void Tui::with_external_terminal(const Closure& command) {
 }
 
 void Tui::restart_agent(std::string_view argument) {
-  if (!argument.empty() && argument != "new") {
-    say("Use M-x restart-agent to reopen the session, or M-x restart-agent new to start a new one.");
+  const bool force = argument == "force" || argument == "force new";
+  const bool fresh = argument == "new" || argument == "force new";
+  if (!argument.empty() && !force && !fresh) {
+    say("Use M-x restart-agent [force] [new].");
+    return;
+  }
+  const auto mode = fresh ? SessionManager::RestartMode::NewSession : SessionManager::RestartMode::Reopen;
+  if (force) {
+    restart_confirmation_ = RestartConfirmation{active_session().target(), mode};
     return;
   }
   const auto state = active_session().state();
   if (!active_session().agent_stopped() && state != State::Ready && state != State::Closed &&
       state != State::Failed && state != State::AuthenticationRequired) {
-    say("Wait until the agent is idle to restart it.");
+    say("Wait until the agent is idle, or use M-x restart-agent force.");
     return;
   }
   if (state == State::Ready && argument.empty() && !active_session().can_reopen_sessions()) {
     say("This agent does not support reopening sessions. Use M-x restart-agent new to start a new conversation.");
     return;
   }
+  perform_restart(active_session().target(), mode, false);
+}
+
+void Tui::perform_restart(SessionTarget target, SessionManager::RestartMode mode, bool force) {
   auto command = load_command_();
   if (!command) {
     say("Could not reload the agent preset: " + command.error());
     return;
   }
 
-  const auto mode = argument == "new" ? SessionManager::RestartMode::NewSession : SessionManager::RestartMode::Reopen;
-  const auto restarted = manager_.restart(active_session().target(), *command, mode, terminal_auth_available(*command));
+  const auto restarted = manager_.restart(target, *command, mode, terminal_auth_available(*command), force);
   if (!restarted) {
     say(restarted.error());
     return;
