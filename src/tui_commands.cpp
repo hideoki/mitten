@@ -310,7 +310,7 @@ void Tui::open_palette(std::string query, PaletteMode mode) {
   palette_selected_ = 0;
   snippet_files_.reset();
   palette_mode_ = mode;
-  palette_placeholder_ = mode == PaletteMode::Attachment ? "" : "Local command";
+  palette_placeholder_ = mode == PaletteMode::FileMention ? "" : "Local command";
   palette_open_ = true;
   if (mode == PaletteMode::FileMention) update_mention_matches();
 }

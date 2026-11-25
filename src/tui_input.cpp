@@ -146,7 +146,7 @@ void Tui::run_text_binding(std::string_view action, TextInput input) {
   }
   if (&input.text == &palette_query_ && input.text.size() != before) {
     palette_selected_ = 0;
-    if (palette_mode_ == PaletteMode::Attachment) update_attachment_matches();
+    if (palette_mode_ == PaletteMode::FileMention) update_mention_matches();
   }
 }
 
