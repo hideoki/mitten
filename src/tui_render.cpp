@@ -291,7 +291,8 @@ Element Tui::render() {
   const bool recovery = palette_mode_ == PaletteMode::Recovery && !session_browser_ && !choosing_buffer;
   const bool palette = palette_open_ && (!modal || stopped || recovery);
   const bool mention = palette && palette_mode_ == PaletteMode::FileMention;
-  const bool suggest_prompt_commands = !palette && !modal && !active_view().prompt_history.searching();
+  const bool suggest_prompt_commands = !palette && !modal && !active_view().prompt_history.searching() &&
+                                       !active_view().transcript.searching();
   const auto matches = palette && !mention    ? local_suggestions()
                        : suggest_prompt_commands ? agent_suggestions()
                                                  : std::vector<CommandSuggestion>{};
@@ -326,7 +327,10 @@ Element Tui::render() {
                                              : active_view().transcript.render(width, pane_height_, working));
   }
   if (divider_height) layout.push_back(separator());
-  if (hint_height) layout.push_back(text(fit_head(hint, width)) | color(MUTED));
+  if (hint_height) {
+    layout.push_back(text(fit_head(active_view().transcript.searching() && !modal ? view_hint(palette) : hint, width)) |
+                     color(MUTED));
+  }
   if (mention && input_height) {
     if (matches_height > 0) {
       std::vector<Row> rows;
@@ -486,6 +490,7 @@ std::string Tui::view_hint(bool palette) {
     return "↑/↓ select · Tab complete · Enter open or insert · Esc cancel · @@ insert @";
   }
   if (palette) return "↑/↓ select · Tab complete · Enter run · Esc close";
+  if (active_view().transcript.searching()) return active_view().transcript.search_hint();
   if (active_view().transcript.selecting_details())
     return std::format("↑/↓ select · Enter/Space toggle · {} back to prompt", escape);
   if (active_view().prompt_history.searching()) {

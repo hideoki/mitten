@@ -55,6 +55,58 @@ Message reply(std::string id, std::string text, bool append = false) {
   return {.role = Role::Agent, .text = std::move(text), .append = append, .id = std::move(id), .upsert = true};
 }
 
+TEST(Transcript, SearchesInBothDirectionsAndRestoresScrollWhenCancelled) {
+  Transcript transcript;
+  transcript.add(reply("reply", "Needle first\none\ntwo\nthree\nneedle last\nfour\nfive\nsix"));
+  draw(transcript, 32, 1);
+  transcript.scroll(-2);
+  ASSERT_NE(draw(transcript, 32, 1).find("four"), std::string::npos);
+  ASSERT_TRUE(transcript.start_search(true));
+  transcript.edit_search("needle");
+  const auto first = screen_for(transcript, 32, 1);
+  EXPECT_NE(screen_text(first).find("Needle first"), std::string::npos);
+  EXPECT_TRUE(first.CellAt(2, 0).inverted);
+  EXPECT_TRUE(first.CellAt(7, 0).inverted);
+  EXPECT_FALSE(first.CellAt(8, 0).inverted);
+
+  transcript.repeat_search(true);
+  EXPECT_NE(draw(transcript, 32, 1).find("needle last"), std::string::npos);
+  transcript.repeat_search(false);
+  EXPECT_NE(draw(transcript, 32, 1).find("Needle first"), std::string::npos);
+  transcript.finish_search(false);
+  EXPECT_NE(draw(transcript, 32, 1).find("four"), std::string::npos);
+  ASSERT_TRUE(transcript.start_search(false));
+  transcript.edit_search("needle");
+  EXPECT_NE(draw(transcript, 32, 1).find("needle last"), std::string::npos);
+  transcript.finish_search(true);
+  EXPECT_NE(draw(transcript, 32, 1).find("needle last"), std::string::npos);
+}
+
+TEST(Transcript, SearchesExpandedDetailsAndUpdatesUnmatchedQueriesAsRepliesStream) {
+  Transcript transcript;
+  transcript.add(ToolCall{.tool_call_id = "job", .title = "Build", .raw_output = rpc::Raw{R"("hidden output")"}});
+  draw(transcript, 45);
+  ASSERT_TRUE(transcript.start_search(true));
+  transcript.edit_search("hidden output");
+  draw(transcript, 45);
+  EXPECT_NE(transcript.search_hint().find("no match"), std::string::npos);
+  transcript.finish_search(false);
+  ASSERT_TRUE(transcript.toggle_details_at(0, 0));
+  draw(transcript, 45);
+  ASSERT_TRUE(transcript.start_search(true));
+  transcript.edit_search("hidden output");
+  draw(transcript, 45);
+  EXPECT_EQ(transcript.search_hint().find("no match"), std::string::npos);
+
+  transcript.edit_search("streamed");
+  transcript.add(reply("reply", "strea"));
+  draw(transcript, 45);
+  EXPECT_NE(transcript.search_hint().find("no match"), std::string::npos);
+  transcript.add(reply("reply", "med", true));
+  draw(transcript, 45);
+  EXPECT_EQ(transcript.search_hint().find("no match"), std::string::npos);
+}
+
 TEST(Transcript, ReflowsInterleavedRepliesAfterAppendsReplacementsAndResize) {
   Transcript streaming;
   streaming.add(reply("a", "First\nfirst"));

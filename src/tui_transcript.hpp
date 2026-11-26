@@ -27,6 +27,13 @@ public:
   void scroll(int lines);
   void follow();
   bool following() const;
+  bool searching() const { return search_.has_value(); }
+  bool start_search(bool forward);
+  void repeat_search(bool forward);
+  void edit_search(std::string query);
+  std::string_view search_query() const { return search_->query; }
+  void finish_search(bool keep_position);
+  std::string search_hint() const;
   int viewport_height() const { return height_; }
   void await_prompt() { preview_prompt_.reset(); }
   bool select_details();
@@ -52,6 +59,18 @@ private:
     int width;
   };
 
+  struct Search {
+    bool forward;
+    int first_visible;
+    int last_visible;
+    std::string query;
+    std::optional<RowMatch> match;
+    bool edited = false;
+    bool repeat = false;
+  };
+
+  std::optional<RowMatch> find_match(int row, std::size_t offset, bool forward, std::string_view query) const;
+  void update_search(bool rows_changed);
   void toggle_details(std::size_t entry);
   void invalidate(std::size_t index);
   void render_message(const acp_v1::Message& message, int width, ftxui::Color background);
@@ -69,6 +88,7 @@ private:
   std::vector<DetailsHeading> visible_details_;
   std::optional<std::size_t> selected_details_;
   std::optional<DetailsHeading> scroll_anchor_;
+  std::optional<Search> search_;
   ftxui::Box box_{};
   std::optional<int> top_;
   std::size_t viewport_entry_ = 0;

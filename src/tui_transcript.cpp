@@ -42,6 +42,11 @@ namespace {
 constexpr std::string_view REPLY_PREFIX = "* ";
 constexpr std::size_t INLINE_TOOL_LINES = 12;
 
+bool search_equal(char a, char b) {
+  const auto lower = [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c + ('a' - 'A')) : c; };
+  return lower(a) == lower(b);
+}
+
 bool is_user_message(const acp_v1::TranscriptContent::Entry& entry) {
   const auto* message = std::get_if<Message>(&entry);
   return message && message->role == Message::Role::User;
@@ -337,6 +342,81 @@ void Transcript::follow() {
 }
 bool Transcript::following() const { return !top_; }
 
+bool Transcript::start_search(bool forward) {
+  if (empty()) return false;
+  search_ = Search{.forward = forward, .first_visible = rendered_top_, .last_visible = rendered_top_ + height_ - 1};
+  return true;
+}
+
+void Transcript::repeat_search(bool forward) {
+  search_->forward = forward;
+  search_->repeat = true;
+}
+
+void Transcript::edit_search(std::string query) {
+  search_->query = std::move(query);
+  search_->edited = true;
+}
+
+std::string Transcript::search_hint() const {
+  const auto direction = search_->forward ? "Forward" : "Backward";
+  const auto status = !search_->query.empty() && !search_->match ? " (no match)" : "";
+  return std::string(direction) + " transcript search" + status + " · " + display_text(search_->query, false) +
+         " · C-s/C-r repeat · Enter keep · Esc cancel";
+}
+
+void Transcript::finish_search(bool keep_position) {
+  if (keep_position && search_->match) {
+    top_ = rendered_top_;
+    scroll_anchor_.reset();
+    leave_details();
+  }
+  search_.reset();
+}
+
+std::optional<RowMatch> Transcript::find_match(int row, std::size_t offset, bool forward, std::string_view query) const {
+  if (!forward) row = std::min(row, static_cast<int>(rows_.size()) - 1);
+  for (; row >= 0 && row < std::ssize(rows_); row += forward ? 1 : -1) {
+    const std::string_view line = rows_[row].text;
+    const auto pos = std::min(offset, line.size());
+    const auto part = forward ? line.substr(pos) : line.substr(0, pos);
+    const auto found = forward ? std::ranges::search(part, query, search_equal)
+                               : std::ranges::find_end(part, query, search_equal);
+    if (!found.empty()) return RowMatch{row, static_cast<std::size_t>(found.begin() - line.begin()), query.size()};
+    offset = forward ? 0 : std::string_view::npos;
+  }
+  return std::nullopt;
+}
+
+void Transcript::update_search(bool rows_changed) {
+  auto& search = *search_;
+  const bool edited = std::exchange(search.edited, false);
+  const bool repeat = std::exchange(search.repeat, false);
+  if (search.query.empty()) {
+    search.match.reset();
+    return;
+  }
+  if (!edited && !repeat && !rows_changed) return;
+  const auto current = search.match;
+  if (current && !repeat && current->row < std::ssize(rows_)) {
+    const std::string_view line = rows_[current->row].text;
+    if (current->offset <= line.size() &&
+        std::ranges::equal(line.substr(current->offset, search.query.size()), search.query, search_equal)) {
+      search.match->length = search.query.size();
+      return;
+    }
+  }
+  const bool forward = search.forward;
+  const int row = current ? current->row : forward ? search.first_visible : search.last_visible;
+  const auto offset = current ? forward ? current->offset + repeat : current->offset + (repeat ? 0 : search.query.size())
+                              : forward ? 0 : std::string_view::npos;
+  search.match = find_match(row, offset, forward, search.query);
+  if (!search.match) {
+    search.match = find_match(forward ? 0 : static_cast<int>(rows_.size()) - 1,
+                             forward ? 0 : std::string_view::npos, forward, search.query);
+  }
+}
+
 bool Transcript::select_details() {
   if (content_.detail_entries().empty()) return false;
   if (selected_details_) return true;
@@ -455,12 +535,14 @@ Element Transcript::render(int width, int height, bool working) {
     width_ = width;
     invalidate(0);
   }
-  if (const auto append = std::exchange(pending_append_, std::nullopt)) {
+  const auto append = std::exchange(pending_append_, std::nullopt);
+  if (append) {
     const auto& message = std::get<Message>(content_.entries()[append->entry]);
     const auto suffix = std::string_view(message.text).substr(append->offset);
     if (!append_wrapped(rows_, heading_row(append->entry), suffix, width, REPLY_PREFIX)) invalidate(append->entry);
   }
   const auto& entries = content_.entries();
+  const bool rows_changed = append.has_value() || row_offsets_.size() < entries.size();
   const auto user_background = user_message_background();
   for (auto index = row_offsets_.size(); index < entries.size(); ++index) {
     row_offsets_.push_back(rows_.size());
@@ -481,7 +563,9 @@ Element Transcript::render(int width, int height, bool working) {
     }
   }
 
-  const int highlighted = selected_details_ ? static_cast<int>(heading_row(*selected_details_)) : -1;
+  if (search_) update_search(rows_changed);
+  const auto match = search_ ? search_->match : std::nullopt;
+  const int highlighted = !search_ && selected_details_ ? static_cast<int>(heading_row(*selected_details_)) : -1;
   const bool ends_with_user = !entries.empty() && is_user_message(entries.back());
   const auto bottom_for = [&](int body_height) {
     return last_page(rows_.size() - (body_height == 1 && ends_with_user), body_height);
@@ -497,7 +581,8 @@ Element Transcript::render(int width, int height, bool working) {
       // Allow empty space below the end so collapsing a section can keep its heading in place.
       top = std::max(0, static_cast<int>(heading_row(entry)) - anchor_row);
     }
-    if (selected_details_) top = std::clamp(top, std::max(0, highlighted - body_height + 1), highlighted);
+    if (match) top = std::clamp(top, std::max(0, match->row - body_height + 1), match->row);
+    if (highlighted >= 0) top = std::clamp(top, std::max(0, highlighted - body_height + 1), highlighted);
     return top;
   };
 
@@ -508,7 +593,7 @@ Element Transcript::render(int width, int height, bool working) {
   height_ = height - preview_height;
   rendered_bottom_ = bottom_for(height_);
   const int top = preview_height ? view_top(preview_height) : unpinned_top;
-  top_ = selected_details_ || scroll_anchor_ || top != rendered_bottom_ ? std::optional{top} : std::nullopt;
+  if (!search_) top_ = selected_details_ || scroll_anchor_ || top != rendered_bottom_ ? std::optional{top} : std::nullopt;
   rendered_top_ = top;
 
   visible_details_.clear();
@@ -522,7 +607,7 @@ Element Transcript::render(int width, int height, bool working) {
     if (row >= height_) break;
     if (row >= 0) visible_details_.push_back({*entry, row + preview_height, string_width(rows_[heading].text)});
   }
-  auto body = render_rows(rows_, top, height_, highlighted, highlighted + 1);
+  auto body = render_rows(rows_, top, height_, highlighted, highlighted + 1, match);
   if (preview_height) {
     return vbox({render_rows(preview, 0, preview_height), std::move(body)}) | reflect(box_);
   }

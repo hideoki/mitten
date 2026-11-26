@@ -99,6 +99,14 @@ def test(executable):
             frame = frame_with(terminal, "▸ Run ctest")
             assert "▾ Thinking(2)" in frame and "0 tests failed" not in frame, frame
 
+            os.write(fd, b"\x13Check the build")
+            frame_with(terminal, "Forward transcript search · Check the build")
+            os.write(fd, b"\x12")
+            frame_with(terminal, "Backward transcript search · Check the build")
+            os.write(fd, b"\x07")
+            frame = frame_with(terminal, "next draft")
+            assert "transcript search" not in frame, frame
+
             os.write(fd, b"\x1bxtools\r")
             frame_with(terminal, "Tool calls")
             os.write(fd, b"\r")

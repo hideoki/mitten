@@ -10,6 +10,7 @@ inline constexpr std::string_view ESCAPE_BINDING = "escape";
 inline constexpr std::string_view TURN_CANCEL_PREFIX = "C-c";
 inline constexpr std::string_view TURN_CANCEL_SEQUENCE = "C-c C-c";
 inline constexpr std::string_view HISTORY_SEARCH_BINDING = "search-history";
+inline constexpr std::string_view TRANSCRIPT_REVERSE_SEARCH_BINDING = "search-transcript-backward";
 inline constexpr std::string_view KILL_LINE_START_BINDING = "kill-line-start";
 inline constexpr std::string_view KILL_WORD_BACKWARD_BINDING = "kill-word-backward";
 inline constexpr std::string_view KILL_WORD_FORWARD_BINDING = "kill-word-forward";
@@ -33,7 +34,8 @@ inline constexpr std::array CONTEXT_BINDINGS{
     ContextBinding{"C-l", REDRAW_BINDING, "Redraw the terminal"},
     ContextBinding{"Shift-Tab", CYCLE_MODE_BINDING, "Cycle the agent's session modes"},
     ContextBinding{"M-p", SELECT_MODEL_BINDING, "Open the agent's model choices"},
-    ContextBinding{"C-s", CATALOG_SEARCH_BINDING, "Search sessions or fetch the next search page"},
+    ContextBinding{"C-s", CATALOG_SEARCH_BINDING, "Search the transcript forward or search sessions in the catalog"},
+    ContextBinding{"C-x C-r", TRANSCRIPT_REVERSE_SEARCH_BINDING, "Search the transcript backward"},
     ContextBinding{"C-x d", CATALOG_DELETE_BINDING, "Remove the selected saved session"},
 };
 

@@ -115,16 +115,25 @@ bool append_wrapped(std::vector<Row>& rows, std::size_t start, std::string_view 
 
 int last_page(std::size_t rows, int height) { return std::max(0, static_cast<int>(rows) - height); }
 
-Element render_rows(const std::vector<Row>& rows, int top, int height, int highlight_start, int highlight_end) {
+Element render_rows(const std::vector<Row>& rows, int top, int height, int highlight_start, int highlight_end,
+                    std::optional<RowMatch> match) {
   Elements lines;
   for (int index = top; index < static_cast<int>(rows.size()) && index < top + height; ++index) {
     const auto& row = rows[index];
     const bool highlighted = index >= highlight_start && index < highlight_end;
-    const auto row_text = [&](std::string value, Color foreground) {
-      auto element = text(std::move(value)) | color(foreground);
-      if (row.bold) element = element | bold;
-      if (highlighted) element = element | inverted;
-      return element;
+    const auto row_text = [&](std::size_t begin, std::size_t end, Color foreground, bool strong = false) {
+      const auto segment = [&](std::size_t first, std::size_t last, bool matching = false) {
+        auto element = text(row.text.substr(first, last - first)) | color(foreground);
+        if (row.bold || strong) element |= bold;
+        if (matching || (highlighted && !strong)) element |= inverted;
+        return element;
+      };
+      if (!match || match->row != index || match->offset >= end || match->offset + match->length <= begin) {
+        return segment(begin, end);
+      }
+      const auto first = std::max(begin, match->offset);
+      const auto last = std::min(end, match->offset + match->length);
+      return hbox({segment(begin, first), segment(first, last, true), segment(last, end)});
     };
     const auto add_line = [&](Element element) {
       if (row.background != Color::Default) element = element | bgcolor(row.background);
@@ -132,19 +141,19 @@ Element render_rows(const std::vector<Row>& rows, int top, int height, int highl
     };
     const auto [offset, length] = row.action_label;
     if (length == 0 && !row.status_offset) {
-      add_line(row_text(row.text, row.color));
+      add_line(row_text(0, row.text.size(), row.color));
       continue;
     }
     Elements parts;
     if (length > 0) {
-      parts.push_back(row_text(row.text.substr(0, offset), row.color));
-      parts.push_back(text(row.text.substr(offset, length)) | color(Color::White) | bold);
+      parts.push_back(row_text(0, offset, row.color));
+      parts.push_back(row_text(offset, offset + length, Color::White, true));
     }
     const auto title_offset = offset + length;
     const auto status_offset = row.status_offset.value_or(row.text.size());
-    parts.push_back(row_text(row.text.substr(title_offset, status_offset - title_offset), row.color));
+    parts.push_back(row_text(title_offset, status_offset, row.color));
     if (row.status_offset) {
-      parts.push_back(row_text(row.text.substr(status_offset), ACCENT));
+      parts.push_back(row_text(status_offset, row.text.size(), ACCENT));
     }
     add_line(hbox(std::move(parts)));
   }

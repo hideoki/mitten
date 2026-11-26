@@ -27,6 +27,12 @@ struct Row {
   ftxui::Color background = ftxui::Color::Default;
 };
 
+struct RowMatch {
+  int row;
+  std::size_t offset;
+  std::size_t length;
+};
+
 constexpr bool is_utf8_continuation(unsigned char byte) { return (byte & 0xc0) == 0x80; }
 
 std::string display_text(std::string_view input, bool multiline = true);
@@ -38,7 +44,7 @@ bool append_wrapped(std::vector<Row>& rows, std::size_t start, std::string_view 
                     std::string_view prefix);
 int last_page(std::size_t rows, int height);
 ftxui::Element render_rows(const std::vector<Row>& rows, int top, int height, int highlight_start = -1,
-                           int highlight_end = -1);
+                           int highlight_end = -1, std::optional<RowMatch> match = std::nullopt);
 ftxui::Element render_menu(const std::vector<Row>& rows, int height, int selected, int selection_height = 1);
 
 }  // namespace mitten::tui
