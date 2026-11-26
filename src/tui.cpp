@@ -52,10 +52,10 @@ int Tui::run() {
     Loop loop(&screen_, CatchEvent(component, [this](Event event) { return handle(std::move(event)); }));
     manager_.start(terminal_auth_available(command_));
     std::atomic_bool spinner_tick_pending = false;
-    std::jthread status_timer([this, &spinner_tick_pending](std::stop_token stop) {
+    std::jthread spinner_timer([this, &spinner_tick_pending](std::stop_token stop) {
       while (!stop.stop_requested()) {
         std::this_thread::sleep_for(SPINNER_INTERVAL);
-        if (!stop.stop_requested() && animate_status_ && !spinner_tick_pending.exchange(true)) {
+        if (!stop.stop_requested() && animate_spinner_ && !spinner_tick_pending.exchange(true)) {
           // Wake the loop without invalidating FTXUI's frame.
           screen_.Post([] {});
         }
@@ -82,7 +82,7 @@ void Tui::wake_ui() {
 }
 
 void Tui::with_external_terminal(const Closure& command) {
-  animate_status_ = false;
+  animate_spinner_ = false;
   external_terminal_ = true;
   manager_.subscribe({});
   screen_.WithRestoredIO(command)();

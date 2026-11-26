@@ -406,7 +406,7 @@ private:
   std::string binding_notice_;
   ftxui::Box spinner_box_;
   std::string_view drawn_spinner_;
-  std::atomic_bool animate_status_ = false;
+  std::atomic_bool animate_spinner_ = false;
 };
 
 }  // namespace mitten::tui

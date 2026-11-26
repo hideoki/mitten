@@ -92,6 +92,10 @@ std::string_view spinner_frame(SpinnerType type) {
   return frames[tick % frames.size()];
 }
 
+Element render_prompt_marker(std::string_view marker) {
+  return text(std::string(marker)) | color(ACCENT) | bold;
+}
+
 Element style_status_line(Element line, bool use_colors) {
   if (!use_colors) return line | inverted;
   return line | color(Color::RGB(28, 28, 28)) | bgcolor(Color::RGB(238, 238, 238));
@@ -100,14 +104,14 @@ Element style_status_line(Element line, bool use_colors) {
 }  // namespace
 
 void Tui::draw_spinner() {
-  if (!animate_status_) return;
+  if (!animate_spinner_) return;
   const auto frame = spinner_frame(settings_.spinner_type);
   if (frame == drawn_spinner_ || spinner_box_.IsEmpty()) return;
   const auto [columns, lines] = Terminal::Size();
   if (columns != screen_.dimx() || lines != screen_.dimy() || !screen_.GetSelection().empty()) return;
 
   Screen glyph(string_width(frame), 1);
-  Render(glyph, style_status_line(text(std::string(frame)), Terminal::ColorSupport() >= Terminal::Palette256));
+  Render(glyph, render_prompt_marker(frame));
   // Save and restore the terminal cursor around the single-cell update.
   std::cout << std::format("\033[?2026h\0337\033[{};{}H{}\0338\033[?2026l", spinner_box_.y_min + 1,
                            spinner_box_.x_min + 1, glyph.ToString())
@@ -117,26 +121,19 @@ void Tui::draw_spinner() {
 
 Element Tui::render_status_line(int width, bool attention) {
   const bool use_colors = Terminal::ColorSupport() >= Terminal::Palette256;
-  const auto state = active_session().state();
   const bool waiting_for_user = active_session().permission() || active_session().url_elicitation() || active_session().form();
   const bool stopped = active_session().agent_stopped();
   const bool timed_out = active_session().cancel_timed_out();
-  const bool animated = width >= 3 && !stopped && !timed_out && !waiting_for_user &&
-                        (state == State::Running || state == State::Cancelling);
-  animate_status_ = animated;
   auto status = waiting_for_user && !stopped && !timed_out ? "Action required"
                                                            : display_text(active_session().status(), false);
-  drawn_spinner_ = animated ? spinner_frame(settings_.spinner_type) : std::string_view{};
-  const std::string spinner = animated ? std::string(drawn_spinner_) + ' ' : std::string{};
 
   const auto context = context_label();
-  const int status_space = width - string_width(spinner);
   const int context_width = string_width(context) + 2;
-  const bool show_context = status_space >= context_width + std::min(8, string_width(status));
-  const int available = status_space - (show_context ? context_width : 0);
+  const bool show_context = width >= context_width + std::min(8, string_width(status));
+  const int available = width - (show_context ? context_width : 0);
   status = fit_head(std::move(status), std::min(28, available));
 
-  Elements bar{text(spinner) | reflect(spinner_box_)};
+  Elements bar;
   if (const int details_space = available - string_width(status) - 2; details_space >= 4) {
     const auto& options = active_session().config_options();
     auto model = config_label(options, "model");
@@ -339,6 +336,10 @@ Element Tui::render() {
   pane_height_ = std::max(1, lines - 1 - input_height - matches_height - hint_height - divider_height);
   const bool working = !active_session().agent_stopped() &&
                        (active_session().state() == State::Running || active_session().state() == State::Cancelling);
+  const bool animate_spinner = input_height > 0 && !palette && working && !active_session().cancel_timed_out();
+  animate_spinner_ = animate_spinner;
+  drawn_spinner_ = animate_spinner ? spinner_frame(settings_.spinner_type) : std::string_view{};
+
   Elements layout;
   if (lines > 1) {
     layout.push_back(choosing_buffer         ? render_buffers(width)
@@ -396,8 +397,9 @@ Element Tui::render() {
       layout.push_back(hbox({text(display_text(name, false)) | color(ACCENT) | bold,
                              text("  " + display_text(match.description, false)) | color(MUTED) | flex}));
     }
-    layout.push_back(hbox({text("› ") | color(ACCENT) | bold, input_->Render() | flex}) |
-                     size(HEIGHT, EQUAL, input_height));
+    auto marker = render_prompt_marker(animate_spinner ? drawn_spinner_ : "›");
+    if (animate_spinner) marker |= reflect(spinner_box_);
+    layout.push_back(hbox({std::move(marker), text(" "), input_->Render() | flex}) | size(HEIGHT, EQUAL, input_height));
   }
 
   const bool attention = permission || url || editor || auth_review || active_session().state() == State::Failed;

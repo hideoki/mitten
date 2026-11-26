@@ -240,9 +240,9 @@ that it has yet to insert.
 
 ### Progress and context
 
-During a turn, the status line shows a spinner and the reported model and
-reasoning effort. It also shows the working directory, Git branch when
-available, agent state, and last reported context-window percentage
+During a turn, a spinner replaces `›` at the left of the prompt. The status
+line shows the reported model and reasoning effort, working directory, Git
+branch when available, agent state, and last reported context-window percentage
 (`Ctx`). A dash means the agent has yet to report usage. The status line
 uses separate colors for model settings and the directory on terminals
 with at least 256 colors, and reverse video on other terminals.
