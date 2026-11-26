@@ -333,11 +333,21 @@ void Tui::open_palette(std::string query, PaletteMode mode) {
 }
 
 void Tui::update_mention_matches(bool new_palette) {
+  if (new_palette) mention_keys_.clear();
   workspace_file_search_.request(active_session().cwd(), palette_query_, new_palette);
   mention_matches_.clear();
   mention_search_pending_ = true;
   mention_selection_moved_ = false;
   palette_selected_ = 0;
+}
+
+void Tui::replay_mention_keys() {
+  while (palette_open_ && palette_mode_ == PaletteMode::FileMention && !mention_search_pending_ &&
+         !mention_keys_.empty()) {
+    auto event = std::move(mention_keys_.front());
+    mention_keys_.pop_front();
+    handle_palette(std::move(event));
+  }
 }
 
 std::vector<CommandSuggestion> Tui::local_suggestions() {
@@ -378,6 +388,11 @@ void Tui::handle_palette(Event event) {
   const bool selecting =
       event == Event::ArrowUp || event == Event::CtrlP || event == Event::ArrowDown || event == Event::CtrlN;
   if (palette_mode_ == PaletteMode::FileMention) {
+    if (mention_search_pending_ && (selecting || event == Event::Tab || event == Event::Return)) {
+      constexpr std::size_t MAX_PENDING_KEYS = 32;
+      if (mention_keys_.size() < MAX_PENDING_KEYS) mention_keys_.push_back(std::move(event));
+      return;
+    }
     const auto complete_selection = [&] {
       palette_query_ = mention_matches_[palette_selected_];
       palette_cursor_ = static_cast<int>(palette_query_.size());
@@ -386,7 +401,6 @@ void Tui::handle_palette(Event event) {
     if (event == Event::Return) {
       if (palette_query_.empty() && mention_matches_.empty()) return;
       auto reference = format_file_mention(active_session().cwd(), palette_query_);
-      if (!reference && mention_search_pending_) return;
       const bool use_selection = !mention_matches_.empty() && (mention_selection_moved_ || !reference);
       if (use_selection) {
         reference = format_file_mention(active_session().cwd(), mention_matches_[palette_selected_]);
@@ -452,6 +466,7 @@ void Tui::handle_palette(Event event) {
   if (!handle_text_editing(event, {palette_query_, palette_cursor_, palette_input_})) palette_input_->OnEvent(event);
   if (palette_query_ != previous) {
     if (palette_mode_ == PaletteMode::FileMention) {
+      mention_keys_.clear();
       update_mention_matches();
     } else {
       palette_selected_ = 0;

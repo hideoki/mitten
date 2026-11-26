@@ -5,6 +5,8 @@ import os
 from pathlib import Path
 import pty
 import re
+import shlex
+import shutil
 import signal
 import subprocess
 import sys
@@ -255,14 +257,17 @@ def settings_agent(version):
 
 
 @contextmanager
-def running_mitten(executable, directory, version=1, agent_args=("--agent",), options=()):
+def running_mitten(executable, directory, version=1, agent_args=("--agent",), options=(), path=None):
     child, fd = pty.fork()
     if child == 0:
         os.chdir(directory)
         set_size(0, 25, 108)
         command = [executable, "--acp-version", str(version), *options, "--", sys.executable, __file__, *agent_args]
-        os.execve(executable, command, dict(os.environ, TERM="xterm-256color", XDG_CONFIG_HOME=directory,
-                                            XDG_STATE_HOME=str(Path(directory, "state"))))
+        env = dict(os.environ, TERM="xterm-256color", XDG_CONFIG_HOME=directory,
+                   XDG_STATE_HOME=str(Path(directory, "state")))
+        if path is not None:
+            env["PATH"] = path
+        os.execve(executable, command, env)
     try:
         get_output(fd, 4, b"Ready")
         yield fd
@@ -452,8 +457,23 @@ def test_workspace_file_search(executable):
         (ignored / "unwmar.txt").touch()
         (target.parent / ".gitignore").write_text("nested-unwmar*\n", encoding="utf-8")
         (target.parent / "nested-unwmar.txt").touch()
+        commands = workspace / ".test-bin"
+        commands.mkdir()
+        wrapper = commands / "git"
+        wrapper.write_text(f"""#!/bin/sh
+if [ -f .git/pause-listing ]; then
+    touch .git/listing-started
+    i=0
+    while [ ! -f .git/release-listing ] && [ "$i" -lt 100 ]; do
+        sleep 0.05
+        i=$((i + 1))
+    done
+fi
+exec {shlex.quote(shutil.which("git"))} "$@"
+""", encoding="utf-8")
+        wrapper.chmod(0o700)
 
-        with running_mitten(executable, directory) as fd:
+        with running_mitten(executable, directory, path=str(commands) + os.pathsep + os.environ["PATH"]) as fd:
             os.write(fd, b"@unwmar")
             output = get_output(fd, 4, b"folder-39/unique_workspace_marker.txt")
             frame = next(frame for frame in output.split(b"\0") if b"folder-39/unique_workspace_marker.txt" in frame)
@@ -461,6 +481,12 @@ def test_workspace_file_search(executable):
                 assert excluded not in frame, frame
             os.write(fd, b"\r")
             get_output(fd, 4, b'@"folder-39/unique_workspace_marker.txt"')
+            (workspace / ".git/pause-listing").touch()
+            os.write(fd, b" @unwmar\t\r\x0c")
+            wait_for_file(workspace / ".git/listing-started")
+            get_output(fd, 4, b"\x1b[2J\x1b[H")
+            (workspace / ".git/release-listing").touch()
+            get_output(fd, 4, b'@"folder-39/unique_workspace_marker.txt" @"folder-39/unique_workspace_marker.txt"')
             os.write(fd, b" @./ignored/unw")
             get_output(fd, 4, b"./ignored/unwmar.txt")
             os.write(fd, b"\r")
@@ -470,7 +496,7 @@ def test_workspace_file_search(executable):
 
         prompt, = json.loads((workspace / "prompts.json").read_text(encoding="utf-8"))
         assert [block["uri"] for block in prompt if block["type"] == "resource_link"] == [
-            target.resolve().as_uri(), (ignored / "unwmar.txt").resolve().as_uri(),
+            target.resolve().as_uri(), target.resolve().as_uri(), (ignored / "unwmar.txt").resolve().as_uri(),
         ], prompt
 
 

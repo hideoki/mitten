@@ -316,6 +316,7 @@ Element Tui::render() {
                      active_view().config_browser || active_view().tool_browser || active_view().link_browser ||
                      active_view().attachment_selection || help_view_;
   const bool stopped = active_session().agent_stopped() && !session_browser_ && !choosing_buffer;
+  if (!modal && !stopped) replay_mention_keys();
   const bool recovery = palette_mode_ == PaletteMode::Recovery && !session_browser_ && !choosing_buffer;
   const bool palette = palette_open_ && (!modal || stopped || recovery);
   const bool mention = palette && palette_mode_ == PaletteMode::FileMention;

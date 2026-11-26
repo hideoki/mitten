@@ -2,6 +2,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <deque>
 #include <filesystem>
 #include <ftxui/component/app.hpp>
 #include <ftxui/component/component_base.hpp>
@@ -291,6 +292,7 @@ private:
   enum class PaletteMode { Commands, FileMention, Recovery };
   void open_palette(std::string query = {}, PaletteMode mode = PaletteMode::Commands);
   void update_mention_matches(bool new_palette = false);
+  void replay_mention_keys();
   std::optional<std::string_view> snippet_prefix() const;
   void handle_palette(ftxui::Event event);
   static bool terminal_auth_available(const AgentCommand& command);
@@ -386,6 +388,7 @@ private:
   std::string palette_query_;
   std::string palette_placeholder_;
   std::vector<std::string> mention_matches_;
+  std::deque<ftxui::Event> mention_keys_;
   bool mention_search_pending_ = false;
   bool mention_selection_moved_ = false;
   int palette_cursor_ = 0;

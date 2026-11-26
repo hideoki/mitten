@@ -151,7 +151,10 @@ void Tui::run_text_binding(std::string_view action, TextInput input) {
   }
   if (&input.text == &palette_query_ && input.text.size() != before) {
     palette_selected_ = 0;
-    if (palette_mode_ == PaletteMode::FileMention) update_mention_matches();
+    if (palette_mode_ == PaletteMode::FileMention) {
+      mention_keys_.clear();
+      update_mention_matches();
+    }
   }
 }
 
@@ -482,6 +485,7 @@ bool Tui::handle(Event event) {
   const bool modal = closing || buffer_picker_ || close_confirmation_ || restart_confirmation_ || permission || url || editor || auth_review ||
                      session_browser_ || active_view().config_browser || active_view().tool_browser ||
                      active_view().link_browser || active_view().attachment_selection || help_view_;
+  if (!modal && !active_session().agent_stopped()) replay_mention_keys();
   auto& transcript = active_view().transcript;
   const bool transcript_search = !modal && !palette_open_ && transcript.searching();
   const bool prompt = !modal && !palette_open_ && (!transcript.selecting_details() || transcript_search);
