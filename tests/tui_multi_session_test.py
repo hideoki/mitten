@@ -544,6 +544,59 @@ def shared_tui(executable):
             tty.cleanup()
 
 
+def attachment_queue(executable):
+    with TemporaryDirectory(prefix="mitten-attachment-queue-") as temporary:
+        root = Path(temporary).resolve()
+        setup(root)
+        for name in ("keep.txt", "remove me.txt"):
+            (root / FIRST / name).touch()
+        tty = Terminal(executable, root)
+        try:
+            tty.wait("Ready")
+            tty.cmd("attach keep.txt")
+            tty.wait("Queued keep.txt")
+            tty.cmd("attach remove me.txt")
+            tty.wait("Queued remove me.txt")
+            tty.send(b"A unsent draft")
+            tty.wait("A unsent draft")
+            tty.cmd("new-session ../second folder")
+            watch(root, "session/new", lambda e: e["params"]["cwd"] == str(root / SECOND))
+            tty.wait("Ready")
+            tty.cmd("attach data with spaces.txt")
+            tty.wait("Queued data with spaces.txt")
+
+            tty.switch(b"\x1b[A")
+            tty.wait("A unsent draft")
+            tty.cmd("attachments")
+            tty.wait("File  remove me.txt")
+            tty.send(b"\x1b[B\x1b[3~")
+            frame = tty.wait("File  keep.txt").split(b"\0")[-2]
+            assert b"remove me.txt" not in frame and b"data with spaces.txt" not in frame, frame
+            tty.send(b"\x07")
+            tty.wait("A unsent draft")
+            tty.send(b"\r")
+            sent = watch(root, "session/prompt", lambda event: event["params"]["sessionId"] == "A")
+            assert sent["params"]["prompt"] == [
+                {"type": "text", "text": "A unsent draft"},
+                {"type": "resource_link", "uri": (root / FIRST / "keep.txt").as_uri(), "name": "keep.txt"},
+            ], sent
+            (root / "complete-a").touch()
+
+            tty.switch(b"\x1b[B")
+            tty.wait("1 linked")
+            tty.cmd("attachments")
+            tty.wait("File  data with spaces.txt")
+            tty.send(b"\x07")
+            tty.wait("1 linked")
+            tty.cmd("detach")
+            tty.cmd("attachments")
+            tty.wait("No queued attachments")
+            tty.send(b"\x07")
+            tty.close()
+        finally:
+            tty.cleanup()
+
+
 def overrides_and_empty(executable):
     with TemporaryDirectory(prefix="mitten-buffer-keys-") as temporary:
         root = Path(temporary).resolve()
@@ -1234,6 +1287,8 @@ if __name__ == "__main__":
         forced_restart(sys.argv[1])
     elif len(sys.argv) > 2 and sys.argv[2] == "pending-close":
         pending_close(sys.argv[1])
+    elif len(sys.argv) > 2 and sys.argv[2] == "attachment-queue":
+        attachment_queue(sys.argv[1])
     else:
         shared_tui(sys.argv[1])
         overrides_and_empty(sys.argv[1])

@@ -18,6 +18,7 @@ inline constexpr std::array LOCAL_COMMANDS{
     CommandSuggestion{"help", "Show local commands and keybindings"},
     CommandSuggestion{"agent-commands", "Browse agent slash commands"},
     CommandSuggestion{"attach", "Attach a file to the next prompt", true},
+    CommandSuggestion{"attachments", "Inspect or remove individual queued attachments"},
     CommandSuggestion{"auth", "List sign-in methods or authenticate with auth ID", true},
     CommandSuggestion{"background", "Inspect and stop background work"},
     CommandSuggestion{"build-info", "Show build information"},

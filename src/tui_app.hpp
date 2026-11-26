@@ -153,6 +153,7 @@ private:
     std::optional<ConfigBrowser> config_browser;
     std::optional<ToolBrowser> tool_browser;
     std::optional<LinkBrowser> link_browser;
+    std::optional<int> attachment_selection;
     std::vector<acp_v1::Content> attachments;
     std::optional<SnippetEditor> snippet_editor;
     std::optional<DirectoryEditor> directory_editor;
@@ -327,6 +328,7 @@ private:
   void handle_tools(const ftxui::Event& event, int scroll);
   std::vector<acp_v1::ActivityId> tool_choices() const;
   void handle_links(const ftxui::Event& event);
+  void handle_attachments(const ftxui::Event& event);
   void handle_help(const ftxui::Event& event, int scroll);
 
   FormEditor* active_form_editor();
@@ -349,6 +351,7 @@ private:
   ftxui::Element render_config() const;
   ftxui::Element render_tools(int width);
   ftxui::Element render_links(int width) const;
+  ftxui::Element render_attachments(int width) const;
   ftxui::Element render_help(int width);
   ftxui::Element render_form(int width, const FormEditor& editor);
   ftxui::Element render_url(int width, const acp_v1::UrlElicitation& request);

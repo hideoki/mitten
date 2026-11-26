@@ -417,6 +417,8 @@ def test_attachment(executable, version):
             send(b" @project notes/preview.png\r", b'@"project notes/preview.png"')
             os.write(fd, b"\x7f" * len(' @"project notes/preview.png"'))
             send(b"\x1bxattach project notes/preview.png\r", b"1 attached")
+            send(b"\x1bxattachments\r", b"Image  project notes/preview.png")
+            send(b"\x07", b"1 attached")
             send(b"\r", b"Received prompt 1")
 
         prompts = json.loads(Path(directory, "prompts.json").read_text(encoding="utf-8"))

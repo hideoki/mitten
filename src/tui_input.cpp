@@ -327,6 +327,21 @@ void Tui::handle_history_search(const Event& event) {
   }
 }
 
+void Tui::handle_attachments(const Event& event) {
+  auto& view = active_view();
+  if (event == Event::Escape || event == Event::CtrlC) {
+    view.attachment_selection.reset();
+    return;
+  }
+  if (view.attachments.empty()) return;
+  auto& selected = *view.attachment_selection;
+  if (event == Event::Delete || event == Event::Character('d')) {
+    view.attachments.erase(view.attachments.begin() + selected);
+  }
+  selected = move_selection(event, selected, std::max(1, static_cast<int>(view.attachments.size())),
+                            std::max(1, pane_height_ - 1));
+}
+
 void Tui::run_prompt_binding(std::string_view action) {
   auto& transcript = active_view().transcript;
   if (action == HISTORY_SEARCH_BINDING) {
@@ -465,8 +480,8 @@ bool Tui::handle(Event event) {
   const bool auth_review = interaction && interaction->auth_review;
   const bool closing = active_session().state() == State::ClosingSession;
   const bool modal = closing || buffer_picker_ || close_confirmation_ || restart_confirmation_ || permission || url || editor || auth_review ||
-                     session_browser_ || active_view().config_browser || active_view().tool_browser || active_view().link_browser ||
-                     help_view_;
+                     session_browser_ || active_view().config_browser || active_view().tool_browser ||
+                     active_view().link_browser || active_view().attachment_selection || help_view_;
   auto& transcript = active_view().transcript;
   const bool transcript_search = !modal && !palette_open_ && transcript.searching();
   const bool prompt = !modal && !palette_open_ && (!transcript.selecting_details() || transcript_search);
@@ -557,6 +572,10 @@ bool Tui::handle(Event event) {
   }
   if (active_view().link_browser && !permission) {
     handle_links(event);
+    return true;
+  }
+  if (active_view().attachment_selection && !permission) {
+    handle_attachments(event);
     return true;
   }
   if (!modal) {

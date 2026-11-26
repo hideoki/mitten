@@ -77,6 +77,11 @@ if(Python3_Interpreter_FOUND)
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_multi_session_test.py" "$<TARGET_FILE:mitten>")
     set_tests_properties(Mitten.MultiSession.SharedWorkflow PROPERTIES TIMEOUT 60)
 
+    add_test(NAME Mitten.MultiSession.AttachmentQueue
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_multi_session_test.py"
+            "$<TARGET_FILE:mitten>" attachment-queue)
+    set_tests_properties(Mitten.MultiSession.AttachmentQueue PROPERTIES TIMEOUT 30)
+
     add_test(NAME Mitten.MultiSession.DedicatedLifecycle
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_multi_session_test.py" "$<TARGET_FILE:mitten>" dedicated)
     set_tests_properties(Mitten.MultiSession.DedicatedLifecycle PROPERTIES TIMEOUT 60)

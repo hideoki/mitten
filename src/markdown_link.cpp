@@ -5,6 +5,7 @@
 #include <charconv>
 #include <utility>
 
+#include "file_uri.hpp"
 namespace mitten {
 namespace {
 
@@ -56,22 +57,9 @@ std::optional<MarkdownFileLink> file_link(std::string_view label, std::string_vi
   const auto colon = path.find(':');
   if (path.empty() || colon < path.find('/') || path.contains('?')) return std::nullopt;
 
-  std::string decoded;
-  for (std::size_t index = 0; index < path.size(); ++index) {
-    unsigned char byte = path[index];
-    if (byte == '%' && path.size() - index >= 3) {
-      unsigned value = 0;
-      const auto end = path.data() + index + 3;
-      const auto [next, error] = std::from_chars(end - 2, end, value, 16);
-      if (error == std::errc{} && next == end) {
-        byte = static_cast<unsigned char>(value);
-        index += 2;
-      }
-    }
-    if (byte < 32 || byte == 127) return std::nullopt;
-    decoded.push_back(static_cast<char>(byte));
-  }
-  return MarkdownFileLink{unescape(label), std::move(decoded), line, offset};
+  auto decoded = decode_uri_path(path);
+  if (!decoded) return std::nullopt;
+  return MarkdownFileLink{unescape(label), std::move(*decoded), line, offset};
 }
 
 struct Destination {

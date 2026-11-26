@@ -10,6 +10,7 @@
 #include <span>
 #include <utility>
 
+#include "file_uri.hpp"
 #include "tui_app.hpp"
 
 namespace mitten::tui {
@@ -274,6 +275,32 @@ Element Tui::render_tools(int width) {
   return render_rows(rows, browser.top, pane_height_);
 }
 
+Element Tui::render_attachments(int width) const {
+  auto heading = text(fit_head("Queued attachments", width)) | color(ACCENT) | bold;
+  if (pane_height_ <= 1) return heading;
+  std::vector<Row> rows;
+  for (const auto& attachment : active_view().attachments) {
+    const std::string_view uri = attachment.uri ? *attachment.uri : std::string_view{};
+    constexpr std::string_view FILE_SCHEME = "file://";
+    auto path = attachment.name.value_or(std::string(uri));
+    if (uri.starts_with(FILE_SCHEME)) {
+      if (const auto decoded = decode_uri_path(uri.substr(FILE_SCHEME.size()))) {
+        const auto relative = std::filesystem::path(*decoded).lexically_relative(active_session().cwd());
+        path = relative.empty() ? *decoded : relative.string();
+      }
+    }
+    const auto kind = attachment.type == "image" ? "Image  " : "File  ";
+    if (width <= string_width(kind) + 2) {
+      rows.push_back({fit_tail(display_text(path, false), width)});
+    } else {
+      rows.push_back({kind + fit_tail(display_text(path, false), width - string_width(kind))});
+    }
+  }
+  const int selected = rows.empty() ? -1 : *active_view().attachment_selection;
+  if (rows.empty()) rows.push_back({fit_head("No queued attachments", width), MUTED});
+  return vbox({std::move(heading), render_menu(rows, pane_height_ - 1, selected)});
+}
+
 Element Tui::render() {
   update();
   const auto [columns, lines] = Terminal::Size();
@@ -286,7 +313,8 @@ Element Tui::render() {
   const bool choosing_buffer = restart_confirmation_ || close_confirmation_ || showing_buffer_picker();
   const bool closing = active_session().state() == State::ClosingSession;
   const bool modal = closing || choosing_buffer || permission || url || editor || auth_review || session_browser_ ||
-                     active_view().config_browser || active_view().tool_browser || active_view().link_browser || help_view_;
+                     active_view().config_browser || active_view().tool_browser || active_view().link_browser ||
+                     active_view().attachment_selection || help_view_;
   const bool stopped = active_session().agent_stopped() && !session_browser_ && !choosing_buffer;
   const bool recovery = palette_mode_ == PaletteMode::Recovery && !session_browser_ && !choosing_buffer;
   const bool palette = palette_open_ && (!modal || stopped || recovery);
@@ -322,6 +350,7 @@ Element Tui::render() {
                      : active_view().config_browser ? render_config()
                      : active_view().tool_browser   ? render_tools(width)
                      : active_view().link_browser   ? render_links(width)
+                     : active_view().attachment_selection ? render_attachments(width)
                      : help_view_            ? render_help(width)
                      : active_view().welcome        ? render_welcome(width)
                                              : active_view().transcript.render(width, pane_height_, working));
@@ -482,6 +511,10 @@ std::string Tui::view_hint(bool palette) {
     return std::format("{} · {} {}{}", keys, escape, browser.details ? "back" : "close", stoppable ? " · x stop" : "");
   }
   if (active_view().link_browser) return "↑/↓ select · Enter open in pager · Tab scope · Esc back";
+  if (active_view().attachment_selection) {
+    return active_view().attachments.empty() ? std::format("{} close", escape)
+                                             : std::format("↑/↓ select · Del/d remove · {} close", escape);
+  }
   if (help_view_) {
     return std::format("{} close · Tab {} · ↑/↓ scroll", escape,
                        help_view_->agent_commands ? "local help" : "agent commands");
@@ -519,6 +552,7 @@ std::string Tui::view_hint(bool palette) {
   const auto links = std::ranges::count(files, "resource_link", &acp_v1::Content::type);
   if (links > 0) append(std::format("{} linked", links));
   if (const auto images = std::ssize(files) - links; images > 0) append(std::format("{} attached", images));
+  if (!files.empty()) append("M-x attachments");
   if (const auto mode = config_label(active_session().config_options(), "mode"); !mode.empty()) append("Mode " + mode);
   if (!active_view().transcript.following()) append("M-> follow new output");
   return hint;

@@ -264,6 +264,8 @@ void Tui::run_local_command(std::string_view command, std::string_view argument)
     } else {
       attach(argument);
     }
+  } else if (command == "attachments") {
+    active_view().attachment_selection = 0;
   } else if (command == "detach") {
     active_view().attachments.clear();
   } else if (command == "cancel") {
