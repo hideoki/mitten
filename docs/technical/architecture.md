@@ -268,12 +268,12 @@ elicitation ID.
   [Buffer selection](../../src/tui_sessions.cpp) ·
   [Editor results](../../src/tui_commands.cpp)
 - **Rendering and transcript.** The renderer combines the active snapshot
-  with local view state. `TranscriptContent` merges message chunks and
-  updates activities by identity. The session uses that model for
-  protocol-side lookup and the view applies the same event model to its
-  own transcript. The TUI transcript owns cached rows, detail expansion,
-  scroll position, transcript search, and file-link discovery. The agent
-  reply layout reuses stable rows and reflows the tail as Markdown arrives.
+  with local view state. The session publishes ordered events and the TUI
+  keeps the transcript for each buffer. `TranscriptContent` merges message
+  chunks and updates activities by identity. The TUI transcript owns cached
+  rows, detail expansion, scroll position, search, and file-link discovery.
+  The agent reply layout reuses stable rows and reflows the tail as Markdown
+  arrives.
   Inactive views keep consuming their own events. [Rendering](../../src/tui_render.cpp),
   [Transcript model](../../src/transcript_content.cpp),
   [Transcript view](../../src/tui_transcript.cpp),
@@ -339,14 +339,13 @@ elicitation ID.
 
 ### Transcript resource usage
 
-- **Memory use during long sessions or terminal handoffs.** The session
-  and view keep separate transcript models, and pending publications
-  accumulate while the UI is away. Limits bound the size of individual
-  frames, staged replay, and retained output per terminal. Ordinary
-  transcript history and unread publication events have no aggregate cap.
-  An interleaved four-session
-  benchmark measured growth in both models even with regular event drains.
-  [Benchmark](transcript-benchmark.md#resident-memory-and-payload),
+- **Memory use during long sessions or terminal handoffs.** The TUI keeps
+  one transcript per buffer. The session retains ACP v2 activity state for
+  partial updates, and pending publications accumulate while the UI is away.
+  Limits bound the size of individual frames, staged replay, and retained
+  output per terminal. Ordinary transcript history and unread publication
+  events have no aggregate cap.
+  [Benchmark](transcript-benchmark.md#effect-of-removing-the-session-transcript),
   [Transcript storage](../../src/transcript_content.hpp),
   [Publication storage](../../src/session_manager.cpp).
 - **ACP v2 activity cancellation in snapshots.** The session tracks

@@ -6,6 +6,8 @@
 #include <chrono>
 #include <thread>
 
+#include "transcript_content.hpp"
+
 namespace mitten {
 namespace {
 

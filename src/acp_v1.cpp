@@ -976,14 +976,10 @@ void Session::mark_uncertain(UnansweredPrompt prompt) {
 
 void Session::report(std::string text) { emit(Message{Message::Role::System, std::move(text)}); }
 
-void Session::emit(Event event) {
-  transcript_.add(event);
-  events_.push_back(std::move(event));
-}
+void Session::emit(Event event) { events_.push_back(std::move(event)); }
 
 void Session::clear_transcript() {
   ++transcript_epoch_;
-  transcript_ = {};
   events_.clear();
 }
 

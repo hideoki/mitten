@@ -10,7 +10,6 @@
 #include "agent_connection.hpp"
 #include "elicitation.hpp"
 #include "json_rpc.hpp"
-#include "transcript_content.hpp"
 
 namespace mitten::acp_v1 {
 
@@ -127,7 +126,6 @@ public:
   std::optional<std::uint64_t> permission_sequence() const;
   std::vector<Event> take_events();
   std::uint64_t transcript_epoch() const { return transcript_epoch_; }
-  const TranscriptContent& transcript() const { return transcript_; }
 
 private:
   template <class T>
@@ -305,7 +303,6 @@ private:
   std::deque<PendingPermission> permissions_;
   std::deque<PendingElicitation> elicitations_;
   std::set<std::string, std::less<>> accepted_urls_;
-  TranscriptContent transcript_;
   std::uint64_t transcript_epoch_ = 0;
   std::vector<Event> events_;
 };

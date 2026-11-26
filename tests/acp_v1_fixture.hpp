@@ -3,6 +3,7 @@
 #include <gtest/gtest.h>
 
 #include "acp_v1.hpp"
+#include "transcript_content.hpp"
 
 namespace mitten::test {
 
@@ -51,6 +52,10 @@ protected:
     auto reply = client.take_catalog_reply();
     if (!reply || !reply->result) return {};
     return std::move(*reply->result);
+  }
+
+  void drain_transcript_events(acp_v1::TranscriptContent& transcript) {
+    for (auto& event : client.take_events()) transcript.add(std::move(event));
   }
 
   void update(std::string_view data, std::string_view session = "session") {

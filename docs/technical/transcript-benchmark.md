@@ -1,11 +1,10 @@
 # Long-running session benchmark
 
-The baseline four-session workload reached 427 MiB of resident memory
-with transcript views and 231 MiB with session models alone. Each layer
-kept 92.04 MiB of the measured payload. The baseline also identified a
-history-dependent snapshot cost. After Mitten began tracking cancellable activities as updates
-arrive, the median snapshot construction time stayed near 0.25 µs across
-the history sweep.
+Removing the duplicate session transcript reduced resident memory with
+views from 432.50 MiB to 285.31 MiB at 512 turns per session across four
+sessions. The views retained the same 92.04 MiB of transcript payload.
+Tracking cancellable activities as updates arrive also kept median snapshot
+construction time near 0.25 µs across the completed-tool history sweep.
 See the [technical specification](specification.md#timeouts-and-resource-limits)
 for current client limits.
 
@@ -30,8 +29,10 @@ cmake-build-transcript-bench/benchmarks/mitten_transcript_bench scaling
 
 The first two modes accept optional turn and session counts. Use
 `with-view 16 2` for a smoke run that includes two compactions and one
-tool-output burst per session. The benchmark checks the expected entry counts
-and payload sizes and exits with an error if they differ.
+tool-output burst per session. The `with-view` run checks transcript entry
+counts and payload sizes and exits with an error if they differ. The
+`session-only` run drains and discards events and measures session state,
+including ACP v2 activity records.
 [Benchmark source](../../benchmarks/transcript_bench.cpp).
 
 ### Workload and measurement boundaries
@@ -111,9 +112,9 @@ and detail rows have fewer samples because they run only at the end.
 ### Cost of historical activities
 
 The `scaling` mode keeps eight live cancellable tool calls and adds completed
-tool calls to the same session. It takes 128 samples per history size. Separate
-passes time listing transcript activity IDs and filtering those IDs. The
-baseline columns identify the costs of the original traversal.
+tool calls to the same session. It takes 128 samples per history size. The
+original benchmark also timed listing transcript activity IDs and filtering
+those IDs to identify the costs of the traversal.
 
 | Completed tools | Snapshot p50 (µs) | Snapshot p95 (µs) | List IDs p50 (µs) | Filter IDs p50 (µs) |
 | ---: | ---: | ---: | ---: | ---: |
@@ -154,6 +155,31 @@ median of the corresponding percentile from three runs.
 Three reruns of the four-session workload also verified the same retained
 entry counts and payload sizes in both transcript models. Snapshot p95 in
 that workload was about 0.13 µs after the change.
+
+## Effect of removing the session transcript
+
+`Session` queues transcript events for publication, and each TUI buffer
+builds its transcript from those events. ACP v2 activity records still
+retain tool content to apply partial updates. [Session event emission](../../src/acp_v1.cpp),
+[ACP v2 activity updates](../../src/acp_v2_tools.cpp),
+[TUI publications](../../src/tui_sessions.cpp).
+
+The comparison uses `4d755d8` and the same revision with the duplicate
+transcript removed. Both ran in Release mode on macOS 15.7.3 with Apple
+Clang 17. The table shows median RSS at the 512-turn checkpoint across
+three fresh processes per mode and revision.
+
+| Mode | Before (MiB) | After (MiB) | Reduction (MiB) |
+| --- | ---: | ---: | ---: |
+| `with-view` | 432.50 | 285.31 | 147.19 |
+| `session-only` | 235.77 | 87.42 | 148.35 |
+
+All `with-view` runs retained 6,528 entries and 92.04 MiB of transcript
+payload in the views, including the same tool text, terminal tails and
+compaction summaries. The RSS reduction includes storage beyond the
+logical payload, such as entry indexes and spare allocation capacity.
+Width-change p95 was 42.79 ms before and 42.58 ms after, with eight samples
+per run.
 
 ## Further work
 

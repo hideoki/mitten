@@ -107,11 +107,11 @@ struct Retained {
     }
   }
 
-  void print(std::string_view model) const {
+  void print() const {
     std::cout << std::format(
-        "retained model={} entries={} message_bytes={} tool_text_bytes={} terminal_bytes={} compactions={} "
+        "retained model=view entries={} message_bytes={} tool_text_bytes={} terminal_bytes={} compactions={} "
         "summary_bytes={}\n",
-        model, entries, message_bytes, tool_text_bytes, terminal_bytes, compactions, summary_bytes);
+        entries, message_bytes, tool_text_bytes, terminal_bytes, compactions, summary_bytes);
   }
 
   bool operator==(const Retained&) const = default;
@@ -303,9 +303,8 @@ void workload(std::size_t turns, std::size_t sessions, bool with_view) {
     if (turn == turns || turn % std::max<std::size_t>(1, turns / 4) == 0) memory_checkpoint(turn);
   }
 
-  Retained session_payload, view_payload;
+  Retained view_payload;
   for (auto& buffer : buffers) {
-    session_payload.add(buffer->session.transcript());
     if (!buffer->view) continue;
     view_payload.add(buffer->view->content());
     for (const int width : {80, 100}) {
@@ -326,17 +325,15 @@ void workload(std::size_t turns, std::size_t sessions, bool with_view) {
     }
   }
 
-  const auto bursts = sessions * (turns / TOOL_EVERY);
-  const auto compactions = sessions * (turns / COMPACT_EVERY);
-  require(session_payload == Retained{turns * sessions * 3 + bursts + compactions,
-                                      turns * sessions * (PROMPT.size() + reply_text.size() * REPLY_CHUNKS),
-                                      bursts * TOOL_CHUNKS * TOOL_CHUNK_BYTES, bursts * TERMINAL_TAIL_BYTES,
-                                      compactions, compactions * SUMMARY.size()},
-          "ACP output or transcript retention differs from the workload.");
-  session_payload.print("session");
   if (with_view) {
-    require(session_payload == view_payload, "The view and session payloads differ.");
-    view_payload.print("view");
+    const auto bursts = sessions * (turns / TOOL_EVERY);
+    const auto compactions = sessions * (turns / COMPACT_EVERY);
+    require(view_payload == Retained{turns * sessions * 3 + bursts + compactions,
+                                     turns * sessions * (PROMPT.size() + reply_text.size() * REPLY_CHUNKS),
+                                     bursts * TOOL_CHUNKS * TOOL_CHUNK_BYTES, bursts * TERMINAL_TAIL_BYTES,
+                                     compactions, compactions * SUMMARY.size()},
+            "ACP output or transcript retention differs from the workload.");
+    view_payload.print();
     std::cout << "detail_rows=" << tail_rows << '\n';
   }
   snapshot.print("workload_snapshot");
@@ -356,6 +353,7 @@ void scaling() {
     live.push_back({ActivityKind::Tool, "live-tool-" + std::to_string(i)});
     tool_update(buffer, live.back().id, "in_progress");
   }
+  buffer.drain_events();
 
   std::size_t previous = 0;
   for (const std::size_t history : {0, 1000, 4000, 16000}) {
@@ -364,30 +362,18 @@ void scaling() {
       buffer.drain_events();
     }
     previous = history;
-    Samples snapshot, list_ids, filter;
+    require(buffer.session.cancellable_activities().size() == LIVE, "Unexpected number of cancellable activities.");
+    Samples snapshot;
     for (std::size_t i = 0; i < SAMPLES; ++i) {
-      auto started = Clock::now();
+      const auto started = Clock::now();
       const auto current = buffer.snapshot(i);
       snapshot.add(started);
       require(std::ranges::all_of(live, [&](const auto& id) { return current->can_cancel_activity(id); }),
               "Snapshot lost a live activity.");
       require(!current->can_cancel_activity({ActivityKind::Tool, "completed-tool-call-0"}),
               "Snapshot marked a completed tool as cancellable.");
-
-      started = Clock::now();
-      const auto ids = buffer.session.transcript().tools();
-      list_ids.add(started);
-      require(ids.size() == history + LIVE, "Transcript lost tool history.");
-
-      started = Clock::now();
-      const auto count =
-          std::ranges::count_if(ids, [&](const auto& id) { return buffer.session.can_cancel_activity(id); });
-      filter.add(started);
-      require(count == LIVE, "Unexpected number of cancellable activities.");
     }
     snapshot.print("scale_snapshot", history);
-    list_ids.print("scale_list_ids", history);
-    filter.print("scale_filter", history);
   }
 }
 

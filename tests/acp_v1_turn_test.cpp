@@ -20,7 +20,7 @@ TEST_F(AcpV1, RejectsOversizedEncodedPromptsBeforeSending) {
   EXPECT_TRUE(client.submit("Short prompt"));
 }
 
-TEST_F(AcpV1, RetainsTranscriptAndQuestionStateWithoutARenderer) {
+TEST_F(AcpV1, PublishesTranscriptEventsAndSettlesPermissionState) {
   ready();
   ASSERT_TRUE(client.submit("Input"));
   const auto prompt = rpc::parse(sent.back());
@@ -36,11 +36,12 @@ TEST_F(AcpV1, RetainsTranscriptAndQuestionStateWithoutARenderer) {
   EXPECT_EQ(*answer->id, rpc::Id{std::string("approval")});
   reply_to(*prompt->id, R"({"stopReason":"end_turn"})");
 
-  client.take_events();
-  const auto& transcript = client.transcript().entries();
-  ASSERT_EQ(transcript.size(), 3);
-  EXPECT_EQ(std::get<Message>(transcript[0]).text, "Input");
-  EXPECT_EQ(std::get<Message>(transcript[1]).text, "First reply");
+  acp_v1::TranscriptContent transcript;
+  drain_transcript_events(transcript);
+  const auto& entries = transcript.entries();
+  ASSERT_EQ(entries.size(), 3);
+  EXPECT_EQ(std::get<Message>(entries[0]).text, "Input");
+  EXPECT_EQ(std::get<Message>(entries[1]).text, "First reply");
   EXPECT_EQ(client.permission(), nullptr);
   EXPECT_EQ(client.status(), "Ready");
 }

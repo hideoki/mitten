@@ -43,7 +43,7 @@ protected:
   }
 };
 
-TEST_F(AcpV2, RetainsInterleavedMessagesAndFinalStateWithoutARenderer) {
+TEST_F(AcpV2, PublishesInterleavedMessageEventsAndSettlesTurn) {
   ready_v2();
   ASSERT_TRUE(client.submit("Input"));
   const auto prompt = rpc::parse(sent.back());
@@ -56,11 +56,12 @@ TEST_F(AcpV2, RetainsInterleavedMessagesAndFinalStateWithoutARenderer) {
   EXPECT_EQ(client.state(), State::Running);
   state_update("idle");
 
-  client.take_events();
-  const auto& transcript = client.transcript().entries();
-  ASSERT_EQ(transcript.size(), 2);
-  EXPECT_EQ(std::get<Message>(transcript[0]).text, "First reply");
-  EXPECT_EQ(std::get<Message>(transcript[1]).text, "Input");
+  acp_v1::TranscriptContent transcript;
+  drain_transcript_events(transcript);
+  const auto& entries = transcript.entries();
+  ASSERT_EQ(entries.size(), 2);
+  EXPECT_EQ(std::get<Message>(entries[0]).text, "First reply");
+  EXPECT_EQ(std::get<Message>(entries[1]).text, "Input");
   EXPECT_EQ(client.permission(), nullptr);
   EXPECT_EQ(client.form(), nullptr);
   EXPECT_EQ(client.status(), "Ready");
@@ -316,7 +317,8 @@ TEST_F(AcpV2, PreservesTerminalReferencesAcrossToolCompletionAndContentUpdates) 
   update(R"({"sessionUpdate":"terminal_update","terminalId":"display","exitStatus":{"exitCode":2}})");
   update(R"({"sessionUpdate":"tool_call_update","toolCallId":"command","status":"failed"})");
 
-  const auto& transcript = client.transcript();
+  acp_v1::TranscriptContent transcript;
+  drain_transcript_events(transcript);
   const auto* terminal = transcript.tool({ActivityKind::Terminal, "display"});
   const auto* call = transcript.tool({ActivityKind::Tool, "command"});
   ASSERT_TRUE(terminal && call && call->content);
@@ -328,9 +330,11 @@ TEST_F(AcpV2, PreservesTerminalReferencesAcrossToolCompletionAndContentUpdates) 
   EXPECT_EQ(transcript.terminal_owner("display"), transcript.tool_index({ActivityKind::Tool, "command"}));
 
   update(R"({"sessionUpdate":"tool_call_update","toolCallId":"command","content":null})");
+  drain_transcript_events(transcript);
   EXPECT_FALSE(transcript.terminal_owner("display"));
   update(R"({"sessionUpdate":"tool_call_content_chunk","toolCallId":"command",
              "content":{"type":"terminal","terminalId":"display"}})");
+  drain_transcript_events(transcript);
   EXPECT_EQ(transcript.terminal_owner("display"), transcript.tool_index({ActivityKind::Tool, "command"}));
 }
 
