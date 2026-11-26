@@ -14,8 +14,8 @@ send Escape. `M-x help` or `?` from an empty prompt lists active shortcuts.
 | Move one character left or right | C-b, C-f, or Left and Right |
 | Move by word | M-b, M-f |
 | Move by line | Up and Down, or C-p and C-n outside history |
-| Recall older or newer prompts | C-p from the first line, then C-p and C-n |
-| Search sent prompts | C-r |
+| Recall older or newer prompts in this buffer | C-p from the first line, then C-p and C-n |
+| Search sent prompts across sessions | C-r at the prompt |
 | Move to the start or end of a line | C-a, C-e |
 | Delete before or after the cursor | C-h, C-d |
 | Cut to the end of a line | C-k |
@@ -43,6 +43,10 @@ Up and Down or C-p and C-n select suggestions.
 | Browse Markdown file links | C-x l |
 | Select a conversation heading | C-x t, then Up or Down |
 | Toggle the selected heading | Enter or Space |
+| Start transcript search forward or backward | C-s or C-x C-r |
+| Find the next or previous match during transcript search | C-s or C-r |
+| Keep the transcript search position | Enter |
+| Cancel transcript search and restore the previous position | Escape, C-g, or C-c |
 | Scroll the conversation | M-v, C-v, Page Up, Page Down, or mouse wheel |
 | Follow new output | M-> or scroll to the end |
 | Cancel the current turn | C-c C-c |
@@ -55,6 +59,8 @@ Up and Down or C-p and C-n select suggestions.
 | Open the local command palette | M-x |
 | Open help | `?` from an empty prompt, or `M-x help` |
 | Complete a local command or the first matching agent slash command | Tab |
+| Inspect queued attachments in the current buffer | `M-x attachments` |
+| Remove the selected attachment | Delete or d in the attachment list |
 | Go back one level, close a view, or clear a pending shortcut | Escape or C-g |
 | Redraw and keep the draft and scroll position | C-l |
 
@@ -104,8 +110,11 @@ browsing, and quitting also work during agent questions. Commands that take
 an argument open the palette with the command name filled in.
 
 `search-history`, `cycle-mode`, and `select-model` apply at the prompt.
+During transcript search, `search-history` finds the previous transcript match.
 `kill-line-start`, `kill-word-backward`, and `kill-word-forward` apply in
-editable text fields. `search-sessions` applies in the switcher and catalog.
+editable text fields. `search-sessions` searches saved sessions in the switcher
+and catalog, and searches forward in the conversation.
+`search-transcript-backward` starts or repeats backward transcript search.
 `delete-saved-session` applies in the saved session catalog. `redraw` applies
 in all views. Custom shortcuts and sequence prefixes take precedence over
 the defaults for these actions.

@@ -15,7 +15,20 @@ contains `spinner-type: braille`. Restart Mitten to apply these settings.
 | --- | --- |
 | `spinner-type` | `braille` (default), `line` (ASCII), or `circle` (rotating half-filled circles). Mitten reports invalid values and uses the default. |
 | `acp-version` | `1` (default) or `2` (preview). `--acp-version 1`, `--acp-version 2`, or `--acp-v2` overrides the file for a single launch. |
+| `prompt-history` | `true` (default) saves sent prompt text across launches. `false` keeps prompt recall in memory. |
 | `editor`, `pager`, `open-url-cmnd` | Executables for editing drafts, opening local files, and opening agent URLs. See [External commands](#external-commands). |
+
+### Prompt history
+
+Mitten saves prompt text in `~/.local/state/mitten/prompt-history.json`, or
+`$XDG_STATE_HOME/mitten/prompt-history.json` when `XDG_STATE_HOME` is absolute.
+The archive keeps up to 500 prompts and 256 KiB of prompt text. Prompts over
+32 KiB stay available through in-memory recall in their buffer. Mitten creates
+the history directory and files with owner-only permissions.
+
+For sensitive prompts, launch with `--no-prompt-history` or set
+`prompt-history: false` in `config.yml`. Use `M-x clear-prompt-history`
+to delete an existing archive.
 
 ### External commands
 

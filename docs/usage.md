@@ -166,16 +166,29 @@ From the first line of the prompt, press `C-p` to recall the latest prompt
 sent in this buffer. Use `C-p` and `C-n` to move through the in-memory history
 and past the newest entry to recover your draft and cursor position.
 
-Press `C-r` to search the history by case-sensitive substring. Type or use
-Backspace to edit the query, and press `C-r` again for an older match. Enter
-or Tab puts the match in the draft. Escape, `C-g`, or `C-c` restores the original
-draft and cursor.
+Press `C-r` to search sent prompts by case-sensitive substring. By default,
+the search includes prompts saved from other buffers and previous launches.
+Type or use Backspace to edit the query, and press `C-r` again for an older
+match. Enter or Tab puts the match in the draft. Escape, `C-g`, or `C-c`
+restores the original draft and cursor.
+
+Use `M-x clear-prompt-history` to delete the saved prompt archive and clear
+prompt recall in all buffers of the current Mitten process.
+[Configure prompt history](configuration.md#prompt-history).
 
 ### Mention or attach files
 
-Type `@` at the start of the prompt or after whitespace, then type part of a
-path. Use Up or Down to highlight a match. Enter inserts a highlighted file
-at the cursor, for example `@"src/main.cpp"`, or opens a highlighted directory
+Type `@` at the start of the prompt or after whitespace. Type characters in
+the order they appear in a workspace-relative path. For example, `tuitr`
+can find `src/tui_transcript.cpp`. In Git worktrees, Git supplies tracked
+files and unignored untracked files. If Git cannot list the workspace, Mitten
+searches nonhidden paths on disk. Search runs in the background and shows up
+to 100 matches. For conventional prefix completion, type a path with a
+directory separator, such as `./src/tu` or `../`. Explicit paths can reach
+ignored files.
+
+Use Up or Down to highlight a match. Enter inserts a highlighted file at
+the cursor, for example `@"src/main.cpp"`, or opens a highlighted directory
 to show its contents. Tab completes the highlighted path in the picker.
 To insert a directory reference, type its full path or complete it with Tab,
 then press Enter. Escape cancels, and `@@` inserts a literal `@`.
@@ -189,7 +202,9 @@ use the session's working directory.
 Use `M-x attach PATH` to supply an explicit attachment at the end of the
 prompt. Mitten embeds PNG, JPEG, GIF, or WebP when the agent supports image
 prompts and uses resource links for other attachments. Enter paths as written,
-including spaces. `M-x detach` clears explicit attachments. To remove a mention,
+including spaces. Use `M-x attachments` to open the current buffer's queue.
+Select a file with Up or Down and press Delete or `d` to remove it. Escape
+returns to the draft. `M-x detach` clears the queue. To remove an inline mention,
 delete it from the draft.
 
 Embedded images may be up to 4 MiB each, with up to 6 MiB of total base64
@@ -242,6 +257,25 @@ Agent checklists show completed steps and the current step. Use `M-x plan`
 to read the plan. Agent notices show their severity, and context compaction
 adds a transcript entry while keeping earlier messages visible. The transcript
 stays in memory while its buffer is open.
+
+Agent replies format Markdown headings written with `#`, ordered and
+unordered lists, fenced code blocks, and pipe tables as they stream. Table
+cells wrap when there is room for columns. Narrow terminals show each cell
+on its own labeled line.
+
+### Search the conversation
+
+Press `C-s` to start a forward search from the current view, or `C-x C-r` to
+start backward. Type a query and use `C-s` or `C-r` to move to the next or
+previous match. The search highlights a literal match within a displayed row,
+ignores case for ASCII letters, and wraps at the ends of the conversation.
+Enter keeps the position. Escape or `C-g` restores the prior scroll position
+or resumes following new output if the view was following before the search.
+
+The search covers displayed headings and expanded details, including the
+inline tool-output preview. Expand a heading to search its visible body.
+New output can supply a match for an active query. If the current match
+stays visible in the rendered text, the search keeps it selected.
 
 ### Expand conversation details
 

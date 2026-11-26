@@ -80,14 +80,18 @@ is visible. Most TUI commands still wait on a future for the executor to
 finish the local operation. The wait can include protocol encoding, file
 mention resolution, or joining a transport worker during replacement or
 cleanup. While the executor joins a worker, every connection waits for
-its next dispatch. The UI also performs some filesystem work directly,
-including completion directory scans and attachment reads. Editor, pager,
-and terminal sign-in commands pause the TUI event loop for the duration
+its next dispatch. A worker indexes workspace paths and completes explicit
+paths for the file picker. The UI applies results for the current query and
+discards superseded results. Attachment reads and prompt-history file
+operations run on the UI thread. Editor, pager, and terminal sign-in
+commands pause the TUI event loop for the duration
 of the handoff. The executor and stdio workers continue to process
 eligible work during that handoff.
 [Command dispatch](../src/session_manager.hpp),
 [Prompt preparation](../src/acp_v1_turn.cpp),
 [File operations](../src/prompt_attachment.cpp),
+[Workspace file search](../src/workspace_file_search.cpp),
+[Prompt archive](../src/prompt_archive.cpp),
 [Terminal handoff](../src/tui.cpp).
 
 ## Sessions, connections, and buffers
@@ -337,10 +341,12 @@ elicitation ID.
   updates activities by identity. The session uses that model for
   protocol-side lookup and the view applies the same event model to its
   own transcript. The TUI transcript owns cached rows, detail expansion,
-  scroll position, and file-link discovery. Inactive views keep consuming
-  their own events. [Rendering](../src/tui_render.cpp),
+  scroll position, transcript search, and file-link discovery. The agent
+  reply layout reuses stable rows and reflows the tail as Markdown arrives.
+  Inactive views keep consuming their own events. [Rendering](../src/tui_render.cpp),
   [Transcript model](../src/transcript_content.cpp),
-  [Transcript view](../src/tui_transcript.cpp).
+  [Transcript view](../src/tui_transcript.cpp),
+  [Markdown layout](../src/tui_markdown.cpp).
 - **External commands.** The TUI unsubscribes and restores terminal I/O
   before invoking an editor, pager, or reviewed terminal sign-in command
   in the foreground process group. It resubscribes and reads accumulated

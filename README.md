@@ -11,12 +11,12 @@ draft ACP v2 protocol is available as an opt-in preview.
 - Open conversations in multiple buffers, switch between them with `C-x b`,
   and browse saved sessions to pick up where you left off. Each open buffer
   keeps its draft and scroll position.
-- Edit prompts with Emacs-style keybindings, search prompt history, and open
-  drafts in an external editor.
-- Mention files inline with `@` path completion, attach files and images
-  with `M-x attach`, and reuse prompt snippets with fill-in fields.
-- Follow streaming replies, plans, and reported context usage. Inspect tool
-  output and file diffs in the terminal.
+- Edit prompts with Emacs-style keybindings, search saved prompts across
+  sessions, and open drafts in an external editor.
+- Find workspace files with `@` and mention them inline. Queue and manage
+  explicit attachments separately, or reuse prompt snippets with fill-in fields.
+- Follow streaming Markdown replies, plans, and reported context usage.
+  Search the conversation and inspect tool output and file diffs.
 - Review tool permission requests, answer agent questions, and change session
   settings such as the model and reasoning effort.
 - With ACP v2, send follow-up prompts during a turn and inspect background
