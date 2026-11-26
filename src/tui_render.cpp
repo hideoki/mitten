@@ -487,6 +487,7 @@ std::string Tui::view_hint(bool palette) {
                        help_view_->agent_commands ? "local help" : "agent commands");
   }
   if (palette && palette_mode_ == PaletteMode::FileMention) {
+    if (mention_search_pending_) return "Searching files… · Esc cancel";
     return "↑/↓ select · Tab complete · Enter open or insert · Esc cancel · @@ insert @";
   }
   if (palette) return "↑/↓ select · Tab complete · Enter run · Esc close";

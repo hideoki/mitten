@@ -106,6 +106,12 @@ void Tui::apply_publication(BufferView& view, SessionManager::Publication& publi
 }
 
 void Tui::update() {
+  if (palette_open_ && palette_mode_ == PaletteMode::FileMention) {
+    if (auto matches = workspace_file_search_.take_matches()) {
+      mention_matches_ = std::move(*matches);
+      mention_search_pending_ = false;
+    }
+  }
   const auto previous = active_view().snapshot;
   auto publications = manager_.read_all();
   for (auto& [handle, publication] : publications) {

@@ -312,11 +312,13 @@ void Tui::open_palette(std::string query, PaletteMode mode) {
   palette_mode_ = mode;
   palette_placeholder_ = mode == PaletteMode::FileMention ? "" : "Local command";
   palette_open_ = true;
-  if (mode == PaletteMode::FileMention) update_mention_matches();
+  if (mode == PaletteMode::FileMention) update_mention_matches(true);
 }
 
-void Tui::update_mention_matches() {
-  mention_matches_ = complete_attachment_path(active_session().cwd(), palette_query_);
+void Tui::update_mention_matches(bool new_palette) {
+  workspace_file_search_.request(active_session().cwd(), palette_query_, new_palette);
+  mention_matches_.clear();
+  mention_search_pending_ = true;
   mention_selection_moved_ = false;
   palette_selected_ = 0;
 }
@@ -367,6 +369,7 @@ void Tui::handle_palette(Event event) {
     if (event == Event::Return) {
       if (palette_query_.empty() && mention_matches_.empty()) return;
       auto reference = format_file_mention(active_session().cwd(), palette_query_);
+      if (!reference && mention_search_pending_) return;
       const bool use_selection = !mention_matches_.empty() && (mention_selection_moved_ || !reference);
       if (use_selection) {
         reference = format_file_mention(active_session().cwd(), mention_matches_[palette_selected_]);

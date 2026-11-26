@@ -21,6 +21,7 @@
 #include "tui_commands.hpp"
 #include "tui_transcript.hpp"
 #include "working_directory.hpp"
+#include "workspace_file_search.hpp"
 
 namespace mitten::tui {
 
@@ -287,7 +288,7 @@ private:
   void open_snippet(const std::filesystem::path& path);
   enum class PaletteMode { Commands, FileMention, Recovery };
   void open_palette(std::string query = {}, PaletteMode mode = PaletteMode::Commands);
-  void update_mention_matches();
+  void update_mention_matches(bool new_palette = false);
   std::optional<std::string_view> snippet_prefix() const;
   void handle_palette(ftxui::Event event);
   static bool terminal_auth_available(const AgentCommand& command);
@@ -358,6 +359,7 @@ private:
   const std::string startup_cwd_;
   std::atomic_bool external_terminal_ = false;
   GitBranchStatus git_branch_status_{[this] { wake_ui(); }};
+  WorkspaceFileSearch workspace_file_search_{[this] { wake_ui(); }};
   SessionManager manager_;
   SessionHandle active_handle_ = 0;
   std::map<SessionHandle, BufferView> views_;
@@ -379,6 +381,7 @@ private:
   std::string palette_query_;
   std::string palette_placeholder_;
   std::vector<std::string> mention_matches_;
+  bool mention_search_pending_ = false;
   bool mention_selection_moved_ = false;
   int palette_cursor_ = 0;
   int palette_selected_ = 0;

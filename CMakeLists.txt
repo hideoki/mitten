@@ -92,6 +92,7 @@ add_library(mitten_core STATIC
     src/stdio_transport.cpp
     src/transcript_content.cpp
     src/working_directory.cpp
+    src/workspace_file_search.cpp
 )
 
 target_include_directories(mitten_core PUBLIC ${PROJECT_SOURCE_DIR}/src)

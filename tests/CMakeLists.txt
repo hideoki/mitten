@@ -43,6 +43,13 @@ if(Python3_Interpreter_FOUND)
             "$<TARGET_FILE:mitten>" --text-inputs)
     set_tests_properties(Mitten.TextInputKeybindings PROPERTIES TIMEOUT 25)
 
+    if(GIT_FOUND)
+        add_test(NAME Mitten.WorkspaceFileSearch
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_keybindings_test.py"
+                "$<TARGET_FILE:mitten>" --file-search)
+        set_tests_properties(Mitten.WorkspaceFileSearch PROPERTIES TIMEOUT 30)
+    endif()
+
     foreach(version IN ITEMS 1 2)
         add_test(NAME Mitten.PromptAttachmentShortcut.v${version}
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_keybindings_test.py"

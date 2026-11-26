@@ -6,6 +6,7 @@ from pathlib import Path
 import pty
 import re
 import signal
+import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
@@ -362,7 +363,8 @@ def test_attachment(executable, version):
             send(b"@", b"@ File path")
             send(b"@literal user@example.test ", b"user@example.test")
             send(b"@", b"@ File path")
-            output = send(b"missing.txt\r", b"Could not find a file or directory")
+            send(b"missing.txt", b"Enter open or insert")
+            output = send(b"\r", b"Could not find a file or directory")
             assert b"@ File path" in output, output
             send(b"\x1b", b"@literal user@example.test")
 
@@ -371,7 +373,8 @@ def test_attachment(executable, version):
             send(b"@Xpro\x01\x04", b"project archive/")
             output = send(b"\x1b[B\r", b"project notes/notes with spaces.txt")
             assert b"@ File path" in output and b'@"project notes/"' not in output, output
-            send(b'notes\x1b[B\r', b'@"project notes/notes with spaces.txt"')
+            send(b'notes', b'project notes/notes with spaces.txt')
+            send(b'\x1b[B\r', b'@"project notes/notes with spaces.txt"')
 
             send(b"\x05 and modify @project notes/preview.png\r", b'@"project notes/preview.png"')
             os.write(fd, b"\x02" * len('preview.png"') + b"\x04")
@@ -394,6 +397,46 @@ def test_attachment(executable, version):
             {"type": "text", "text": ' under @"project notes/"'},
             {"type": "resource_link", "uri": folder.resolve().as_uri() + "/", "name": folder.name},
             {"type": "image", "mimeType": "image/png", "data": image_data, "uri": image.resolve().as_uri()},
+        ], prompt
+
+
+def test_workspace_file_search(executable):
+    with TemporaryDirectory(prefix="mitten-workspace-search-") as directory:
+        workspace = Path(directory)
+        subprocess.run(["git", "init", "-q"], cwd=workspace, check=True)
+        (workspace / ".gitignore").write_text("ignored/\n*.cache\n", encoding="utf-8")
+        for index in range(40):
+            folder = workspace / f"folder-{index}"
+            folder.mkdir()
+            for number in range(100):
+                (folder / f"unrelated-{number}.txt").touch()
+        target = workspace / "folder-39" / "unique_workspace_marker.txt"
+        target.touch()
+        (workspace / "unique_workspace_marker.cache").touch()
+        ignored = workspace / "ignored"
+        ignored.mkdir()
+        (ignored / "unwmar.txt").touch()
+        (target.parent / ".gitignore").write_text("nested-unwmar*\n", encoding="utf-8")
+        (target.parent / "nested-unwmar.txt").touch()
+
+        with running_mitten(executable, directory) as fd:
+            os.write(fd, b"@unwmar")
+            output = get_output(fd, 4, b"folder-39/unique_workspace_marker.txt")
+            frame = next(frame for frame in output.split(b"\0") if b"folder-39/unique_workspace_marker.txt" in frame)
+            for excluded in (b"ignored/unwmar.txt", b".cache", b"nested-unwmar"):
+                assert excluded not in frame, frame
+            os.write(fd, b"\r")
+            get_output(fd, 4, b'@"folder-39/unique_workspace_marker.txt"')
+            os.write(fd, b" @./ignored/unw")
+            get_output(fd, 4, b"./ignored/unwmar.txt")
+            os.write(fd, b"\r")
+            get_output(fd, 4, b'@"./ignored/unwmar.txt"')
+            os.write(fd, b"\r")
+            get_output(fd, 4, b"Received prompt 1")
+
+        prompt, = json.loads((workspace / "prompts.json").read_text(encoding="utf-8"))
+        assert [block["uri"] for block in prompt if block["type"] == "resource_link"] == [
+            target.resolve().as_uri(), (ignored / "unwmar.txt").resolve().as_uri(),
         ], prompt
 
 
@@ -462,6 +505,8 @@ if __name__ == "__main__":
         settings_agent(int(sys.argv[2]))
     elif len(sys.argv) > 2 and sys.argv[2] == "--attachment":
         test_attachment(sys.argv[1], int(sys.argv[3]))
+    elif len(sys.argv) > 2 and sys.argv[2] == "--file-search":
+        test_workspace_file_search(sys.argv[1])
     elif len(sys.argv) > 2:
         test_settings(sys.argv[1], int(sys.argv[2]))
     else:
