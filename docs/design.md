@@ -426,22 +426,29 @@ continues to process messages.
   break configuration or alter terminal behavior. [Frame output patch](../cmake/FtxuiSynchronizedOutput.cmake),
   [Input parser patch](../cmake/FtxuiDistinctReturn.cmake).
 
-### Potential concerns
+### Transcript resource usage
 
 - **Memory use during long sessions or terminal handoffs.** The session
   and view keep separate transcript models, and pending publications
   accumulate while the UI is away. Frame, replay, and per-terminal
   limits bound specific inputs. Ordinary transcript history and unread
-  publication events have no aggregate cap. The practical memory cost
-  depends on output volume and the time between reads.
+  publication events have no aggregate cap. An interleaved four-session
+  benchmark measured growth in both models even with regular event drains.
+  [Benchmark](transcript-benchmark.md#resident-memory-and-payload),
   [Transcript storage](../src/transcript_content.hpp),
   [Publication storage](../src/session_manager.cpp).
-- **Latency under sustained output.** The normal drain limit gives
+- **Snapshot cost grows with historical ACP v2 activities.** When a session
+  can submit, its snapshot enumerates transcript activities and checks each
+  for cancellation eligibility. A controlled sweep measured higher cost
+  with more completed activities and a fixed number of live activities.
+  [Benchmark](transcript-benchmark.md#cost-of-historical-activities),
+  [Snapshot constructor](../src/session_manager.cpp).
+- **Executor latency under sustained output.** The normal drain limit gives
   commands a chance between batches. Deadline handling drains everything
   currently queued for a due generation, and each batch can publish
-  multiple updated snapshots. These paths can increase dispatch latency
-  at high update rates. The regression suite exercises ordering and
-  isolation, while latency under sustained load remains unmeasured here.
+  multiple updated snapshots. The regression suite exercises ordering
+  and isolation. The benchmark measures the snapshot constructor and
+  transcript rendering separately from executor scheduling.
   [Drain and publication](../src/session_manager.cpp),
   [Manager tests](../tests/session_manager_test.cpp).
 

@@ -25,6 +25,7 @@ class Transcript {
 public:
   void add(acp_v1::Event event);
   bool empty() const { return content_.entries().empty(); }
+  const acp_v1::TranscriptContent& content() const { return content_; }
   void scroll(int lines);
   void follow();
   bool following() const;

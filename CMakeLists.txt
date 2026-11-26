@@ -154,6 +154,8 @@ foreach(target IN ITEMS mitten_core ${PROJECT_NAME})
     target_compile_options(${target} PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-Wall;-Wextra;-Wpedantic>)
 endforeach()
 
+add_subdirectory(benchmarks EXCLUDE_FROM_ALL)
+
 # ------------------------------------------------------------------------------
 # Tests
 # ------------------------------------------------------------------------------

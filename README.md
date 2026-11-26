@@ -84,6 +84,8 @@ CMake also fetches GoogleTest when tests are enabled.
 
 [Mitten architecture](docs/design.md) covers component boundaries, execution,
 session lifecycle, and invariants for changes.
+[Long-running session benchmark](docs/transcript-benchmark.md) documents the
+reproduction commands and baseline measurements.
 
 Mitten has been built and tested only on macOS and Debian 13. The maintainer
 uses Mitten only on macOS.
