@@ -88,27 +88,87 @@ HeadingStatus tool_heading_status(const ToolCall& tool) {
   return section_status(status);
 }
 
-std::string tool_heading_title(const ToolCall& tool) {
-  if (tool.kind == "execute" && tool.raw_input) {
-    if (const auto input = rpc::read<tool_detail::Input>(tool.raw_input->str)) {
-      if (input->command && !input->command->empty()) return *input->command;
-      if (input->cmd && !input->cmd->empty()) return *input->cmd;
-    }
-  }
-  if (tool.title && !tool.title->empty()) return *tool.title;
-  return std::string(activity_label(tool.source)) + " " + tool.tool_call_id;
+struct ToolHeading {
+  std::string_view verb;
+  std::string title;
+};
+
+std::optional<ActivityKind> command_counterpart(ActivityKind source) {
+  if (source == ActivityKind::Tool) return ActivityKind::Terminal;
+  if (source == ActivityKind::Terminal) return ActivityKind::Tool;
+  return std::nullopt;
 }
 
-Row section_heading(std::string_view arrow, std::string_view title, HeadingStatus status, int width) {
-  if (width <= 2) return {std::string(arrow), status.color, true};
-  const auto prefix = std::string(arrow) + " ";
-  const int available = width - 2;
-  if (available < 5) {
-    return {prefix + fit_head(std::move(status.text), available), status.color, true};
+std::string_view tool_verb(const ToolCall& tool, std::string_view title, bool paired) {
+  if (tool.source == ActivityKind::Terminal) return paired ? "Call" : "Run";
+  if (tool.source != ActivityKind::Tool) return {};
+  if (tool.kind == "execute") return paired ? "Call" : "Run";
+  if (tool.kind == "read") return title == "List" || title.starts_with("List ") ? "List" : "Read";
+  if (tool.kind == "write") return "Write";
+  if (tool.kind == "edit") return "Edit";
+  if (tool.kind == "delete") return "Delete";
+  if (tool.kind == "move") return "Move";
+  if (tool.kind == "search") return "Search";
+  if (tool.kind == "fetch") return "Fetch";
+  if (tool.kind == "think") return "Think";
+  if (tool.kind == "switch_mode") return "Switch";
+  return "Call";
+}
+
+ToolHeading tool_heading(const ToolCall& tool, bool paired) {
+  const std::string_view title = tool.title ? *tool.title : std::string_view{};
+  const auto verb = tool_verb(tool, title, paired);
+  if (tool.source == ActivityKind::Tool && tool.kind == "execute" && tool.raw_input) {
+    if (const auto input = rpc::read<tool_detail::Input>(tool.raw_input->str)) {
+      if (input->command && !input->command->empty()) return {verb, *input->command};
+      if (input->cmd && !input->cmd->empty()) return {verb, *input->cmd};
+    }
   }
-  const auto label = fit_head(std::move(status.text), available - 4);
-  const int title_width = available - 2 - string_width(label);
-  return {prefix + fit_head(display_text(title, false), title_width) + "  " + label, status.color, true};
+  if (title.empty()) {
+    return {verb, verb.empty() ? std::string(activity_label(tool.source)) + " " + tool.tool_call_id : tool.tool_call_id};
+  }
+  if (tool.source != ActivityKind::Tool) return {verb, std::string(title)};
+  constexpr std::string_view READ_FILE_PREFIX = "Read file ";
+  if (verb == "Read" && title.starts_with(READ_FILE_PREFIX)) {
+    return {verb, std::string(title.substr(READ_FILE_PREFIX.size()))};
+  }
+  if (title == verb) return {verb, {}};
+  if (!verb.empty() && title.starts_with(verb) && title[verb.size()] == ' ') {
+    return {verb, std::string(title.substr(verb.size() + 1))};
+  }
+  return {verb, std::string(title)};
+}
+
+Row section_heading(std::string_view arrow, std::string_view title, HeadingStatus status, int width,
+                    std::string_view verb = {}) {
+  Row heading{.text = std::string(arrow), .color = status.color, .bold = true};
+  if (width <= 2) return heading;
+  heading.text += ' ';
+  const auto append_status = [&](std::string_view label) {
+    if (!verb.empty()) heading.status_offset = heading.text.size();
+    heading.text += label;
+  };
+  const int available = width - 2;
+  const int verb_width = string_width(verb);
+  const int min_title_width = std::max(2, verb_width);
+  if (available < min_title_width + 3) {
+    append_status(fit_head(std::move(status.text), available));
+    return heading;
+  }
+  const auto label = fit_head(std::move(status.text), available - min_title_width - 2);
+  const int title_width = available - 2 - string_width(label) - (verb.empty() ? 0 : verb_width + 1);
+  if (!verb.empty()) {
+    heading.action_label = {heading.text.size(), verb.size()};
+    heading.text += verb;
+    heading.bold = false;
+  }
+  if (title_width > 0 && !title.empty()) {
+    if (!verb.empty()) heading.text += ' ';
+    heading.text += fit_head(display_text(title, false), title_width);
+  }
+  heading.text += "  ";
+  append_status(label);
+  return heading;
 }
 
 void describe_diff(std::vector<Row>& rows, std::string_view before, std::string_view after, int width) {
@@ -228,6 +288,11 @@ void Transcript::add(acp_v1::Event event) {
   const auto [index, append] = content_.add(std::move(event));
   if (content_.entries().size() != previous_size) {
     if (user_message) preview_prompt_ = index;
+    if (const auto* tool = std::get_if<ToolCall>(&content_.entries()[index])) {
+      if (const auto counterpart = command_counterpart(tool->source)) {
+        if (const auto paired = content_.tool_index({*counterpart, tool->tool_call_id})) invalidate(*paired);
+      }
+    }
     return;
   }
   if (append && *append == std::get<Message>(content_.entries()[index]).text.size()) return;
@@ -492,7 +557,10 @@ void Transcript::render_details(std::size_t index, int width) {
       }
     }
   } else if (const auto* tool = std::get_if<ToolCall>(&content_.entries()[index])) {
-    rows_.push_back(section_heading(arrow, tool_heading_title(*tool), tool_heading_status(*tool), width));
+    const auto counterpart = command_counterpart(tool->source);
+    const bool paired = counterpart && content_.tool_index({*counterpart, tool->tool_call_id}).has_value();
+    const auto label = tool_heading(*tool, paired);
+    rows_.push_back(section_heading(arrow, label.title, tool_heading_status(*tool), width, label.verb));
     if (expanded) {
       describe_tool(rows_, *tool, inner_width);
       const auto body = heading + 1;

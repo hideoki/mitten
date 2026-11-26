@@ -1,6 +1,8 @@
 #pragma once
 
+#include <cstddef>
 #include <ftxui/dom/elements.hpp>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -12,9 +14,16 @@ inline const ftxui::Color MUTED = ftxui::Color::GrayLight;
 inline const ftxui::Color ATTENTION = ftxui::Color::YellowLight;
 
 struct Row {
+  struct ActionLabel {
+    std::size_t offset = 0;
+    std::size_t length = 0;
+  };
+
   std::string text;
   ftxui::Color color = ftxui::Color::Default;
   bool bold = false;
+  ActionLabel action_label{};
+  std::optional<std::size_t> status_offset{};
 };
 
 constexpr bool is_utf8_continuation(unsigned char byte) { return (byte & 0xc0) == 0x80; }

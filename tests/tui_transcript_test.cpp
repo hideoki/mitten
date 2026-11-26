@@ -3,6 +3,8 @@
 #include <gtest/gtest.h>
 
 #include <ftxui/screen/cell.hpp>
+#include <ftxui/screen/string.hpp>
+#include <ftxui/screen/terminal.hpp>
 
 namespace mitten::tui {
 namespace {
@@ -17,8 +19,21 @@ ftxui::Screen screen_for(Transcript& transcript, int width, int height, bool wor
   return screen;
 }
 
+std::string screen_text(const ftxui::Screen& screen) {
+  std::string result;
+  for (int y = 0; y < screen.dimy(); ++y) {
+    for (int x = 0; x < screen.dimx(); ++x) {
+      const auto& glyph = screen.CellAt(x, y).character;
+      result += glyph.empty() ? " " : glyph;
+      if (glyph.size() > 1 && ftxui::string_width(glyph) == 2) ++x;
+    }
+    result += '\n';
+  }
+  return result;
+}
+
 std::string draw(Transcript& transcript, int width, int height = 25) {
-  return screen_for(transcript, width, height).ToString();
+  return screen_text(screen_for(transcript, width, height));
 }
 
 TEST(Transcript, StreamingReplyMatchesACompleteReplyAcrossWrapBoundaries) {
@@ -115,7 +130,7 @@ TEST(Transcript, FormatsCommandAndActivityStatusInSingleLineHeadings) {
                                 .status = "in_progress",
                                 .raw_input = rpc::Raw{R"({"command":"ctest --output-on-failure"})"}};
   transcript.add(execute);
-  EXPECT_NE(draw(transcript, 48).find("▸ ctest --output-on-failure  … running"), std::string::npos);
+  EXPECT_NE(draw(transcript, 48).find("▸ Run ctest --output-on-failure  … running"), std::string::npos);
 
   auto completed = execute;
   completed.status = "completed";
@@ -126,13 +141,109 @@ TEST(Transcript, FormatsCommandAndActivityStatusInSingleLineHeadings) {
                           .status = "exited (2)",
                           .source = acp_v1::ActivityKind::Terminal});
   transcript.add(acp_v1::Compaction{"context", "failed", {}, "Could not compact the session"});
-  const auto output = draw(transcript, 38);
-  EXPECT_NE(output.find("▸ ctest --output-on-failure  ✓ exit 0"), std::string::npos);
-  EXPECT_NE(output.find("▸ cmake --build a-very-long…  ✗ exit 2"), std::string::npos);
+  const auto output = draw(transcript, 42);
+  EXPECT_NE(output.find("▸ Run ctest --output-on-failure  ✓ exit 0"), std::string::npos);
+  EXPECT_NE(output.find("▸ Run cmake --build a-very-long…  ✗ exit 2"), std::string::npos);
   EXPECT_NE(output.find("▸ Context compaction  ✗ failed"), std::string::npos);
   EXPECT_EQ(output.find("Could not compact"), std::string::npos);
   ASSERT_TRUE(transcript.toggle_details_at(0, 4));
-  EXPECT_NE(draw(transcript, 38).find("    Could not compact the session"), std::string::npos);
+  EXPECT_NE(draw(transcript, 42).find("    Could not compact the session"), std::string::npos);
+}
+
+TEST(Transcript, LabelsFileReadsAndBothRowsOfPairedCommands) {
+  for (const bool terminal_first : {true, false}) {
+    SCOPED_TRACE(terminal_first);
+    Transcript transcript;
+    transcript.add(ToolCall{.tool_call_id = "read",
+                            .title = "Read file '/tmp/README.md'",
+                            .kind = "read",
+                            .status = "completed"});
+    const auto terminal = ToolCall{.tool_call_id = "paired",
+                                   .title = "printf hello",
+                                   .status = "exited (0)",
+                                   .source = acp_v1::ActivityKind::Terminal};
+    const auto call = ToolCall{.tool_call_id = "paired",
+                               .title = "printf hello",
+                               .kind = "execute",
+                               .status = "completed"};
+    transcript.add(terminal_first ? terminal : call);
+    EXPECT_NE(draw(transcript, 65).find("▸ Run printf hello"), std::string::npos);
+    transcript.add(terminal_first ? call : terminal);
+    transcript.add(ToolCall{.tool_call_id = "standalone",
+                            .title = "Run sh /tmp/script && rm /tmp/script",
+                            .kind = "execute",
+                            .status = "completed"});
+
+    const auto output = draw(transcript, 65);
+    EXPECT_NE(output.find("▸ Read '/tmp/README.md'  ✓ completed"), std::string::npos);
+    EXPECT_NE(output.find("▸ Call printf hello  ✓ exit 0"), std::string::npos);
+    EXPECT_NE(output.find("▸ Call printf hello  ✓ completed"), std::string::npos);
+    EXPECT_NE(output.find("▸ Run sh /tmp/script && rm /tmp/script  ✓ completed"), std::string::npos);
+    EXPECT_EQ(output.find("▸ Run printf hello"), std::string::npos);
+    EXPECT_NE(draw(transcript, 10).find("▸ Read  ✓…"), std::string::npos);
+  }
+}
+
+TEST(Transcript, StylesTheToolVerbAndResultSeparately) {
+  using namespace ftxui;
+  Transcript transcript;
+  transcript.add(ToolCall{.tool_call_id = "write", .title = "Write '/tmp/test'", .kind = "write", .status = "completed"});
+  const auto previous_palette = Terminal::ColorSupport();
+  Terminal::SetColorSupport(Terminal::Palette16);
+  const Color white = Color::White;
+  const Color green = Color::GreenLight;
+  const auto plain = screen_for(transcript, 45, 1);
+  EXPECT_TRUE(transcript.select_details());
+  const auto selected = screen_for(transcript, 45, 1);
+  Terminal::SetColorSupport(previous_palette);
+
+  EXPECT_NE(screen_text(plain).find("▸ Write '/tmp/test'  ✓ completed"), std::string::npos);
+  for (const auto* screen : {&plain, &selected}) {
+    for (int x = 0; x <= 31; ++x) {
+      const auto& cell = screen->CellAt(x, 0);
+      const bool verb = x >= 2 && x < 7;
+      const bool result = x >= 21;
+      EXPECT_EQ(cell.foreground_color, verb ? white : result ? ACCENT : green);
+      EXPECT_EQ(cell.background_color, Color::Default);
+      EXPECT_EQ(cell.bold, verb);
+      EXPECT_EQ(cell.inverted, screen == &selected && !verb);
+    }
+  }
+}
+
+TEST(Transcript, ColorsTerminalCommandsByStateAndKeepsStatusCyanAtNarrowWidths) {
+  using namespace ftxui;
+  const auto previous_palette = Terminal::ColorSupport();
+  Terminal::SetColorSupport(Terminal::Palette16);
+  const struct {
+    std::string_view status;
+    std::string_view result;
+    Color color;
+  } cases[] = {
+      {"exited (0)", "✓ exit 0", Color::GreenLight},
+      {"exited (2)", "✗ exit 2", Color::RedLight},
+      {"running", "… running", ATTENTION},
+      {"cancelled", "× cancelled", MUTED},
+  };
+  for (const auto& [status, result, foreground] : cases) {
+    SCOPED_TRACE(status);
+    Transcript transcript;
+    transcript.add(ToolCall{.tool_call_id = "job",
+                            .title = "build",
+                            .status = std::string(status),
+                            .source = acp_v1::ActivityKind::Terminal});
+    const auto wide = screen_for(transcript, 30, 1);
+    EXPECT_NE(screen_text(wide).find(std::string("▸ Run build  ") + std::string(result)), std::string::npos);
+    EXPECT_EQ(wide.CellAt(0, 0).foreground_color, foreground);
+    EXPECT_EQ(wide.CellAt(6, 0).foreground_color, foreground);
+    EXPECT_EQ(wide.CellAt(12, 0).foreground_color, foreground);
+    EXPECT_EQ(wide.CellAt(13, 0).foreground_color, ACCENT);
+
+    const auto narrow = screen_for(transcript, 7, 1);
+    EXPECT_EQ(narrow.CellAt(0, 0).foreground_color, foreground);
+    EXPECT_EQ(narrow.CellAt(2, 0).foreground_color, ACCENT);
+  }
+  Terminal::SetColorSupport(previous_palette);
 }
 
 TEST(Transcript, PreservesExpansionWhileAnActivityStreamsAndLimitsItsInlineOutput) {
@@ -141,14 +252,14 @@ TEST(Transcript, PreservesExpansionWhileAnActivityStreamsAndLimitsItsInlineOutpu
   transcript.add(terminal);
   draw(transcript, 55);
   ASSERT_TRUE(transcript.toggle_details_at(0, 0));
-  EXPECT_NE(draw(transcript, 55).find("▾ build  … running"), std::string::npos);
+  EXPECT_NE(draw(transcript, 55).find("▾ Run build  … running"), std::string::npos);
   for (int line = 1; line < 20; ++line) {
     transcript.add(acp_v1::TerminalOutputChunk{"job", "output " + std::to_string(line) + "\n"});
   }
   terminal.status = "exited (0)";
   transcript.add(terminal);
   const auto streamed = draw(transcript, 55);
-  EXPECT_NE(streamed.find("▾ build  ✓ exit 0"), std::string::npos);
+  EXPECT_NE(streamed.find("▾ Run build  ✓ exit 0"), std::string::npos);
   EXPECT_NE(streamed.find("    … 9 earlier lines · M-x tools"), std::string::npos);
   EXPECT_EQ(streamed.find("    output 1 "), std::string::npos);
   EXPECT_NE(streamed.find("    output 19"), std::string::npos);
@@ -167,7 +278,7 @@ TEST(Transcript, SelectsAndHighlightsHeadingsBeyondTheViewport) {
   EXPECT_EQ(draw(transcript, 45, 5).find("Second heading"), std::string::npos);
   ASSERT_TRUE(transcript.select_details());
   const auto latest = screen_for(transcript, 45, 5);
-  EXPECT_NE(latest.ToString().find("▸ Second heading"), std::string::npos);
+  EXPECT_NE(screen_text(latest).find("▸ Call Second heading"), std::string::npos);
   EXPECT_TRUE(latest.CellAt(0, 0).inverted);
 
   transcript.move_details(-1);
@@ -178,7 +289,7 @@ TEST(Transcript, SelectsAndHighlightsHeadingsBeyondTheViewport) {
   transcript.toggle_selected_details();
   const auto expanded = draw(transcript, 45, 5);
   EXPECT_NE(expanded.find("▾ Thinking(1)"), std::string::npos);
-  EXPECT_NE(expanded.find("▸ Second heading"), std::string::npos);
+  EXPECT_NE(expanded.find("▸ Call Second heading"), std::string::npos);
 
   transcript.leave_details();
   EXPECT_FALSE(screen_for(transcript, 45, 5).CellAt(0, 0).inverted);

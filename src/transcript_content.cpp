@@ -135,9 +135,15 @@ std::vector<acp_v1::ActivityId> TranscriptContent::tools() const {
   return result;
 }
 
-const ToolCall* TranscriptContent::tool(const acp_v1::ActivityId& id) const {
+std::optional<std::size_t> TranscriptContent::tool_index(const ActivityId& id) const {
   const auto entry = tools_.find(id);
-  return entry == tools_.end() ? nullptr : &std::get<ToolCall>(entries_[entry->second]);
+  if (entry == tools_.end()) return std::nullopt;
+  return entry->second;
+}
+
+const ToolCall* TranscriptContent::tool(const ActivityId& id) const {
+  const auto index = tool_index(id);
+  return index ? &std::get<ToolCall>(entries_[*index]) : nullptr;
 }
 
 }  // namespace mitten::acp_v1

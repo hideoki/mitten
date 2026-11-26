@@ -245,8 +245,12 @@ stays in memory while its buffer is open.
 
 Thinking, tool calls, terminal activity, and context compaction start folded.
 Adjacent thinking messages share a heading that previews the latest one.
-Tool and terminal headings include the reported command or title, state,
-and exit code when available.
+Tool and terminal headings show an action label such as `Read`, `Edit`, `Call`,
+or `Run` in bold white text, followed by the command or title and its state.
+Commands reported as a tool call and a terminal with the same ID show `Call`
+on both rows. The exit code appears when available.
+The command or title is yellow while running, green on success, and red on
+failure. The status text at the end is cyan.
 
 Click a heading marked `▸` or `▾` to toggle it. With the keyboard, run
 `M-x toggle-details` or press `C-x t`, select a heading with Up or Down,

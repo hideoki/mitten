@@ -23,6 +23,7 @@ public:
   const std::vector<Entry>& entries() const { return entries_; }
   const std::vector<std::size_t>& detail_entries() const { return detail_entries_; }
   std::vector<ActivityId> tools() const;
+  std::optional<std::size_t> tool_index(const ActivityId& id) const;
   const ToolCall* tool(const ActivityId& id) const;
 
 private:

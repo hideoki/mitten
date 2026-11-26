@@ -6,9 +6,10 @@ import re
 import signal
 import sys
 from tempfile import TemporaryDirectory
+import time
 
 sys.dont_write_bytecode = True
-from tui_spinner_test import SYNC_BEGIN, get_output, set_size, wait_for_file
+from tui_spinner_test import SYNC_BEGIN, TerminalOutput, set_size, wait_for_file
 
 
 def agent():
@@ -42,12 +43,15 @@ def agent():
         send({"id": request["id"], "result": result})
 
 
-def frame_with(fd, marker):
-    marker = marker.encode()
-    output = get_output(fd, 4, marker)
-    frame = next(part for part in output.split(b"\0") if marker in part)
-    frame = frame.rpartition(SYNC_BEGIN)[2]
-    return re.sub(rb"\x1b\[[0-?]*[ -/]*[@-~]", b"", frame).decode()
+def frame_with(terminal, marker):
+    deadline = time.monotonic() + 4
+    while time.monotonic() < deadline:
+        output = terminal.read_through(b"\0", deadline)
+        frame = output[:-1].rpartition(SYNC_BEGIN)[2]
+        plain = re.sub(rb"\x1b\[[0-?]*[ -/]*[@-~]", b"", frame).decode()
+        if marker in plain:
+            return plain
+    raise AssertionError(f"Missing {marker!r} in terminal output")
 
 
 def click_heading(fd, frame, heading):
@@ -65,41 +69,42 @@ def test(executable):
             command = [executable, "--acp-version", "1", "--", sys.executable, __file__, "--agent"]
             os.execve(executable, command, dict(os.environ, TERM="xterm-256color", XDG_CONFIG_HOME=directory))
         try:
-            frame = frame_with(fd, "Ready")
+            terminal = TerminalOutput(fd)
+            frame = frame_with(terminal, "Ready")
             lines = frame.splitlines()
             assert "─" * columns in lines, frame
             assert lines[-1].endswith("Ctx —"), frame
             os.write(fd, b"probe\r")
-            frame = frame_with(fd, "▸ ctest")
+            frame = frame_with(terminal, "▸ Run ctest")
             assert "▸ Thinking(2)  Inspect tests" in frame and "Check the build" not in frame, frame
 
             os.write(fd, b"next draft")
-            frame_with(fd, "next draft")
+            frame_with(terminal, "next draft")
             os.write(fd, b"\x18t")
-            frame_with(fd, "Enter/Space toggle")
+            frame_with(terminal, "Enter/Space toggle")
             os.write(fd, b"\x1b[A\r")
-            frame = frame_with(fd, "▾ Thinking(2)")
-            assert "• Check the build" in frame and "▸ ctest" in frame, frame
+            frame = frame_with(terminal, "▾ Thinking(2)")
+            assert "• Check the build" in frame and "▸ Run ctest" in frame, frame
             os.write(fd, b"\x07")
-            frame = frame_with(fd, "next draft")
+            frame = frame_with(terminal, "next draft")
             assert "Enter/Space toggle" not in frame, frame
 
-            click_heading(fd, frame, "▸ ctest")
-            frame_with(fd, "▾ ctest")
+            click_heading(fd, frame, "▸ Run ctest")
+            frame_with(terminal, "▾ Run ctest")
             Path(directory, "finish").touch()
-            frame = frame_with(fd, "✓ exit 0")
-            assert "▾ ctest  ✓ exit 0" in frame and "0 tests failed" in frame, frame
+            frame = frame_with(terminal, "✓ exit 0")
+            assert "▾ Run ctest  ✓ exit 0" in frame and "0 tests failed" in frame, frame
             assert "First output line" not in frame, frame
-            click_heading(fd, frame, "▾ ctest")
-            frame = frame_with(fd, "▸ ctest")
+            click_heading(fd, frame, "▾ Run ctest")
+            frame = frame_with(terminal, "▸ Run ctest")
             assert "▾ Thinking(2)" in frame and "0 tests failed" not in frame, frame
 
             os.write(fd, b"\x1bxtools\r")
-            frame_with(fd, "Tool calls")
+            frame_with(terminal, "Tool calls")
             os.write(fd, b"\r")
-            frame_with(fd, "First output line")
+            frame_with(terminal, "First output line")
             os.write(fd, b"\x18\x03")
-            get_output(fd, 4, b"\x1b[?1049l")
+            terminal.read_through(b"\x1b[?1049l", time.monotonic() + 4)
         except BaseException:
             os.kill(child, signal.SIGKILL)
             raise

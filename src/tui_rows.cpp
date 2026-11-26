@@ -119,14 +119,30 @@ Element render_rows(const std::vector<Row>& rows, int top, int height, int highl
   Elements lines;
   for (int index = top; index < static_cast<int>(rows.size()) && index < top + height; ++index) {
     const auto& row = rows[index];
-    auto element = text(row.text) | color(row.color);
-    if (row.bold) {
-      element = element | bold;
+    const bool highlighted = index >= highlight_start && index < highlight_end;
+    const auto row_text = [&](std::string value, Color foreground) {
+      auto element = text(std::move(value)) | color(foreground);
+      if (row.bold) element = element | bold;
+      if (highlighted) element = element | inverted;
+      return element;
+    };
+    const auto [offset, length] = row.action_label;
+    if (length == 0 && !row.status_offset) {
+      lines.push_back(row_text(row.text, row.color));
+      continue;
     }
-    if (index >= highlight_start && index < highlight_end) {
-      element = element | inverted;
+    Elements parts;
+    if (length > 0) {
+      parts.push_back(row_text(row.text.substr(0, offset), row.color));
+      parts.push_back(text(row.text.substr(offset, length)) | color(Color::White) | bold);
     }
-    lines.push_back(std::move(element));
+    const auto title_offset = offset + length;
+    const auto status_offset = row.status_offset.value_or(row.text.size());
+    parts.push_back(row_text(row.text.substr(title_offset, status_offset - title_offset), row.color));
+    if (row.status_offset) {
+      parts.push_back(row_text(row.text.substr(status_offset), ACCENT));
+    }
+    lines.push_back(hbox(std::move(parts)));
   }
   if (top + height >= static_cast<int>(rows.size())) {
     lines.push_back(filler());
