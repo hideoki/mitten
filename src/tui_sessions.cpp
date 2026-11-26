@@ -91,7 +91,7 @@ void Tui::apply_publication(BufferView& view, SessionManager::Publication& publi
   }
   view.apply_snapshot(next);
   if (publication.reset_transcript) {
-    view.transcript = Transcript{};
+    view.transcript = Transcript{view.transcript.detail_level()};
     view.tool_browser.reset();
     view.link_browser.reset();
   }
@@ -115,7 +115,10 @@ void Tui::update() {
   const auto previous = active_view().snapshot;
   auto publications = manager_.read_all();
   for (auto& [handle, publication] : publications) {
-    if (!publication.snapshot->catalog_only()) apply_publication(views_[handle], publication);
+    if (!publication.snapshot->catalog_only()) {
+      auto& view = views_.try_emplace(handle, settings_.transcript_detail_level).first->second;
+      apply_publication(view, publication);
+    }
   }
   if (active_handle_ && !publications.contains(active_handle_)) {
     SessionHandle recent = 0;

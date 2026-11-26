@@ -148,9 +148,9 @@ options such as model, reasoning effort, and mode. Press Enter to open a
 setting, then choose a value and press Enter to apply it. The list stays
 open with the agent's updated choices. Escape goes back one level.
 
-From the prompt, `M-p` opens the model picker and Shift-Tab cycles modes when
-the agent provides the corresponding settings. See their terminal and
-configuration details in the [keybindings reference](keybindings.md#terminal-behavior).
+From the prompt, `M-p` opens the model picker and `M-x cycle-mode` cycles
+modes when the agent provides the corresponding settings. You can assign
+`cycle-mode` a shortcut in [Custom keybindings](keybindings.md#custom-keybindings).
 
 ## Write and send prompts
 
@@ -277,10 +277,18 @@ inline tool-output preview. Expand a heading to search its visible body.
 New output can supply a match for an active query. If the current match
 stays visible in the rendered text, the search keeps it selected.
 
-### Expand conversation details
+### Change transcript detail
 
-Thinking, tool calls, terminal activity, and context compaction start folded.
-Adjacent thinking messages share a heading that previews the latest one.
+Press Shift-Tab to cycle the current buffer through `collapsed`, `compact`,
+and `expanded`. The corresponding commands are `M-x collapse-all-details`,
+`M-x compact-all-details`, and `M-x expand-all-details`. Use `M-x cycle-all-details`
+to cycle from the command palette. Each buffer keeps its own level when you
+switch sessions. Set the starting level with
+[`transcript-detail-level`](configuration.md#mitten-settings).
+
+In collapsed view, thinking, tool calls, terminals, and context compaction
+appear as headings. Adjacent thinking messages share a heading that previews
+the latest one. Expanded view opens every heading, including new entries.
 Tool and terminal headings show an action label such as `Read`, `Edit`, `Call`,
 or `Run` in bold white text, followed by the command or title and its state.
 Commands reported as a tool call and a terminal with the same ID show `Call`
@@ -288,10 +296,32 @@ on both rows. The exit code appears when available.
 The command or title is yellow while running, green on success, and red on
 failure. The status text at the end is cyan.
 
-Click a heading marked `▸` or `▾` to toggle it. With the keyboard, run
-`M-x toggle-details` or press `C-x t`, select a heading with Up or Down,
-and toggle it with Enter or Space. Escape returns to the prompt. `M->`
-follows new output.
+In collapsed or expanded view, click a heading marked `▸` or `▾` to toggle it.
+To use the keyboard, press `C-x t` or run `M-x toggle-details`. Select a
+heading with Up or Down and toggle it with Enter or Space. Escape returns
+to the prompt. Applying a detail level clears individual heading overrides.
+`M->` follows new output.
+
+Compact view keeps conversation messages, pending and running work, and
+notices visible. It counts finished calls by action on separate lines for
+each outcome.
+
+```text
+▸ Succeeded - Read(2) Run(1)
+  Failed - Run(1)
+```
+
+`Cancelled` covers cancelled calls. `Finished` covers terminals that report an
+exit without a result. A terminal explicitly referenced by a tool call counts
+with that call, and a reported terminal failure can determine its outcome.
+
+Click an activity summary, or select it with `C-x t` and press Enter or Space,
+to open that group and see its thinking and tool output. Toggle the `▾`
+heading to close the group. Use `M-x tools` to inspect retained tool output.
+
+When the transcript ends with thinking, Mitten shows a `▸ Thinking(n)` heading
+with a preview of the latest thought. Toggle that heading to read the full
+thoughts in the group.
 
 ### Tool details and background work
 

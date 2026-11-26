@@ -21,9 +21,10 @@ Tui::Tui(AgentCommand command, LoadAgentCommand load_command, std::string cwd, s
                settings_.acp_version == 2) {
   auto initial = manager_.snapshot();
   active_handle_ = initial->target().handle;
-  views_[0].snapshot = std::make_shared<SessionSnapshot>(startup_cwd_);
-  views_[0].welcome.emplace();
-  views_[active_handle_].snapshot = std::move(initial);
+  auto& startup_view = views_.try_emplace(0, settings_.transcript_detail_level).first->second;
+  startup_view.snapshot = std::make_shared<SessionSnapshot>(startup_cwd_);
+  startup_view.welcome.emplace();
+  views_.try_emplace(active_handle_, settings_.transcript_detail_level).first->second.snapshot = std::move(initial);
   active_view().welcome.emplace();
   active_view().visited = ++visit_sequence_;
   if (const auto directory = prompt_state_directory()) {

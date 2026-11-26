@@ -23,6 +23,8 @@ struct TranscriptLinks {
 
 class Transcript {
 public:
+  explicit Transcript(TranscriptDetailLevel level = TranscriptDetailLevel::Collapsed) : detail_level_(level) {}
+
   void add(acp_v1::Event event);
   bool empty() const { return content_.entries().empty(); }
   const acp_v1::TranscriptContent& content() const { return content_; }
@@ -38,6 +40,8 @@ public:
   std::string search_hint() const;
   int viewport_height() const { return height_; }
   void await_prompt() { preview_prompt_.reset(); }
+  TranscriptDetailLevel detail_level() const { return detail_level_; }
+  void set_detail_level(TranscriptDetailLevel level);
   bool select_details();
   bool selecting_details() const { return selected_details_.has_value(); }
   void leave_details() { selected_details_.reset(); }
@@ -50,6 +54,12 @@ public:
   ftxui::Element render(int width, int height, bool working = false);
 
 private:
+  struct EntryRows {
+    std::size_t start;
+    std::size_t heading;
+    int heading_height = 1;
+  };
+
   struct DetailsHeading {
     std::size_t entry;
     int row;
@@ -68,21 +78,31 @@ private:
 
   std::optional<RowMatch> find_match(int row, std::size_t offset, bool forward, std::string_view query) const;
   void update_search(bool rows_changed);
-  void toggle_details(std::size_t entry);
+  const std::vector<std::size_t>& detail_headings() const;
+  bool details_expanded(std::size_t entry) const;
+  bool toggle_details(std::size_t entry);
   void invalidate(std::size_t index);
+  void invalidate_compact_activity(std::size_t index);
+  std::size_t compact_activity_start(std::size_t index) const;
+  void start_entry(std::size_t index, ftxui::Color background = ftxui::Color::Default);
+  void render_entry(std::size_t index, int width, ftxui::Color user_background);
+  void render_compact_activity(std::size_t first, int width);
   void render_message(const acp_v1::Message& message, int width, ftxui::Color background);
-  void render_details(std::size_t index, int width);
+  void render_details(std::size_t index, int width, bool expanded, bool nested = false);
   std::vector<Row> prompt_preview(int width, int height, int top) const;
-  bool has_leading_separator(std::size_t index) const;
-  std::size_t heading_row(std::size_t index) const;
+  std::size_t entry_end(std::size_t index) const;
 
   acp_v1::TranscriptContent content_;
   std::optional<std::size_t> preview_prompt_;
   std::vector<Row> rows_;
-  std::vector<std::size_t> row_offsets_;
+  std::vector<EntryRows> entry_rows_;
   std::optional<std::size_t> pending_append_;
   std::map<std::size_t, ReplyLayout> replies_;
-  std::set<std::size_t> expanded_;
+  TranscriptDetailLevel detail_level_;
+  std::set<std::size_t> detail_overrides_;
+  std::vector<std::size_t> compact_headings_;
+  std::optional<std::size_t> compact_thought_heading_;
+  bool compact_thought_expanded_ = false;
   std::vector<DetailsHeading> visible_details_;
   std::optional<std::size_t> selected_details_;
   std::optional<DetailsHeading> scroll_anchor_;
@@ -90,6 +110,8 @@ private:
   ftxui::Box box_{};
   std::optional<int> top_;
   std::size_t viewport_entry_ = 0;
+  std::size_t viewport_offset_ = 0;
+  bool restore_viewport_ = false;
   int rendered_top_ = 0;
   int rendered_bottom_ = 0;
   int width_ = 0;

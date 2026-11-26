@@ -1,5 +1,7 @@
 #include "transcript_content.hpp"
 
+#include <algorithm>
+
 namespace mitten::acp_v1 {
 namespace {
 
@@ -38,8 +40,10 @@ TranscriptContent::Change TranscriptContent::add(acp_v1::Event event) {
     if (inserted) add_entry(ToolCall{.tool_call_id = chunk->tool_call_id, .join_content_text = true});
     auto& tool = std::get<ToolCall>(entries_[entry->second]);
     if (!tool.content) tool.content.emplace();
+    const auto terminal = chunk->content.terminal_reference();
+    const auto related = terminal ? adjust_terminal_references(*terminal, entry->second, 1) : std::nullopt;
     tool.content->push_back(std::move(chunk->content));
-    return {entry->second};
+    return {.entry = entry->second, .related_activity = related};
   }
   if (auto* update = std::get_if<acp_v1::Compaction>(&event)) {
     const auto [entry, inserted] = compactions_.try_emplace(update->compaction_id, entries_.size());
@@ -52,16 +56,60 @@ TranscriptContent::Change TranscriptContent::add(acp_v1::Event event) {
   if (auto* tool = std::get_if<ToolCall>(&event)) {
     if (tool->terminal_output) keep_terminal_tail(*tool->terminal_output);
     const auto [entry, inserted] = tools_.try_emplace(tool->activity_id(), entries_.size());
+    auto* previous = inserted ? nullptr : &std::get<ToolCall>(entries_[entry->second]);
+    const auto related = tool->source == ActivityKind::Terminal
+                             ? terminal_owner(tool->tool_call_id)
+                             : update_terminal_references(entry->second, previous, *tool);
     if (!inserted) {
       if (tool->source == ActivityKind::Terminal && !tool->terminal_output) {
-        tool->terminal_output = std::move(std::get<ToolCall>(entries_[entry->second]).terminal_output);
+        tool->terminal_output = std::move(previous->terminal_output);
       }
-      entries_[entry->second] = std::move(*tool);
-      return {entry->second};
+      *previous = std::move(*tool);
+    } else {
+      add_entry(std::move(*tool));
     }
-    return add_entry(std::move(*tool));
+    return {.entry = entry->second, .related_activity = related};
   }
   return add_entry(std::move(std::get<acp_v1::Notice>(event)));
+}
+
+std::optional<std::size_t> TranscriptContent::update_terminal_references(std::size_t tool, const ToolCall* previous,
+                                                                         const ToolCall& next) {
+  if (next.source != ActivityKind::Tool) return std::nullopt;
+  std::map<std::string_view, int> changes;
+  const auto collect = [&](const ToolCall& tool, int delta) {
+    if (!tool.content) return;
+    for (const auto& item : *tool.content) {
+      if (const auto id = item.terminal_reference()) changes[*id] += delta;
+    }
+  };
+  if (previous) collect(*previous, -1);
+  collect(next, 1);
+  std::optional<std::size_t> earliest;
+  for (const auto& [id, delta] : changes) {
+    if (delta == 0) continue;
+    if (const auto index = adjust_terminal_references(id, tool, delta); index && (!earliest || *index < *earliest)) {
+      earliest = index;
+    }
+  }
+  return earliest;
+}
+
+std::optional<std::size_t> TranscriptContent::adjust_terminal_references(std::string_view id, std::size_t tool,
+                                                                         int delta) {
+  const auto before = terminal_owner(id);
+  const auto entry = terminal_references_.try_emplace(std::string(id)).first;
+  auto& references = entry->second;
+  const auto count = references.try_emplace(tool, 0).first;
+  count->second += delta;
+  if (count->second == 0) references.erase(count);
+  if (references.empty()) terminal_references_.erase(entry);
+  const auto after = terminal_owner(id);
+  if (before == after) return std::nullopt;
+  // A reference change can move a terminal's outcome between activity groups.
+  const auto index = tool_index({ActivityKind::Terminal, std::string(id)});
+  if (!index) return std::nullopt;
+  return std::min({*index, before.value_or(*index), after.value_or(*index)});
 }
 
 TranscriptContent::Change TranscriptContent::add_entry(Entry entry) {
@@ -144,6 +192,12 @@ std::optional<std::size_t> TranscriptContent::tool_index(const ActivityId& id) c
 const ToolCall* TranscriptContent::tool(const ActivityId& id) const {
   const auto index = tool_index(id);
   return index ? &std::get<ToolCall>(entries_[*index]) : nullptr;
+}
+
+std::optional<std::size_t> TranscriptContent::terminal_owner(std::string_view id) const {
+  const auto found = terminal_references_.find(id);
+  if (found == terminal_references_.end()) return std::nullopt;
+  return found->second.begin()->first;
 }
 
 }  // namespace mitten::acp_v1

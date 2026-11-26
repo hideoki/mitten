@@ -45,9 +45,11 @@ struct AgentCommand {
 };
 
 enum class SpinnerType { Braille, Line, Circle };
+enum class TranscriptDetailLevel { Expanded, Collapsed, Compact };
 
 struct AppSettings {
   SpinnerType spinner_type = SpinnerType::Braille;
+  TranscriptDetailLevel transcript_detail_level = TranscriptDetailLevel::Collapsed;
   int acp_version = 1;
   bool prompt_history = true;
   std::vector<std::string> editor{};

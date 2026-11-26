@@ -38,7 +38,7 @@ Up and Down or C-p and C-n select suggestions.
 | Remove a highlighted saved session | d, or C-x d while searching |
 | Close a buffer and keep its saved history | C-x k |
 | Open session settings | C-x c |
-| Cycle the agent's session modes | Shift-Tab |
+| Cycle transcript detail levels in the current buffer | Shift-Tab |
 | Open the agent's model picker | M-p |
 | Browse Markdown file links | C-x l |
 | Select a conversation heading | C-x t, then Up or Down |
@@ -74,11 +74,14 @@ xterm modified-key sequence, or a line feed like C-j. Use C-j or C-o if
 Shift-Enter sends the same carriage return as Enter. Configure Enter to
 send a carriage return if it currently sends a line feed.
 
-Shift-Tab and M-p work at the prompt when the agent is ready and advertises
-the ACP `mode` or `model` category, respectively. Each shortcut uses the first
-matching setting. In the model picker, Enter applies the choice and opens
-the settings list. Escape closes the picker. If your terminal sends plain
-Tab for Shift-Tab, rebind `cycle-mode` or use C-x c to see all settings.
+Shift-Tab cycles transcript detail while you edit the prompt or select a
+conversation heading. Tab still completes commands. If your terminal sends
+plain Tab for Shift-Tab, bind `cycle-all-details` to another key or run it
+from the command palette.
+
+`M-p` and `M-x cycle-mode` use the first setting with the ACP `model` or
+`mode` category, respectively, when the agent is ready. In the model picker,
+Enter applies the choice and opens the settings list. Escape closes the picker.
 
 ## Custom keybindings
 
@@ -110,6 +113,7 @@ browsing, and quitting also work during agent questions. Commands that take
 an argument open the palette with the command name filled in.
 
 `search-history`, `cycle-mode`, and `select-model` apply at the prompt.
+Bind `"Shift-Tab": cycle-mode` to restore the previous mode shortcut.
 During transcript search, `search-history` finds the previous transcript match.
 `kill-line-start`, `kill-word-backward`, and `kill-word-forward` apply in
 editable text fields. `search-sessions` searches saved sessions in the switcher

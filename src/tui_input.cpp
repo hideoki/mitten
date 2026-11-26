@@ -372,8 +372,8 @@ void Tui::run_prompt_binding(std::string_view action) {
     } else if (!transcript.start_search(forward)) {
       binding_notice_ = "No transcript to search";
     }
-  } else if (action == CYCLE_MODE_BINDING || action == SELECT_MODEL_BINDING) {
-    handle_agent_setting_shortcut(action == CYCLE_MODE_BINDING);
+  } else if (action == SELECT_MODEL_BINDING) {
+    handle_agent_setting_shortcut(false);
   }
 }
 
@@ -402,7 +402,8 @@ bool Tui::handle_keybinding(Event& event, bool local_allowed, bool escape_allowe
     }
     if (text_binding(command)) return text_input.has_value();
     if (command == HISTORY_SEARCH_BINDING) return prompt_allowed;
-    if (std::ranges::contains(CONTEXT_BINDINGS, command, &ContextBinding::action)) {
+    if (command == CYCLE_DETAILS_COMMAND) return local_allowed;
+    if (command == CYCLE_MODE_COMMAND || std::ranges::contains(CONTEXT_BINDINGS, command, &ContextBinding::action)) {
       return prompt_allowed && !active_view().prompt_history.searching();
     }
     return command == ESCAPE_BINDING ? escape_allowed : local_allowed || command == "quit";

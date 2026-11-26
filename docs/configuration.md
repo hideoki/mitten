@@ -15,6 +15,7 @@ contains `spinner-type: braille`. Restart Mitten to apply these settings.
 | --- | --- |
 | `spinner-type` | `braille` (default), `line` (ASCII), or `circle` (rotating half-filled circles). Mitten reports invalid values and uses the default. |
 | `acp-version` | `1` (default) or `2` (preview). `--acp-version 1`, `--acp-version 2`, or `--acp-v2` overrides the file for a single launch. |
+| `transcript-detail-level` | Initial display for each buffer. Use `collapsed` (default), `compact`, or `expanded`. See [Change transcript detail](usage.md#change-transcript-detail). |
 | `prompt-history` | `true` (default) saves sent prompt text across launches. `false` keeps prompt recall in memory. |
 | `editor`, `pager`, `open-url-cmnd` | Executables for editing drafts, opening local files, and opening agent URLs. See [External commands](#external-commands). |
 

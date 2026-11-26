@@ -165,7 +165,12 @@ void Tui::retry_prompt(std::string_view argument) {
 }
 
 void Tui::run_local_command(std::string_view command, std::string_view argument) {
-  if (command != "toggle-details") active_view().transcript.leave_details();
+  auto& transcript = active_view().transcript;
+  if (command != "toggle-details") transcript.leave_details();
+  const auto set_detail_level = [&](TranscriptDetailLevel level, std::string_view label) {
+    transcript.set_detail_level(level);
+    binding_notice_ = "Transcript details · " + std::string(label);
+  };
   if (command == "quit") {
     screen_.Exit();
   } else if (command == "help" || command == "agent-commands") {
@@ -215,6 +220,8 @@ void Tui::run_local_command(std::string_view command, std::string_view argument)
     reopen_buffer();
   } else if (command == "sessions") {
     show_catalog();
+  } else if (command == CYCLE_MODE_COMMAND) {
+    handle_agent_setting_shortcut(true);
   } else if (command == SESSION_SETTINGS_COMMAND) {
     if (active_session().state() != State::Ready) {
       say("Wait until the agent is ready to change settings.");
@@ -235,8 +242,16 @@ void Tui::run_local_command(std::string_view command, std::string_view argument)
     } else {
       say("Background work is reported by ACP v2 agents.");
     }
+  } else if (command == "expand-all-details" ||
+             (command == CYCLE_DETAILS_COMMAND && transcript.detail_level() == TranscriptDetailLevel::Compact)) {
+    set_detail_level(TranscriptDetailLevel::Expanded, "expanded");
+  } else if (command == "collapse-all-details" ||
+             (command == CYCLE_DETAILS_COMMAND && transcript.detail_level() == TranscriptDetailLevel::Expanded)) {
+    set_detail_level(TranscriptDetailLevel::Collapsed, "collapsed");
+  } else if (command == "compact-all-details" || command == CYCLE_DETAILS_COMMAND) {
+    set_detail_level(TranscriptDetailLevel::Compact, "compact");
   } else if (command == "toggle-details") {
-    if (!active_view().transcript.select_details()) binding_notice_ = "No expandable headings";
+    if (!transcript.select_details()) binding_notice_ = "No expandable headings";
   } else if (command == "links") {
     active_view().link_browser = LinkBrowser{.links = active_view().transcript.file_links()};
   } else if (command == "plan") {

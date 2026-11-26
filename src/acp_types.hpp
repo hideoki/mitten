@@ -38,6 +38,11 @@ struct ToolContent {
   std::optional<std::vector<FileChange>> changes{};
   std::optional<ToolPatch> patch{};
   std::optional<std::string> terminal_id{};
+
+  std::optional<std::string_view> terminal_reference() const {
+    if (type == "terminal" && terminal_id && !terminal_id->empty()) return *terminal_id;
+    return std::nullopt;
+  }
 };
 
 struct Location {

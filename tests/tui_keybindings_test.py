@@ -293,7 +293,8 @@ def test(executable):
             assert ["".join(part["text"] for part in prompt) for prompt in prompts] == expected
 
         with running_mitten(executable, directory) as fd:
-            send(b"\x1b[Z", b"The agent did not provide a mode selector")
+            send(b"\x1b[Z", b"Transcript details \xc2\xb7 compact")
+            send(b"\x1bxcycle-mode\r", b"The agent did not provide a mode selector")
             send(b"\x1bp", b"The agent did not provide a model selector")
             send(b"?", b"Local commands (M-x)")
             send(b"\x07", b"Type a prompt")
@@ -502,6 +503,9 @@ exec {shlex.quote(shutil.which("git"))} "$@"
 
 def test_settings(executable, version):
     with TemporaryDirectory(prefix="mitten-settings-keys-") as directory:
+        config_dir = Path(directory, "mitten")
+        config_dir.mkdir()
+        (config_dir / "keybindings.yml").write_text('bindings: {"Shift-Tab": cycle-mode}\n', encoding="utf-8")
         with running_mitten(executable, directory, version, ("--settings-agent", str(version))) as fd:
             def send(keys, marker):
                 os.write(fd, keys)

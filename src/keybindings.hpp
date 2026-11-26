@@ -3,6 +3,7 @@
 #include <array>
 
 #include "agent_config.hpp"
+#include "tui_commands.hpp"
 
 namespace mitten::tui {
 
@@ -15,7 +16,6 @@ inline constexpr std::string_view KILL_LINE_START_BINDING = "kill-line-start";
 inline constexpr std::string_view KILL_WORD_BACKWARD_BINDING = "kill-word-backward";
 inline constexpr std::string_view KILL_WORD_FORWARD_BINDING = "kill-word-forward";
 inline constexpr std::string_view REDRAW_BINDING = "redraw";
-inline constexpr std::string_view CYCLE_MODE_BINDING = "cycle-mode";
 inline constexpr std::string_view SELECT_MODEL_BINDING = "select-model";
 inline constexpr std::string_view CATALOG_SEARCH_BINDING = "search-sessions";
 inline constexpr std::string_view CATALOG_DELETE_BINDING = "delete-saved-session";
@@ -32,7 +32,7 @@ inline constexpr std::array CONTEXT_BINDINGS{
     ContextBinding{"C-w", KILL_WORD_BACKWARD_BINDING, "Cut the previous word"},
     ContextBinding{"M-d", KILL_WORD_FORWARD_BINDING, "Cut the next word"},
     ContextBinding{"C-l", REDRAW_BINDING, "Redraw the terminal"},
-    ContextBinding{"Shift-Tab", CYCLE_MODE_BINDING, "Cycle the agent's session modes"},
+    ContextBinding{"Shift-Tab", CYCLE_DETAILS_COMMAND, "Cycle transcript detail levels in this buffer"},
     ContextBinding{"M-p", SELECT_MODEL_BINDING, "Open the agent's model choices"},
     ContextBinding{"C-s", CATALOG_SEARCH_BINDING, "Search the transcript forward or search sessions in the catalog"},
     ContextBinding{"C-x C-r", TRANSCRIPT_REVERSE_SEARCH_BINDING, "Search the transcript backward"},

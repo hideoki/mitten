@@ -143,6 +143,8 @@ private:
   };
 
   struct BufferView : InteractionView {
+    explicit BufferView(TranscriptDetailLevel detail_level) : transcript(detail_level) {}
+
     std::string draft;
     int cursor = 0;
     std::uint64_t edited = 0;

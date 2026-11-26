@@ -17,6 +17,7 @@ public:
   struct Change {
     std::size_t entry;
     std::optional<std::size_t> append_offset{};
+    std::optional<std::size_t> related_activity{};
   };
 
   Change add(Event event);
@@ -25,12 +26,16 @@ public:
   std::vector<ActivityId> tools() const;
   std::optional<std::size_t> tool_index(const ActivityId& id) const;
   const ToolCall* tool(const ActivityId& id) const;
+  std::optional<std::size_t> terminal_owner(std::string_view id) const;
 
 private:
   Change add_entry(Entry entry);
   Change add_message(Message message);
   Change add_thought(Message message);
   Change append_message(std::size_t index, const std::string& suffix);
+  std::optional<std::size_t> update_terminal_references(std::size_t tool, const ToolCall* previous,
+                                                        const ToolCall& next);
+  std::optional<std::size_t> adjust_terminal_references(std::string_view id, std::size_t tool, int delta);
 
   struct ThoughtPosition {
     std::size_t entry;
@@ -39,6 +44,7 @@ private:
 
   std::vector<Entry> entries_;
   std::map<ActivityId, std::size_t> tools_;
+  std::map<std::string, std::map<std::size_t, int>, std::less<>> terminal_references_;
   std::map<std::string, std::size_t, std::less<>> compactions_;
   std::map<std::pair<Message::Role, std::string>, std::size_t> messages_;
   std::map<std::string, ThoughtPosition, std::less<>> thoughts_;

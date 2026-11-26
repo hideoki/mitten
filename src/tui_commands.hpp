@@ -13,6 +13,8 @@ struct CommandSuggestion {
 };
 
 inline constexpr std::string_view SESSION_SETTINGS_COMMAND = "session-settings";
+inline constexpr std::string_view CYCLE_MODE_COMMAND = "cycle-mode";
+inline constexpr std::string_view CYCLE_DETAILS_COMMAND = "cycle-all-details";
 
 inline constexpr std::array LOCAL_COMMANDS{
     CommandSuggestion{"help", "Show local commands and keybindings"},
@@ -25,8 +27,13 @@ inline constexpr std::array LOCAL_COMMANDS{
     CommandSuggestion{"cancel", "Cancel the current turn"},
     CommandSuggestion{"clear-prompt-history", "Delete saved prompt history and clear in-memory recall"},
     CommandSuggestion{"close-session", "Close the current session and keep its history"},
+    CommandSuggestion{"collapse-all-details", "Collapse transcript details in this buffer"},
+    CommandSuggestion{"compact-all-details", "Summarize transcript activity in this buffer"},
+    CommandSuggestion{CYCLE_DETAILS_COMMAND, "Cycle transcript detail levels in this buffer"},
+    CommandSuggestion{CYCLE_MODE_COMMAND, "Cycle the agent's session modes"},
     CommandSuggestion{"detach", "Clear explicit attachments from the next prompt"},
     CommandSuggestion{"edit-prompt", "Edit the draft in an external editor"},
+    CommandSuggestion{"expand-all-details", "Expand transcript details in this buffer"},
     CommandSuggestion{"links", "Open files linked in the conversation"},
     CommandSuggestion{"logout", "Sign out of the agent"},
     CommandSuggestion{"new-session", "Start a conversation in an optional directory", true},

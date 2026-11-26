@@ -307,6 +307,33 @@ TEST_F(AcpV2, DecodesTerminalSnapshotsAndFiltersEscapeSequencesAcrossChunks) {
   EXPECT_EQ(std::get<acp_v1::TerminalOutputChunk>(events[4]).text, "after\n");
 }
 
+TEST_F(AcpV2, PreservesTerminalReferencesAcrossToolCompletionAndContentUpdates) {
+  ready_v2();
+  update(R"({"sessionUpdate":"terminal_update","terminalId":"display","command":"printf hello"})");
+  update(R"({"sessionUpdate":"tool_call_update","toolCallId":"command","kind":"execute","status":"in_progress",
+             "content":[{"type":"terminal","terminalId":"display"}]})");
+  update(R"({"sessionUpdate":"terminal_output_chunk","terminalId":"display","data":"aGVsbG8="})");
+  update(R"({"sessionUpdate":"terminal_update","terminalId":"display","exitStatus":{"exitCode":2}})");
+  update(R"({"sessionUpdate":"tool_call_update","toolCallId":"command","status":"failed"})");
+
+  const auto& transcript = client.transcript();
+  const auto* terminal = transcript.tool({ActivityKind::Terminal, "display"});
+  const auto* call = transcript.tool({ActivityKind::Tool, "command"});
+  ASSERT_TRUE(terminal && call && call->content);
+  ASSERT_EQ(call->content->size(), 1);
+  EXPECT_EQ(call->content->front().terminal_id, "display");
+  EXPECT_EQ(terminal->status, "exited (2)");
+  EXPECT_EQ(terminal->terminal_output, "hello");
+  EXPECT_EQ(call->status, "failed");
+  EXPECT_EQ(transcript.terminal_owner("display"), transcript.tool_index({ActivityKind::Tool, "command"}));
+
+  update(R"({"sessionUpdate":"tool_call_update","toolCallId":"command","content":null})");
+  EXPECT_FALSE(transcript.terminal_owner("display"));
+  update(R"({"sessionUpdate":"tool_call_content_chunk","toolCallId":"command",
+             "content":{"type":"terminal","terminalId":"display"}})");
+  EXPECT_EQ(transcript.terminal_owner("display"), transcript.tool_index({ActivityKind::Tool, "command"}));
+}
+
 TEST_F(AcpV2, ListsSessionsAndPassesOpaqueCursors) {
   ready_v2();
   ASSERT_TRUE(client.list_sessions(false));

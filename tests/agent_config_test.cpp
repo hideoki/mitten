@@ -175,7 +175,7 @@ TEST_F(AgentConfig, UsesDefaultKeybindingsWithoutAFile) {
   EXPECT_EQ(bindings->at("C-x C-c"), "quit");
   EXPECT_EQ(bindings->at("C-c C-c"), "cancel");
   EXPECT_EQ(bindings->at("C-r"), tui::HISTORY_SEARCH_BINDING);
-  EXPECT_EQ(bindings->at("Shift-Tab"), tui::CYCLE_MODE_BINDING);
+  EXPECT_EQ(bindings->at("Shift-Tab"), tui::CYCLE_DETAILS_COMMAND);
   EXPECT_EQ(bindings->at("M-p"), tui::SELECT_MODEL_BINDING);
 }
 
@@ -260,8 +260,29 @@ bindings:
   ASSERT_TRUE(bindings) << bindings.error();
   EXPECT_FALSE(bindings->contains("Shift-Tab"));
   EXPECT_FALSE(bindings->contains("M-p"));
-  EXPECT_EQ(bindings->at("F2 Shift-Tab"), tui::CYCLE_MODE_BINDING);
+  EXPECT_EQ(bindings->at("F2 Shift-Tab"), tui::CYCLE_MODE_COMMAND);
   EXPECT_EQ(bindings->at("M-p p"), tui::SELECT_MODEL_BINDING);
+}
+
+TEST_F(AgentConfig, LoadsAndValidatesTheInitialTranscriptDetailLevel) {
+  auto settings = load_app_settings(directory);
+  ASSERT_TRUE(settings) << settings.error();
+  EXPECT_EQ(settings->transcript_detail_level, TranscriptDetailLevel::Collapsed);
+  for (const auto& [value, level] :
+       {std::pair{"collapsed", TranscriptDetailLevel::Collapsed},
+        std::pair{"expanded", TranscriptDetailLevel::Expanded}, std::pair{"compact", TranscriptDetailLevel::Compact}}) {
+    write("transcript-detail-level: " + std::string(value), "config.yml");
+    settings = load_app_settings(directory);
+    ASSERT_TRUE(settings) << settings.error();
+    EXPECT_EQ(settings->transcript_detail_level, level);
+  }
+  write(R"({"agents":{"example":{"command":"example-agent"}}})", "config.json");
+  EXPECT_TRUE(load_agent_preset(directory, "example"));
+
+  write("transcript-detail-level: unknown", "config.yml");
+  settings = load_app_settings(directory);
+  ASSERT_FALSE(settings);
+  EXPECT_NE(settings.error().find("Invalid transcript-detail-level"), std::string::npos);
 }
 
 TEST_F(AgentConfig, CustomizesControlCPrefixBindings) {

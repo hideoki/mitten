@@ -16,10 +16,12 @@ def agent():
     def send(message):
         print(json.dumps({"jsonrpc": "2.0", **message}), flush=True)
 
+    session_count = 0
+
     def update(update_type, **fields):
         send({
             "method": "session/update",
-            "params": {"sessionId": "details-test", "update": {"sessionUpdate": update_type, **fields}},
+            "params": {"sessionId": session_id, "update": {"sessionUpdate": update_type, **fields}},
         })
 
     for line in sys.stdin:
@@ -28,9 +30,17 @@ def agent():
         if method == "initialize":
             result = {"protocolVersion": 1}
         elif method == "session/new":
-            result = {"sessionId": "details-test"}
+            session_count += 1
+            result = {"sessionId": f"details-test-{session_count}"}
         else:
             assert method == "session/prompt", method
+            session_id = request["params"]["sessionId"]
+            if session_id == "details-test-2":
+                update("agent_thought_chunk", content={"type": "text", "text": "A second buffer thought"})
+                update("agent_message_chunk", content={"type": "text", "text": "A second buffer reply"})
+                send({"id": request["id"], "result": {"stopReason": "end_turn"}})
+                continue
+            assert session_id == "details-test-1"
             for ident, text in (("first", "Check the build"), ("second", "Inspect tests")):
                 update("agent_thought_chunk", messageId=ident, content={"type": "text", "text": text})
             update("tool_call", toolCallId="job", title="ctest", kind="execute", status="in_progress")
@@ -39,6 +49,8 @@ def agent():
                 "type": "content",
                 "content": {"type": "text", "text": "First output line\n" + "Passing\n" * 15 + "0 tests failed"},
             }])
+            update("tool_call", toolCallId="expected-failure", title="Try an invalid argument", kind="execute",
+                   status="failed", rawOutput={"exitCode": 2})
             result = {"stopReason": "end_turn"}
         send({"id": request["id"], "result": result})
 
@@ -62,12 +74,16 @@ def click_heading(fd, frame, heading):
 def test(executable):
     columns = 89
     with TemporaryDirectory(prefix="mitten-details-") as directory:
+        config = Path(directory, "mitten")
+        config.mkdir()
+        (config / "config.yml").write_text("transcript-detail-level: expanded\n", encoding="utf-8")
         child, fd = pty.fork()
         if child == 0:
             os.chdir(directory)
             set_size(0, 24, columns)
             command = [executable, "--acp-version", "1", "--", sys.executable, __file__, "--agent"]
-            os.execve(executable, command, dict(os.environ, TERM="xterm-256color", XDG_CONFIG_HOME=directory))
+            os.execve(executable, command, dict(os.environ, TERM="xterm-256color", XDG_CONFIG_HOME=directory,
+                                                XDG_STATE_HOME=str(Path(directory, "state"))))
         try:
             terminal = TerminalOutput(fd)
             frame = frame_with(terminal, "Ready")
@@ -75,6 +91,9 @@ def test(executable):
             assert "─" * columns in lines, frame
             assert lines[-1].endswith("Ctx —"), frame
             os.write(fd, b"probe\r")
+            frame = frame_with(terminal, "▾ Run ctest")
+            assert "• Check the build" in frame, frame
+            os.write(fd, b"\x1bxcollapse-all-details\r")
             frame = frame_with(terminal, "▸ Run ctest")
             assert "▸ Thinking(2)  Inspect tests" in frame and "Check the build" not in frame, frame
 
@@ -111,6 +130,48 @@ def test(executable):
             frame_with(terminal, "Tool calls")
             os.write(fd, b"\r")
             frame_with(terminal, "First output line")
+            os.write(fd, b"\x07\x07")
+            frame_with(terminal, "next draft")
+
+            os.write(fd, b"\x1b[Z")
+            frame = frame_with(terminal, "Transcript details · compact")
+            assert "▸ Succeeded - Run(1)" in frame and "  Failed - Run(1)" in frame and "next draft" in frame, frame
+            assert "Thinking" not in frame and "Try an invalid argument" not in frame, frame
+            os.write(fd, b"\x1b[9;2u")
+            frame = frame_with(terminal, "Transcript details · expanded")
+            assert "▾ Run ctest" in frame and "Try an invalid argument" in frame and "next draft" in frame, frame
+            os.write(fd, b"\x1b[27;2;9~")
+            frame = frame_with(terminal, "Transcript details · collapsed")
+            assert "▸ Run ctest" in frame and "0 tests failed" not in frame, frame
+
+            os.write(fd, b"\x1bxexpand-all-details\r")
+            frame_with(terminal, "Transcript details · expanded")
+            os.write(fd, b"\x1bxcycle-all-details\r")
+            frame_with(terminal, "Transcript details · collapsed")
+            os.write(fd, b"\x1bxcompact-all-d\t\r")
+            frame_with(terminal, "Transcript details · compact")
+            os.write(fd, b"\x18t")
+            frame_with(terminal, "Enter/Space toggle")
+            os.write(fd, b"\r")
+            frame = frame_with(terminal, "▾ Succeeded - Run(1)")
+            assert "• Check the build" in frame and "· Run ctest" in frame, frame
+            click_heading(fd, frame, "▾ Succeeded")
+            frame = frame_with(terminal, "▸ Succeeded - Run(1)")
+            assert "• Check the build" not in frame, frame
+            os.write(fd, b"\x07")
+            frame_with(terminal, "next draft")
+
+            os.write(fd, b"\x1bxnew-session\r")
+            frame_with(terminal, "Type a prompt")
+            os.write(fd, b"Second question\r")
+            frame = frame_with(terminal, "A second buffer reply")
+            assert "• A second buffer thought" in frame, frame
+            os.write(fd, b"\x18b")
+            frame_with(terminal, "Open buffers")
+            os.write(fd, b"\x1b[A\r")
+            frame = frame_with(terminal, "next draft")
+            assert "Succeeded - Run(1)" in frame and "Failed - Run(1)" in frame, frame
+            assert "A second buffer reply" not in frame, frame
             os.write(fd, b"\x18\x03")
             terminal.read_through(b"\x1b[?1049l", time.monotonic() + 4)
         except BaseException:

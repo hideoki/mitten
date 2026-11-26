@@ -31,6 +31,7 @@ struct Preset {
 struct File {
   std::optional<std::map<std::string, Preset, std::less<>>> agents;
   std::optional<std::string> spinner_type;
+  std::optional<std::string> transcript_detail_level;
   std::optional<int> acp_version;
   std::optional<bool> prompt_history;
   std::optional<Command> editor;
@@ -56,7 +57,7 @@ struct glz::meta<mitten::config::File> {
   static constexpr auto value =
       glz::object("agents", &T::agents, "spinner-type", &T::spinner_type, "acp-version", &T::acp_version, "editor",
                   &T::editor, "pager", &T::pager, "open-url-cmnd", &T::open_url_command, "prompt-history",
-                  &T::prompt_history);
+                  &T::prompt_history, "transcript-detail-level", &T::transcript_detail_level);
 };
 
 namespace mitten {
@@ -252,6 +253,14 @@ std::expected<AppSettings, std::string> load_app_settings(const std::filesystem:
   } else if (spinner && spinner != "braille") {
     return std::unexpected("Invalid spinner-type in " + path.string() + ". Use braille, line, or circle.");
   }
+  if (const auto& level = config->transcript_detail_level; level == "expanded") {
+    settings.transcript_detail_level = TranscriptDetailLevel::Expanded;
+  } else if (level == "compact") {
+    settings.transcript_detail_level = TranscriptDetailLevel::Compact;
+  } else if (level && level != "collapsed") {
+    return std::unexpected("Invalid transcript-detail-level in " + path.string() +
+                           ". Use expanded, collapsed, or compact.");
+  }
   if (!assign_command(settings.editor, std::move(config->editor))) {
     return std::unexpected("Invalid editor command in " + path.string());
   }
@@ -276,7 +285,7 @@ std::expected<AgentCommand, std::string> load_agent_preset(const std::filesystem
     if (!config) return std::unexpected(config.error());
     if (filename == CONFIG_YML && !config->agents &&
         (config->spinner_type || config->acp_version || config->editor || config->pager || config->open_url_command ||
-         config->prompt_history)) {
+         config->prompt_history || config->transcript_detail_level)) {
       continue;
     }
     if (config->agents) {
