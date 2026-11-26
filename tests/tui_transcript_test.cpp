@@ -72,6 +72,17 @@ TEST(Transcript, FormatsHeadingsListsAndFencedCodeInAgentReplies) {
   EXPECT_EQ(output.find("```"), std::string::npos);
 }
 
+TEST(Transcript, SelectsTheLastReplyLinkWhenTheViewportFollowsLaterActivity) {
+  Transcript transcript;
+  transcript.add(reply("reply", "# Files\n- [First](one.cpp)\n- [Last](two.cpp)"));
+  transcript.add(ToolCall{.tool_call_id = "job", .title = "Build"});
+  draw(transcript, 45, 1);
+  const auto links = transcript.file_links();
+  ASSERT_EQ(links.reply_count, 2);
+  EXPECT_EQ(links.selected, 1);
+  EXPECT_EQ(links.entries[links.reply_start + links.selected].path, "two.cpp");
+}
+
 TEST(Transcript, WrapsTableCellsAndStacksColumnsInNarrowTerminals) {
   Transcript transcript;
   transcript.add(reply("reply", "Name | Value\n---- | :---:\nMode | a-long-value\nEscape | a\\|b\n\nAfter table"));

@@ -495,7 +495,10 @@ TranscriptLinks Transcript::file_links() const {
       result.reply_count = links.size();
       if (!links.empty() && index < row_offsets_.size()) {
         const auto start = heading_row(index);
-        if (top > start) {
+        const auto end = index + 1 < row_offsets_.size() ? row_offsets_[index + 1] : rows_.size();
+        if (top >= end) {
+          result.selected = static_cast<int>(links.size() - 1);
+        } else if (top > start) {
           const auto visible = std::ranges::lower_bound(links, rows_[top].source_offset, {}, &MarkdownFileLink::offset);
           result.selected = static_cast<int>(std::min(visible, links.end() - 1) - links.begin());
         }
