@@ -5,6 +5,7 @@
 
 #include "markdown_link.hpp"
 #include "transcript_content.hpp"
+#include "tui_markdown.hpp"
 #include "tui_view.hpp"
 
 namespace mitten::tui {
@@ -48,11 +49,6 @@ public:
   ftxui::Element render(int width, int height, bool working = false);
 
 private:
-  struct PendingAppend {
-    std::size_t entry;
-    std::size_t offset;
-  };
-
   struct DetailsHeading {
     std::size_t entry;
     int row;
@@ -83,7 +79,8 @@ private:
   std::optional<std::size_t> preview_prompt_;
   std::vector<Row> rows_;
   std::vector<std::size_t> row_offsets_;
-  std::optional<PendingAppend> pending_append_;
+  std::optional<std::size_t> pending_append_;
+  std::map<std::size_t, ReplyLayout> replies_;
   std::set<std::size_t> expanded_;
   std::vector<DetailsHeading> visible_details_;
   std::optional<std::size_t> selected_details_;

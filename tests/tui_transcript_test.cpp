@@ -55,6 +55,59 @@ Message reply(std::string id, std::string text, bool append = false) {
   return {.role = Role::Agent, .text = std::move(text), .append = append, .id = std::move(id), .upsert = true};
 }
 
+TEST(Transcript, FormatsHeadingsListsAndFencedCodeInAgentReplies) {
+  Transcript transcript;
+  transcript.add(reply("reply", "# Summary ###\n- First item\n  2. Second item\n"
+                                "```cpp\n  #define VALUE 1\n- keep code literal\n```\nDone"));
+  const auto screen = screen_for(transcript, 35, 10);
+  const auto output = screen_text(screen);
+  EXPECT_TRUE(screen.CellAt(2, 0).bold);
+  EXPECT_NE(output.find("* Summary"), std::string::npos);
+  EXPECT_NE(output.find("  • First item"), std::string::npos);
+  EXPECT_NE(output.find("    2. Second item"), std::string::npos);
+  EXPECT_NE(output.find("  cpp"), std::string::npos);
+  EXPECT_NE(output.find("  │   #define VALUE 1"), std::string::npos);
+  EXPECT_NE(output.find("  │ - keep code literal"), std::string::npos);
+  EXPECT_NE(output.find("\n  Done"), std::string::npos);
+  EXPECT_EQ(output.find("```"), std::string::npos);
+}
+
+TEST(Transcript, WrapsTableCellsAndStacksColumnsInNarrowTerminals) {
+  Transcript transcript;
+  transcript.add(reply("reply", "Name | Value\n---- | :---:\nMode | a-long-value\nEscape | a\\|b\n\nAfter table"));
+  const auto wide = draw(transcript, 26);
+  EXPECT_NE(wide.find("* Name        │ Value"), std::string::npos);
+  EXPECT_NE(wide.find("  Mode        │ a-long-val"), std::string::npos);
+  EXPECT_NE(wide.find("  Escape      │ a|b"), std::string::npos);
+  EXPECT_NE(wide.find("  After table"), std::string::npos);
+  EXPECT_EQ(wide.find("----"), std::string::npos);
+
+  const auto narrow = draw(transcript, 10);
+  EXPECT_NE(narrow.find("Name /"), std::string::npos);
+  EXPECT_NE(narrow.find("Name: Mo"), std::string::npos);
+  EXPECT_NE(narrow.find("Value: a"), std::string::npos);
+  EXPECT_EQ(narrow.find("│"), std::string::npos);
+}
+
+TEST(Transcript, ReconsidersPartialMarkdownAndMatchesACompleteReplyDuringStreaming) {
+  for (const int width : {8, 34}) {
+    SCOPED_TRACE(width);
+    Transcript streaming;
+    std::string text;
+    for (const std::string_view chunk : {"#", " Heading\n", "\nA | B\n--", "|--", "oops", "\nTake two\nA | B\n",
+                                         "--|--", "\nrow | va", "lue\n\n~~", "~sh\n", "# literal\n~~", "~\nDone"}) {
+      streaming.add(reply("reply", std::string(chunk), true));
+      text += chunk;
+      Transcript complete;
+      complete.add(reply("reply", text));
+      EXPECT_EQ(draw(streaming, width), draw(complete, width));
+    }
+    const auto output = draw(streaming, 34);
+    EXPECT_NE(output.find("│ value"), std::string::npos);
+    EXPECT_NE(output.find("│ # literal"), std::string::npos);
+  }
+}
+
 TEST(Transcript, SearchesInBothDirectionsAndRestoresScrollWhenCancelled) {
   Transcript transcript;
   transcript.add(reply("reply", "Needle first\none\ntwo\nthree\nneedle last\nfour\nfive\nsix"));

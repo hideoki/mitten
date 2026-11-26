@@ -39,7 +39,6 @@ using acp_v1::ToolCall;
 
 namespace {
 
-constexpr std::string_view REPLY_PREFIX = "* ";
 constexpr std::size_t INLINE_TOOL_LINES = 12;
 
 bool search_equal(char a, char b) {
@@ -314,16 +313,18 @@ void Transcript::add(acp_v1::Event event) {
     return;
   }
   if (append && *append == std::get<Message>(content_.entries()[index]).text.size()) return;
-  if (append && pending_append_ && pending_append_->entry == index) return;
-  if (append && index < row_offsets_.size() &&
-      std::get<Message>(content_.entries()[index]).role == Message::Role::Agent) {
-    const auto end = index + 1 < row_offsets_.size() ? row_offsets_[index + 1] : rows_.size();
-    if (end > heading_row(index)) {
-      rows_.resize(end);
-      row_offsets_.resize(index + 1);
-      pending_append_ = PendingAppend{index, *append};
+  if (append && pending_append_ == index) return;
+  if (append && replies_.contains(index)) {
+    if (pending_append_ && *pending_append_ < index) {
+      invalidate(index);
       return;
     }
+    const auto end = index + 1 < row_offsets_.size() ? row_offsets_[index + 1] : rows_.size();
+    rows_.resize(end);
+    row_offsets_.resize(index + 1);
+    replies_.erase(replies_.upper_bound(index), replies_.end());
+    pending_append_ = index;
+    return;
   }
   invalidate(index);
 }
@@ -495,12 +496,7 @@ TranscriptLinks Transcript::file_links() const {
       if (!links.empty() && index < row_offsets_.size()) {
         const auto start = heading_row(index);
         if (top > start) {
-          const auto visible = std::ranges::partition_point(links, [&](const MarkdownFileLink& link) {
-            std::vector<Row> prefix;
-            wrap(prefix, std::string_view(message->text).substr(0, link.offset + 1), width_, Color::Default, false,
-                 REPLY_PREFIX);
-            return start + prefix.size() <= top;
-          });
+          const auto visible = std::ranges::lower_bound(links, rows_[top].source_offset, {}, &MarkdownFileLink::offset);
           result.selected = static_cast<int>(std::min(visible, links.end() - 1) - links.begin());
         }
       }
@@ -537,9 +533,8 @@ Element Transcript::render(int width, int height, bool working) {
   }
   const auto append = std::exchange(pending_append_, std::nullopt);
   if (append) {
-    const auto& message = std::get<Message>(content_.entries()[append->entry]);
-    const auto suffix = std::string_view(message.text).substr(append->offset);
-    if (!append_wrapped(rows_, heading_row(append->entry), suffix, width, REPLY_PREFIX)) invalidate(append->entry);
+    const auto& message = std::get<Message>(content_.entries()[*append]);
+    replies_.at(*append).append(rows_, message.text, width);
   }
   const auto& entries = content_.entries();
   const bool rows_changed = append.has_value() || row_offsets_.size() < entries.size();
@@ -551,7 +546,11 @@ Element Transcript::render(int width, int height, bool working) {
       rows_.push_back({.text = {}, .background = background});
     }
     if (const auto* message = std::get_if<Message>(&entries[index])) {
-      render_message(*message, width, background);
+      if (message->role == Message::Role::Agent) {
+        replies_[index].append(rows_, message->text, width);
+      } else {
+        render_message(*message, width, background);
+      }
     } else if (const auto* notice = std::get_if<acp_v1::Notice>(&entries[index])) {
       const bool error = notice->severity == "error";
       const bool warning = notice->severity == "warning";
@@ -625,7 +624,8 @@ std::size_t Transcript::heading_row(std::size_t index) const {
 }
 
 void Transcript::invalidate(std::size_t index) {
-  if (pending_append_ && pending_append_->entry >= index) pending_append_.reset();
+  if (pending_append_ && *pending_append_ >= index) pending_append_.reset();
+  replies_.erase(replies_.lower_bound(index), replies_.end());
   if (index < row_offsets_.size()) {
     rows_.resize(row_offsets_[index]);
     row_offsets_.resize(index);
@@ -641,8 +641,6 @@ void Transcript::render_message(const Message& message, int width, Color backgro
       if (background != Color::Default) color = Color::White;
       break;
     case Message::Role::Agent:
-      prefix = REPLY_PREFIX;
-      break;
     case Message::Role::Thought:
       std::unreachable();
     case Message::Role::System:

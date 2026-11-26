@@ -95,24 +95,6 @@ void wrap(std::vector<Row>& rows, std::string_view value, int width, Color color
   wrap_text(rows, display_text(value), width, color, bold, prefix, wrap_indent(width, string_width(prefix)));
 }
 
-bool append_wrapped(std::vector<Row>& rows, std::size_t start, std::string_view suffix, int width,
-                    std::string_view prefix) {
-  const auto clean = display_text(suffix);
-  if (clean.empty()) return true;
-  // A split UTF-8 code point can require bytes that the first render discarded.
-  if (is_utf8_continuation(clean.front())) return false;
-
-  const int indent = wrap_indent(width, string_width(prefix));
-  const std::string padding(indent, ' ');
-  const auto line_prefix = rows.size() == start + 1 ? prefix : std::string_view(padding);
-  auto last = std::move(rows.back());
-  rows.pop_back();
-  last.text.erase(0, line_prefix.size());
-  last.text += clean;
-  wrap_text(rows, last.text, width, last.color, last.bold, line_prefix, indent);
-  return true;
-}
-
 int last_page(std::size_t rows, int height) { return std::max(0, static_cast<int>(rows) - height); }
 
 Element render_rows(const std::vector<Row>& rows, int top, int height, int highlight_start, int highlight_end,

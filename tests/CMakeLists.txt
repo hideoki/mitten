@@ -19,6 +19,7 @@ gtest_discover_tests(mitten_tests)
 
 add_executable(mitten_tui_tests
     tui_transcript_test.cpp
+    ../src/tui_markdown.cpp
     ../src/tui_rows.cpp
     ../src/tui_transcript.cpp
 )
