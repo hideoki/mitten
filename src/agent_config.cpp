@@ -32,6 +32,7 @@ struct File {
   std::optional<std::map<std::string, Preset, std::less<>>> agents;
   std::optional<std::string> spinner_type;
   std::optional<int> acp_version;
+  std::optional<bool> prompt_history;
   std::optional<Command> editor;
   std::optional<Command> pager;
   std::optional<Command> open_url_command;
@@ -54,7 +55,8 @@ struct glz::meta<mitten::config::File> {
   using T = mitten::config::File;
   static constexpr auto value =
       glz::object("agents", &T::agents, "spinner-type", &T::spinner_type, "acp-version", &T::acp_version, "editor",
-                  &T::editor, "pager", &T::pager, "open-url-cmnd", &T::open_url_command);
+                  &T::editor, "pager", &T::pager, "open-url-cmnd", &T::open_url_command, "prompt-history",
+                  &T::prompt_history);
 };
 
 namespace mitten {
@@ -238,6 +240,7 @@ std::expected<AppSettings, std::string> load_app_settings(const std::filesystem:
   auto config = read_config_file(path);
   if (!config) return std::unexpected(config.error());
   AppSettings settings;
+  settings.prompt_history = config->prompt_history.value_or(settings.prompt_history);
   settings.acp_version = config->acp_version.value_or(settings.acp_version);
   if (settings.acp_version != 1 && settings.acp_version != 2) {
     return std::unexpected("Invalid acp-version in " + path.string() + ". Use 1 or 2.");
@@ -272,7 +275,8 @@ std::expected<AgentCommand, std::string> load_agent_preset(const std::filesystem
     auto config = read_config_file(path);
     if (!config) return std::unexpected(config.error());
     if (filename == CONFIG_YML && !config->agents &&
-        (config->spinner_type || config->acp_version || config->editor || config->pager || config->open_url_command)) {
+        (config->spinner_type || config->acp_version || config->editor || config->pager || config->open_url_command ||
+         config->prompt_history)) {
       continue;
     }
     if (config->agents) {

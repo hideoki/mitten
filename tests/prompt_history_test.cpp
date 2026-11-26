@@ -2,8 +2,73 @@
 
 #include <gtest/gtest.h>
 
+#include <fstream>
+
+#include "prompt_archive.hpp"
+
 namespace mitten {
 namespace {
+
+class PromptArchiveTest : public testing::Test {
+protected:
+  void SetUp() override {
+    auto pattern = (std::filesystem::temp_directory_path() / "mitten-history.XXXXXX").string();
+    ASSERT_NE(mkdtemp(pattern.data()), nullptr);
+    temporary_ = pattern;
+    state_ = temporary_ / "state";
+  }
+
+  void TearDown() override {
+    if (!temporary_.empty()) std::filesystem::remove_all(temporary_);
+  }
+
+  std::filesystem::path temporary_;
+  std::filesystem::path state_;
+};
+
+TEST_F(PromptArchiveTest, RetainsOnlyRecentPromptsWithinBothLimits) {
+  const PromptArchive archive(state_);
+  ASSERT_TRUE(archive.record("seed"));
+  const auto file = state_ / "prompt-history.json";
+  {
+    std::ofstream entries(file);
+    entries << "[";
+    for (int i = 0; i < 500; ++i) entries << (i == 0 ? "" : ",") << '"' << i << '"';
+    entries << "]";
+  }
+  ASSERT_TRUE(archive.record("new"));
+  auto entries = archive.load();
+  ASSERT_TRUE(entries);
+  ASSERT_EQ(entries->size(), 500);
+  EXPECT_EQ(entries->front(), "1");
+  EXPECT_EQ(entries->back(), "new");
+  for (char letter = 'a'; letter <= 'i'; ++letter) ASSERT_TRUE(archive.record(std::string(32 * 1024, letter)));
+  ASSERT_TRUE(archive.record(std::string(32 * 1024 + 1, 'z')));
+  entries = archive.load();
+  ASSERT_TRUE(entries);
+  ASSERT_EQ(entries->size(), 8);
+  EXPECT_EQ(entries->front().front(), 'b');
+  EXPECT_EQ(entries->back().front(), 'i');
+}
+
+TEST_F(PromptArchiveTest, RefusesInsecureFilesAndDoesNotFollowSymlinks) {
+  namespace fs = std::filesystem;
+  const PromptArchive archive(state_);
+  ASSERT_TRUE(archive.record("private"));
+  const auto file = state_ / "prompt-history.json";
+  fs::permissions(file, fs::perms::group_read, fs::perm_options::add);
+  EXPECT_FALSE(archive.load());
+  EXPECT_FALSE(archive.record("another"));
+  ASSERT_TRUE(archive.clear());
+
+  const auto target = temporary_ / "outside";
+  std::ofstream(target) << "shared";
+  fs::create_symlink(target, file);
+  EXPECT_FALSE(archive.load());
+  EXPECT_FALSE(archive.record("another"));
+  ASSERT_TRUE(archive.clear());
+  EXPECT_TRUE(fs::exists(target));
+}
 
 TEST(PromptHistory, RecallsPromptsInOrderAndRestoresTheDraftAndCursor) {
   PromptHistory history;

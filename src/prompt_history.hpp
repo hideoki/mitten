@@ -17,9 +17,11 @@ public:
   bool searching() const { return search_.has_value(); }
   std::string_view search_query() const { return search_->query; }
   bool search_matched() const { return search_->match.has_value(); }
-  bool search_previous(std::string& draft, int& cursor);
+  bool search_previous(std::string& draft, int& cursor,
+                       std::optional<std::vector<std::string>> archive = std::nullopt);
   void search_edit(std::string query, std::string& draft, int& cursor);
   void finish_search(bool accept, std::string& draft, int& cursor);
+  void clear(std::string& draft, int& cursor);
 
 private:
   struct Browse {
@@ -33,10 +35,12 @@ private:
     int cursor;
     std::string query;
     std::optional<std::size_t> match;
+    std::optional<std::vector<std::string>> archive;
   };
 
   void recall(std::string& draft, int& cursor) const;
   bool find_match(std::size_t before, std::string& draft, int& cursor);
+  const std::vector<std::string>& search_entries() const;
 
   std::vector<std::string> entries_;
   std::optional<Browse> browse_;

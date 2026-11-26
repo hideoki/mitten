@@ -71,7 +71,11 @@ void Tui::submit() {
           manager_.submit_prompt(active_session().target(), empty_prompt ? "" : draft_, active_view().attachments))) {
     return;
   }
-  active_view().prompt_history.submitted(empty_prompt ? std::string_view{} : std::string_view(draft_));
+  const auto sent = empty_prompt ? std::string_view{} : std::string_view(draft_);
+  active_view().prompt_history.submitted(sent);
+  if (settings_.prompt_history && prompt_archive_) {
+    if (const auto saved = prompt_archive_->record(sent); !saved) binding_notice_ = saved.error();
+  }
   active_view().welcome.reset();
   active_view().attachments.clear();
   if (starts_turn) active_view().transcript.await_prompt();
@@ -328,8 +332,20 @@ void Tui::run_prompt_binding(std::string_view action) {
   if (action == HISTORY_SEARCH_BINDING) {
     if (transcript.searching()) {
       transcript.repeat_search(false);
-    } else if (!active_view().prompt_history.search_previous(draft_, cursor_)) {
-      binding_notice_ = "No sent prompts to search";
+    } else {
+      auto& history = active_view().prompt_history;
+      std::optional<std::vector<std::string>> entries;
+      if (!history.searching() && settings_.prompt_history && prompt_archive_) {
+        auto saved = prompt_archive_->load();
+        if (!saved) {
+          binding_notice_ = saved.error();
+        } else if (!saved->empty()) {
+          entries = std::move(*saved);
+        }
+      }
+      if (!history.search_previous(draft_, cursor_, std::move(entries)) && binding_notice_.empty()) {
+        binding_notice_ = "No sent prompts to search";
+      }
     }
   } else if (action == CATALOG_SEARCH_BINDING || action == TRANSCRIPT_REVERSE_SEARCH_BINDING) {
     const bool forward = action == CATALOG_SEARCH_BINDING;

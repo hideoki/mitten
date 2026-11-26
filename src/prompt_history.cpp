@@ -40,16 +40,19 @@ void PromptHistory::recall(std::string& draft, int& cursor) const {
   cursor = static_cast<int>(draft.size());
 }
 
-bool PromptHistory::search_previous(std::string& draft, int& cursor) {
-  if (entries_.empty()) return false;
-  if (!search_) search_.emplace(draft, cursor, std::string{}, std::nullopt);
-  find_match(search_->match.value_or(entries_.size()), draft, cursor);
+bool PromptHistory::search_previous(std::string& draft, int& cursor,
+                                    std::optional<std::vector<std::string>> archive) {
+  if (!search_) {
+    if (archive ? archive->empty() : entries_.empty()) return false;
+    search_.emplace(draft, cursor, std::string{}, std::nullopt, std::move(archive));
+  }
+  find_match(search_->match.value_or(search_entries().size()), draft, cursor);
   return true;
 }
 
 void PromptHistory::search_edit(std::string query, std::string& draft, int& cursor) {
   search_->query = std::move(query);
-  if (!find_match(entries_.size(), draft, cursor)) {
+  if (!find_match(search_entries().size(), draft, cursor)) {
     search_->match.reset();
     draft = search_->draft;
     cursor = search_->cursor;
@@ -67,8 +70,9 @@ void PromptHistory::finish_search(bool accept, std::string& draft, int& cursor) 
 }
 
 bool PromptHistory::find_match(std::size_t before, std::string& draft, int& cursor) {
+  const auto& entries = search_entries();
   while (before > 0) {
-    const auto& entry = entries_[--before];
+    const auto& entry = entries[--before];
     if (entry.contains(search_->query)) {
       search_->match = before;
       draft = entry;
@@ -77,6 +81,16 @@ bool PromptHistory::find_match(std::size_t before, std::string& draft, int& curs
     }
   }
   return false;
+}
+
+const std::vector<std::string>& PromptHistory::search_entries() const {
+  return search_->archive ? *search_->archive : entries_;
+}
+
+void PromptHistory::clear(std::string& draft, int& cursor) {
+  if (search_) finish_search(false, draft, cursor);
+  browse_.reset();
+  entries_.clear();
 }
 
 }  // namespace mitten

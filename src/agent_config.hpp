@@ -49,6 +49,7 @@ enum class SpinnerType { Braille, Line, Circle };
 struct AppSettings {
   SpinnerType spinner_type = SpinnerType::Braille;
   int acp_version = 1;
+  bool prompt_history = true;
   std::vector<std::string> editor{};
   std::vector<std::string> pager{};
   std::vector<std::string> open_url_command{};

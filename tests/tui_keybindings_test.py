@@ -255,13 +255,14 @@ def settings_agent(version):
 
 
 @contextmanager
-def running_mitten(executable, directory, version=1, agent_args=("--agent",)):
+def running_mitten(executable, directory, version=1, agent_args=("--agent",), options=()):
     child, fd = pty.fork()
     if child == 0:
         os.chdir(directory)
         set_size(0, 25, 108)
-        command = [executable, "--acp-version", str(version), "--", sys.executable, __file__, *agent_args]
-        os.execve(executable, command, dict(os.environ, TERM="xterm-256color", XDG_CONFIG_HOME=directory))
+        command = [executable, "--acp-version", str(version), *options, "--", sys.executable, __file__, *agent_args]
+        os.execve(executable, command, dict(os.environ, TERM="xterm-256color", XDG_CONFIG_HOME=directory,
+                                            XDG_STATE_HOME=str(Path(directory, "state"))))
     try:
         get_output(fd, 4, b"Ready")
         yield fd
@@ -340,6 +341,37 @@ def test(executable):
                 return re.findall(rb"scroll-marker-\d{3}", frame)
 
             assert markers(before) and markers(before) == markers(after), (before, after)
+
+
+def test_persistent_prompt_history(executable):
+    with TemporaryDirectory(prefix="mitten-prompt-history-") as directory:
+        state = Path(directory, "state", "mitten")
+        archive = state / "prompt-history.json"
+        with running_mitten(executable, directory) as fd:
+            os.write(fd, b"previous\n launch\r")
+            get_output(fd, 4, b"Received prompt 1")
+        assert json.loads(archive.read_text(encoding="utf-8")) == ["previous\n launch"]
+        assert state.stat().st_mode & 0o777 == 0o700
+        assert archive.stat().st_mode & 0o777 == 0o600
+        assert (state / "prompt-history.lock").stat().st_mode & 0o777 == 0o600
+
+        with running_mitten(executable, directory, options=("--no-prompt-history",)) as fd:
+            os.write(fd, b"\x12")
+            get_output(fd, 4, b"No sent prompts to search")
+            os.write(fd, b"sensitive prompt\r")
+            get_output(fd, 4, b"Received prompt 1")
+        assert json.loads(archive.read_text(encoding="utf-8")) == ["previous\n launch"]
+
+        with running_mitten(executable, directory) as fd:
+            os.write(fd, b"unsent draft\x12previous")
+            get_output(fd, 4, b"Reverse history search")
+            os.write(fd, b"\x07")
+            get_output(fd, 4, b"unsent draft")
+            os.write(fd, b"\x1bxclear-prompt-history\r")
+            get_output(fd, 4, b"Prompt history cleared")
+            os.write(fd, b"\x12")
+            get_output(fd, 4, b"No sent prompts to search")
+        assert not archive.exists()
 
 
 def test_attachment(executable, version):
@@ -507,6 +539,8 @@ if __name__ == "__main__":
         test_attachment(sys.argv[1], int(sys.argv[3]))
     elif len(sys.argv) > 2 and sys.argv[2] == "--file-search":
         test_workspace_file_search(sys.argv[1])
+    elif len(sys.argv) > 2 and sys.argv[2] == "--prompt-history":
+        test_persistent_prompt_history(sys.argv[1])
     elif len(sys.argv) > 2:
         test_settings(sys.argv[1], int(sys.argv[2]))
     else:

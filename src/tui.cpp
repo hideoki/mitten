@@ -26,6 +26,11 @@ Tui::Tui(AgentCommand command, LoadAgentCommand load_command, std::string cwd, s
   views_[active_handle_].snapshot = std::move(initial);
   active_view().welcome.emplace();
   active_view().visited = ++visit_sequence_;
+  if (const auto directory = prompt_state_directory()) {
+    prompt_archive_.emplace(*directory);
+  } else if (settings_.prompt_history) {
+    binding_notice_ = directory.error();
+  }
   if (const auto directory = agent_config_directory()) {
     auto bindings = load_keybindings(*directory);
     if (bindings) {

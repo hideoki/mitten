@@ -26,6 +26,7 @@ struct Args {
       {.help = "Show build information"}};
   cli::Flag<"acp-v2"> acp_v2{{.help = "Try the ACP v2 preview for text conversations"}};
   cli::IntOption<"acp-version"> acp_version{{.help = "Override the configured ACP version (1 or 2)"}};
+  cli::Flag<"no-prompt-history"> no_prompt_history{{.help = "Keep sent prompt history only in memory for this launch"}};
   cli::StringOption<"protocol-log"> protocol_log{{.help = "Append raw ACP messages to a debug log file"}};
   cli::StringOption<"resume"> resume{{.help = "Reopen an existing ACP session by ID"}};
   cli::Positional<std::string, cli::nargs::one_or_more> agent{
@@ -108,6 +109,7 @@ int main(int argc, char** argv) {
   } else if (args.acp_v2.value()) {
     settings.acp_version = 2;
   }
+  if (args.no_prompt_history.value()) settings.prompt_history = false;
 
   const auto end = argv + argc;
   const auto separator = std::find_if(argv + 1, end, [](std::string_view argument) { return argument == "--"; });

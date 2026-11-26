@@ -20,6 +20,7 @@
 #include "tui.hpp"
 #include "tui_commands.hpp"
 #include "tui_transcript.hpp"
+#include "prompt_archive.hpp"
 #include "working_directory.hpp"
 #include "workspace_file_search.hpp"
 
@@ -356,6 +357,7 @@ private:
   LoadAgentCommand load_command_;
   AgentCommand command_;
   const AppSettings settings_;
+  std::optional<PromptArchive> prompt_archive_;
   const std::string startup_cwd_;
   std::atomic_bool external_terminal_ = false;
   GitBranchStatus git_branch_status_{[this] { wake_ui(); }};

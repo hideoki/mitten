@@ -83,6 +83,7 @@ add_library(mitten_core STATIC
     src/keybindings.cpp
     src/line_diff.cpp
     src/markdown_link.cpp
+    src/prompt_archive.cpp
     src/prompt_attachment.cpp
     src/prompt_editor.cpp
     src/prompt_history.cpp

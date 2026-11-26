@@ -19,6 +19,7 @@
 #include <system_error>
 #include <utility>
 
+#include "file_descriptor.hpp"
 #include "process_spawn.hpp"
 
 namespace mitten {
@@ -31,25 +32,6 @@ constexpr std::size_t MAX_QUEUED = 2 * StdioTransport::MAX_FRAME_BYTES;
 constexpr std::size_t MAX_FRAMES = 8192;
 constexpr std::size_t MAX_STDERR = 4096;
 constexpr auto FINAL_OUTPUT_IDLE_TIMEOUT = 1s;
-
-class FileDescriptor {
-public:
-  explicit FileDescriptor(int fd = -1) : fd_(fd) {}
-  ~FileDescriptor() { reset(); }
-  FileDescriptor(const FileDescriptor&) = delete;
-  FileDescriptor& operator=(const FileDescriptor&) = delete;
-
-  int get() const { return fd_; }
-  void reset(int fd = -1) {
-    if (fd_ != -1) {
-      close(fd_);
-    }
-    fd_ = fd;
-  }
-
-private:
-  int fd_;
-};
 
 #if defined(__APPLE__)
 void check_protocol_log_acl(int fd, const std::string& path) {

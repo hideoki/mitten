@@ -22,6 +22,7 @@ inline constexpr std::array LOCAL_COMMANDS{
     CommandSuggestion{"background", "Inspect and stop background work"},
     CommandSuggestion{"build-info", "Show build information"},
     CommandSuggestion{"cancel", "Cancel the current turn"},
+    CommandSuggestion{"clear-prompt-history", "Delete saved prompt history and clear in-memory recall"},
     CommandSuggestion{"close-session", "Close the current session and keep its history"},
     CommandSuggestion{"detach", "Clear explicit attachments from the next prompt"},
     CommandSuggestion{"edit-prompt", "Edit the draft in an external editor"},

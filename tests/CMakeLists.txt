@@ -38,6 +38,11 @@ if(Python3_Interpreter_FOUND)
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_keybindings_test.py" "$<TARGET_FILE:mitten>")
     set_tests_properties(Mitten.PromptKeybindings PROPERTIES TIMEOUT 30)
 
+    add_test(NAME Mitten.PersistentPromptHistory
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_keybindings_test.py"
+            "$<TARGET_FILE:mitten>" --prompt-history)
+    set_tests_properties(Mitten.PersistentPromptHistory PROPERTIES TIMEOUT 30)
+
     add_test(NAME Mitten.TextInputKeybindings
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_keybindings_test.py"
             "$<TARGET_FILE:mitten>" --text-inputs)
@@ -160,5 +165,13 @@ if(Python3_Interpreter_FOUND)
                 "$<TARGET_FILE:mitten>" "${spinner}"
         )
         set_tests_properties(Mitten.Spinner.${spinner} PROPERTIES TIMEOUT 20)
+    endforeach()
+
+    get_property(terminal_tests DIRECTORY PROPERTY TESTS)
+    foreach(test_name IN LISTS terminal_tests)
+        if(test_name MATCHES "^Mitten[.]")
+            set_property(TEST "${test_name}" APPEND PROPERTY ENVIRONMENT
+                "XDG_STATE_HOME=${CMAKE_CURRENT_BINARY_DIR}/state/${test_name}")
+        endif()
     endforeach()
 endif()
