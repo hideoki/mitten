@@ -80,9 +80,10 @@ ctest --test-dir build --output-on-failure
 
 CMake also fetches GoogleTest when tests are enabled.
 
-See [Design](docs/design.md) for the message flow and implementation boundaries.
-
 ## Development
+
+[Mitten architecture](docs/design.md) covers component boundaries, execution,
+session lifecycle, and invariants for changes.
 
 Mitten has been built and tested only on macOS and Debian 13. The maintainer
 uses Mitten only on macOS.
