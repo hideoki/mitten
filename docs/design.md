@@ -437,11 +437,11 @@ continues to process messages.
   [Benchmark](transcript-benchmark.md#resident-memory-and-payload),
   [Transcript storage](../src/transcript_content.hpp),
   [Publication storage](../src/session_manager.cpp).
-- **Snapshot cost grows with historical ACP v2 activities.** When a session
-  can submit, its snapshot enumerates transcript activities and checks each
-  for cancellation eligibility. A controlled sweep measured higher cost
-  with more completed activities and a fixed number of live activities.
-  [Benchmark](transcript-benchmark.md#cost-of-historical-activities),
+- **ACP v2 activity cancellation in snapshots.** The session tracks
+  candidate IDs as activity updates arrive. Snapshots copy currently
+  eligible IDs and omit pending cancellations. A controlled sweep kept
+  eight live candidates while adding up to 16,000 completed tool calls.
+  [Benchmark](transcript-benchmark.md#effect-of-tracking-cancellable-activities),
   [Snapshot constructor](../src/session_manager.cpp).
 - **Executor latency under sustained output.** The normal drain limit gives
   commands a chance between batches. Deadline handling drains everything

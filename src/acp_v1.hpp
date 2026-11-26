@@ -71,6 +71,7 @@ public:
   std::size_t pending_prompt_count() const { return v2_prompts_.size(); }
   void cancel();
   const std::optional<std::vector<ActivityId>>& background() const { return background_; }
+  std::set<ActivityId> cancellable_activities() const;
   bool can_cancel_activity(const ActivityId& activity) const;
   bool cancel_activity(const ActivityId& activity);
   void authenticate(std::string_view method);
@@ -273,7 +274,11 @@ private:
     std::string terminal_text(std::string_view bytes);
   };
   Activity& activity(const ActivityId& id);
+  void update_activity_cancel_candidates(const ActivityId& id, const Activity& item);
+  bool activity_cancellation_available() const;
   std::map<ActivityId, Activity> activities_;
+  // Session state and pending cancel requests also affect which candidates can be stopped.
+  std::set<ActivityId> activity_cancel_candidates_;
   std::optional<std::vector<ActivityId>> background_;
   std::map<rpc::Id, ActivityId> cancelling_activities_;
   std::optional<std::string> deleting_session_;

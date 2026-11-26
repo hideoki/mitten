@@ -2,9 +2,10 @@
 
 The four-session workload reached 427 MiB of resident memory with transcript
 views and 231 MiB with session models alone. Each layer kept 92.04 MiB of
-the measured payload. In a separate test, snapshot construction rose from
-0.83 µs to 2.27 ms as the number of completed tool calls grew from zero to
-16,000, with eight cancellable activities throughout.
+the measured payload. The baseline also identified a history-dependent
+snapshot cost. After Mitten began tracking cancellable activities as updates
+arrive, the median snapshot construction time stayed near 0.25 µs across
+the history sweep.
 [GitHub issue #10](https://github.com/hideoki/mitten/issues/10).
 
 ## Reproduce the workload
@@ -109,10 +110,9 @@ and detail rows have fewer samples because they run only at the end.
 ### Cost of historical activities
 
 The `scaling` mode keeps eight live cancellable tool calls and adds completed
-tool calls to the same session. It takes 128 samples per history size.
-It also times listing transcript activity IDs and filtering those IDs in
-separate passes. These columns describe where time is spent. They do not
-sum to the snapshot measurement.
+tool calls to the same session. It takes 128 samples per history size. Separate
+passes time listing transcript activity IDs and filtering those IDs. The
+baseline columns identify the costs of the original traversal.
 
 | Completed tools | Snapshot p50 (µs) | Snapshot p95 (µs) | List IDs p50 (µs) | Filter IDs p50 (µs) |
 | ---: | ---: | ---: | ---: | ---: |
@@ -121,25 +121,42 @@ sum to the snapshot measurement.
 | 4,000 | 492.00 | 516.13 | 51.42 | 393.71 |
 | 16,000 | 2,271.79 | 2,411.58 | 315.29 | 1,746.38 |
 
-When an ACP v2 session can submit, each snapshot calls
-`TranscriptContent::tools()`. That method scans all transcript entries
-and builds a vector of activity IDs. The constructor then calls
-`Session::can_cancel_activity()` for each ID. The filter looks up the ID
-in the activity map before it can rule out a completed tool. The measured
-cost rose with completed history even though the resulting snapshot always
-contained the same eight cancellable IDs. [Snapshot constructor](../src/session_manager.cpp),
-[Transcript enumeration](../src/transcript_content.cpp),
-[Cancellation eligibility](../src/acp_v2_tools.cpp).
+In the baseline, `TranscriptContent::tools()` scanned all transcript entries
+and built a vector of activity IDs for each snapshot. The snapshot checked
+each ID against the activity map for cancellation eligibility. The measured
+cost rose with completed history even though each snapshot contained the same
+eight cancellable IDs. [Transcript enumeration](../src/transcript_content.cpp).
+
+### Effect of tracking cancellable activities
+
+The session now updates a set of candidate IDs when the agent changes
+activity status or cancellation capabilities. The snapshot copies that set
+when the session can submit and omits IDs with a pending cancel request.
+Once a request completes, the current capability and status determine
+eligibility. Successful session replacement clears the old set before
+applying replay and live updates. The tool browser reads the retained
+activity history from the transcript. [Cancellation eligibility](../src/acp_v2_tools.cpp),
+[Snapshot constructor](../src/session_manager.cpp),
+[Replay setup](../src/acp_v2.cpp).
+
+The table compares a fresh baseline at `850b5c3` with the incremental
+implementation on the same macOS host in Release mode. Each value is the
+median of the corresponding percentile from three runs.
+
+| Completed tools | Before p50 (µs) | Before p95 (µs) | After p50 (µs) | After p95 (µs) |
+| ---: | ---: | ---: | ---: | ---: |
+| 0 | 0.79 | 0.92 | 0.21 | 0.25 |
+| 1,000 | 110.08 | 137.63 | 0.21 | 0.25 |
+| 4,000 | 488.63 | 506.96 | 0.25 | 0.29 |
+| 16,000 | 2,329.54 | 2,460.42 | 0.25 | 0.33 |
+
+Three reruns of the four-session workload also verified the same retained
+entry counts and payload sizes in both transcript models. Snapshot p95 in
+that workload was about 0.13 µs after the change.
 
 ## Proposed follow-up
 
-1. Maintain the cancellable activity IDs as updates occur and use that set
-   to build each snapshot. Update the set for capability and status patches,
-   terminal exit, pending cancellation and its reply, and session reset or
-   replay. Keep the session-wide eligibility check at publication and command
-   time. Verify that late updates and shared IDs across activity kinds still
-   work. Repeat the history sweep with the same eight live IDs.
-2. Prototype a byte budget for large structured tool-text output at
+1. Prototype a byte budget for large structured tool-text output at
    ingestion so every retained copy shares the same limit. Keep
    activity headings, status, locations, structured file changes, and useful
    beginning and ending text. Show the number of omitted bytes when a tool
@@ -147,7 +164,7 @@ contained the same eight cancellable IDs. [Snapshot constructor](../src/session_
    activities because the current per-terminal cap still allows memory to
    grow with the number of terminals. Keep ordinary conversation text and
    compaction summaries available.
-3. Use the two workload modes to measure memory again after that prototype.
+2. Use the two workload modes to measure memory again after that prototype.
    The current RSS difference motivates measuring the cost of sharing
    immutable payloads and keeping display rows for only parts of the
    transcript. Measure the two costs separately before changing ownership

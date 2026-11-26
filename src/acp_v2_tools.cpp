@@ -149,7 +149,8 @@ void Session::on_v2_tool_update(std::string_view kind, std::string_view payload)
     return;
   }
 
-  auto& item = activity({ActivityKind::Tool, std::move(update->tool_call_id)});
+  const ActivityId id{ActivityKind::Tool, std::move(update->tool_call_id)};
+  auto& item = activity(id);
   auto& tool = item.tool;
   tool.join_content_text = true;
   apply_patch(tool.title, update->title);
@@ -160,6 +161,7 @@ void Session::on_v2_tool_update(std::string_view kind, std::string_view payload)
   apply_patch(tool.raw_input, update->raw_input);
   apply_patch(tool.raw_output, update->raw_output);
   patch_cancel(item.cancellable, update->capabilities);
+  update_activity_cancel_candidates(id, item);
   emit(tool);
 }
 
@@ -221,7 +223,8 @@ void Session::on_v2_terminal_update(std::string_view kind, std::string_view payl
 
   const auto update = rpc::read<v2::TerminalUpdate>(payload);
   if (!update || update->terminal_id.empty()) return;
-  auto& terminal = activity({ActivityKind::Terminal, update->terminal_id});
+  const ActivityId id{ActivityKind::Terminal, update->terminal_id};
+  auto& terminal = activity(id);
   auto& tool = terminal.tool;
   apply_patch(tool.title, update->command);
   if (update->cwd.str == "null")
@@ -237,6 +240,7 @@ void Session::on_v2_terminal_update(std::string_view kind, std::string_view payl
     if (exit->signal) *tool.status += " " + *exit->signal;
   }
   patch_cancel(terminal.cancellable, update->capabilities);
+  update_activity_cancel_candidates(id, terminal);
   auto event = tool;
   if (update->output.str == "null") {
     terminal.escape = Activity::Escape::Text;
@@ -253,10 +257,12 @@ void Session::on_v2_terminal_update(std::string_view kind, std::string_view payl
 void Session::on_v2_subagent_update(std::string_view payload, bool replaying) {
   const auto update = rpc::read<v2::SubagentUpdate>(payload);
   if (!update || update->session_id.empty() || update->session_id == session_id_) return;
-  auto& child = activity({ActivityKind::Subagent, update->session_id});
+  const ActivityId id{ActivityKind::Subagent, update->session_id};
+  auto& child = activity(id);
   apply_patch(child.tool.title, update->title);
   if (!replaying) {
     patch_cancel(child.cancellable, update->capabilities);
+    update_activity_cancel_candidates(id, child);
     if (update->state.str == "null") {
       child.tool.status.reset();
     } else if (const auto state = rpc::read<v2::SubagentState>(update->state.str); state && !state->state.empty()) {
@@ -301,16 +307,29 @@ bool Session::owns_subagent(std::string_view id) const {
   return use_v2() && activities_.contains({ActivityKind::Subagent, std::string(id)});
 }
 
-bool Session::can_cancel_activity(const ActivityId& id) const {
-  if (!use_v2() || !can_submit() || session_id_.empty()) return false;
-  const auto entry = activities_.find(id);
-  if (entry == activities_.end() || !entry->second.cancellable) return false;
-  const auto& status = entry->second.tool.status;
-  if (id.kind == ActivityKind::Terminal) {
-    if (status) return false;
-  } else if (id.kind == ActivityKind::Tool) {
-    if (status == "completed" || status == "failed" || status == "cancelled") return false;
+void Session::update_activity_cancel_candidates(const ActivityId& id, const Activity& item) {
+  const auto& status = item.tool.status;
+  const bool finished = (id.kind == ActivityKind::Terminal && status.has_value()) ||
+                        (id.kind == ActivityKind::Tool &&
+                         (status == "completed" || status == "failed" || status == "cancelled"));
+  if (item.cancellable && !finished) {
+    activity_cancel_candidates_.insert(id);
+  } else {
+    activity_cancel_candidates_.erase(id);
   }
+}
+
+bool Session::activity_cancellation_available() const { return use_v2() && can_submit() && !session_id_.empty(); }
+
+std::set<ActivityId> Session::cancellable_activities() const {
+  if (!activity_cancellation_available()) return {};
+  auto candidates = activity_cancel_candidates_;
+  for (const auto& request : cancelling_activities_) candidates.erase(request.second);
+  return candidates;
+}
+
+bool Session::can_cancel_activity(const ActivityId& id) const {
+  if (!activity_cancellation_available() || !activity_cancel_candidates_.contains(id)) return false;
   return std::ranges::none_of(cancelling_activities_, [&](const auto& request) { return request.second == id; });
 }
 

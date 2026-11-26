@@ -548,6 +548,7 @@ void Session::clear_session_data() {
   v2_prompts_.clear();
   v1_prompt_.reset();
   activities_.clear();
+  activity_cancel_candidates_.clear();
   background_.reset();
   cancelling_activities_.clear();
 }

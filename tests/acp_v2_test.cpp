@@ -1,8 +1,11 @@
 #include "acp_v1_fixture.hpp"
+#include "session_manager.hpp"
 
 namespace mitten::test {
 namespace {
 
+using acp_v1::ActivityId;
+using acp_v1::ActivityKind;
 using acp_v1::Message;
 
 constexpr auto V2_INITIALIZE = R"({"protocolVersion":2,"info":{"name":"fixture","version":"2"},)"
@@ -21,6 +24,10 @@ protected:
 
   void state_update(std::string_view state) {
     update(R"({"sessionUpdate":"state_update","state":")" + std::string(state) + R"("})");
+  }
+
+  SessionSnapshot snapshot(bool stopped = false) const {
+    return SessionSnapshot({1, 1}, 0, client, false, stopped, false);
   }
 
   void error_reply(int code, std::string_view text, std::optional<rpc::Raw> data = {}) {
@@ -163,8 +170,6 @@ TEST_F(AcpV2, AppliesToolPatchesAndStreamsStructuredContentWhileIdle) {
 }
 
 TEST_F(AcpV2, TracksBackgroundItemsAndCancelsOnlyTheSelectedActivity) {
-  using acp_v1::ActivityId;
-  using acp_v1::ActivityKind;
   ready_v2();
   update(R"({"sessionUpdate":"terminal_update","terminalId":"job","command":"tests","capabilities":{"cancel":{}}})");
   update(R"({"sessionUpdate":"tool_call_update","toolCallId":"job","status":"paused","capabilities":{"cancel":{}}})");
@@ -180,9 +185,16 @@ TEST_F(AcpV2, TracksBackgroundItemsAndCancelsOnlyTheSelectedActivity) {
   EXPECT_EQ(*client.background(), (std::vector{terminal, tool, child, ActivityId{ActivityKind::Unknown, "_future"}}));
   EXPECT_EQ(client.state(), State::Ready);
   EXPECT_FALSE(client.cancel_activity({ActivityKind::Tool, "missing"}));
+  const auto initial = snapshot();
+  EXPECT_TRUE(initial.can_cancel_activity(terminal));
+  EXPECT_TRUE(initial.can_cancel_activity(tool));
+  EXPECT_TRUE(initial.can_cancel_activity(child));
+  EXPECT_FALSE(snapshot(true).can_cancel_activity(terminal));
 
   ASSERT_TRUE(client.cancel_activity(terminal));
   ASSERT_FALSE(client.cancel_activity(terminal));
+  EXPECT_FALSE(snapshot().can_cancel_activity(terminal));
+  EXPECT_TRUE(snapshot().can_cancel_activity(tool));
   auto request = rpc::parse(sent.back());
   ASSERT_TRUE(request && request->id);
   EXPECT_EQ(request->method, "terminal/cancel");
@@ -194,18 +206,24 @@ TEST_F(AcpV2, TracksBackgroundItemsAndCancelsOnlyTheSelectedActivity) {
   EXPECT_EQ(request->method, "tool_call/cancel");
   EXPECT_EQ(request->params.str, R"({"sessionId":"session","toolCallId":"job"})");
   const auto tool_request = *request->id;
+  update(R"({"sessionUpdate":"tool_call_update","toolCallId":"job","status":"in_progress","capabilities":{"cancel":{}}})");
+  EXPECT_FALSE(snapshot().can_cancel_activity(tool));
   ASSERT_TRUE(client.cancel_activity(child));
   request = rpc::parse(sent.back());
   ASSERT_TRUE(request);
   EXPECT_FALSE(request->id);
   EXPECT_EQ(request->method, "session/cancel");
   EXPECT_EQ(request->params.str, R"({"sessionId":"child"})");
+  EXPECT_TRUE(snapshot().can_cancel_activity(child));
+  EXPECT_TRUE(initial.can_cancel_activity(terminal));
 
   ASSERT_TRUE(client.submit("continue"));
   const auto prompt = rpc::parse(sent.back());
   ASSERT_TRUE(prompt && prompt->id);
   reply_to(terminal_request, "{}");
   error_reply_to(tool_request, {-32602, "Tool has stopped"});
+  EXPECT_TRUE(snapshot().can_cancel_activity(terminal));
+  EXPECT_TRUE(snapshot().can_cancel_activity(tool));
   EXPECT_EQ(client.pending_prompt_count(), 1);
   state_update("running");
   EXPECT_FALSE(client.background());
@@ -215,9 +233,58 @@ TEST_F(AcpV2, TracksBackgroundItemsAndCancelsOnlyTheSelectedActivity) {
   update(R"({"sessionUpdate":"state_update","state":"idle","background":[]})");
   EXPECT_FALSE(client.can_cancel_activity(terminal));
   EXPECT_FALSE(client.can_cancel_activity(tool));
+  EXPECT_FALSE(snapshot().can_cancel_activity(terminal));
+  EXPECT_FALSE(snapshot().can_cancel_activity(tool));
   ASSERT_TRUE(client.background());
   EXPECT_TRUE(client.background()->empty());
   EXPECT_EQ(client.state(), State::Ready);
+}
+
+TEST_F(AcpV2, RebuildsCancellationCandidatesFromReplayAndLiveUpdates) {
+  ready_v2();
+  const ActivityId old{ActivityKind::Tool, "old"};
+  const ActivityId tool{ActivityKind::Tool, "tool"};
+  const ActivityId live{ActivityKind::Tool, "live"};
+  const ActivityId terminal{ActivityKind::Terminal, "terminal"};
+  const ActivityId child{ActivityKind::Subagent, "child"};
+  update(R"({"sessionUpdate":"tool_call_update","toolCallId":"old","capabilities":{"cancel":{}}})");
+  ASSERT_TRUE(snapshot().can_cancel_activity(old));
+  ASSERT_TRUE(client.load_session({"past", "/old", {}, {}}));
+  EXPECT_FALSE(snapshot().can_cancel_activity(old));
+  error_reply(-32002, "Missing session");
+  EXPECT_TRUE(snapshot().can_cancel_activity(old));
+
+  ASSERT_TRUE(client.load_session({"past", "/old", {}, {}}));
+  update(R"({"sessionUpdate":"tool_call_update","toolCallId":"tool","status":"completed","capabilities":{"cancel":{}}})",
+         "past");
+  update(R"({"sessionUpdate":"tool_call_update","toolCallId":"live","status":"in_progress","capabilities":{"cancel":{}}})",
+         "past");
+  update(R"({"sessionUpdate":"terminal_update","terminalId":"terminal","exitStatus":{"exitCode":0},
+             "capabilities":{"cancel":{}}})", "past");
+  update(R"({"sessionUpdate":"subagent_update","sessionId":"child","capabilities":{"cancel":{}}})", "past");
+  update(R"({"sessionUpdate":"replay_complete"})", "past");
+  update(R"({"sessionUpdate":"state_update","state":"idle"})", "past");
+  reply("{}");
+  EXPECT_FALSE(snapshot().can_cancel_activity(old));
+  EXPECT_FALSE(snapshot().can_cancel_activity(tool));
+  EXPECT_TRUE(snapshot().can_cancel_activity(live));
+  EXPECT_FALSE(snapshot().can_cancel_activity(terminal));
+  EXPECT_FALSE(snapshot().can_cancel_activity(child));
+
+  update(R"({"sessionUpdate":"tool_call_update","toolCallId":"tool","status":null})", "past");
+  update(R"({"sessionUpdate":"terminal_update","terminalId":"terminal","exitStatus":null})", "past");
+  update(R"({"sessionUpdate":"subagent_update","sessionId":"child","capabilities":{"cancel":{}}})", "past");
+  EXPECT_TRUE(snapshot().can_cancel_activity(tool));
+  EXPECT_TRUE(snapshot().can_cancel_activity(terminal));
+  EXPECT_TRUE(snapshot().can_cancel_activity(child));
+  update(R"({"sessionUpdate":"tool_call_update","toolCallId":"tool","status":"failed"})", "past");
+  update(R"({"sessionUpdate":"subagent_update","sessionId":"child","capabilities":null})", "past");
+  EXPECT_FALSE(snapshot().can_cancel_activity(tool));
+  EXPECT_TRUE(snapshot().can_cancel_activity(terminal));
+  EXPECT_FALSE(snapshot().can_cancel_activity(child));
+
+  client.disconnected("Agent exited");
+  EXPECT_FALSE(snapshot().can_cancel_activity(terminal));
 }
 
 TEST_F(AcpV2, DecodesTerminalSnapshotsAndFiltersEscapeSequencesAcrossChunks) {

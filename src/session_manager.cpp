@@ -78,11 +78,7 @@ SessionSnapshot::SessionSnapshot(SessionTarget target, std::uint64_t revision, c
       elicitation_(copy_question(session.elicitation())),
       catalog_elicitation_(copy_question(session.catalog_elicitation())),
       permission_sequence_(session.permission_sequence()) {
-  if (protocol_version_ == 2 && can_submit_) {
-    for (const auto& id : session.transcript().tools()) {
-      if (session.can_cancel_activity(id)) cancellable_activities_.insert(id);
-    }
-  }
+  if (!agent_stopped) cancellable_activities_ = session.cancellable_activities();
   unanswered_prompts_.reserve(session.unanswered_prompts().size());
   for (const auto& prompt : session.unanswered_prompts()) {
     unanswered_prompts_.push_back({prompt.number, prompt.session_id, prompt.text});
