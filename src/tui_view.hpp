@@ -24,6 +24,7 @@ struct Row {
   bool bold = false;
   ActionLabel action_label{};
   std::optional<std::size_t> status_offset{};
+  ftxui::Color background = ftxui::Color::Default;
 };
 
 constexpr bool is_utf8_continuation(unsigned char byte) { return (byte & 0xc0) == 0x80; }

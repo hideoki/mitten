@@ -314,7 +314,61 @@ TEST(Transcript, KeepsAClickedHeadingInPlaceWhileCollapsingAndStreamingAboveIt) 
   EXPECT_EQ(screen_for(transcript, 42, 5).CellAt(0, 4).character, "▸");
 }
 
+TEST(Transcript, ShadesOnlyUserMessagesAndTheirSharedSeparatorsAcrossTheFullWidth) {
+  using namespace ftxui;
+  const auto previous_palette = Terminal::ColorSupport();
+  Terminal::SetColorSupport(Terminal::Palette256);
+  const Color gray = Color::Grey15;
+  const Color white = Color::White;
+  Transcript transcript;
+  transcript.add(reply("before", "Before"));
+  transcript.add(Message{.role = Role::User, .text = "1234567\nother"});
+  screen_for(transcript, 8, 12);
+  transcript.add(Message{.role = Role::User, .text = "Follow"});
+  transcript.add(reply("after", "After"));
+  transcript.add(reply("next", "Next"));
+  const auto screen = screen_for(transcript, 8, 12);
+  Terminal::SetColorSupport(previous_palette);
+
+  EXPECT_EQ(screen_text(screen),
+            "* Before\n        \n> 123456\n  7     \n  other \n        \n> Follow\n        \n* After \n        \n"
+            "* Next  \n        \n");
+  for (int y = 0; y < screen.dimy(); ++y) {
+    for (int x = 0; x < screen.dimx(); ++x) {
+      EXPECT_EQ(screen.CellAt(x, y).background_color, y >= 1 && y <= 7 ? gray : Color::Default);
+    }
+  }
+  EXPECT_EQ(screen.CellAt(0, 2).foreground_color, white);
+  EXPECT_EQ(screen.CellAt(2, 3).foreground_color, white);
+}
+
+TEST(Transcript, ShadesTheEdgesOfASingleUserMessageAndKeepsItVisibleInOneRow) {
+  using namespace ftxui;
+  const auto previous_palette = Terminal::ColorSupport();
+  Terminal::SetColorSupport(Terminal::Palette16);
+  const Color gray = Color::GrayDark;
+  Transcript transcript;
+  transcript.add(Message{.role = Role::User, .text = "First prompt"});
+  const auto padded = screen_for(transcript, 20, 4);
+  const auto compact = screen_for(transcript, 20, 1);
+  transcript.add(reply("reply", "Answer"));
+  const auto with_reply = screen_for(transcript, 20, 4);
+  Terminal::SetColorSupport(previous_palette);
+
+  for (int y = 0; y < 3; ++y) {
+    EXPECT_EQ(padded.CellAt(19, y).background_color, gray);
+    EXPECT_EQ(with_reply.CellAt(19, y).background_color, gray);
+  }
+  EXPECT_EQ(with_reply.CellAt(19, 3).background_color, Color::Default);
+  EXPECT_EQ(padded.CellAt(0, 1).character, ">");
+  EXPECT_EQ(compact.CellAt(0, 0).character, ">");
+  EXPECT_EQ(with_reply.CellAt(0, 3).character, "*");
+}
+
 TEST(Transcript, PinsAtMostTwoPromptLinesWhileWorkingAndOnlyAfterThePromptScrollsOut) {
+  const auto previous_palette = ftxui::Terminal::ColorSupport();
+  ftxui::Terminal::SetColorSupport(ftxui::Terminal::Palette256);
+  const ftxui::Color gray = ftxui::Color::Grey15;
   Transcript transcript;
   transcript.add(Message{.role = Role::User, .text = "Check cache\nRun tests\nDo not install"});
   transcript.add(reply("reply", "one\ntwo\nthree\nfour"));
@@ -323,9 +377,13 @@ TEST(Transcript, PinsAtMostTwoPromptLinesWhileWorkingAndOnlyAfterThePromptScroll
   EXPECT_EQ(partially_visible.CellAt(2, 0).character, "D");
 
   const auto pinned_screen = screen_for(transcript, 24, 5, true);
+  ftxui::Terminal::SetColorSupport(previous_palette);
   const auto pinned = pinned_screen.ToString();
   EXPECT_EQ(transcript.viewport_height(), 3);
   EXPECT_EQ(pinned_screen.CellAt(0, 0).character, ">");
+  EXPECT_EQ(pinned_screen.CellAt(23, 0).background_color, gray);
+  EXPECT_EQ(pinned_screen.CellAt(23, 1).background_color, gray);
+  EXPECT_EQ(pinned_screen.CellAt(23, 2).background_color, ftxui::Color::Default);
   EXPECT_NE(pinned.find("> Check cache"), std::string::npos);
   EXPECT_NE(pinned.find("  Run tests…"), std::string::npos);
   EXPECT_EQ(pinned.find("Do not install"), std::string::npos);

@@ -234,8 +234,10 @@ with at least 256 colors, and reverse video on other terminals.
 `M-x status` shows session details such as the title, last activity, token
 counts, and cumulative cost when the agent supplies them.
 
-If the latest prompt scrolls out of view during a turn, the conversation
-shows up to two lines of it until the prompt returns to view or the turn ends.
+Your messages and the blank lines immediately above and below them have a
+dark gray background. If the latest prompt scrolls out of view during a turn,
+the conversation shows up to two lines of it until the prompt returns to view
+or the turn ends.
 Agent checklists show completed steps and the current step. Use `M-x plan`
 to read the plan. Agent notices show their severity, and context compaction
 adds a transcript entry while keeping earlier messages visible. The transcript

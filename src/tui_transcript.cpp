@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <charconv>
 #include <ftxui/screen/string.hpp>
+#include <ftxui/screen/terminal.hpp>
 #include <iterator>
 #include <utility>
 
@@ -40,6 +41,18 @@ namespace {
 
 constexpr std::string_view REPLY_PREFIX = "* ";
 constexpr std::size_t INLINE_TOOL_LINES = 12;
+
+bool is_user_message(const acp_v1::TranscriptContent::Entry& entry) {
+  const auto* message = std::get_if<Message>(&entry);
+  return message && message->role == Message::Role::User;
+}
+
+Color user_message_background() {
+  const auto palette = Terminal::ColorSupport();
+  if (palette >= Terminal::Palette256) return Color::Grey15;
+  if (palette == Terminal::Palette16) return Color::GrayDark;
+  return Color::Default;
+}
 
 struct HeadingStatus {
   std::string text;
@@ -422,7 +435,8 @@ std::vector<Row> Transcript::prompt_preview(int width, int height, int top) cons
   if (!preview_prompt_ || height < 2) return {};
   const auto index = *preview_prompt_;
   const auto first = heading_row(index);
-  const auto end = index + 1 < row_offsets_.size() ? row_offsets_[index + 1] : rows_.size();
+  // The last row of a user message is its blank separator.
+  const auto end = (index + 1 < row_offsets_.size() ? row_offsets_[index + 1] : rows_.size()) - 1;
   if (first == end || end > static_cast<std::size_t>(top)) return {};
 
   const auto limit = static_cast<std::size_t>(std::min(2, height - 1));
@@ -446,14 +460,17 @@ Element Transcript::render(int width, int height, bool working) {
     const auto suffix = std::string_view(message.text).substr(append->offset);
     if (!append_wrapped(rows_, heading_row(append->entry), suffix, width, REPLY_PREFIX)) invalidate(append->entry);
   }
-  for (auto index = row_offsets_.size(); index < content_.entries().size(); ++index) {
+  const auto& entries = content_.entries();
+  const auto user_background = user_message_background();
+  for (auto index = row_offsets_.size(); index < entries.size(); ++index) {
     row_offsets_.push_back(rows_.size());
-    if (index != 0) {
-      rows_.push_back({});
+    const auto background = is_user_message(entries[index]) ? user_background : Color::Default;
+    if (has_leading_separator(index)) {
+      rows_.push_back({.text = {}, .background = background});
     }
-    if (const auto* message = std::get_if<Message>(&content_.entries()[index])) {
-      render_message(*message, width);
-    } else if (const auto* notice = std::get_if<acp_v1::Notice>(&content_.entries()[index])) {
+    if (const auto* message = std::get_if<Message>(&entries[index])) {
+      render_message(*message, width, background);
+    } else if (const auto* notice = std::get_if<acp_v1::Notice>(&entries[index])) {
       const bool error = notice->severity == "error";
       const bool warning = notice->severity == "warning";
       const auto prefix = error ? "Error · " : warning ? "Warning · " : "Notice · ";
@@ -465,9 +482,13 @@ Element Transcript::render(int width, int height, bool working) {
   }
 
   const int highlighted = selected_details_ ? static_cast<int>(heading_row(*selected_details_)) : -1;
+  const bool ends_with_user = !entries.empty() && is_user_message(entries.back());
+  const auto bottom_for = [&](int body_height) {
+    return last_page(rows_.size() - (body_height == 1 && ends_with_user), body_height);
+  };
   const auto view_top = [&](int preview_height) {
     const int body_height = height - preview_height;
-    const int bottom = last_page(rows_.size(), body_height);
+    const int bottom = bottom_for(body_height);
     int top = std::min(top_.value_or(bottom), bottom);
     if (scroll_anchor_) {
       const auto [entry, row, _] = *scroll_anchor_;
@@ -485,7 +506,7 @@ Element Transcript::render(int width, int height, bool working) {
   const auto preview = working ? prompt_preview(width, height, unpinned_top) : std::vector<Row>{};
   const int preview_height = static_cast<int>(preview.size());
   height_ = height - preview_height;
-  rendered_bottom_ = last_page(rows_.size(), height_);
+  rendered_bottom_ = bottom_for(height_);
   const int top = preview_height ? view_top(preview_height) : unpinned_top;
   top_ = selected_details_ || scroll_anchor_ || top != rendered_bottom_ ? std::optional{top} : std::nullopt;
   rendered_top_ = top;
@@ -508,7 +529,15 @@ Element Transcript::render(int width, int height, bool working) {
   return body | reflect(box_);
 }
 
-std::size_t Transcript::heading_row(std::size_t index) const { return row_offsets_[index] + (index != 0); }
+bool Transcript::has_leading_separator(std::size_t index) const {
+  const auto& entries = content_.entries();
+  // A user message supplies the separator for the entry that follows it.
+  return index == 0 ? is_user_message(entries.front()) : !is_user_message(entries[index - 1]);
+}
+
+std::size_t Transcript::heading_row(std::size_t index) const {
+  return row_offsets_[index] + has_leading_separator(index);
+}
 
 void Transcript::invalidate(std::size_t index) {
   if (pending_append_ && pending_append_->entry >= index) pending_append_.reset();
@@ -518,12 +547,13 @@ void Transcript::invalidate(std::size_t index) {
   }
 }
 
-void Transcript::render_message(const Message& message, int width) {
+void Transcript::render_message(const Message& message, int width, Color background) {
   std::string_view prefix;
   Color color = Color::Default;
   switch (message.role) {
     case Message::Role::User:
       prefix = "> ";
+      if (background != Color::Default) color = Color::White;
       break;
     case Message::Role::Agent:
       prefix = REPLY_PREFIX;
@@ -535,7 +565,12 @@ void Transcript::render_message(const Message& message, int width) {
       color = ATTENTION;
       break;
   }
+  const auto first = rows_.size();
   wrap(rows_, message.text, width, color, false, prefix);
+  if (message.role == Message::Role::User) {
+    for (auto index = first; index < rows_.size(); ++index) rows_[index].background = background;
+    rows_.push_back({.text = {}, .background = background});
+  }
 }
 
 void Transcript::render_details(std::size_t index, int width) {

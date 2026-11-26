@@ -54,9 +54,10 @@ private:
 
   void toggle_details(std::size_t entry);
   void invalidate(std::size_t index);
-  void render_message(const acp_v1::Message& message, int width);
+  void render_message(const acp_v1::Message& message, int width, ftxui::Color background);
   void render_details(std::size_t index, int width);
   std::vector<Row> prompt_preview(int width, int height, int top) const;
+  bool has_leading_separator(std::size_t index) const;
   std::size_t heading_row(std::size_t index) const;
 
   acp_v1::TranscriptContent content_;

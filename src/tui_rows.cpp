@@ -126,9 +126,13 @@ Element render_rows(const std::vector<Row>& rows, int top, int height, int highl
       if (highlighted) element = element | inverted;
       return element;
     };
+    const auto add_line = [&](Element element) {
+      if (row.background != Color::Default) element = element | bgcolor(row.background);
+      lines.push_back(std::move(element));
+    };
     const auto [offset, length] = row.action_label;
     if (length == 0 && !row.status_offset) {
-      lines.push_back(row_text(row.text, row.color));
+      add_line(row_text(row.text, row.color));
       continue;
     }
     Elements parts;
@@ -142,7 +146,7 @@ Element render_rows(const std::vector<Row>& rows, int top, int height, int highl
     if (row.status_offset) {
       parts.push_back(row_text(row.text.substr(status_offset), ACCENT));
     }
-    lines.push_back(hbox(std::move(parts)));
+    add_line(hbox(std::move(parts)));
   }
   if (top + height >= static_cast<int>(rows.size())) {
     lines.push_back(filler());
