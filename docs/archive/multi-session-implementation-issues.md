@@ -1,9 +1,11 @@
 # Multi-session review history
 
+**Historical and non-authoritative.** For the current design, see
+[Session lifecycle and routing](../technical/session-lifecycle.md).
+
 The implementation review found 14 issues between the first multi-session
 matrix run at `d14a5b8` and the final follow-up at `f69e62f`. Each finding
-below records the behavior verified by its regression case. For the current
-architecture, see [Concurrent sessions](multi-session-design.md).
+below records the behavior verified by its regression case.
 
 The original review keeps the full reproductions, severity ratings, and
 acceptance criteria. The phase plan and ACP v2 notes also remain in Git
@@ -41,9 +43,9 @@ git show edbbe184:docs/acp-v2.md
 | 13. Permission remained actionable after a manual reopen failed | Replay overflow cancels the request, invalidates the old choice, and keeps the buffer closable while the delayed load reply settles. | `SettlesLaterOpensAfterAManualReopenExceedsTheReplayLimit` |
 | 14. Permission remained actionable after startup load rejection | The rejected load cancels its permission once. The old choice is invalid, and another session can open on the same child. | `CancelsPermissionAfterRejectedStartupLoadAndReusesTheConnection`, `Mitten.MultiSession.CloseRejectedStartupLoad` |
 
-Unqualified test names are in the [session manager suite](../tests/session_manager_test.cpp).
-`Mitten.MultiSession.*` entries are [CTest PTY cases](../tests/CMakeLists.txt)
-using [mock agents](../tests/tui_multi_session_test.py).
+Unqualified test names are in the [session manager suite](../../tests/session_manager_test.cpp).
+`Mitten.MultiSession.*` entries are [CTest PTY cases](../../tests/CMakeLists.txt)
+using [mock agents](../../tests/tui_multi_session_test.py).
 
 ## Historical verification
 

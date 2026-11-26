@@ -1,6 +1,6 @@
 # ACP agent compatibility
 
-[Launch an agent](../README.md#launch-an-agent) ·
+[Launch an agent](../../README.md#launch-an-agent) ·
 [Choose an ACP version](usage.md#choose-an-acp-version)
 
 ## Observed behavior
@@ -8,6 +8,8 @@
 Checked on 2026-11-26 with Mitten 0.1.0 at `a55b80e` on macOS 15.7.3.
 Each run used a fresh working directory and the adapter's existing sign-in
 state. The table records the last completed step when sign-in blocked a run.
+These observations apply to the listed versions and environment. For
+current client capabilities, see the [technical specification](../technical/specification.md#acp-support).
 
 | Agent and version | Requested → negotiated ACP | Session creation and listing | Prompt and reopen |
 | --- | --- | --- | --- |
@@ -23,7 +25,7 @@ v2 prompt acknowledgement follow these paths. The authentication responses
 describe the sign-in state in this test environment. Sign-in itself remains
 untested in these runs. See [ACP initialization for v1](https://agentclientprotocol.com/protocol/v1/initialization),
 [ACP initialization for v2](https://agentclientprotocol.com/protocol/v2/initialization), and
-[Mitten's v2 prompt handling](acp-v2.md#deliver-a-prompt-and-follow-foreground-work).
+[Mitten's v2 prompt handling](../technical/acp-v2.md#deliver-a-prompt-and-follow-foreground-work).
 
 ## Advertised capabilities
 
@@ -62,7 +64,7 @@ Claude v1 additionally advertises the adapter-specific
 Mitten enables follow-up prompts using its ACP v2 implementation.
 Mitten's v2 preview also has client-side limits for authentication and
 session setup, even when an adapter advertises additional capabilities.
-See [v2 client limits](acp-v2.md#shared-features-and-v1-only-operations)
+See [v2 client limits](../technical/acp-v2.md#shared-features-and-v1-only-operations)
 and the [ACP v1 session setup specification](https://agentclientprotocol.com/protocol/v1/session-setup).
 
 ## Repeat the checks
@@ -109,9 +111,9 @@ Protocol logs can include sensitive information. Use synthetic data for
 the checks and follow the [protocol log guidance](usage.md#check-the-build-and-protocol-log)
 before sharing observations.
 
-For client regressions, the [CTest suite](../tests/CMakeLists.txt) covers
+For client regressions, the [CTest suite](../../tests/CMakeLists.txt) covers
 ACP version fallback, inline file mentions, and replay with mock agents.
-See [ACP v2 verification](acp-v2.md#verification) for related cases.
+See [ACP v2 verification](../technical/acp-v2.md#verification) for related cases.
 
 ## Adapter references
 

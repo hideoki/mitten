@@ -14,7 +14,7 @@
 Mitten requires a foreground terminal. If launched as a background job, it
 exits before changing terminal settings or starting the agent.
 
-[Build and install Mitten](../README.md#build-and-install), then run it from the
+[Build and install Mitten](../../README.md#build-and-install), then run it from the
 project directory. Install your agent's ACP adapter and put it on your `PATH`.
 Choose a launch command for your setup.
 
@@ -233,8 +233,8 @@ A prompt appears in the conversation when the agent reports its insertion.
 Press `C-c C-c` to stop the current turn from the prompt or a tool permission
 request. The first `C-c` shows a hint. Escape or `C-g` clears the pending
 shortcut and leaves the turn running. You can also run `M-x cancel` from the
-prompt. In v2, cancellation also withdraws earlier submissions the agent
-received but has yet to insert.
+prompt. In v2, this also asks the agent to withdraw pending submissions
+that it has yet to insert.
 
 ## Follow the agent's work
 

@@ -1,6 +1,8 @@
-# Concurrent sessions
+# Session lifecycle and routing
 
-[Mitten design](design.md) · [Threads and synchronization](design.md#threads-and-synchronization) · [Usage](usage.md#work-with-sessions)
+[Architecture](architecture.md) ·
+[Session behavior](specification.md#sessions-and-recovery) ·
+[Work with sessions](../user/usage.md#work-with-sessions)
 
 ## Buffers and connections
 
@@ -32,16 +34,16 @@ The agent decides how to schedule them. In `per-session` mode, each
 conversation gets an independently initialized child. Mitten selects
 the mode from the preset. The agent must be able to reopen saved history
 from a fresh process to use it in a new dedicated child.
-[Connection selection](../src/session_manager.cpp),
-[Preset option](configuration.md#connection-mode).
+[Connection selection](../../src/session_manager.cpp),
+[Preset option](../user/configuration.md#connection-mode).
 
 Relative attachment and file-link paths, editor launches, and Git lookups
 use the owning buffer's directory. Creating a session in another directory
 passes that directory to the agent and leaves the Mitten process directory
 stable. A failed saved-session load keeps its own target ID and directory for
 restart.
-[Buffer navigation](../src/tui_sessions.cpp),
-[Restart and reopen](../src/session_manager_lifecycle.cpp).
+[Buffer navigation](../../src/tui_sessions.cpp),
+[Restart and reopen](../../src/session_manager_lifecycle.cpp).
 
 ## Session states and transitions
 
@@ -90,10 +92,10 @@ connection. Session updates for a detached ID are discarded. The recovery
 path applies to transport failures and control requests whose remote
 outcome became uncertain.
 
-[State enumeration](../src/acp_v1.hpp),
-[ACP v1 transitions](../src/acp_v1.cpp),
-[ACP v2 replay and turn state](../src/acp_v2.cpp),
-[Generation and message validation](../src/agent_connection.cpp).
+[State enumeration](../../src/acp_v1.hpp),
+[ACP v1 transitions](../../src/acp_v1.cpp),
+[ACP v2 replay and turn state](../../src/acp_v2.cpp),
+[Generation and message validation](../../src/agent_connection.cpp).
 
 ## Route wire messages
 
@@ -115,9 +117,9 @@ Notifications for locally detached IDs are discarded. Replies from the UI
 must match both the buffer's current generation and the interaction sequence.
 A catalog question can be displayed while a turn question on the same child
 is still waiting. The two answers retain their own request IDs.
-[Message routing](../src/session_manager.cpp),
-[Interaction validation](../src/session_manager_lifecycle.cpp),
-[Catalog view](../src/tui_catalog.cpp).
+[Message routing](../../src/session_manager.cpp),
+[Interaction validation](../../src/session_manager_lifecycle.cpp),
+[Catalog view](../../src/tui_catalog.cpp).
 
 ## Open and restore a buffer
 
@@ -173,9 +175,9 @@ ACP v2 [validates full replay](acp-v2.md#restore-history-and-live-state)
 before replacing the transcript. A delayed successful open is available in
 the switcher. The TUI focuses it only if the original navigation is still
 current.
-[Open queue and routing](../src/session_manager.cpp),
-[Staging and failure cleanup](../src/acp_v1.cpp),
-[Buffer focus](../src/tui_sessions.cpp).
+[Open queue and routing](../../src/session_manager.cpp),
+[Staging and failure cleanup](../../src/acp_v1.cpp),
+[Buffer focus](../../src/tui_sessions.cpp).
 
 ## Browse or close sessions
 
@@ -190,7 +192,8 @@ discarding a draft or attachments and locks edits during a remote close.
 Mitten removes the buffer after a successful or already-absent response.
 A rejected close leaves it open. When remote close is unavailable or the
 session is disconnected, Mitten removes the local buffer and reaps its
-dedicated child, if any.
+dedicated child, if any. An active shared child can remain available
+after its last conversation buffer closes.
 
 On a live shared connection, local detach records the remote ID so later
 messages for it cannot reach another buffer or enter an unrelated replay.
@@ -198,8 +201,8 @@ An explicit load can reclaim that ID. A failed load restores detached
 routing. Deleting saved history is a separate catalog operation, gated by
 the agent capability and rejected while the saved session is open or
 reserved.
-[Catalog query state](../src/tui_catalog.cpp),
-[Close and delete](../src/session_manager_lifecycle.cpp).
+[Catalog query state](../../src/tui_catalog.cpp),
+[Close and delete](../../src/session_manager_lifecycle.cpp).
 
 ## Replace or recover a connection
 
@@ -228,8 +231,9 @@ responses before expiring requests.
 A normal prompt has no deadline. If cancellation has not settled after
 10 seconds, Mitten shows a recovery hint and continues accepting a late
 completion. A stopped child is reported separately from a disconnect.
-Mitten pauses its control deadlines until the child continues and starts
-a new cancellation timer if the session is still cancelling.
+Mitten pauses its control deadlines until the child continues and clears
+any active cancellation timer. On continue, it starts a new timer if the
+session is still cancelling and Mitten has yet to report a stall.
 
 ```mermaid
 sequenceDiagram
@@ -260,8 +264,8 @@ existing child remains available. On success the manager starts a new
 generation and retries the blocked setup or restores the invoking buffer
 as appropriate. Other buffers on the replaced child become disconnected.
 
-[Connection-wide operations](../src/session_manager_lifecycle.cpp),
-[Activity and disconnect state](../src/acp_v1.cpp),
+[Connection-wide operations](../../src/session_manager_lifecycle.cpp),
+[Activity and disconnect state](../../src/acp_v1.cpp),
 [Retry rules](acp-v2.md#retry-uncertain-delivery).
 
 ## Invariants and regression coverage
@@ -273,10 +277,8 @@ as appropriate. Other buffers on the replaced child become disconnected.
 | Early updates become visible as history only after a valid open. An abandoned or rejected load cannot install a late transcript. | `SessionManager.AbandonsOverflowingReplayWithoutAdoptingALateResponse`, `SessionManager.SettlesLaterOpensAfterAManualReopenExceedsTheReplayLimit` |
 | The last complete frames reach the session before a disconnect failure. Unsubscribing from repaint notifications keeps protocol work and unread events available. | `SessionManager.ProcessesCompletionAndQuestionWhileSubscriberIsPausedAndDrainsBeforeEof` |
 | A list timeout cannot fail an unrelated turn. Cancellation timeout preserves the ability to process a late completion. | `SessionManager.RetriesATimedOutListAndIgnoresItsLateResponse`, `SessionManager.ReportsStalledCancellationAndAcceptsLateCompletionInBothVersions` |
-| Closing or restarting one connection affects only its buffers. Reopening keeps the saved identity and local draft associated with the invoking handle. | `SessionManager.BlocksDisruptiveActionsOnAWhileBIsBusyAndReopensOnlyAAfterRestart`, [multi-session PTY tests](../tests/tui_multi_session_test.py) |
+| Closing or restarting one connection affects only its buffers. Reopening keeps the saved identity and local draft associated with the invoking handle. | `SessionManager.BlocksDisruptiveActionsOnAWhileBIsBusyAndReopensOnlyAAfterRestart`, [multi-session PTY tests](../../tests/tui_multi_session_test.py) |
 
-The [manager test suite](../tests/session_manager_test.cpp) checks routing,
-deadlines, and publication. The [PTY matrix](../tests/CMakeLists.txt) uses
-mock ACP v1 and v2 agents in shared and dedicated modes. See the
-[review history](multi-session-implementation-issues.md) for additional
-regressions and an earlier real-agent smoke run.
+The [manager test suite](../../tests/session_manager_test.cpp) checks routing,
+deadlines, and publication. The [PTY matrix](../../tests/CMakeLists.txt) uses
+mock ACP v1 and v2 agents in shared and dedicated modes.

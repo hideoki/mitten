@@ -1,12 +1,13 @@
 # Long-running session benchmark
 
-The four-session workload reached 427 MiB of resident memory with transcript
-views and 231 MiB with session models alone. Each layer kept 92.04 MiB of
-the measured payload. The baseline also identified a history-dependent
-snapshot cost. After Mitten began tracking cancellable activities as updates
+The baseline four-session workload reached 427 MiB of resident memory
+with transcript views and 231 MiB with session models alone. Each layer
+kept 92.04 MiB of the measured payload. The baseline also identified a
+history-dependent snapshot cost. After Mitten began tracking cancellable activities as updates
 arrive, the median snapshot construction time stayed near 0.25 µs across
 the history sweep.
-[GitHub issue #10](https://github.com/hideoki/mitten/issues/10).
+See the [technical specification](specification.md#timeouts-and-resource-limits)
+for current client limits.
 
 ## Reproduce the workload
 
@@ -31,7 +32,7 @@ The first two modes accept optional turn and session counts. Use
 `with-view 16 2` for a smoke run that includes two compactions and one
 tool-output burst per session. The benchmark checks the expected entry counts
 and payload sizes and exits with an error if they differ.
-[Benchmark source](../benchmarks/transcript_bench.cpp).
+[Benchmark source](../../benchmarks/transcript_bench.cpp).
 
 ### Workload and measurement boundaries
 
@@ -83,14 +84,14 @@ The measured payload therefore appears twice in `with-view` mode. The
 196 MiB RSS difference also includes view structures and layout caches.
 ACP v2 keeps a separate copy of structured content in its activity records
 so it can apply partial updates. The payload table counts only the two
-transcript models. [Session event emission](../src/acp_v1.cpp),
-[ACP v2 activity updates](../src/acp_v2_tools.cpp),
-[Transcript model](../src/transcript_content.cpp).
+transcript models. [Session event emission](../../src/acp_v1.cpp),
+[ACP v2 activity updates](../../src/acp_v2_tools.cpp),
+[Transcript model](../../src/transcript_content.cpp).
 
 The 128 terminal activities each received 384 KiB and kept the latest
 256 KiB. Structured tool text kept its full 384 KiB per burst. The
 compaction updates added summaries and left earlier entries in the models.
-[Terminal tail and compaction updates](../src/transcript_content.cpp).
+[Terminal tail and compaction updates](../../src/transcript_content.cpp).
 
 ### Rendering and snapshot latency
 
@@ -125,19 +126,19 @@ In the baseline, `TranscriptContent::tools()` scanned all transcript entries
 and built a vector of activity IDs for each snapshot. The snapshot checked
 each ID against the activity map for cancellation eligibility. The measured
 cost rose with completed history even though each snapshot contained the same
-eight cancellable IDs. [Transcript enumeration](../src/transcript_content.cpp).
+eight cancellable IDs. [Transcript enumeration](../../src/transcript_content.cpp).
 
 ### Effect of tracking cancellable activities
 
-The session now updates a set of candidate IDs when the agent changes
+Since `3a24103`, the session updates a set of candidate IDs when the agent changes
 activity status or cancellation capabilities. The snapshot copies that set
 when the session can submit and omits IDs with a pending cancel request.
 Once a request completes, the current capability and status determine
 eligibility. Successful session replacement clears the old set before
 applying replay and live updates. The tool browser reads the retained
-activity history from the transcript. [Cancellation eligibility](../src/acp_v2_tools.cpp),
-[Snapshot constructor](../src/session_manager.cpp),
-[Replay setup](../src/acp_v2.cpp).
+activity history from the transcript. [Cancellation eligibility](../../src/acp_v2_tools.cpp),
+[Snapshot constructor](../../src/session_manager.cpp),
+[Replay setup](../../src/acp_v2.cpp).
 
 The table compares a fresh baseline at `850b5c3` with the incremental
 implementation on the same macOS host in Release mode. Each value is the
@@ -154,18 +155,9 @@ Three reruns of the four-session workload also verified the same retained
 entry counts and payload sizes in both transcript models. Snapshot p95 in
 that workload was about 0.13 µs after the change.
 
-## Proposed follow-up
+## Further work
 
-1. Prototype a byte budget for large structured tool-text output at
-   ingestion so every retained copy shares the same limit. Keep
-   activity headings, status, locations, structured file changes, and useful
-   beginning and ending text. Show the number of omitted bytes when a tool
-   exceeds its budget. Measure a separate total budget across older
-   activities because the current per-terminal cap still allows memory to
-   grow with the number of terminals. Keep ordinary conversation text and
-   compaction summaries available.
-2. Use the two workload modes to measure memory again after that prototype.
-   The current RSS difference motivates measuring the cost of sharing
-   immutable payloads and keeping display rows for only parts of the
-   transcript. Measure the two costs separately before changing ownership
-   or layout caching.
+[GitHub issue #10](https://github.com/hideoki/mitten/issues/10) tracks
+benchmark follow-up, including bounded retention of large outputs.
+The [original benchmark write-up](https://github.com/hideoki/mitten/blob/3a24103daf0301c7c5188930833ad6bc19e302e3/docs/transcript-benchmark.md#proposed-follow-up)
+records the proposals made after these measurements.

@@ -2,9 +2,9 @@
 
 [![Tests](https://github.com/hideoki/mitten/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/hideoki/mitten/actions/workflows/tests.yml)
 
-Mitten is a lightweight terminal client for AI agents. It communicates over
-stdio using the Agent Client Protocol (ACP). ACP v1 is the default, and the
-draft ACP v2 protocol is available as an opt-in preview.
+Mitten is a unified TUI frontend for AI agents via ACP (Agent Client Protocol).
+It communicates over stdio. ACP v1 is the default, and the draft ACP v2
+protocol is available as an opt-in preview.
 
 ## Features
 
@@ -67,8 +67,8 @@ To try the ACP v2 preview with a compatible agent, pass `--acp-v2` before
 mitten --acp-v2 -- my-agent-acp
 ```
 
-See [Usage](docs/usage.md) for presets and keybindings, and the
-[agent compatibility matrix](docs/agent-compatibility.md) for tested adapters.
+See the [usage guide](docs/user/usage.md) for presets and keybindings and the
+[agent compatibility matrix](docs/user/agent-compatibility.md) for tested adapters.
 
 ## Run the tests
 
@@ -82,10 +82,11 @@ CMake also fetches GoogleTest when tests are enabled.
 
 ## Development
 
-[Mitten architecture](docs/design.md) covers component boundaries, execution,
-session lifecycle, and invariants for changes.
-[Long-running session benchmark](docs/transcript-benchmark.md) documents the
-reproduction commands and baseline measurements.
+The [documentation index](docs/README.md) lists the user guides, the current
+technical references, and the archive. Start with the
+[technical specification](docs/technical/specification.md) for behavior and
+limits or the [architecture](docs/technical/architecture.md) for implementation
+boundaries and invariants.
 
 Mitten has been built and tested only on macOS and Debian 13. The maintainer
 uses Mitten only on macOS.

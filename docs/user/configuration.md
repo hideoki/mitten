@@ -10,10 +10,12 @@ This directory also holds `keybindings.yml` and the `prompts/` directory.
 
 Mitten creates `config.yml` at startup if it is missing. The new file
 contains `spinner-type: braille`. Restart Mitten to apply these settings.
+If the file fails validation, Mitten reports the error and uses built-in
+application settings before applying command-line overrides.
 
 | Setting | Values |
 | --- | --- |
-| `spinner-type` | `braille` (default), `line` (ASCII), or `circle` (rotating half-filled circles). Mitten reports invalid values and uses the default. |
+| `spinner-type` | `braille` (default), `line` (ASCII), or `circle` (rotating half-filled circles). |
 | `acp-version` | `1` (default) or `2` (preview). `--acp-version 1`, `--acp-version 2`, or `--acp-v2` overrides the file for a single launch. |
 | `transcript-detail-level` | Initial display for each buffer. Use `collapsed` (default), `compact`, or `expanded`. See [Change transcript detail](usage.md#change-transcript-detail). |
 | `prompt-history` | `true` (default) saves sent prompt text across launches. `false` keeps prompt recall in memory. |

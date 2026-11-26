@@ -1,7 +1,7 @@
 # ACP v2 preview
 
-[Mitten design](design.md) · [Concurrent sessions](multi-session-design.md) ·
-[Choose an ACP version](usage.md#choose-an-acp-version)
+[Technical specification](specification.md#acp-support) · [Session lifecycle](session-lifecycle.md) ·
+[Choose an ACP version](../user/usage.md#choose-an-acp-version)
 
 Mitten uses ACP v1 by default and can opt in to the draft ACP v2 protocol.
 Both versions use the same stdio transport, session manager, and terminal
@@ -31,8 +31,8 @@ The v2 envelope decoder distinguishes a notification's absent ID from
 an explicit `null`. A null-ID error is a connection diagnostic. A malformed
 response for a known pending ID fails the connection, and the owning
 session can preserve uncertain prompt delivery.
-[Negotiation and envelope decoding](../src/agent_connection.cpp),
-[Transport replacement](../src/session_manager.cpp).
+[Negotiation and envelope decoding](../../src/agent_connection.cpp),
+[Transport replacement](../../src/session_manager.cpp).
 
 ## Restore history and live state
 
@@ -63,8 +63,8 @@ unchanged. After the marker, Mitten applies the current snapshot. A
 resumed conversation can already be running or waiting for action.
 If the open fails or replay is incomplete, the staged events are
 discarded and the existing transcript stays readable.
-[Replay validation and application](../src/acp_v2.cpp),
-[Open transaction and limits](multi-session-design.md#open-and-restore-a-buffer).
+[Replay validation and application](../../src/acp_v2.cpp),
+[Open transaction and limits](session-lifecycle.md#open-and-restore-a-buffer).
 
 ## Deliver a prompt and follow foreground work
 
@@ -103,7 +103,7 @@ as busy.
 at send time as cancellation targets and continues to correlate their
 individual responses. Later submissions get independent tracking.
 The agent reports the end of foreground work in a state update.
-[Prompt, foreground, and cancellation handling](../src/acp_v2.cpp).
+[Prompt, foreground, and cancellation handling](../../src/acp_v2.cpp).
 
 ### Retry uncertain delivery
 
@@ -114,7 +114,7 @@ remote session ID, working directory, and image capability. It resends
 the original content and v2 key. An agent that has forgotten the key can
 execute the prompt again. An accepted retry can refer to an earlier
 insertion and require no new foreground work.
-[Uncertain submissions](../src/acp_v1.cpp), [Retry checks](../src/acp_v2.cpp).
+[Uncertain submissions](../../src/acp_v1.cpp), [Retry checks](../../src/acp_v2.cpp).
 
 ## Transcript and background activity
 
@@ -131,12 +131,12 @@ clear on explicit `null` where supported. Background work can remain
 visible while the foreground is idle.
 
 Stopping a particular activity requires its advertised cancel capability.
-Tools use `tool_call/cancel`, terminals use `terminal/cancel`, and subagents
-receive `session/cancel` addressed to the child session ID. A successful
-stop response settles the request. Later updates report the activity's
+Mitten tracks `tool_call/cancel` and `terminal/cancel` as requests until
+their replies arrive. Subagents receive a `session/cancel` notification
+addressed to the child session ID. Subsequent updates report the activity's
 result.
-[Activity handlers](../src/acp_v2_tools.cpp),
-[Transcript model and output limit](../src/transcript_content.cpp).
+[Activity handlers](../../src/acp_v2_tools.cpp),
+[Transcript model and output limit](../../src/transcript_content.cpp).
 
 ## Shared features and v1-only operations
 
@@ -150,13 +150,14 @@ Use ACP v1 for tool permission requests, Mitten-managed sign-in and
 sign-out, preset MCP servers, system prompts, and additional workspace
 roots. V2 session setup reports when direct agent sign-in is required
 and rejects presets that request the v1-only session options.
-[Session setup](../src/acp_v1.cpp), [Configuration requests](../src/acp_v1_turn.cpp),
-[Elicitation dispatch](../src/acp_v1_turn.cpp).
+[Session setup](../../src/acp_v1.cpp), [Configuration requests](../../src/acp_v1_turn.cpp),
+[Elicitation dispatch](../../src/acp_v1_turn.cpp).
 
 ## Verification
 
-The [ACP v2 fixtures](../tests/acp_v2_test.cpp) cover fallback, staged replay,
+The [ACP v2 fixtures](../../tests/acp_v2_test.cpp) cover fallback, staged replay,
 out-of-order submission and activity, cancellation, retries, and tool and
-terminal updates. The [multi-session PTY matrix](../tests/CMakeLists.txt)
-exercises v2 in both connection modes with mock agents. Historical live
-adapter checks are recorded in the [review history](multi-session-implementation-issues.md).
+terminal updates. The [multi-session PTY matrix](../../tests/CMakeLists.txt)
+exercises v2 in both connection modes with mock agents. See the
+[agent compatibility matrix](../user/agent-compatibility.md) for checks
+with specific adapter versions.

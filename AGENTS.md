@@ -4,8 +4,25 @@
 
 - Prefer simple, working implementations over speculative abstractions.
 - Keep the implementation focused on the requested scope. Avoid unnecessary features and dependencies.
-- Read relevant existing instructions, documentation and build definitions before making changes.
+- Read relevant existing instructions and build definitions before making changes.
 - Make reasonable implementation decisions independently. Ask only when a missing decision materially affects the outcome.
+
+## Documentation
+
+Start with the [documentation index](docs/README.md). Read the specification
+and architecture before changing application code. Consult the remaining
+technical references as needed.
+
+- [Technical specification](docs/technical/specification.md) covers current behavior, capabilities, and limits.
+- [Architecture](docs/technical/architecture.md) covers component ownership, concurrency, and invariants.
+- [Session lifecycle](docs/technical/session-lifecycle.md) details routing, replay, state transitions, and recovery.
+- [ACP v2 preview](docs/technical/acp-v2.md) details negotiation, replay, prompt delivery, and activity updates.
+- [Transcript benchmark](docs/technical/transcript-benchmark.md) records workload, measurements, and their scope.
+
+Keep the user guides and technical references aligned with the implementation.
+Update this list and the index when technical documents change location or
+scope. Treat the archive as historical context. Track outstanding work and
+proposals in [GitHub Issues](https://github.com/hideoki/mitten/issues).
 
 ## Repository layout
 
@@ -24,7 +41,6 @@
     `elicitation.*` parses forms and validates answers.
   - `line_diff.*` compares tool edits for the permission and tool detail views.
 - `tests/` contains GoogleTest sources. Register new test source files in `tests/CMakeLists.txt`.
-- `docs/` contains the [design](docs/design.md) and [usage](docs/usage.md) guides. `README.md` gives the build and launch commands.
 
 Define dependencies and application targets in the root `CMakeLists.txt`.
 `mitten_core` contains the configuration, transport, JSON-RPC, and ACP code shared by
