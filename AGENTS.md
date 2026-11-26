@@ -11,7 +11,9 @@
 
 - `src/` contains the application and its private headers. Keep each component's header beside its implementation.
   - `main.cpp` parses the command line and selects the agent command.
-    `tui.cpp` coordinates the application, transport, and ACP client.
+    `tui.cpp` runs the terminal UI and calls `SessionManager` for session operations.
+  - `session_manager.*` and `session_manager_lifecycle.cpp` coordinate connections,
+    session commands, message routing, and publications for the TUI.
   - `tui_input.cpp`, `tui_commands.cpp`, and `tui_form.cpp` handle input.
     `tui_render.cpp` and `tui_transcript.*` handle terminal views and conversation history.
   - `agent_config.*` reads and validates agent presets.

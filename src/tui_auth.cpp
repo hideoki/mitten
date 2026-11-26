@@ -47,7 +47,7 @@ void Tui::authenticate(std::string_view id) {
 
   const auto method = std::ranges::find(methods, id, &acp_v1::AuthMethod::id);
   if (method == methods.end() || method->type != "terminal" || !snapshot.can_authenticate()) {
-    auto result = manager_.command(snapshot.target(), [&](auto& session) { session.authenticate(id); });
+    auto result = manager_.authenticate(snapshot.target(), id);
     if (!result) report_auth_review(std::move(result.error()));
   } else if (!valid_terminal_method(*method)) {
     report_auth_review("The agent provided invalid terminal sign-in arguments or environment variables.");

@@ -486,21 +486,72 @@ void SessionManager::publish_changed() {
   }
 }
 
+std::expected<bool, std::string> SessionManager::submit_prompt(SessionTarget target, std::string prompt,
+                                                               std::span<const acp_v1::Content> attachments) {
+  return execute(target,
+                 [prompt = std::move(prompt), attachments](Buffer& buffer) mutable -> std::expected<bool, std::string> {
+                   return buffer.session.submit(std::move(prompt), attachments);
+                 });
+}
+
+std::expected<bool, std::string> SessionManager::retry_prompt(SessionTarget target, std::uint64_t number) {
+  return execute(target, [number](Buffer& buffer) -> std::expected<bool, std::string> {
+    return buffer.session.retry_prompt(number);
+  });
+}
+
+std::expected<void, std::string> SessionManager::cancel_turn(SessionTarget target) {
+  return execute(target, [](Buffer& buffer) -> std::expected<void, std::string> {
+    buffer.session.cancel();
+    return {};
+  });
+}
+
+std::expected<bool, std::string> SessionManager::cancel_activity(SessionTarget target,
+                                                                 const acp_v1::ActivityId& activity) {
+  return execute(target, [&activity](Buffer& buffer) -> std::expected<bool, std::string> {
+    return buffer.session.cancel_activity(activity);
+  });
+}
+
+std::expected<bool, std::string> SessionManager::set_config(SessionTarget target, std::string_view id,
+                                                            const acp_v1::ConfigValue& value) {
+  return execute(target, [id, &value](Buffer& buffer) -> std::expected<bool, std::string> {
+    return buffer.session.set_config(id, value);
+  });
+}
+
+std::expected<bool, std::string> SessionManager::list_recent_sessions(SessionTarget target) {
+  return execute(
+      target, [](Buffer& buffer) -> std::expected<bool, std::string> { return buffer.session.list_recent_sessions(); });
+}
+
+std::expected<rpc::Id, std::string> SessionManager::list_sessions(SessionTarget target, bool all,
+                                                                  const std::optional<std::string>& cursor,
+                                                                  std::string_view directory) {
+  return execute(target, [all, &cursor, directory](Buffer& buffer) {
+    return buffer.session.list_sessions(all, cursor, directory);
+  });
+}
+
+std::expected<void, std::string> SessionManager::authenticate(SessionTarget target, std::string_view method) {
+  return execute(target, [method](Buffer& buffer) -> std::expected<void, std::string> {
+    buffer.session.authenticate(method);
+    return {};
+  });
+}
+
 std::expected<SessionHandle, std::string> SessionManager::open(SessionTarget invoking, std::string cwd,
                                                                std::optional<acp_v1::SessionInfo> saved) {
   if (!invoking.handle) {
-    auto reply = dispatch([this, cwd = std::move(cwd), saved = std::move(saved)]() mutable {
+    return dispatch([this, cwd = std::move(cwd), saved = std::move(saved)]() mutable {
       return reserve_open(command_, std::move(cwd), std::move(saved));
     });
-    if (!reply) return std::unexpected(std::move(reply.error()));
-    return std::move(*reply);
   }
-  auto reply = execute(invoking, [this, cwd = std::move(cwd), saved = std::move(saved)](Buffer& buffer) mutable {
+  return execute(invoking, [this, cwd = std::move(cwd), saved = std::move(saved)](Buffer& buffer) mutable {
     const auto& command = identity(command_) == buffer.identity ? command_ : buffer.connection->command;
     return reserve_open(command, std::move(cwd), std::move(saved));
   });
-  if (!reply) return std::unexpected(std::move(reply.error()));
-  return std::move(*reply);
 }
 
 std::expected<SessionHandle, std::string> SessionManager::reserve_open(const AgentCommand& command, std::string cwd,

@@ -142,7 +142,7 @@ void Tui::retry_prompt(std::string_view argument) {
     const bool starts_turn = active_session().state() == State::Ready;
     if (error != std::errc{} || end != argument.data() + argument.size() || !number) {
       say("Use M-x retry-prompt to review the list, or M-x retry-prompt NUMBER to resend one prompt.");
-    } else if (session_command<&acp_v1::Session::retry_prompt>(number)) {
+    } else if (report_session_result(manager_.retry_prompt(active_session().target(), number))) {
       if (starts_turn) active_view().transcript.await_prompt();
       say("Retrying prompt " + std::to_string(number) + ".");
     }
@@ -252,7 +252,7 @@ void Tui::run_local_command(std::string_view command, std::string_view argument)
   } else if (command == "detach") {
     active_view().attachments.clear();
   } else if (command == "cancel") {
-    session_command<&acp_v1::Session::cancel>();
+    if (auto result = manager_.cancel_turn(active_session().target()); !result) say(std::move(result.error()));
   } else if (command == "logout") {
     if (auto result = manager_.logout(active_session().target()); !result) say(std::move(result.error()));
   } else if (command == "auth") {

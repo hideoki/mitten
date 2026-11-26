@@ -63,7 +63,7 @@ int Tui::run() {
   manager_.subscribe({});
   for (const auto& [handle, publication] : manager_.read_all()) {
     if (publication.snapshot->can_cancel()) {
-      manager_.command(publication.snapshot->target(), [](auto& session) { session.cancel(); });
+      manager_.cancel_turn(publication.snapshot->target());
     }
   }
   manager_.shutdown();
@@ -139,6 +139,12 @@ std::expected<void, std::string> Tui::answer_elicitation(FormAction action, std:
   const auto sequence = interaction.question_sequence();
   if (!sequence) return std::unexpected("This question is no longer pending.");
   return manager_.answer_elicitation(interaction.snapshot->target(), *sequence, action, std::move(values));
+}
+
+bool Tui::report_session_result(std::expected<bool, std::string> result) {
+  if (result) return *result;
+  say(std::move(result.error()));
+  return false;
 }
 
 void Tui::say(std::string text) {

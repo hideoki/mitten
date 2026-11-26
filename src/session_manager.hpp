@@ -129,13 +129,18 @@ public:
   std::shared_ptr<const SessionSnapshot> snapshot(SessionHandle handle = 0) const;
   std::expected<SessionHandle, std::string> open(SessionTarget invoking, std::string cwd,
                                                  std::optional<acp_v1::SessionInfo> saved = {});
-
-  template <class F>
-  auto command(SessionTarget target, F operation)
-      -> std::expected<std::invoke_result_t<F, acp_v1::Session&>, std::string> {
-    return execute(target,
-                   [operation = std::move(operation)](Buffer& buffer) mutable { return operation(buffer.session); });
-  }
+  std::expected<bool, std::string> submit_prompt(SessionTarget target, std::string prompt,
+                                                 std::span<const acp_v1::Content> attachments = {});
+  std::expected<bool, std::string> retry_prompt(SessionTarget target, std::uint64_t number);
+  std::expected<void, std::string> cancel_turn(SessionTarget target);
+  std::expected<bool, std::string> cancel_activity(SessionTarget target, const acp_v1::ActivityId& activity);
+  std::expected<bool, std::string> set_config(SessionTarget target, std::string_view id,
+                                              const acp_v1::ConfigValue& value);
+  std::expected<bool, std::string> list_recent_sessions(SessionTarget target);
+  std::expected<rpc::Id, std::string> list_sessions(SessionTarget target, bool all,
+                                                    const std::optional<std::string>& cursor = {},
+                                                    std::string_view directory = {});
+  std::expected<void, std::string> authenticate(SessionTarget target, std::string_view method);
 
   enum class RestartMode { Reopen, NewSession };
 
@@ -215,10 +220,9 @@ private:
 
   template <class F>
   auto execute(SessionTarget target, F operation, TransitionAccess access = TransitionAccess::None)
-      -> std::expected<std::invoke_result_t<F, Buffer&>, std::string> {
-    using Result = std::invoke_result_t<F, Buffer&>;
-    using Reply = std::expected<Result, std::string>;
-    auto reply = dispatch([this, target, operation = std::move(operation), access]() mutable -> Reply {
+      -> std::invoke_result_t<F, Buffer&> {
+    using Reply = std::invoke_result_t<F, Buffer&>;
+    return dispatch([this, target, operation = std::move(operation), access]() mutable -> Reply {
       auto entry = buffers_.find(target.handle);
       if (entry == buffers_.end() || target != entry->second.target) {
         return std::unexpected("The session connection changed.");
@@ -231,26 +235,15 @@ private:
           !(restart_busy && transition->kind == TransitionKind::Logout)) {
         return std::unexpected("The agent connection is changing.");
       }
-      auto& buffer = entry->second;
-      if constexpr (std::is_void_v<Result>) {
-        operation(buffer);
-        command_applied(target.handle);
-        return {};
-      } else {
-        auto result = operation(buffer);
-        command_applied(target.handle);
-        return result;
-      }
+      auto result = operation(entry->second);
+      command_applied(target.handle);
+      return result;
     });
-    if (!reply) return std::unexpected(std::move(reply.error()));
-    return std::move(*reply);
   }
 
   template <class F>
-  auto dispatch(F operation) -> std::expected<std::invoke_result_t<F>, std::string> {
-    using Reply = std::expected<std::invoke_result_t<F>, std::string>;
-    auto task = std::make_shared<std::packaged_task<Reply()>>(
-        [operation = std::move(operation)]() mutable -> Reply { return operation(); });
+  auto dispatch(F operation) -> std::invoke_result_t<F> {
+    auto task = std::make_shared<std::packaged_task<std::invoke_result_t<F>()>>(std::move(operation));
     auto future = task->get_future();
     if (!post([task = std::move(task)] { (*task)(); })) {
       return std::unexpected("The session manager is shutting down.");

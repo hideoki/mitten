@@ -309,6 +309,13 @@ elicitation ID.
 
 ## TUI architecture
 
+- **Commands.** The TUI calls named `SessionManager` operations with a
+  buffer target. The executor checks the target and any in-progress
+  connection transition before invoking the session. It then updates
+  routes and publishes the updated buffer state. Callers receive
+  a single result for dispatch and the requested operation.
+  [Manager API](../src/session_manager.hpp),
+  [Command completion](../src/session_manager.cpp).
 - **Publication.** The executor publishes immutable, revisioned
   `SessionSnapshot` values alongside ordered transcript events and
   one-shot results. Publications are per buffer. Repaint notifications
@@ -362,17 +369,33 @@ elicitation ID.
 [Lifecycle and ownership](../src/session_manager_lifecycle.cpp),
 [Invariants and regression coverage](multi-session-design.md#invariants-and-regression-coverage).
 
+## Component boundary review
+
+The post-multi-session review identified three opportunities. The first
+change introduced named commands at the TUI boundary.
+[GitHub issue #12](https://github.com/hideoki/mitten/issues/12).
+
+| Finding | Simplification opportunity |
+| --- | --- |
+| The TUI submitted callbacks that invoked mutable `Session` methods. Catalog callers also unwrapped separate dispatch and operation results. | Give `SessionManager` named commands with one result per call. Keep target and transition checks, route updates, and publication on the executor. Keep ACP behavior in `Session`. [Manager API](../src/session_manager.hpp), [Catalog query](../src/tui_catalog.cpp). |
+| A manager buffer caches its connection generation in its target. Fallback, reopen, and terminal sign-in update that copy. | Derive the target from the stable buffer handle and current connection. Keep the generation in published snapshots so commands from an older view can still be rejected. [Manager records](../src/session_manager.hpp), [Fallback](../src/session_manager.cpp), [Rebinding and sign-in](../src/session_manager_lifecycle.cpp). |
+| A prompt draft and cursor move between the TUI's active input and per-buffer storage. Closing a buffer or applying an editor result must select the right storage. | Give each buffer a single draft and cursor and bind the prompt input to them. Cover cursor restoration, draft discard, and editor handoff across buffer switches. [Buffer selection](../src/tui_sessions.cpp), [Editor](../src/tui_commands.cpp). |
+
+The executor's route indexes record which IDs it has installed for each
+buffer. They let it remove old routes after the session changes. The
+immutable snapshots give the TUI a stable view while the executor
+continues to process messages.
+[Route maintenance and publication](../src/session_manager.cpp).
+
 ## Known limitations and technical debt
 
 ### Confirmed observations
 
-- **The TUI depends on protocol types.** The manager exposes a generic
-  command interface that invokes `acp_v1::Session` methods, and snapshots
-  and events expose types from the same namespace. The session implements
-  both versions and shares several handlers. Changes to session state
-  can therefore touch version-specific code, snapshot construction, and
-  TUI dispatch together. [Manager API](../src/session_manager.hpp),
-  [TUI command adapter](../src/tui_app.hpp), [Session](../src/acp_v1.hpp).
+- **The TUI depends on ACP data types.** Snapshots and events expose
+  types from the `acp_v1` namespace for both protocol versions. Changes
+  to session state used by the TUI can still affect session handlers,
+  snapshot construction, and rendering. [Snapshot types](../src/session_manager.hpp),
+  [Session](../src/acp_v1.hpp), [Rendering](../src/tui_render.cpp).
 - **Executor stalls cross connection boundaries.** Dedicated children
   isolate process failure, while all connections still share one
   executor. Worker joins and synchronous filesystem work on that

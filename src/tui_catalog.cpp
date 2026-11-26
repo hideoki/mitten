@@ -119,13 +119,12 @@ bool Tui::query_catalog(const std::optional<std::string>& cursor) {
   auto& browser = *session_browser_;
   const auto& filter = *catalog_filter_;
   const bool all = buffer_picker_ || filter.all;
-  const auto result = manager_.command(
-      browser.target, [&](acp_v1::Session& session) { return session.list_sessions(all, cursor, filter.cwd); });
-  if (!result || !*result) {
-    browser.error = result ? result->error() : result.error();
+  auto result = manager_.list_sessions(browser.target, all, cursor, filter.cwd);
+  if (!result) {
+    browser.error = std::move(result.error());
     return false;
   }
-  browser.query = **result;
+  browser.query = std::move(*result);
   browser.request_cursor = cursor;
   browser.error.clear();
   return true;

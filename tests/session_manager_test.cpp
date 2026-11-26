@@ -11,6 +11,7 @@ namespace {
 
 using namespace std::chrono_literals;
 using acp_v1::Message;
+using acp_v1::TranscriptContent;
 using RestartMode = SessionManager::RestartMode;
 using State = acp_v1::Session::State;
 
@@ -31,6 +32,12 @@ std::shared_ptr<const SessionSnapshot> wait_for_snapshot(const SessionManager& m
     std::this_thread::sleep_for(5ms);
   } while (std::chrono::steady_clock::now() < deadline);
   return {};
+}
+
+void read_transcript(TranscriptContent& transcript, SessionManager& manager, SessionHandle handle) {
+  auto publication = manager.read(handle);
+  if (publication.reset_transcript) transcript = {};
+  for (auto& event : publication.events) transcript.add(std::move(event));
 }
 
 TEST(SessionManager, TimesOutInitializationAndSessionLoad) {
@@ -95,7 +102,7 @@ TEST(SessionManager, RetriesATimedOutListAndIgnoresItsLateResponse) {
   manager.start(false);
   const auto ready = wait_for_snapshot(manager, [](const auto& s) { return s.state() == State::Ready; });
   ASSERT_TRUE(ready);
-  const auto query = [&] { return manager.command(ready->target(), [](auto& session) { return session.list_sessions(true); }); };
+  const auto query = [&] { return manager.list_sessions(ready->target(), true); };
   const auto reply = [&]() -> std::optional<acp_v1::CatalogReply> {
     const auto deadline = std::chrono::steady_clock::now() + 3s;
     do {
@@ -107,18 +114,18 @@ TEST(SessionManager, RetriesATimedOutListAndIgnoresItsLateResponse) {
   };
 
   const auto first = query();
-  ASSERT_TRUE(first && *first);
+  ASSERT_TRUE(first);
   const auto expired = reply();
   ASSERT_TRUE(expired);
-  EXPECT_EQ(expired->query, **first);
+  EXPECT_EQ(expired->query, *first);
   ASSERT_FALSE(expired->result);
   EXPECT_TRUE(expired->result.error().contains("No response to session/list"));
 
   const auto second = query();
-  ASSERT_TRUE(second && *second);
+  ASSERT_TRUE(second);
   const auto current = reply();
   ASSERT_TRUE(current && current->result);
-  EXPECT_EQ(current->query, **second);
+  EXPECT_EQ(current->query, *second);
   ASSERT_EQ(current->result->sessions.size(), 1u);
   EXPECT_EQ(current->result->sessions.front().session_id, "current");
   EXPECT_EQ(manager.snapshot()->target(), ready->target());
@@ -151,10 +158,10 @@ TEST(SessionManager, ReportsStalledCancellationAndAcceptsLateCompletionInBothVer
     manager.start(false);
     const auto ready = wait_for_snapshot(manager, [](const auto& s) { return s.state() == State::Ready; });
     ASSERT_TRUE(ready);
-    ASSERT_TRUE(manager.command(ready->target(), [](auto& s) { return s.submit("Long prompt"); }).value_or(false));
+    ASSERT_TRUE(manager.submit_prompt(ready->target(), "Long prompt").value_or(false));
     std::this_thread::sleep_for(300ms);
     ASSERT_EQ(manager.snapshot()->state(), State::Running);
-    ASSERT_TRUE(manager.command(ready->target(), [](auto& s) { s.cancel(); }));
+    ASSERT_TRUE(manager.cancel_turn(ready->target()));
     const auto stalled = wait_for_snapshot(manager, [](const auto& s) { return s.cancel_timed_out(); });
     ASSERT_TRUE(stalled);
     EXPECT_EQ(stalled->state(), State::Cancelling);
@@ -185,7 +192,7 @@ TEST(SessionManager, ProcessesCompletionAndQuestionWhileSubscriberIsPausedAndDra
   manager.subscribe({});
   const auto before = wakes.load();
 
-  const auto submitted = manager.command(ready->target(), [](auto& session) { return session.submit("Input"); });
+  const auto submitted = manager.submit_prompt(ready->target(), "Input");
   ASSERT_TRUE(submitted && *submitted);
   const auto paused = wait_for_snapshot(manager, [](const auto& s) { return s.state() == State::Ready && s.form(); });
   ASSERT_TRUE(paused);
@@ -205,9 +212,8 @@ TEST(SessionManager, ProcessesCompletionAndQuestionWhileSubscriberIsPausedAndDra
   EXPECT_EQ(std::get<Message>(resumed.events[1]).text, "While paused");
   EXPECT_TRUE(manager.read().events.empty());
 
-  const auto answer =
-      manager.command(paused->target(), [](auto& session) { return session.answer_form(acp_v1::FormAction::Accept); });
-  ASSERT_TRUE(answer && *answer);
+  ASSERT_TRUE(
+      manager.answer_elicitation(paused->target(), *question, acp_v1::FormAction::Accept, acp_v1::FormValues{}));
   const auto failed = wait_for_snapshot(manager, [](const auto& s) { return s.state() == State::Failed; });
   ASSERT_TRUE(failed);
   const auto final = manager.read();
@@ -226,9 +232,19 @@ TEST(SessionManager, DetachesSubscriberAndRejectsCommandsAfterShutdown) {
   const auto ready = wait_for_snapshot(manager, [](const auto& s) { return s.state() == State::Ready; });
   ASSERT_TRUE(ready);
   EXPECT_EQ(wakes.load(), 1);
+  const auto unsupported = manager.list_sessions(ready->target(), true);
+  ASSERT_FALSE(unsupported);
+  EXPECT_EQ(unsupported.error(), "This agent does not support listing sessions.");
+  ASSERT_TRUE(manager.begin_terminal_auth(ready->target()));
+  const auto transitioning = manager.list_sessions(ready->target(), true);
+  ASSERT_FALSE(transitioning);
+  EXPECT_EQ(transitioning.error(), "The agent connection is changing.");
+  ASSERT_TRUE(manager.finish_terminal_auth(ready->target(), false));
   manager.shutdown();
   EXPECT_EQ(wakes.load(), 1);
-  EXPECT_FALSE(manager.command(ready->target(), [](auto& session) { session.cancel(); }));
+  const auto stopped = manager.list_sessions(ready->target(), true);
+  ASSERT_FALSE(stopped);
+  EXPECT_EQ(stopped.error(), "The session manager is shutting down.");
 }
 
 TEST(SessionManager, RoutesConcurrentTurnsAndRequestsOnOneConnection) {
@@ -269,19 +285,18 @@ TEST(SessionManager, RoutesConcurrentTurnsAndRequestsOnOneConnection) {
   manager.start(false);
   const auto a = wait_for_snapshot(manager, [](const auto& snapshot) { return snapshot.state() == State::Ready; });
   ASSERT_TRUE(a);
-  ASSERT_TRUE(manager.command(a->target(), [](auto& session) { return session.submit("Prompt A"); }).value_or(false));
+  ASSERT_TRUE(manager.submit_prompt(a->target(), "Prompt A").value_or(false));
   const auto b_handle = manager.open(a->target(), "/workspace two");
   ASSERT_TRUE(b_handle);
   ASSERT_NE(*b_handle, a->target().handle);
   const auto opening = wait_for_snapshot(manager, [](const auto& snapshot) { return snapshot.form(); }, *b_handle);
-  ASSERT_TRUE(opening);
+  ASSERT_TRUE(opening && opening->elicitation_sequence());
   EXPECT_EQ(opening->state(), State::CreatingSession);
   EXPECT_EQ(opening->form()->message, "Open B?");
   EXPECT_EQ(opening->target().generation, a->target().generation);
   EXPECT_TRUE(manager.read(*b_handle).events.empty());
-  ASSERT_TRUE(
-      manager.command(opening->target(), [](auto& session) { return session.answer_form(acp_v1::FormAction::Accept); })
-          .value());
+  ASSERT_TRUE(manager.answer_elicitation(opening->target(), *opening->elicitation_sequence(),
+                                         acp_v1::FormAction::Accept, acp_v1::FormValues{}));
 
   const auto b =
       wait_for_snapshot(manager, [](const auto& snapshot) { return snapshot.state() == State::Ready; }, *b_handle);
@@ -291,26 +306,25 @@ TEST(SessionManager, RoutesConcurrentTurnsAndRequestsOnOneConnection) {
   ASSERT_EQ(b->config_options().size(), 1u);
   EXPECT_EQ(b->config_options()[0].current, acp_v1::ConfigValue{false});
   EXPECT_EQ(b->cwd(), "/workspace two");
-  ASSERT_TRUE(manager.command(b->target(), [](auto& session) { return session.submit("Prompt B"); }).value_or(false));
+  ASSERT_TRUE(manager.submit_prompt(b->target(), "Prompt B").value_or(false));
 
   const auto question = wait_for_snapshot(manager, [](const auto& snapshot) { return snapshot.permission(); });
-  ASSERT_TRUE(question);
+  ASSERT_TRUE(question && question->permission_sequence());
   EXPECT_EQ(question->state(), State::Running);
   EXPECT_EQ(question->permission()->tool_call.title, "A activity");
   EXPECT_EQ(manager.snapshot(*b_handle)->state(), State::Running);
   EXPECT_EQ(manager.snapshot(*b_handle)->permission(), nullptr);
-  ASSERT_TRUE(manager.command(a->target(), [](auto& session) { session.choose_permission(0); }));
+  ASSERT_TRUE(manager.choose_permission(question->target(), *question->permission_sequence(), 0));
   const auto completed =
       wait_for_snapshot(manager, [](const auto& snapshot) { return snapshot.status() == "Ready · max_turn_requests"; });
   ASSERT_TRUE(completed);
   ASSERT_TRUE(wait_for_snapshot(manager, [](const auto& snapshot) { return snapshot.state() == State::Ready; },
                                 *b_handle));
 
-  const auto transcript = [&](const auto& target) {
-    return manager.command(target, [](auto& session) { return session.transcript(); }).value();
-  };
-  const auto a_content = transcript(a->target());
-  const auto b_content = transcript(b->target());
+  TranscriptContent a_content;
+  TranscriptContent b_content;
+  read_transcript(a_content, manager, a->target().handle);
+  read_transcript(b_content, manager, *b_handle);
   const acp_v1::ActivityId activity{acp_v1::ActivityKind::Tool, "shared"};
   ASSERT_TRUE(a_content.tool(activity));
   ASSERT_TRUE(b_content.tool(activity));
@@ -346,19 +360,18 @@ TEST(SessionManager, CoalescesLoadsAndPreservesTheRunningSessionWhenLoadFails) {
   const auto a = wait_for_snapshot(manager, [](const auto& snapshot) { return snapshot.state() == State::Ready; });
   ASSERT_TRUE(a);
   EXPECT_EQ(manager.open(a->target(), "/other", acp_v1::SessionInfo{"a", "/other", {}, {}}), a->target().handle);
-  ASSERT_TRUE(manager.command(a->target(), [](auto& session) { return session.submit("Prompt A"); }).value_or(false));
+  ASSERT_TRUE(manager.submit_prompt(a->target(), "Prompt A").value_or(false));
 
   const acp_v1::SessionInfo saved{"b", "/workspace other", "Saved B", {}};
   const auto b = manager.open(a->target(), saved.cwd, saved);
   ASSERT_TRUE(b);
   const auto loading = wait_for_snapshot(manager, [](const auto& snapshot) { return snapshot.form(); }, *b);
-  ASSERT_TRUE(loading);
+  ASSERT_TRUE(loading && loading->elicitation_sequence());
   EXPECT_EQ(loading->state(), State::LoadingSession);
   EXPECT_EQ(manager.open(a->target(), saved.cwd, saved), b);
   EXPECT_TRUE(manager.read(*b).events.empty());
-  ASSERT_TRUE(
-      manager.command(loading->target(), [](auto& session) { return session.answer_form(acp_v1::FormAction::Accept); })
-          .value());
+  ASSERT_TRUE(manager.answer_elicitation(loading->target(), *loading->elicitation_sequence(),
+                                         acp_v1::FormAction::Accept, acp_v1::FormValues{}));
   ASSERT_TRUE(wait_for_snapshot(manager, [](const auto& snapshot) { return snapshot.state() == State::Failed; }, *b));
   const auto rejected = manager.read(*b);
   EXPECT_TRUE(rejected.snapshot->session_id().empty());
@@ -408,7 +421,7 @@ TEST(SessionManager, AbandonsOverflowingReplayWithoutAdoptingALateResponse) {
   EXPECT_NE(std::get<Message>(rejected.events[0]).text.find("buffer limit"), std::string::npos);
   ASSERT_TRUE(manager.close(rejected.snapshot->target()));
   EXPECT_FALSE(manager.snapshot(*b));
-  ASSERT_TRUE(manager.command(a->target(), [](auto& session) { return session.submit("Release"); }).value_or(false));
+  ASSERT_TRUE(manager.submit_prompt(a->target(), "Release").value_or(false));
   ASSERT_TRUE(wait_for_snapshot(manager, [](const auto& snapshot) { return snapshot.state() == State::Ready; }, *c));
   EXPECT_EQ(manager.snapshot()->session_id(), "a");
   EXPECT_EQ(manager.snapshot(*c)->session_id(), "c");
@@ -492,11 +505,11 @@ TEST(SessionManager, SettlesLaterOpensAfterAManualReopenExceedsTheReplayLimit) {
     ASSERT_FALSE(stale);
     EXPECT_EQ(stale.error(), "This permission request is no longer pending.");
 
-    const auto history = manager.command(failed->target(), [](const auto& s) { return s.transcript(); });
-    ASSERT_TRUE(history);
-    ASSERT_FALSE(history->entries().empty());
-    EXPECT_EQ(std::get<Message>(history->entries().front()).text, "Retained history B");
-    EXPECT_EQ(std::get<Message>(history->entries().back()).text,
+    TranscriptContent history;
+    read_transcript(history, manager, *b);
+    ASSERT_FALSE(history.entries().empty());
+    EXPECT_EQ(std::get<Message>(history.entries().front()).text, "Retained history B");
+    EXPECT_EQ(std::get<Message>(history.entries().back()).text,
               "Session updates exceeded the buffer limit before the agent confirmed the session.");
     if (queue_before_overflow) {
       ASSERT_TRUE(manager.close(failed->target()));
@@ -504,7 +517,7 @@ TEST(SessionManager, SettlesLaterOpensAfterAManualReopenExceedsTheReplayLimit) {
     }
     if (!queue_before_overflow) queue_c();
     ASSERT_NE(c, 0u);
-    ASSERT_TRUE(manager.command(restored->target(), [](auto& s) { return s.submit("Release"); }).value_or(false));
+    ASSERT_TRUE(manager.submit_prompt(restored->target(), "Release").value_or(false));
     const auto opened = wait_for_snapshot(manager, ready, c);
     ASSERT_TRUE(opened);
     EXPECT_EQ(opened->session_id(), "c");
@@ -690,7 +703,7 @@ TEST(SessionManager, ReservesDedicatedLoadsThroughInitializationAuthenticationAn
         wait_for_snapshot(manager, [](const auto& s) { return s.state() == State::AuthenticationRequired; }, handle);
     ASSERT_TRUE(auth);
     EXPECT_EQ(open_saved(), handle);
-    ASSERT_TRUE(manager.command(auth->target(), [](auto& s) { s.authenticate("login"); }));
+    ASSERT_TRUE(manager.authenticate(auth->target(), "login"));
     const auto loading = wait_for_snapshot(manager, asking, handle);
     ASSERT_TRUE(loading && loading->elicitation_sequence());
     EXPECT_EQ(loading->form()->message, "Load?");
@@ -760,7 +773,7 @@ TEST(SessionManager, OpensV2ReplayWithItsRunningForegroundAndRoutesAQuestion) {
   const auto b = manager.open(a->target(), "/workspace", acp_v1::SessionInfo{"b", "/workspace", {}, {}});
   ASSERT_TRUE(b);
   const auto live = wait_for_snapshot(manager, [](const auto& snapshot) { return snapshot.form(); }, *b);
-  ASSERT_TRUE(live);
+  ASSERT_TRUE(live && live->elicitation_sequence());
   EXPECT_EQ(live->state(), State::Running);
   EXPECT_EQ(live->form()->message, "Continue?");
   EXPECT_EQ(manager.snapshot()->state(), State::Ready);
@@ -768,9 +781,8 @@ TEST(SessionManager, OpensV2ReplayWithItsRunningForegroundAndRoutesAQuestion) {
   const auto resumed = manager.read(*b);
   ASSERT_EQ(resumed.events.size(), 1u);
   EXPECT_EQ(std::get<Message>(resumed.events[0]).text, "History B");
-  ASSERT_TRUE(
-      manager.command(live->target(), [](auto& session) { return session.answer_form(acp_v1::FormAction::Accept); })
-          .value());
+  ASSERT_TRUE(manager.answer_elicitation(live->target(), *live->elicitation_sequence(), acp_v1::FormAction::Accept,
+                                         acp_v1::FormValues{}));
   ASSERT_TRUE(wait_for_snapshot(manager, [](const auto& snapshot) { return snapshot.state() == State::Ready; }, *b));
 }
 
@@ -912,7 +924,7 @@ TEST(SessionManager, BlocksDisruptiveActionsOnAWhileBIsBusyAndReopensOnlyAAfterR
   ASSERT_TRUE(b);
   EXPECT_FALSE(manager.restart(a->target(), AgentCommand{}, RestartMode::Reopen, false));
   EXPECT_EQ(manager.snapshot()->target(), a->target());
-  ASSERT_TRUE(manager.command(b->target(), [](auto& session) { return session.submit("B prompt"); }).value_or(false));
+  ASSERT_TRUE(manager.submit_prompt(b->target(), "B prompt").value_or(false));
   auto question =
       wait_for_snapshot(manager, [](const auto& s) { return s.state() == State::Running && s.form(); }, *b_handle);
   ASSERT_TRUE(question && question->elicitation_sequence());
@@ -934,23 +946,25 @@ TEST(SessionManager, BlocksDisruptiveActionsOnAWhileBIsBusyAndReopensOnlyAAfterR
   const auto reopened_a = wait_for_snapshot(manager, ready);
   ASSERT_TRUE(reopened_a);
   EXPECT_NE(reopened_a->target().generation, a->target().generation);
-  EXPECT_FALSE(manager.command(a->target(), [](auto& session) { session.cancel(); }));
+  const auto stale = manager.cancel_turn(a->target());
+  ASSERT_FALSE(stale);
+  EXPECT_EQ(stale.error(), "The session connection changed.");
   auto detached_b = manager.snapshot(*b_handle);
   ASSERT_TRUE(detached_b);
   EXPECT_EQ(detached_b->state(), State::Failed);
   EXPECT_EQ(detached_b->session_id(), "b");
   EXPECT_EQ(detached_b->cwd(), "/workspace/b");
-  const auto transcript = manager.command(detached_b->target(), [](auto& s) { return s.transcript(); });
-  ASSERT_TRUE(transcript);
-  ASSERT_EQ(transcript->entries().size(), 3u);
-  EXPECT_EQ(std::get<Message>(transcript->entries()[1]).text, "Local history B");
+  TranscriptContent transcript;
+  read_transcript(transcript, manager, *b_handle);
+  ASSERT_EQ(transcript.entries().size(), 3u);
+  EXPECT_EQ(std::get<Message>(transcript.entries()[1]).text, "Local history B");
   ASSERT_TRUE(manager.reopen(detached_b->target()));
   const auto reopened_b = wait_for_snapshot(manager, ready, *b_handle);
   ASSERT_TRUE(reopened_b);
   EXPECT_EQ(reopened_b->target().generation, reopened_a->target().generation);
-  const auto retained = manager.command(reopened_b->target(), [](auto& s) { return s.transcript(); });
-  ASSERT_TRUE(retained);
-  EXPECT_EQ(retained->entries().size(), transcript->entries().size());
+  read_transcript(transcript, manager, *b_handle);
+  ASSERT_EQ(transcript.entries().size(), 3u);
+  EXPECT_EQ(std::get<Message>(transcript.entries()[1]).text, "Local history B");
 }
 
 TEST(SessionManager, ClosingAQueuedManualReopenCancelsItsReservation) {
@@ -1068,7 +1082,7 @@ TEST(SessionManager, RejectsRestartWhileAnotherGenerationOwnsTheSavedSession) {
       ASSERT_TRUE(wait_for_snapshot(manager, ready, *owner));
     }
   }
-  ASSERT_TRUE(manager.command(opening->target(), [](auto& s) { return s.submit("Still usable"); }).value_or(false));
+  ASSERT_TRUE(manager.submit_prompt(opening->target(), "Still usable").value_or(false));
   ASSERT_TRUE(wait_for_snapshot(manager, ready, *owner));
 }
 
@@ -1082,8 +1096,7 @@ TEST(SessionManager, PreservesAnUncertainV1SubmissionUntilAnExplicitRetry) {
   const auto ready = [](const SessionSnapshot& s) { return s.state() == State::Ready; };
   const auto started = wait_for_snapshot(manager, ready);
   ASSERT_TRUE(started);
-  ASSERT_TRUE(manager.command(started->target(), [](auto& session) { return session.submit("Uncertain input"); })
-                  .value_or(false));
+  ASSERT_TRUE(manager.submit_prompt(started->target(), "Uncertain input").value_or(false));
   const auto failed = wait_for_snapshot(manager, [](const auto& s) { return s.state() == State::Failed; });
   ASSERT_TRUE(failed);
   ASSERT_EQ(failed->unanswered_prompts().size(), 1u);
@@ -1108,8 +1121,7 @@ TEST(SessionManager, PreservesAnUncertainV1SubmissionUntilAnExplicitRetry) {
   ASSERT_EQ(reopened->unanswered_prompts().size(), 1u);
   EXPECT_EQ(reopened->unanswered_prompts()[0].number, pending);
   EXPECT_EQ(reopened->status(), "Ready");
-  ASSERT_TRUE(
-      manager.command(reopened->target(), [pending](auto& s) { return s.retry_prompt(pending); }).value_or(false));
+  ASSERT_TRUE(manager.retry_prompt(reopened->target(), pending).value_or(false));
   ASSERT_TRUE(wait_for_snapshot(manager, [](const auto& s) { return s.status() == "Ready · max_turn_requests"; }));
   EXPECT_TRUE(manager.snapshot()->unanswered_prompts().empty());
 }

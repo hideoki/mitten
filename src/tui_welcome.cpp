@@ -48,7 +48,7 @@ void Tui::update_welcome(std::optional<std::vector<acp_v1::SessionInfo>> session
   }
   if (!active_view().welcome->requested && active_session().state() == State::Ready) {
     active_view().welcome->requested = true;
-    session_command<&acp_v1::Session::list_recent_sessions>();
+    report_session_result(manager_.list_recent_sessions(active_session().target()));
   }
   if (!sessions) return;
 

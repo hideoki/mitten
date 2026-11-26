@@ -67,7 +67,8 @@ void Tui::submit() {
   const bool empty_prompt = draft_.find_first_not_of(" \r\n\t") == std::string::npos;
   const bool starts_turn = active_session().state() == State::Ready;
   if ((empty_prompt && active_view().attachments.empty()) ||
-      !session_command<&acp_v1::Session::submit>(empty_prompt ? "" : draft_, active_view().attachments)) {
+      !report_session_result(
+          manager_.submit_prompt(active_session().target(), empty_prompt ? "" : draft_, active_view().attachments))) {
     return;
   }
   active_view().prompt_history.submitted(empty_prompt ? std::string_view{} : std::string_view(draft_));
@@ -205,7 +206,8 @@ void Tui::handle_config(const Event& event) {
     const auto& option = browser.options[browser.selected];
     browser.choice = move_selection(event, *browser.choice, static_cast<int>(option.choices.size()), page);
     if (event == Event::Return) {
-      session_command<&acp_v1::Session::set_config>(option.id, option.choices[*browser.choice].value);
+      report_session_result(
+          manager_.set_config(active_session().target(), option.id, option.choices[*browser.choice].value));
       browser.choice.reset();
       browser.direct = false;
     }
@@ -245,7 +247,7 @@ void Tui::handle_agent_setting_shortcut(bool cycle_mode) {
   const auto& choices = option->choices;
   const auto current = std::ranges::find(choices, option->current, &acp_v1::ConfigChoice::value);
   const auto next = current == choices.end() || current + 1 == choices.end() ? choices.begin() : current + 1;
-  session_command<&acp_v1::Session::set_config>(option->id, next->value);
+  report_session_result(manager_.set_config(active_session().target(), option->id, next->value));
 }
 
 void Tui::handle_tools(const Event& event, int scroll) {
@@ -263,7 +265,7 @@ void Tui::handle_tools(const Event& event, int scroll) {
     if (target &&
         (!browser.background_only ||
          (active_session().background() && std::ranges::contains(*active_session().background(), *target))) &&
-        session_command<&acp_v1::Session::cancel_activity>(*target)) {
+        report_session_result(manager_.cancel_activity(active_session().target(), *target))) {
       binding_notice_ = "Stop requested";
     }
     return;

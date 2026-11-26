@@ -258,17 +258,7 @@ private:
   InteractionView* interaction_view();
   std::vector<const acp_v1::AuthMethod*> catalog_auth_methods() const;
 
-  template <auto Method, class... Args>
-  auto session_command(Args&&... args) {
-    auto result = manager_.command(active_session().target(), [&](acp_v1::Session& session) {
-      return std::invoke(Method, session, std::forward<Args>(args)...);
-    });
-    if (!result) say(result.error());
-    if constexpr (std::is_same_v<typename decltype(result)::value_type, bool>) {
-      return result.value_or(false);
-    }
-  }
-
+  bool report_session_result(std::expected<bool, std::string> result);
   void choose_permission(std::size_t index);
   std::expected<void, std::string> answer_elicitation(FormAction action, std::optional<acp_v1::FormValues> values);
   void restart_agent(std::string_view argument);

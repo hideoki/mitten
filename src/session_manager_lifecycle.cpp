@@ -79,7 +79,7 @@ void SessionManager::remove_buffer(SessionHandle handle) {
 }
 
 std::expected<void, std::string> SessionManager::close(SessionTarget target) {
-  auto reply = execute(target, [this](Buffer& buffer) -> std::expected<void, std::string> {
+  return execute(target, [this](Buffer& buffer) -> std::expected<void, std::string> {
     if (buffer.session.has_pending_work()) return std::unexpected("Wait until this session is idle to close it.");
     if (!buffer.remote_id.empty() && buffer.connection->active && buffer.session.can_close_remotely() &&
         buffer.session.state() == State::Ready) {
@@ -90,12 +90,10 @@ std::expected<void, std::string> SessionManager::close(SessionTarget target) {
     }
     return {};
   });
-  if (!reply) return std::unexpected(std::move(reply.error()));
-  return std::move(*reply);
 }
 
 std::expected<bool, std::string> SessionManager::delete_history(SessionTarget target, std::string id) {
-  auto reply = execute(target, [this, id = std::move(id)](Buffer& buffer) -> std::expected<bool, std::string> {
+  return execute(target, [this, id = std::move(id)](Buffer& buffer) -> std::expected<bool, std::string> {
     for (const auto& [handle, candidate] : buffers_) {
       const auto* reserved = candidate.session.reserved_session();
       if (candidate.identity == buffer.identity &&
@@ -113,8 +111,6 @@ std::expected<bool, std::string> SessionManager::delete_history(SessionTarget ta
     }
     return buffer.session.delete_session(id);
   });
-  if (!reply) return std::unexpected(std::move(reply.error()));
-  return std::move(*reply);
 }
 
 void SessionManager::bind_buffer(Buffer& buffer, std::shared_ptr<Connection> connection) {
@@ -129,7 +125,8 @@ std::expected<SessionHandle, std::string> SessionManager::restart(SessionTarget 
                                                                   RestartMode mode, bool terminal_auth, bool force) {
   if (command.argv.empty() || command.argv.front().empty()) return std::unexpected("The agent command is empty.");
   if (!target.handle) {
-    return dispatch([this, command = std::move(command), terminal_auth]() mutable {
+    return dispatch([this, command = std::move(command),
+                     terminal_auth]() mutable -> std::expected<SessionHandle, std::string> {
       if (const auto previous = find_shared_connection(identity(command_));
           previous &&
           std::ranges::none_of(buffers_, [&](const auto& entry) { return entry.second.connection == previous; })) {
@@ -140,7 +137,7 @@ std::expected<SessionHandle, std::string> SessionManager::restart(SessionTarget 
       return open_on_new_connection(command_, startup_cwd_);
     });
   }
-  auto reply = execute(
+  return execute(
       target,
       [this, command = std::move(command), mode, force,
        terminal_auth](Buffer& buffer) mutable -> std::expected<SessionHandle, std::string> {
@@ -189,12 +186,10 @@ std::expected<SessionHandle, std::string> SessionManager::restart(SessionTarget 
         return handle;
       },
       force ? TransitionAccess::ForceRestart : TransitionAccess::RestartStopped);
-  if (!reply) return std::unexpected(std::move(reply.error()));
-  return std::move(*reply);
 }
 
 std::expected<void, std::string> SessionManager::reopen(SessionTarget target, bool terminal_auth) {
-  auto reply = execute(target, [this, terminal_auth](Buffer& buffer) -> std::expected<void, std::string> {
+  return execute(target, [this, terminal_auth](Buffer& buffer) -> std::expected<void, std::string> {
     if (buffer.session.state() != State::Failed || buffer.session.session_id().empty()) {
       return std::unexpected("This buffer has no disconnected saved session to reopen.");
     }
@@ -224,20 +219,18 @@ std::expected<void, std::string> SessionManager::reopen(SessionTarget target, bo
     }
     return {};
   });
-  if (!reply) return std::unexpected(std::move(reply.error()));
-  return std::move(*reply);
 }
 
 std::expected<AgentCommand, std::string> SessionManager::connection_command(SessionTarget target) {
-  return dispatch([this, target]() -> AgentCommand {
+  return dispatch([this, target]() -> std::expected<AgentCommand, std::string> {
     const auto found = buffers_.find(target.handle);
-    if (found == buffers_.end() || found->second.target != target) return {};
+    if (found == buffers_.end() || found->second.target != target) return AgentCommand{};
     return found->second.connection->command;
   });
 }
 
 std::expected<SessionTarget, std::string> SessionManager::open_catalog(SessionTarget invoking, std::string cwd) {
-  auto reply = dispatch([this, invoking, cwd = std::move(cwd)]() mutable -> std::expected<SessionTarget, std::string> {
+  return dispatch([this, invoking, cwd = std::move(cwd)]() mutable -> std::expected<SessionTarget, std::string> {
     const auto origin = buffers_.find(invoking.handle);
     if (invoking.handle && (origin == buffers_.end() || origin->second.target != invoking)) {
       return std::unexpected("The session connection changed.");
@@ -262,8 +255,6 @@ std::expected<SessionTarget, std::string> SessionManager::open_catalog(SessionTa
     publish(buffer);
     return buffer.target;
   });
-  if (!reply) return std::unexpected(std::move(reply.error()));
-  return std::move(*reply);
 }
 
 void SessionManager::close_catalog(SessionTarget target, std::optional<rpc::Id> query) {
@@ -281,18 +272,16 @@ void SessionManager::close_catalog(SessionTarget target, std::optional<rpc::Id> 
 }
 
 std::expected<void, std::string> SessionManager::begin_terminal_auth(SessionTarget target) {
-  auto reply = execute(target, [this](Buffer& buffer) -> std::expected<void, std::string> {
+  return execute(target, [this](Buffer& buffer) -> std::expected<void, std::string> {
     if (auto busy = busy_buffer(buffer)) return std::unexpected(std::move(*busy));
     if (!buffer.session.can_authenticate()) return std::unexpected("Wait until the agent is idle to sign in.");
     buffer.connection->transition = Transition{buffer.target.handle, TransitionKind::TerminalAuth};
     return {};
   });
-  if (!reply) return std::unexpected(std::move(reply.error()));
-  return std::move(*reply);
 }
 
 std::expected<void, std::string> SessionManager::finish_terminal_auth(SessionTarget target, bool success) {
-  auto reply = execute(
+  return execute(
       target,
       [this, success](Buffer& buffer) -> std::expected<void, std::string> {
         const auto previous = buffer.connection;
@@ -324,12 +313,10 @@ std::expected<void, std::string> SessionManager::finish_terminal_auth(SessionTar
         return {};
       },
       TransitionAccess::Owner);
-  if (!reply) return std::unexpected(std::move(reply.error()));
-  return std::move(*reply);
 }
 
 std::expected<void, std::string> SessionManager::logout(SessionTarget target) {
-  auto reply = execute(target, [this](Buffer& buffer) -> std::expected<void, std::string> {
+  return execute(target, [this](Buffer& buffer) -> std::expected<void, std::string> {
     if (auto busy = busy_buffer(buffer)) return std::unexpected(std::move(*busy));
     buffer.session.logout();
     if (buffer.session.state() == State::LoggingOut) {
@@ -337,13 +324,11 @@ std::expected<void, std::string> SessionManager::logout(SessionTarget target) {
     }
     return {};
   });
-  if (!reply) return std::unexpected(std::move(reply.error()));
-  return std::move(*reply);
 }
 
 std::expected<void, std::string> SessionManager::choose_permission(SessionTarget target, std::uint64_t sequence,
                                                                    std::size_t option) {
-  auto reply = execute(
+  return execute(
       target,
       [=](Buffer& buffer) -> std::expected<void, std::string> {
         if (buffer.session.permission_sequence() != sequence)
@@ -352,21 +337,17 @@ std::expected<void, std::string> SessionManager::choose_permission(SessionTarget
         return {};
       },
       TransitionAccess::Owner);
-  if (!reply) return std::unexpected(std::move(reply.error()));
-  return std::move(*reply);
 }
 
 std::expected<void, std::string> SessionManager::answer_elicitation(SessionTarget target, std::uint64_t sequence,
                                                                     acp_v1::FormAction action,
                                                                     std::optional<acp_v1::FormValues> values) {
-  auto reply = execute(
+  return execute(
       target,
       [sequence, action, values = std::move(values)](Buffer& buffer) mutable -> std::expected<void, std::string> {
         return buffer.session.answer_elicitation(sequence, action, std::move(values));
       },
       TransitionAccess::Owner);
-  if (!reply) return std::unexpected(std::move(reply.error()));
-  return std::move(*reply);
 }
 
 }  // namespace mitten
