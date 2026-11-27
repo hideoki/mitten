@@ -107,10 +107,11 @@ Mitten sets the model first, then uses the updated choices for other settings.
 Unsupported or rejected entries appear in the conversation. Reopened sessions
 keep their saved settings.
 
-### ACP v1 session options
+### Session setup options
 
-The following preset options apply when Mitten creates or reopens an ACP v1
-session. You can set any of them independently.
+You can set these preset options independently. System prompts and MCP
+servers apply during ACP v1 session setup. Both protocol versions can use
+the additional workspace defaults when the agent advertises support.
 
 ```yaml
 agents:
@@ -132,9 +133,11 @@ agents:
 
 - `system_prompt` appends instructions to the agent's system prompt. The agent
   must advertise `sessionCapabilities.systemPrompt`.
-- `additional_directories` sends the full list of absolute workspace paths.
-  The agent must advertise `sessionCapabilities.additionalDirectories` for a
-  nonempty list. Relative paths still use the session's working directory.
+- `additional_directories` supplies default absolute paths for new sessions.
+  An explicit session list replaces these defaults. To use a nonempty list,
+  the agent must advertise `sessionCapabilities.additionalDirectories` in
+  ACP v1 or `session.additionalDirectories` in the ACP v2 preview.
+  [Set workspace roots for a session](usage.md#set-a-sessions-additional-workspace-roots).
 - `mcp_servers` passes MCP connection details to the agent. The default
   transport, `stdio`, requires an absolute command path and accepts `args`
   and an `env` map. For `http` or `sse`, use an HTTP(S) URL and an optional

@@ -124,6 +124,7 @@ struct PromptCapabilities {
 struct SessionCapabilities {
   std::optional<rpc::Raw> delete_;
   std::optional<rpc::Raw> prompt;
+  std::optional<rpc::Raw> additional_directories;
 };
 
 struct InitializeResult {
@@ -173,7 +174,8 @@ struct glz::meta<mitten::acp_v2::wire::Version> : glz::camel_case {};
 template <>
 struct glz::meta<mitten::acp_v2::wire::SessionCapabilities> {
   using T = mitten::acp_v2::wire::SessionCapabilities;
-  static constexpr auto value = glz::object("delete", &T::delete_, "prompt", &T::prompt);
+  static constexpr auto value = glz::object("delete", &T::delete_, "prompt", &T::prompt,
+                                            "additionalDirectories", &T::additional_directories);
 };
 namespace mitten::acp_v1 {
 namespace {
@@ -423,6 +425,8 @@ std::expected<void, std::string> AgentConnection::negotiate_v2(std::string_view 
   capabilities_.resume = true;
   capabilities_.close = true;
   const auto& session = *result->capabilities->session;
+  capabilities_.additional_directories =
+      session.additional_directories && rpc::read<v2::Empty>(session.additional_directories->str).has_value();
   const auto& delete_capability = session.delete_;
   capabilities_.delete_session = delete_capability && rpc::read<v2::Empty>(delete_capability->str).has_value();
   if (session.prompt) {

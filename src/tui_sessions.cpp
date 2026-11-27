@@ -1,6 +1,5 @@
-#include <unistd.h>
-
 #include <algorithm>
+#include <format>
 #include <ranges>
 #include <utility>
 
@@ -8,21 +7,6 @@
 #include "tui_view.hpp"
 
 namespace mitten::tui {
-namespace {
-
-std::expected<std::string, std::string> resolve_directory(std::string_view base, std::string_view path) {
-  if (path.contains('\0')) return std::unexpected("The directory contains an invalid character.");
-  const std::filesystem::path requested = std::filesystem::path(base) / std::filesystem::path(path);
-  std::error_code error;
-  const auto directory = std::filesystem::canonical(requested, error);
-  if (error || !std::filesystem::is_directory(directory, error) || access(directory.c_str(), R_OK | X_OK) != 0) {
-    return std::unexpected("Could not access directory " + requested.string());
-  }
-  return directory.string();
-}
-
-}  // namespace
-
 void Tui::select_buffer(SessionHandle handle) {
   if (active_handle_ == handle) return;
   auto& next = views_.at(handle);
@@ -90,6 +74,13 @@ void Tui::apply_publication(BufferView& view, SessionManager::Publication& publi
     }
   }
   view.apply_snapshot(next);
+  const bool reviewing = view.workspace_editor && view.workspace_editor->mode == WorkspaceEditor::Mode::Pending;
+  if (next->needs_root_review() && (!reviewing || generation_changed)) {
+    view.workspace_editor.emplace(WorkspaceEditor::Mode::Pending, std::string(next->cwd()),
+                                  std::span<const std::string>{});
+  } else if (!next->needs_root_review() && reviewing) {
+    view.workspace_editor.reset();
+  }
   if (publication.reset_transcript) {
     view.transcript = Transcript{view.transcript.detail_level()};
     view.tool_browser.reset();
@@ -141,8 +132,9 @@ void Tui::update() {
         const auto& transcript = views_.at(navigation_->target).transcript;
         navigation_.reset();
         if (!transcript.empty()) say("Could not open the session. See its buffer for the agent's diagnostic.");
-      } else if (!snapshot->session_id().empty() && snapshot->state() != State::LoadingSession &&
-                 snapshot->state() != State::Starting) {
+      } else if (snapshot->needs_root_review() ||
+                 (!snapshot->session_id().empty() && snapshot->state() != State::LoadingSession &&
+                  snapshot->state() != State::Starting && snapshot->state() != State::ReviewingRoots)) {
         const auto target = navigation_->target;
         navigation_.reset();
         select_buffer(target);
@@ -183,11 +175,12 @@ void Tui::update() {
   }
 }
 
-std::expected<void, std::string> Tui::request_open(std::string_view path, std::optional<acp_v1::SessionInfo> saved) {
+std::expected<void, std::string> Tui::request_open(std::string_view path, std::optional<acp_v1::SessionInfo> saved,
+                                                  std::optional<std::vector<std::string>> roots) {
   auto directory = resolve_directory(active_session().cwd(), path);
   if (!directory) return std::unexpected(std::move(directory.error()));
   if (saved) saved->cwd = *directory;
-  auto opened = manager_.open(active_session().target(), std::move(*directory), std::move(saved));
+  auto opened = manager_.open(active_session().target(), std::move(*directory), std::move(saved), std::move(roots));
   if (!opened) return std::unexpected(std::move(opened.error()));
   navigation_ = Navigation{*opened, ++navigation_sequence_};
   return {};
@@ -197,13 +190,14 @@ void Tui::open_buffer(std::string_view path, std::optional<acp_v1::SessionInfo> 
   if (auto result = request_open(path, std::move(saved)); !result) say(std::move(result.error()));
 }
 
-Tui::DirectoryEditor::DirectoryEditor(acp_v1::SessionInfo entry)
+Tui::DirectoryEditor::DirectoryEditor(acp_v1::SessionInfo entry, bool edit)
     : saved(std::move(entry)),
+      edit_roots(edit),
       form{"Enter the directory for saved session " + saved.session_id,
            {FormField{"path", "Directory", {}, FormField::Type::Text, true, {}}}},
       editor(form) {}
 
-void Tui::open_saved(acp_v1::SessionInfo session, bool all) {
+void Tui::open_saved(acp_v1::SessionInfo session, bool all, bool edit_roots) {
   if (session.cwd.empty() && all) {
     std::optional<SessionHandle> attached;
     for (const auto& [handle, buffer] : views_) {
@@ -219,12 +213,17 @@ void Tui::open_saved(acp_v1::SessionInfo session, bool all) {
     if (attached) {
       select_buffer(*attached);
     } else {
-      active_view().directory_editor.emplace(std::move(session));
+      active_view().directory_editor.emplace(std::move(session), edit_roots);
     }
     return;
   }
-  const auto directory = session.cwd;
-  open_buffer(directory, std::move(session));
+  if (session.cwd.empty()) session.cwd = active_session().cwd();
+  if (edit_roots) {
+    edit_saved_workspace(std::move(session));
+  } else {
+    const auto directory = session.cwd;
+    open_buffer(directory, std::move(session));
+  }
 }
 
 void Tui::finish_directory(FormEditor& editor, FormAction action) {
@@ -232,6 +231,18 @@ void Tui::finish_directory(FormEditor& editor, FormAction action) {
     const auto path = editor.values.find("path");
     if (path == editor.values.end() || std::get<std::string>(path->second).empty()) {
       editor.error = "Enter a directory.";
+      return;
+    }
+    if (active_view().directory_editor->edit_roots) {
+      auto directory = resolve_directory(active_session().cwd(), std::get<std::string>(path->second));
+      if (!directory) {
+        editor.error = std::move(directory.error());
+        return;
+      }
+      auto saved = std::move(active_view().directory_editor->saved);
+      saved.cwd = std::move(*directory);
+      active_view().directory_editor.reset();
+      edit_saved_workspace(std::move(saved));
       return;
     }
     auto opened = request_open(std::get<std::string>(path->second), active_view().directory_editor->saved);
@@ -256,7 +267,90 @@ void Tui::close_buffer(SessionHandle handle, bool discard) {
   if (auto result = manager_.close(buffer.snapshot->target()); !result) say(std::move(result.error()));
 }
 
-void Tui::reopen_buffer() {
+Tui::WorkspaceEditor::WorkspaceEditor(Mode mode, std::string cwd, std::span<const std::string> roots,
+                                      std::optional<acp_v1::SessionInfo> saved)
+    : mode(mode),
+      cwd(std::move(cwd)),
+      saved(std::move(saved)),
+      form{std::format("{} · {}",
+                       mode == Mode::New       ? "Additional workspace roots for new session"
+                       : mode == Mode::Pending ? "Review additional workspace roots"
+                                               : "Additional workspace roots for reopening",
+                       this->cwd),
+           {}},
+      editor(form) {
+  for (const auto& path : roots) {
+    add_directory_field();
+    editor.values.emplace(form.fields.back().name, path);
+  }
+  add_directory_field();
+}
+
+void Tui::WorkspaceEditor::add_directory_field() {
+  const auto number = std::to_string(form.fields.size() + 1);
+  form.fields.push_back({number, "Directory " + number, {}, FormField::Type::Text, false, {}});
+}
+
+void Tui::edit_new_workspace(std::string_view path) {
+  auto cwd = resolve_directory(active_session().cwd(), path);
+  if (!cwd) {
+    say(std::move(cwd.error()));
+    return;
+  }
+  active_view().workspace_editor.emplace(WorkspaceEditor::Mode::New, std::move(*cwd),
+                                         command_.session.additional_directories);
+}
+
+void Tui::edit_saved_workspace(acp_v1::SessionInfo saved) {
+  const auto roots = saved.additional_directories.value_or(std::vector<std::string>{});
+  const auto cwd = saved.cwd;
+  active_view().workspace_editor.emplace(WorkspaceEditor::Mode::Saved, cwd, roots, std::move(saved));
+}
+
+void Tui::finish_workspace(FormEditor& editor, FormAction action) {
+  auto& workspace = *active_view().workspace_editor;
+  std::expected<void, std::string> result;
+  if (action == FormAction::Accept) {
+    std::vector<std::string> paths;
+    for (const auto& field : workspace.form.fields) {
+      const auto found = editor.values.find(field.name);
+      if (found == editor.values.end()) continue;
+      const auto& path = std::get<std::string>(found->second);
+      if (!path.empty()) paths.push_back(path);
+    }
+    auto roots = resolve_workspace_roots(workspace.cwd, paths);
+    if (!roots) {
+      editor.error = std::move(roots.error());
+      return;
+    }
+    switch (workspace.mode) {
+      case WorkspaceEditor::Mode::Pending:
+        result = manager_.complete_root_review(active_session().target(), std::move(*roots));
+        break;
+      case WorkspaceEditor::Mode::Disconnected:
+        result = manager_.reopen(active_session().target(), terminal_auth_available(command_), std::move(*roots));
+        break;
+      case WorkspaceEditor::Mode::New:
+      case WorkspaceEditor::Mode::Saved:
+        result = request_open(workspace.cwd, workspace.saved, std::move(*roots));
+        break;
+    }
+  } else if (workspace.mode == WorkspaceEditor::Mode::Pending) {
+    result = manager_.complete_root_review(active_session().target(), std::nullopt);
+  }
+  if (!result) {
+    editor.error = std::move(result.error());
+    return;
+  }
+  active_view().workspace_editor.reset();
+}
+
+void Tui::reopen_buffer(bool edit_roots) {
+  if (edit_roots && active_session().state() == State::Failed) {
+    active_view().workspace_editor.emplace(WorkspaceEditor::Mode::Disconnected, std::string(active_session().cwd()),
+                                           active_session().additional_directories());
+    return;
+  }
   if (auto result = manager_.reopen(active_session().target(), terminal_auth_available(command_)); !result) {
     say(std::move(result.error()));
   }
@@ -372,7 +466,8 @@ bool Tui::handle_buffers(const ftxui::Event& event) {
     buffer_picker_->selected_handle = choice.handle;
     buffer_picker_->selected_saved = choice.saved ? std::optional{*choice.saved} : std::nullopt;
   }
-  if (event != Event::Return) return true;
+  const bool edit_roots = choice.saved && !filter.search && event == Event::Character('e');
+  if (event != Event::Return && !edit_roots) return true;
   if (choice.handle) {
     buffer_picker_.reset();
     dismiss_catalog();
@@ -382,7 +477,7 @@ bool Tui::handle_buffers(const ftxui::Event& event) {
     auto entry = *choice.saved;
     buffer_picker_.reset();
     dismiss_catalog();
-    open_saved(std::move(entry), all);
+    open_saved(std::move(entry), all, edit_roots);
   } else {
     buffer_picker_->catalog_interaction = true;
   }

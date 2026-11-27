@@ -17,6 +17,7 @@ class Session {
 public:
   enum class State {
     Starting,
+    ReviewingRoots,
     CreatingSession,
     LoadingSession,
     ClosingSession,
@@ -39,7 +40,13 @@ public:
   std::string_view attached_id() const;
   bool has_pending_work() const;
   bool can_close_remotely() const { return connection_->capabilities().close; }
-  bool opening() const { return state_ == State::CreatingSession || state_ == State::LoadingSession; }
+  bool opening() const {
+    return state_ == State::CreatingSession || state_ == State::LoadingSession || state_ == State::ReviewingRoots;
+  }
+  bool needs_root_review() const { return state_ == State::ReviewingRoots && !pending_; }
+  void configure_workspace_roots(std::vector<std::string> roots);
+  bool complete_root_review(std::optional<std::vector<std::string>> roots);
+  const auto& additional_directories() const { return options_.additional_directories; }
   std::string_view opening_id() const;
   const std::optional<SessionInfo>& load_target() const { return load_target_; }
   const SessionInfo* reserved_session() const;
@@ -180,6 +187,9 @@ private:
   void on_session_end_response(const rpc::Incoming& message);
   void on_config_response(const rpc::Incoming& message);
   void open_v2_session();
+  bool on_workspace_roots_response(const rpc::Incoming& message);
+  void find_workspace_roots(const std::optional<std::string>& cursor = {});
+  std::optional<std::vector<std::string>> wire_workspace_roots() const;
   void on_v2_notification(std::string_view method, std::string_view params);
   void on_v2_response(const rpc::Incoming& message);
   bool on_v2_prompt_response(const rpc::Incoming& message);
@@ -244,6 +254,7 @@ private:
   std::string cwd_;
   SessionOptions options_;
   std::optional<SessionInfo> load_target_;
+  int workspace_lookup_pages_ = 0;
   std::optional<CatalogReply> catalog_reply_;
   std::optional<std::vector<SessionInfo>> recent_sessions_;
   bool session_closed_ = false;

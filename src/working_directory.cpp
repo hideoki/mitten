@@ -1,5 +1,8 @@
 #include "working_directory.hpp"
 
+#include <unistd.h>
+
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <fstream>
@@ -33,6 +36,31 @@ std::string branch_from_head(const fs::path& head) {
 }
 
 }  // namespace
+
+std::expected<std::string, std::string> resolve_directory(std::string_view base, std::string_view path) {
+  if (path.contains('\0')) return std::unexpected("The directory contains an invalid character.");
+  const auto requested = fs::path(base) / fs::path(path);
+  std::error_code error;
+  const auto directory = fs::canonical(requested, error);
+  if (error || !fs::is_directory(directory, error) || access(directory.c_str(), R_OK | X_OK) != 0) {
+    return std::unexpected("Could not access directory " + requested.string());
+  }
+  return directory.string();
+}
+
+std::expected<std::vector<std::string>, std::string> resolve_workspace_roots(
+    std::string_view primary, std::span<const std::string> paths) {
+  auto cwd = resolve_directory(primary, {});
+  if (!cwd) return std::unexpected(cwd.error());
+  std::vector<std::string> roots;
+  for (const auto& path : paths) {
+    if (path.empty()) return std::unexpected("An additional directory path is empty.");
+    auto directory = resolve_directory(*cwd, path);
+    if (!directory) return std::unexpected(directory.error());
+    if (*directory != *cwd && !std::ranges::contains(roots, *directory)) roots.push_back(std::move(*directory));
+  }
+  return roots;
+}
 
 std::string abbreviate_home(std::string_view directory, std::string_view home) {
   while (home.size() > 1 && home.ends_with('/')) home.remove_suffix(1);

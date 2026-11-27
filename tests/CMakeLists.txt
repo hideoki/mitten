@@ -49,6 +49,11 @@ if(Python3_Interpreter_FOUND)
             "$<TARGET_FILE:mitten>" --text-inputs)
     set_tests_properties(Mitten.TextInputKeybindings PROPERTIES TIMEOUT 25)
 
+    add_test(NAME Mitten.SessionWorkspaceRoots
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_keybindings_test.py"
+            "$<TARGET_FILE:mitten>" --workspace-roots)
+    set_tests_properties(Mitten.SessionWorkspaceRoots PROPERTIES TIMEOUT 30)
+
     if(GIT_FOUND)
         add_test(NAME Mitten.WorkspaceFileSearch
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_keybindings_test.py"

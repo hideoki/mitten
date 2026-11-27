@@ -280,11 +280,12 @@ void Tui::handle_sessions(const Event& event) {
   const auto matches = browser.matches(filter, active_session().session_id(), active_session().session_metadata());
   if (matches.empty()) return;
   const auto selected = browser.selected_index(matches);
-  if (event == Event::Return) {
+  const bool edit_roots = !filter.search && event == Event::Character('e');
+  if (event == Event::Return || edit_roots) {
     const auto all = filter.all;
     auto saved = *matches[selected];
     dismiss_catalog();
-    open_saved(std::move(saved), all);
+    open_saved(std::move(saved), all, edit_roots);
   } else if (remove) {
     browser.confirm_delete = *matches[selected];
   } else {

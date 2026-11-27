@@ -165,6 +165,7 @@ Session::Session(AgentConnection& connection, std::string cwd, std::string resum
 }
 
 void Session::start(bool terminal_auth) {
+  workspace_lookup_pages_ = 0;
   status_ = use_v2() ? "Initializing ACP v2" : "Initializing ACP v1";
   pending_ = connection_->initialize(terminal_auth, handle_);
   if (!pending_) transport_error();
@@ -196,19 +197,21 @@ bool Session::validate_open() {
     report("This agent does not support reopening sessions (loadSession or sessionCapabilities.resume).");
     return false;
   }
-  if (use_v2() &&
-      (!options_.mcp_servers.empty() || !options_.system_prompt.empty() || !options_.additional_directories.empty())) {
-    disconnected("Use ACP v1 for preset MCP servers, system prompts, or additional workspace roots.");
+  if (use_v2() && (!options_.mcp_servers.empty() || !options_.system_prompt.empty())) {
+    disconnected("Use ACP v1 for preset MCP servers or system prompts.");
     return false;
   }
   if (!options_.system_prompt.empty() && !caps.system_prompt) {
     session_setup_failed("This agent does not support preset system prompts (sessionCapabilities.systemPrompt).");
     return false;
   }
-  if (!options_.additional_directories.empty() && !caps.additional_directories) {
-    session_setup_failed(
-        "This agent does not support additional workspace roots "
-        "(sessionCapabilities.additionalDirectories).");
+  const auto* roots = load_target_ ? (load_target_->additional_directories ? &*load_target_->additional_directories
+                                                                          : nullptr)
+                                   : &options_.additional_directories;
+  if (roots && !roots->empty() && !caps.additional_directories) {
+    session_setup_failed(use_v2()
+        ? "This agent does not support additional workspace roots (session.additionalDirectories)."
+        : "This agent does not support additional workspace roots (sessionCapabilities.additionalDirectories).");
     return false;
   }
   for (const auto& server : options_.mcp_servers) {
@@ -224,7 +227,13 @@ bool Session::validate_open() {
 
 void Session::begin_open(std::optional<SessionInfo> target) {
   load_target_ = std::move(target);
+  workspace_lookup_pages_ = 0;
   if (validate_open()) open_session();
+}
+
+void Session::configure_workspace_roots(std::vector<std::string> roots) {
+  if (load_target_) load_target_->additional_directories = std::move(roots);
+  else options_.additional_directories = std::move(roots);
 }
 
 void Session::prepare_reopen(AgentConnection& connection, const SessionInfo& saved, SessionOptions options) {
@@ -260,6 +269,7 @@ const SessionInfo* Session::reserved_session() const {
   if (!load_target_) return nullptr;
   switch (state_) {
     case State::Starting:
+    case State::ReviewingRoots:
     case State::LoadingSession:
     case State::AuthenticationRequired:
     case State::Authenticating:
@@ -270,7 +280,7 @@ const SessionInfo* Session::reserved_session() const {
 }
 
 bool Session::stage_open_update(SessionUpdate update) {
-  if (!opening()) return false;
+  if (state_ != State::CreatingSession && state_ != State::LoadingSession) return false;
   if (state_ == State::LoadingSession && update.session_id != opening_id()) return false;
   early_updates_.add(std::move(update));
   if (early_updates_.overflow) {
@@ -297,7 +307,8 @@ void Session::reject_open(std::string reason) {
 std::optional<std::string> Session::reconnect_after_terminal_authentication(AgentConnection* replacement) {
   const bool terminal_auth = connection_->terminal_auth();
   if (!retry_session_setup_ && !session_id_.empty() && can_reopen_sessions()) {
-    load_target_ = SessionInfo{session_id_, cwd_, session_metadata_.title, session_metadata_.updated_at};
+    load_target_ =
+        SessionInfo{session_id_, cwd_, session_metadata_.title, session_metadata_.updated_at, additional_directories()};
   }
   if (retry_session_setup_) session_closed_ = false;
   retry_session_setup_ = false;
@@ -320,6 +331,15 @@ std::optional<std::string> Session::reconnect_after_terminal_authentication(Agen
 }
 
 void Session::open_session() {
+  if (load_target_ && !load_target_->additional_directories && connection_->capabilities().additional_directories) {
+    state_ = State::ReviewingRoots;
+    if (connection_->capabilities().list && workspace_lookup_pages_ == 0) {
+      find_workspace_roots();
+    } else {
+      status_ = "Review additional workspace roots";
+    }
+    return;
+  }
   if (use_v2()) {
     open_v2_session();
     return;
@@ -329,8 +349,7 @@ void Session::open_session() {
   if (!options_.system_prompt.empty()) {
     system_prompt = SystemPrompt{.content = {Content{"text", options_.system_prompt, {}}}};
   }
-  std::optional<std::vector<std::string>> directories;
-  if (!options_.additional_directories.empty()) directories = options_.additional_directories;
+  auto directories = wire_workspace_roots();
   if (!load_target_) {
     state_ = State::CreatingSession;
     status_ = "Creating session";
@@ -347,6 +366,29 @@ void Session::open_session() {
                                                     std::move(system_prompt), std::move(directories)})) {
     transport_error();
   }
+}
+
+std::optional<std::vector<std::string>> Session::wire_workspace_roots() const {
+  if (!connection_->capabilities().additional_directories) return {};
+  if (load_target_) return load_target_->additional_directories;
+  return options_.additional_directories;
+}
+
+void Session::find_workspace_roots(const std::optional<std::string>& cursor) {
+  ++workspace_lookup_pages_;
+  status_ = "Looking up additional workspace roots";
+  if (!request("session/list", ListSessionsParams{load_target_->cwd, cursor})) transport_error();
+}
+
+bool Session::complete_root_review(std::optional<std::vector<std::string>> roots) {
+  if (!needs_root_review()) return false;
+  if (roots) {
+    configure_workspace_roots(std::move(*roots));
+    open_session();
+  } else {
+    session_setup_failed("Reopening cancelled while reviewing additional workspace roots.");
+  }
+  return true;
 }
 
 std::string_view Session::reopen_method() const {
@@ -481,8 +523,7 @@ bool Session::load_session(const SessionInfo& session) {
     return false;
   }
   if (session.session_id != session_id_) {
-    load_target_ = session;
-    open_session();
+    begin_open(session);
   }
   return state_ != State::Failed;
 }
@@ -673,6 +714,7 @@ void Session::receive(std::string_view line) {
 
 void Session::apply(const rpc::Incoming& message) {
   if (!message.method) {
+    if (on_workspace_roots_response(message)) return;
     if (use_v2())
       on_v2_response(message);
     else
@@ -708,11 +750,50 @@ std::optional<SessionPage> read_session_page(std::string_view payload, bool use_
       return entry.session_id.empty() || (!entry.cwd.empty() && !entry.cwd.starts_with('/')) ||
              entry.cwd.contains('\0');
     });
+    for (auto& entry : page->sessions) {
+      if (!entry.additional_directories) continue;
+      std::vector<std::string> roots;
+      bool valid = true;
+      for (std::string_view path : *entry.additional_directories) {
+        if (!path.starts_with('/') || path.contains('\0')) {
+          valid = false;
+          break;
+        }
+        while (path.size() > 1 && path.ends_with('/')) path.remove_suffix(1);
+        if (path != entry.cwd && !std::ranges::contains(roots, path)) roots.emplace_back(path);
+      }
+      if (valid) entry.additional_directories = std::move(roots);
+      else entry.additional_directories.reset();
+    }
   }
   return page;
 }
 
 }  // namespace
+
+bool Session::on_workspace_roots_response(const rpc::Incoming& message) {
+  if (state_ != State::ReviewingRoots || !pending_ || message.id != pending_) return false;
+  pending_.reset();
+  if (!cancel_elicitations(message.id, false)) return true;
+  if (!message.error) {
+    if (auto page = read_session_page(message.result.str, use_v2())) {
+      const auto found = std::ranges::find_if(page->sessions, [this](const auto& entry) {
+        return entry.session_id == load_target_->session_id && (entry.cwd.empty() || entry.cwd == load_target_->cwd);
+      });
+      if (found != page->sessions.end()) {
+        if (found->additional_directories) {
+          complete_root_review(std::move(found->additional_directories));
+          return true;
+        }
+      } else if (page->next_cursor && !page->next_cursor->empty() && workspace_lookup_pages_ < 3) {
+        find_workspace_roots(page->next_cursor);
+        return true;
+      }
+    }
+  }
+  status_ = "Review additional workspace roots";
+  return true;
+}
 
 bool Session::on_recent_sessions_response(const rpc::Incoming& message) {
   if (!pending_recent_sessions_ || message.id != pending_recent_sessions_) return false;
@@ -806,6 +887,7 @@ void Session::on_load_success(const rpc::Incoming& message) {
   if (!session_id_.empty() && !restoring_ && !cancel_elicitations({}, true)) return;
   auto target = std::exchange(load_target_, {});
   cwd_ = std::move(target->cwd);
+  options_.additional_directories = std::move(target->additional_directories).value_or(std::vector<std::string>{});
   if ((!session_id_.empty() || session_closed_) && (!restoring_ || connection_->capabilities().load)) {
     clear_transcript();
   }

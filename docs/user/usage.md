@@ -58,8 +58,8 @@ negotiates v1, Mitten restarts it with v1 initialization.
 The v2 preview supports streaming replies, session browsing and reopening,
 attachments, session settings, plans, usage, tool details, and form and URL
 questions. It also supports follow-up prompts during a turn and inspection of
-reported background work. Use v1 for tool permission prompts, sign-in,
-preset MCP servers, system prompts, and additional workspace roots.
+reported background work and additional workspace roots on compatible agents.
+Use v1 for tool permission prompts, sign-in, preset MCP servers, and system prompts.
 See the [agent compatibility matrix](agent-compatibility.md) for tested
 adapter versions and features.
 
@@ -85,6 +85,31 @@ The switcher shows which buffers are working or waiting for an answer.
 `(new session)` identifies a conversation before its first prompt.
 `Ready · unseen` means a turn finished while another buffer was selected.
 Visiting the buffer clears the marker.
+
+### Set a session's additional workspace roots
+
+Repeat `--add-dir PATH` to open a session with several directories, for example
+`mitten --add-dir ../shared --add-dir "../design files" codex`. Relative CLI
+paths start in the launch directory. Mitten checks each directory, resolves
+symlinks, and removes duplicate paths and the primary working directory.
+These flags set the complete list for the startup session, including when
+used with `--resume ID`. Use `--clear-add-dirs` to supply an empty list.
+Without flags, new sessions use
+the preset's [optional defaults](configuration.md#session-setup-options).
+
+In the TUI, run `M-x new-session-with-roots`, optionally followed by the
+primary directory. Select a row and press Enter to edit it. Filling the last
+row adds another. Delete clears a row. Select Submit to start the session.
+Paths in the form are relative to that session's primary working directory.
+
+An open buffer remembers its roots for reconnects. Use
+`M-x reopen-session-with-roots` to change them before reconnecting a
+disconnected buffer. Press `e` on a saved session in the catalog or buffer
+switcher to review or change its roots before opening it. After restarting
+Mitten, it uses the roots reported by the agent when available. If a compatible
+agent does not report them, Mitten asks you to specify or confirm an empty list.
+Mitten sends the complete list on resume. The agent still applies its own
+access and permission rules.
 
 ### Browse and resume saved sessions
 
@@ -179,7 +204,7 @@ prompt recall in all buffers of the current Mitten process.
 ### Mention or attach files
 
 Type `@` at the start of the prompt or after whitespace. Type characters in
-the order they appear in a workspace-relative path. For example, `tuitr`
+the order they appear in a path relative to one of the session's roots. For example, `tuitr`
 can find `src/tui_transcript.cpp`. In Git worktrees, Git supplies tracked
 files and unignored untracked files. If Git cannot list the workspace, Mitten
 searches nonhidden paths on disk. Search runs in the background and shows up
@@ -187,6 +212,10 @@ to 100 matches. Mitten marks partial results when indexing reaches its time,
 path-count, or size limit. For conventional prefix completion, type a path with a
 directory separator, such as `./src/tu` or `../`. Explicit paths can reach
 ignored files.
+
+Results in additional roots show their absolute paths. Selecting a result
+inserts that path so files with the same name in different roots have
+distinct resource links. Relative paths still start in the primary directory.
 
 Use Up or Down to highlight a match. Enter inserts a highlighted file at
 the cursor, for example `@"src/main.cpp"`, or opens a highlighted directory

@@ -55,6 +55,7 @@ enumeration.
 | State | Entry and exit |
 | --- | --- |
 | `Starting` | A buffer is reserved or a child is initializing. Successful negotiation starts a new or saved open, or makes a catalog-only context `Closed`. An ACP v2 fallback starts a fresh child with ACP v1. Initialization failure leads to `Failed`. |
+| `ReviewingRoots` | The opening buffer is looking up or waiting for confirmation of a saved session's workspace roots. |
 | `CreatingSession` | Starts with `session/new`. A valid reply establishes the remote ID and enters `Ready`. Creation failure follows the open failure rules below. |
 | `LoadingSession` | Starts with `session/load` or `session/resume`. The buffer adopts the session only after a valid reply and the replay required by the negotiated protocol. Load failure follows the open failure rules below. |
 | `Ready` | An attached session can accept prompts and idle commands. A prompt enters `Running`. Close, delete, settings, and sign-out each have their own state. |
@@ -122,6 +123,15 @@ is still waiting. The two answers retain their own request IDs.
 [Catalog view](../../src/tui_catalog.cpp).
 
 ## Open and restore a buffer
+
+Additional workspace roots belong to the individual session. The manager
+retains them when it replaces a buffer's connection and passes the full
+list on reopen. A new session can use the agent preset's defaults or an
+explicit list, including an empty one. For an unknown saved session, a
+compatible connection checks up to three `session/list` pages for metadata.
+If the roots are still unknown, the opening buffer waits for a local form
+response before sending `session/load` or `session/resume`. No roots are
+stored by Mitten outside the running process.
 
 Startup, new conversations, and saved-session opens use the same manager
 reservation and setup mechanism. A saved session is reserved before child

@@ -28,6 +28,8 @@ public:
   bool awaiting_first_prompt() const { return awaiting_first_prompt_; }
   std::string_view status() const { return status_; }
   std::string_view cwd() const { return cwd_; }
+  const auto& additional_directories() const { return additional_directories_; }
+  bool needs_root_review() const { return needs_root_review_; }
   std::string_view agent() const { return agent_; }
   std::string_view session_id() const { return session_id_; }
   int protocol_version() const { return protocol_version_; }
@@ -77,6 +79,8 @@ private:
   bool awaiting_first_prompt_ = false;
   std::string status_;
   std::string cwd_;
+  std::vector<std::string> additional_directories_;
+  bool needs_root_review_ = false;
   std::string agent_;
   std::string session_id_;
   int protocol_version_ = 1;
@@ -118,7 +122,8 @@ public:
   };
 
   SessionManager(AgentCommand command, std::string cwd, std::string resume_id, std::string protocol_log_path,
-                 bool prefer_v2, AgentDeadlines deadlines = {});
+                 bool prefer_v2, AgentDeadlines deadlines = {},
+                 std::optional<std::vector<std::string>> startup_roots = {});
   ~SessionManager();
 
   void start(bool terminal_auth);
@@ -128,7 +133,10 @@ public:
   std::map<SessionHandle, Publication> read_all();
   std::shared_ptr<const SessionSnapshot> snapshot(SessionHandle handle = 0) const;
   std::expected<SessionHandle, std::string> open(SessionTarget invoking, std::string cwd,
-                                                 std::optional<acp_v1::SessionInfo> saved = {});
+                                                 std::optional<acp_v1::SessionInfo> saved = {},
+                                                 std::optional<std::vector<std::string>> roots = {});
+  std::expected<void, std::string> complete_root_review(SessionTarget target,
+                                                        std::optional<std::vector<std::string>> roots);
   std::expected<bool, std::string> submit_prompt(SessionTarget target, std::string prompt,
                                                  std::span<const acp_v1::Content> attachments = {});
   std::expected<bool, std::string> retry_prompt(SessionTarget target, std::uint64_t number);
@@ -151,7 +159,8 @@ public:
   void close_catalog(SessionTarget target, std::optional<rpc::Id> query);
   std::expected<AgentCommand, std::string> connection_command(SessionTarget target);
   std::expected<bool, std::string> delete_history(SessionTarget target, std::string id);
-  std::expected<void, std::string> reopen(SessionTarget target, bool terminal_auth = false);
+  std::expected<void, std::string> reopen(SessionTarget target, bool terminal_auth = false,
+                                          std::optional<std::vector<std::string>> roots = {});
   std::expected<void, std::string> begin_terminal_auth(SessionTarget target);
   std::expected<void, std::string> finish_terminal_auth(SessionTarget target, bool success);
   std::expected<void, std::string> logout(SessionTarget target);
@@ -278,9 +287,11 @@ private:
   void start_open(Buffer& buffer, bool terminal_auth);
   void start_next_open(Connection& connection);
   SessionHandle open_on_new_connection(const AgentCommand& command, std::string cwd,
-                                       const std::optional<acp_v1::SessionInfo>& saved = {});
+                                       const std::optional<acp_v1::SessionInfo>& saved = {},
+                                       std::optional<std::vector<std::string>> roots = {});
   std::expected<SessionHandle, std::string> reserve_open(const AgentCommand& command, std::string cwd,
-                                                         std::optional<acp_v1::SessionInfo> saved);
+                                                         std::optional<acp_v1::SessionInfo> saved,
+                                                         std::optional<std::vector<std::string>> roots);
   std::optional<SessionHandle> find_saved_buffer(const AgentIdentity& agent, const acp_v1::SessionInfo& saved,
                                                 const Connection* shared, SessionHandle except = 0) const;
   void disconnect(Connection& connection, std::string reason);

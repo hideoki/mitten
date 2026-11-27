@@ -39,7 +39,7 @@ inline constexpr auto SPINNER_INTERVAL = std::chrono::milliseconds(120);
 class Tui {
 public:
   Tui(AgentCommand command, LoadAgentCommand load_command, std::string cwd, std::string resume_id,
-      std::string protocol_log_path, AppSettings settings);
+      std::string protocol_log_path, AppSettings settings, std::optional<std::vector<std::string>> startup_roots);
   int run();
 
 private:
@@ -108,8 +108,21 @@ private:
   };
 
   struct DirectoryEditor {
-    explicit DirectoryEditor(acp_v1::SessionInfo saved);
+    DirectoryEditor(acp_v1::SessionInfo saved, bool edit_roots);
     acp_v1::SessionInfo saved;
+    bool edit_roots;
+    ElicitationForm form;
+    FormEditor editor;
+  };
+
+  struct WorkspaceEditor {
+    enum class Mode { New, Saved, Disconnected, Pending };
+    WorkspaceEditor(Mode mode, std::string cwd, std::span<const std::string> roots,
+                    std::optional<acp_v1::SessionInfo> saved = {});
+    void add_directory_field();
+    Mode mode;
+    std::string cwd;
+    std::optional<acp_v1::SessionInfo> saved;
     ElicitationForm form;
     FormEditor editor;
   };
@@ -160,6 +173,7 @@ private:
     std::vector<acp_v1::Content> attachments;
     std::optional<SnippetEditor> snippet_editor;
     std::optional<DirectoryEditor> directory_editor;
+    std::optional<WorkspaceEditor> workspace_editor;
     PromptHistory prompt_history;
     int permission_top = 0;
     int permission_bottom = 0;
@@ -237,18 +251,22 @@ private:
 
   void select_buffer(SessionHandle handle);
   void apply_publication(BufferView& view, SessionManager::Publication& publication);
-  std::expected<void, std::string> request_open(std::string_view path, std::optional<acp_v1::SessionInfo> saved);
+  std::expected<void, std::string> request_open(std::string_view path, std::optional<acp_v1::SessionInfo> saved,
+                                               std::optional<std::vector<std::string>> roots = {});
   void open_buffer(std::string_view path, std::optional<acp_v1::SessionInfo> saved = {});
   void close_buffer(SessionHandle handle, bool discard = false);
-  void reopen_buffer();
+  void reopen_buffer(bool edit_roots = false);
+  void edit_new_workspace(std::string_view path);
+  void edit_saved_workspace(acp_v1::SessionInfo session);
   void show_buffers();
   bool handle_buffers(const ftxui::Event& event);
   ftxui::Element render_buffers(int width);
   std::vector<BufferChoice> buffer_choices() const;
   int selected_buffer_choice(std::span<const BufferChoice> choices) const;
   SessionHandle highlighted_buffer() const;
-  void open_saved(acp_v1::SessionInfo session, bool all);
+  void open_saved(acp_v1::SessionInfo session, bool all, bool edit_roots = false);
   void finish_directory(FormEditor& editor, FormAction action);
+  void finish_workspace(FormEditor& editor, FormAction action);
   void show_catalog();
   void start_catalog(bool all);
   void dismiss_catalog();
