@@ -3,6 +3,9 @@
 #include <algorithm>
 #include <array>
 #include <charconv>
+#include <format>
+#include <limits>
+#include <ranges>
 #include <ftxui/screen/string.hpp>
 #include <ftxui/screen/terminal.hpp>
 #include <iterator>
@@ -223,7 +226,25 @@ Row thought_heading(const acp_v1::ThoughtGroup& group, std::string_view arrow, i
   return {fit_head(std::move(title), width), MUTED, true};
 }
 
-void describe_diff(std::vector<Row>& rows, std::string_view before, std::string_view after, int width) {
+std::string change_count(std::size_t added, std::size_t removed) {
+  return std::format("+{} -{}", added, removed);
+}
+
+void wrap_diff_line(std::vector<Row>& rows, std::string_view line, std::string prefix, char marker, int width) {
+  const auto color = marker == '+' ? Color::GreenLight : marker == '-' ? Color::RedLight : MUTED;
+  if (string_width(prefix) + 4 > width) prefix.clear();
+  prefix += marker;
+  if (width > 1) prefix += ' ';
+  if (width == 1) {
+    wrap(rows, prefix, width, color);
+    wrap(rows, line, width, color);
+  } else {
+    wrap(rows, line, width, color, false, prefix);
+  }
+}
+
+void describe_diff(std::vector<Row>& rows, std::string_view path, std::string_view before, std::string_view after,
+                   int width) {
   const auto diff = line_diff(before, after);
   const auto mark_unterminated = [&](std::string_view text) {
     if (!text.empty() && !text.ends_with('\n')) {
@@ -231,6 +252,7 @@ void describe_diff(std::vector<Row>& rows, std::string_view before, std::string_
     }
   };
   if (!diff) {
+    if (!path.empty()) wrap(rows, path, width, ACCENT, true);
     wrap(rows, "Before", width, ATTENTION, true);
     wrap(rows, before, width);
     mark_unterminated(before);
@@ -239,21 +261,98 @@ void describe_diff(std::vector<Row>& rows, std::string_view before, std::string_
     mark_unterminated(after);
     return;
   }
+  const auto added = std::ranges::count(*diff, DiffLine::Kind::Added, &DiffLine::kind);
+  const auto removed = std::ranges::count(*diff, DiffLine::Kind::Removed, &DiffLine::kind);
+  wrap(rows, (path.empty() ? std::string("Changes") : std::string(path)) + "  " + change_count(added, removed),
+       width, ACCENT, true);
   for (const auto& [kind, line] : *diff) {
     auto text = line;
     if (text.ends_with('\n')) text.remove_suffix(1);
-    switch (kind) {
-      case DiffLine::Kind::Context:
-        wrap(rows, "  " + std::string(text), width, MUTED);
-        break;
-      case DiffLine::Kind::Removed:
-        wrap(rows, "- " + std::string(text), width, Color::RedLight);
-        break;
-      case DiffLine::Kind::Added:
-        wrap(rows, "+ " + std::string(text), width, Color::GreenLight);
-        break;
-    }
+    const char marker = kind == DiffLine::Kind::Added ? '+' : kind == DiffLine::Kind::Removed ? '-' : ' ';
+    wrap_diff_line(rows, text, {}, marker, width);
     mark_unterminated(line);
+  }
+}
+
+struct PatchRange {
+  unsigned line;
+  unsigned remaining;
+
+  std::string take() {
+    --remaining;
+    return std::to_string(line++);
+  }
+};
+
+std::optional<PatchRange> patch_range(std::string_view text, char sign) {
+  if (!text.starts_with(sign)) return {};
+  const auto end = text.data() + text.size();
+  unsigned line = 0;
+  unsigned count = 1;
+  auto [next, error] = std::from_chars(text.data() + 1, end, line);
+  if (error != std::errc{}) return {};
+  if (next != end && *next == ',') {
+    const auto [count_end, count_error] = std::from_chars(next + 1, end, count);
+    if (count_error != std::errc{}) return {};
+    next = count_end;
+  }
+  if (next != end || (line == 0 && count != 0) || count > std::numeric_limits<unsigned>::max() - line) return {};
+  return PatchRange{line, count};
+}
+
+void describe_patch(std::vector<Row>& rows, std::string_view patch, int width) {
+  std::optional<PatchRange> before, after;
+  const auto first_row = rows.size();
+  std::size_t added = 0;
+  std::size_t removed = 0;
+  std::size_t number_width = 1;
+  bool complete = true;
+  bool has_hunk = false;
+  const auto unfinished = [&] { return (before && before->remaining) || (after && after->remaining); };
+  for (const auto part : patch | std::views::split('\n')) {
+    const std::string_view line(part);
+    if (line.starts_with("@@")) {
+      complete = complete && !unfinished();
+      before.reset();
+      after.reset();
+      if (line.starts_with("@@ -")) {
+        const auto split = line.find(' ', 3);
+        const auto end = line.find(" @@", split);
+        if (split != line.npos && end != line.npos) {
+          before = patch_range(line.substr(3, split - 3), '-');
+          after = patch_range(line.substr(split + 1, end - split - 1), '+');
+        }
+      }
+      has_hunk = true;
+      complete = complete && before.has_value() && after.has_value();
+      if (before && after) {
+        number_width = std::to_string(std::max(before->line + before->remaining, after->line + after->remaining)).size();
+      }
+    } else if (before && after && !line.empty()) {
+      const auto marker = line.front();
+      const bool use_before = marker == ' ' || marker == '-';
+      const bool use_after = marker == ' ' || marker == '+';
+      if ((use_before || use_after) && (!use_before || before->remaining) && (!use_after || after->remaining)) {
+        const auto old_number = use_before ? before->take() : "";
+        const auto new_number = use_after ? after->take() : "";
+        const auto prefix = std::format("{:>{}} {:>{}} ", old_number, number_width, new_number, number_width);
+        wrap_diff_line(rows, line.substr(1), prefix, marker, width);
+        added += marker == '+';
+        removed += marker == '-';
+        continue;
+      }
+      if (!line.starts_with("\\ No newline")) {
+        complete = complete && !unfinished();
+        before.reset();
+        after.reset();
+      }
+    }
+    wrap(rows, line, width, MUTED);
+  }
+  if (has_hunk && complete && !unfinished()) {
+    std::vector<Row> summary;
+    wrap(summary, "Patch  " + change_count(added, removed), width, ACCENT, true);
+    rows.insert(rows.begin() + first_row, std::make_move_iterator(summary.begin()), std::make_move_iterator(summary.end()));
   }
 }
 
@@ -264,7 +363,7 @@ void describe_file_changes(std::vector<Row>& rows, const acp_v1::ToolContent& di
     if (change.old_path) label += "  " + *change.old_path + " →";
     wrap(rows, label + "  " + change.path, width, ATTENTION);
   }
-  if (diff.patch && diff.patch->format == "git_patch") wrap(rows, diff.patch->text, width);
+  if (diff.patch && diff.patch->format == "git_patch") describe_patch(rows, diff.patch->text, width);
 }
 
 }  // namespace
@@ -311,7 +410,7 @@ void describe_tool(std::vector<Row>& rows, const ToolCall& tool, int width) {
   if (tool.content) {
     for (auto next = tool.content->begin(); next != tool.content->end();) {
       const auto& item = *next++;
-      if (item.path) {
+      if (item.path && !(item.type == "diff" && item.new_text && !item.changes)) {
         wrap(rows, *item.path, width);
       }
       if (item.type == "terminal" && item.terminal_id) wrap(rows, "Terminal  " + *item.terminal_id, width, MUTED);
@@ -327,7 +426,7 @@ void describe_tool(std::vector<Row>& rows, const ToolCall& tool, int width) {
         describe_file_changes(rows, item, width);
       } else if (item.type == "diff" && item.new_text) {
         const std::string_view before = item.old_text ? *item.old_text : std::string_view{};
-        describe_diff(rows, before, *item.new_text, width);
+        describe_diff(rows, item.path ? *item.path : std::string_view{}, before, *item.new_text, width);
       }
     }
   }

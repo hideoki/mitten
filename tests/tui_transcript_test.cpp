@@ -3,6 +3,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <ranges>
 #include <ftxui/screen/cell.hpp>
 #include <ftxui/screen/string.hpp>
 #include <ftxui/screen/terminal.hpp>
@@ -35,6 +36,35 @@ std::string screen_text(const ftxui::Screen& screen) {
 
 std::string draw(Transcript& transcript, int width, int height = 25) {
   return screen_text(screen_for(transcript, width, height));
+}
+
+TEST(Transcript, SummarizesPartialDiffsAndAlignsWrappedChanges) {
+  ToolCall tool{.tool_call_id = "edit", .content = {{acp_v1::ToolContent{
+      .type = "diff", .path = "a.cc", .old_text = "context\n    old\n",
+      .new_text = "context\n    界界界界\n    next\n"}}}};
+  std::vector<Row> rows;
+  describe_tool(rows, tool, 12);
+  const auto text = std::views::transform(rows, &Row::text);
+  EXPECT_TRUE(std::ranges::contains(text, "a.cc  +2 -1"));
+  EXPECT_TRUE(std::ranges::contains(text, "-     old"));
+  EXPECT_TRUE(std::ranges::contains(text, "+     界界界"));
+  EXPECT_TRUE(std::ranges::contains(text, "  界"));
+  EXPECT_TRUE(std::ranges::contains(text, "+     next"));
+  EXPECT_FALSE(std::ranges::any_of(text, [](const auto& row) { return row.starts_with('1'); }));
+}
+
+TEST(Transcript, NumbersGitPatchLinesFromExplicitHunkRanges) {
+  ToolCall tool{.tool_call_id = "edit", .content = {{acp_v1::ToolContent{
+      .type = "diff", .changes = {{acp_v1::FileChange{.operation = "modify", .path = "a.cc"}}},
+      .patch = acp_v1::ToolPatch{"git_patch", "@@ -40,2 +70,3 @@\n same\n-old\n+new\n+more\n"}}}}};
+  std::vector<Row> rows;
+  describe_tool(rows, tool, 80);
+  const auto text = std::views::transform(rows, &Row::text);
+  EXPECT_TRUE(std::ranges::contains(text, "modify  a.cc"));
+  EXPECT_TRUE(std::ranges::contains(text, "Patch  +2 -1"));
+  EXPECT_TRUE(std::ranges::contains(text, "40 70   same"));
+  EXPECT_TRUE(std::ranges::contains(text, "41    - old"));
+  EXPECT_TRUE(std::ranges::contains(text, "   72 + more"));
 }
 
 TEST(Transcript, StreamingReplyMatchesACompleteReplyAcrossWrapBoundaries) {
