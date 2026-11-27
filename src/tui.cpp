@@ -127,12 +127,27 @@ int Tui::run() {
     Loop loop(&screen_, CatchEvent(component, [this](Event event) { return handle(std::move(event)); }));
     manager_.start(terminal_auth_available(command_));
     std::atomic_bool spinner_tick_pending = false;
-    std::jthread spinner_timer([this, &spinner_tick_pending](std::stop_token stop) {
+    std::jthread timer([this, &spinner_tick_pending](std::stop_token stop) {
+      using Clock = std::chrono::steady_clock;
+      auto spinner_at = Clock::now() + SPINNER_INTERVAL;
+      Clock::time_point last_prefix_hint;
+      const auto hint_pending = [&](Clock::time_point at) { return at != Clock::time_point{} && at != last_prefix_hint; };
       while (!stop.stop_requested()) {
-        std::this_thread::sleep_for(SPINNER_INTERVAL);
-        if (!stop.stop_requested() && animate_spinner_ && !spinner_tick_pending.exchange(true)) {
-          // Wake the loop without invalidating FTXUI's frame.
-          screen_.Post([] {});
+        const auto hint_at = prefix_hint_at_.load();
+        std::this_thread::sleep_until(hint_pending(hint_at) ? std::min(hint_at, spinner_at) : spinner_at);
+        if (stop.stop_requested()) break;
+        const auto now = Clock::now();
+        const auto pending_hint = prefix_hint_at_.load();
+        if (hint_pending(pending_hint) && pending_hint <= now) {
+          last_prefix_hint = pending_hint;
+          wake_ui();
+        }
+        if (spinner_at <= now) {
+          spinner_at = now + SPINNER_INTERVAL;
+          if (animate_spinner_ && !spinner_tick_pending.exchange(true)) {
+            // Wake the loop without invalidating FTXUI's frame.
+            screen_.Post([] {});
+          }
         }
       }
     });

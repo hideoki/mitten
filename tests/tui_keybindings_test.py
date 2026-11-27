@@ -16,7 +16,7 @@ from tempfile import TemporaryDirectory
 import time
 
 sys.dont_write_bytecode = True
-from tui_spinner_test import get_output, set_size, wait_for_file
+from tui_spinner_test import SGR, TerminalOutput, get_output, set_size, wait_for_file
 
 
 def agent(version):
@@ -385,6 +385,70 @@ def test_event_trace(executable):
             run_command(b"dump-event-trace alias.tsv", b"A file already exists")
             assert alias.is_symlink() and target.read_text(encoding="utf-8") == data
             assert not list(Path(directory).glob(".mitten-trace-*"))
+
+
+def test_prefix_hints(executable):
+    with TemporaryDirectory(prefix="mitten-prefix-hints-") as directory:
+        config = Path(directory, "mitten")
+        config.mkdir()
+        (config / "keybindings.yml").write_text(
+            'bindings: {"C-x z": status, "C-x l": "", "C-c h": help}\n', encoding="utf-8")
+        with running_mitten(executable, directory) as fd:
+            terminal = TerminalOutput(fd)
+
+            def wait(marker):
+                return terminal.read_through(b"\0", time.monotonic() + 4, after=marker)
+
+            def frame(output):
+                return output.rsplit(b"\0", 2)[-2] + b"\0"
+
+            def transcript_rows(output):
+                return {row: match[0] for row, line in enumerate(frame(output).split(b"\r\n"))
+                        if (match := re.search(rb"scroll-marker-\d+", line))}
+
+            def send(keys, marker):
+                os.write(fd, keys)
+                return wait(marker)
+
+            send(b"scroll fixture\r", b"scroll-marker-059")
+            before = send(b"\x1b[5~kept draft", b"kept draft")
+            visible = transcript_rows(before)
+            assert visible and b"scroll-marker-059" not in visible.values(), before
+
+            started = time.monotonic()
+            os.write(fd, b"\x18")
+            terminal.pending.extend(get_output(fd, 0.2))
+            assert b"C-x bindings" not in terminal.pending, terminal.pending
+            shown = wait(b"C-x bindings")
+            assert time.monotonic() - started >= 0.5
+            plain = re.sub(SGR, b"", frame(shown))
+            assert b"z  status" in plain and b"b  switch-session" in plain, plain
+            assert b"l  links" not in plain and b"d  delete-saved-session" not in plain, plain
+            covered = transcript_rows(shown)
+            assert covered and covered.items() <= visible.items(), shown
+            assert caret_column(shown, 108) == caret_column(before, 108)
+
+            dismissed = send(b"\x07", b"kept draft")
+            assert b"C-x bindings" not in frame(dismissed) and transcript_rows(dismissed) == visible, dismissed
+            assert caret_column(dismissed, 108) == caret_column(before, 108)
+
+            quick = send(b"\x18z", b"Session  keybindings-test")
+            assert b"C-x bindings" not in quick + terminal.pending + get_output(fd, 0.6), quick
+            os.write(fd, b"\x18\x07")
+            assert b"C-x bindings" not in get_output(fd, 0.6)
+
+            shown = send(b"\x03", b"C-c bindings")
+            plain = re.sub(SGR, b"", frame(shown))
+            assert b"h  help" in plain and b"C-c  cancel" not in plain, plain
+            completed = send(b"h", b"Local commands (M-x)")
+            assert b"C-c bindings" not in frame(completed), completed
+            send(b"\x07", b"kept draft")
+
+            set_size(fd, 8, 32)
+            wait(b"kept draft")
+            narrow = frame(send(b"\x18", b"C-x bindings"))
+            assert b"more" in narrow and b"kept draft" in narrow, narrow
+            assert b"C-x bindings" not in frame(send(b"\x1b", b"kept draft"))
 
 
 def test(executable):
@@ -763,7 +827,7 @@ def test_settings(executable, version):
 
                 send(b"hold permission\r", b"Permission request")
                 send(b"\x1b[B\x07\r", b"Permission request")
-                send(b"\x03", b"C-c again stops the turn")
+                send(b"\x03", b"C-c bindings")
                 send(b"\x1b", b"Permission request")
                 send(b"\x03\x03", b"Ready")
 
@@ -812,6 +876,8 @@ if __name__ == "__main__":
         test_debug_snapshot(sys.argv[1])
     elif len(sys.argv) > 2 and sys.argv[2] == "--event-trace":
         test_event_trace(sys.argv[1])
+    elif len(sys.argv) > 2 and sys.argv[2] == "--prefix-hints":
+        test_prefix_hints(sys.argv[1])
     elif sys.argv[1] == "--settings-agent":
         settings_agent(int(sys.argv[2]))
     elif len(sys.argv) > 2 and sys.argv[2] == "--attachment":

@@ -38,6 +38,7 @@ using acp_v1::Message;
 using State = acp_v1::Session::State;
 
 inline constexpr auto SPINNER_INTERVAL = std::chrono::milliseconds(120);
+inline constexpr auto PREFIX_HINT_DELAY = std::chrono::milliseconds(500);
 
 class Tui {
 public:
@@ -354,6 +355,14 @@ private:
     const ftxui::Component& component;
     bool multiline = false;
   };
+  struct KeybindingContext {
+    bool local_allowed;
+    bool escape_allowed;
+    bool prompt;
+    bool transcript_search;
+    bool searching;
+    std::optional<TextInput> text_input;
+  };
 
   static ftxui::InputOption text_input_options(int& cursor, bool multiline = false);
   bool handle_text_editing(const ftxui::Event& event, TextInput input);
@@ -362,8 +371,10 @@ private:
   bool handle(ftxui::Event event);
   bool handle_welcome(const ftxui::Event& event);
   bool showing_session_intro() const;
-  bool handle_keybinding(ftxui::Event& event, bool local_allowed, bool escape_allowed, bool prompt_allowed,
-                         const std::optional<TextInput>& text_input);
+  KeybindingContext keybinding_context(bool modal, FormEditor* editor, bool hide_form);
+  bool keybinding_available(const NamedValues::value_type& binding, const KeybindingContext& context) const;
+  bool handle_keybinding(ftxui::Event& event, const KeybindingContext& context);
+  void clear_pending_key();
   void run_prompt_binding(std::string_view action);
   void handle_history_search(const ftxui::Event& event);
   void poll_prompt_archive();
@@ -391,6 +402,7 @@ private:
 
   ftxui::Element render();
   ftxui::Element render_session_intro(int width) const;
+  ftxui::Element render_prefix_hints(int width, int height, const KeybindingContext& context) const;
   ftxui::Element render_status_line(int width, bool attention);
   struct Spinner {
     ftxui::Box box{.x_max = -1};
@@ -470,6 +482,7 @@ private:
   int pane_height_ = 1;
   NamedValues keybindings_ = default_keybindings();
   std::string pending_key_;
+  std::atomic<std::chrono::steady_clock::time_point> prefix_hint_at_{};
   std::string binding_notice_;
   // Reflected boxes must keep their addresses while the frame is assembled.
   std::deque<Spinner> spinners_;
