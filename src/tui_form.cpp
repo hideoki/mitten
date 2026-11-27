@@ -207,15 +207,15 @@ void Tui::handle_url(const Event& event, const acp_v1::UrlElicitation& request) 
 Element Tui::render_url(int width, const acp_v1::UrlElicitation& request) {
   auto& interaction = *interaction_view();
   std::vector<Row> rows;
-  wrap(rows, "Browser request from " + agent_name(*interaction.snapshot), width, ACCENT, true);
+  wrap(rows, "Browser request from " + agent_name(*interaction.snapshot), width, StyleRole::Heading);
   wrap(rows, request.message, width);
-  wrap(rows, request.host, width, ACCENT, true, "Host  ");
-  wrap(rows, request.url, width, Color::Default, false, "URL   ");
-  if (request.url.starts_with("http://")) wrap(rows, "This URL uses unencrypted HTTP.", width, ATTENTION);
+  wrap(rows, request.host, width, StyleRole::Heading, "Host  ");
+  wrap(rows, request.url, width, StyleRole::Plain, "URL   ");
+  if (request.url.starts_with("http://")) wrap(rows, "This URL uses unencrypted HTTP.", width, StyleRole::Warning);
   auto host = request.host;
   std::ranges::transform(host, host.begin(), [](unsigned char c) { return std::tolower(c); });
   if (host.starts_with("xn--") || host.contains(".xn--")) {
-    wrap(rows, "This hostname contains Punycode. Check the destination carefully.", width, ATTENTION);
+    wrap(rows, "This hostname contains Punycode. Check the destination carefully.", width, StyleRole::Warning);
   }
   auto& review = interaction.url_review;
   const auto height = std::max(1, pane_height_ - !review.error.empty());
@@ -223,7 +223,7 @@ Element Tui::render_url(int width, const acp_v1::UrlElicitation& request) {
   review.top = std::clamp(review.top, 0, review.bottom);
   review.reviewed = review.reviewed || review.top == review.bottom;
   Elements layout{render_rows(rows, review.top, height)};
-  if (!review.error.empty()) layout.push_back(text(display_text(review.error, false)) | color(ATTENTION));
+  if (!review.error.empty()) layout.push_back(text(display_text(review.error, false)) | style(StyleRole::Warning));
   return vbox(std::move(layout));
 }
 
@@ -236,9 +236,10 @@ Element Tui::render_form(int width, const FormEditor& editor) {
   const bool snippet = !agent_form && !workspace;
   std::vector<Row> rows;
   if (workspace) {
-    wrap(rows, form.message, width, ACCENT, true);
+    wrap(rows, form.message, width, StyleRole::Heading);
   } else {
-    wrap(rows, snippet ? "Prompt snippet" : "Question from " + agent_name(*interaction->snapshot), width, ACCENT, true);
+    wrap(rows, snippet ? "Prompt snippet" : "Question from " + agent_name(*interaction->snapshot), width,
+         StyleRole::Heading);
     wrap(rows, form.message, width);
   }
   int selection = static_cast<int>(rows.size());
@@ -251,13 +252,13 @@ Element Tui::render_form(int width, const FormEditor& editor) {
       const auto response = value == editor.values.end() ? "—" : form_value_label(field, value->second);
       rows.push_back({label + "  " + display_text(response, false)});
     }
-    rows.push_back({workspace ? "Submit" : snippet ? "Insert into prompt" : "Submit answer", ACCENT});
-    rows.push_back({agent_form ? "Decline" : "Cancel", ATTENTION});
+    rows.push_back({workspace ? "Submit" : snippet ? "Insert into prompt" : "Submit answer", StyleRole::Action});
+    rows.push_back({agent_form ? "Decline" : "Cancel", StyleRole::Warning});
   } else {
     const auto& field = form.fields[editor.selected];
-    wrap(rows, field.title, width, ACCENT, true);
-    if (!field.description.empty()) wrap(rows, field.description, width, MUTED);
-    if (field.format) wrap(rows, "Format  " + *field.format, width, MUTED);
+    wrap(rows, field.title, width, StyleRole::Heading);
+    if (!field.description.empty()) wrap(rows, field.description, width, StyleRole::Secondary);
+    if (field.format) wrap(rows, "Format  " + *field.format, width, StyleRole::Secondary);
     selection = static_cast<int>(rows.size()) + editor.choice;
     for (const auto& choice : field.choices) {
       const auto prefix = field.type == FormField::Type::MultiSelect
@@ -271,9 +272,10 @@ Element Tui::render_form(int width, const FormEditor& editor) {
   Elements layout;
   if (height > 0) layout.push_back(render_menu(rows, height, selection));
   if (editing_text) {
-    layout.push_back(hbox({text("› ") | color(ACCENT), editor.input->Render() | flex}) | size(HEIGHT, EQUAL, 1));
+    layout.push_back(hbox({text("› ") | style(StyleRole::Action), editor.input->Render() | flex}) |
+                     size(HEIGHT, EQUAL, 1));
   }
-  if (error) layout.push_back(text(display_text(editor.error, false)) | color(ATTENTION));
+  if (error) layout.push_back(text(display_text(editor.error, false)) | style(StyleRole::Warning));
   return vbox(std::move(layout));
 }
 

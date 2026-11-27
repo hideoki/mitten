@@ -126,15 +126,15 @@ void Tui::handle_auth_review(const ftxui::Event& event) {
 ftxui::Element Tui::render_auth_review(int width) {
   auto& review = *interaction_view()->auth_review;
   std::vector<Row> rows;
-  wrap(rows, "Run terminal sign-in for " + review.method.name, width, ACCENT, true);
+  wrap(rows, "Run terminal sign-in for " + review.method.name, width, StyleRole::Heading);
   if (review.method.description) wrap(rows, *review.method.description, width);
-  wrap(rows, json_string(review.command.argv.front()), width, ftxui::Color::Default, false, "Program  ");
+  wrap(rows, json_string(review.command.argv.front()), width, StyleRole::Plain, "Program  ");
   if (review.method.args && !review.method.args->empty()) {
-    rows.push_back({"Additional arguments", ACCENT, true});
+    rows.push_back({"Additional arguments", StyleRole::Heading});
     for (const auto& arg : *review.method.args) wrap(rows, json_string(arg), width);
   }
   if (review.method.env && !review.method.env->empty()) {
-    rows.push_back({"Environment overrides", ACCENT, true});
+    rows.push_back({"Environment overrides", StyleRole::Heading});
     for (const auto& [name, value] : *review.method.env) {
       const bool sensitive = name.ends_with("_TOKEN") || name.ends_with("_KEY") || name.ends_with("_PASSWORD") ||
                              name.ends_with("_SECRET");

@@ -122,11 +122,11 @@ ftxui::Element Tui::render_session_intro(int width) const {
   };
   std::vector<Row> rows;
   const auto heading = welcome ? "mitten v" + std::string(app_version()) : opening ? "Opening session" : "New session";
-  rows.push_back({fit_head(heading, width), ACCENT, true});
+  rows.push_back({fit_head(heading, width), StyleRole::Heading});
 
-  if (!active_handle_) rows.push_back({"No open sessions", MUTED});
-  if (opening) rows.push_back({fit_head(display_text(snapshot.status(), false), width), MUTED});
-  if (welcome && active_handle_ && !opening) rows.push_back({"New session", ACCENT, true});
+  if (!active_handle_) rows.push_back({"No open sessions", StyleRole::Secondary});
+  if (opening) rows.push_back({fit_head(display_text(snapshot.status(), false), width), StyleRole::Secondary});
+  if (welcome && active_handle_ && !opening) rows.push_back({"New session", StyleRole::Heading});
 
   const auto info = [&](std::string_view label, std::string_view value, bool keep_end = false) {
     const int label_width = std::min(20, std::max(0, (width - 2) / 2));
@@ -152,20 +152,20 @@ ftxui::Element Tui::render_session_intro(int width) const {
       const auto choice = std::ranges::find(option.choices, option.current, &acp_v1::ConfigChoice::value);
       if (choice != option.choices.end() && !option.name.empty() && !choice->name.empty()) info(option.name, choice->name);
     }
-    rows.push_back({fit_head(shortcut(SESSION_SETTINGS_COMMAND) + "  Configure session", width), MUTED});
+    rows.push_back({fit_head(shortcut(SESSION_SETTINGS_COMMAND) + "  Configure session", width), StyleRole::Secondary});
   }
 
   int selected = -1;
   if (welcome && !opening) {
     rows.push_back({});
-    if (!active_handle_) rows.push_back({"M-x new-session  Start a conversation", MUTED});
-    rows.push_back({fit_head(shortcut("switch-session") + "  Browse sessions", width), MUTED});
-    rows.push_back({"M-x  Commands", MUTED});
-    rows.push_back({"M-x help  Help", MUTED});
+    if (!active_handle_) rows.push_back({"M-x new-session  Start a conversation", StyleRole::Secondary});
+    rows.push_back({fit_head(shortcut("switch-session") + "  Browse sessions", width), StyleRole::Secondary});
+    rows.push_back({"M-x  Commands", StyleRole::Secondary});
+    rows.push_back({"M-x help  Help", StyleRole::Secondary});
   }
   if (welcome && snapshot.state() == State::Ready && !welcome->sessions.empty()) {
     rows.push_back({});
-    rows.push_back({"Recent sessions", ACCENT, true});
+    rows.push_back({"Recent sessions", StyleRole::Heading});
     if (welcome->selected) selected = static_cast<int>(rows.size()) + *welcome->selected;
     for (const auto& session : welcome->sessions) {
       const auto& title = session.title && !session.title->empty() ? *session.title : session.session_id;

@@ -313,6 +313,13 @@ elicitation ID.
   [Transcript model](../../src/transcript_content.cpp),
   [Transcript view](../../src/tui_transcript.cpp),
   [Markdown layout](../../src/tui_markdown.cpp).
+- **Terminal styles.** Transcript rows cache semantic roles alongside text
+  and layout metadata. Row rendering applies those roles and overlays for
+  selection and search matches. The style mapping resolves terminal colors
+  and attributes at draw time, so the same cached rows serve each color
+  depth. The prompt marker and its animated replacement use the same role.
+  The status bar, prefix hints, and menus also use the shared mapping.
+  [Row rendering](../../src/tui_rows.cpp), [Style mapping](../../src/tui_style.cpp).
 - **External commands.** The TUI unsubscribes and restores terminal I/O
   before invoking an editor, pager, foreground opener, or reviewed terminal
   sign-in command in the foreground process group. Prompt editing captures a TUI

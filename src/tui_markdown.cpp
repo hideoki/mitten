@@ -73,11 +73,10 @@ void ReplyLayout::render_table_row(std::vector<Row>& rows, const Table& table, c
     if (heading) {
       std::string text = table.headings.front();
       for (std::size_t i = 1; i < count; ++i) text += " / " + table.headings[i];
-      wrap(rows, text, width, ACCENT, true, prefix);
+      wrap(rows, text, width, StyleRole::Heading, prefix);
     } else {
       for (std::size_t i = 0; i < std::min(count, cells.size()); ++i) {
-        if (!cells[i].empty())
-          wrap(rows, table.headings[i] + ": " + cells[i], width, ftxui::Color::Default, false, prefix);
+        if (!cells[i].empty()) wrap(rows, table.headings[i] + ": " + cells[i], width, StyleRole::AgentReply, prefix);
       }
       rows.push_back({});
     }
@@ -98,8 +97,8 @@ void ReplyLayout::render_table_row(std::vector<Row>& rows, const Table& table, c
       text += value;
       if (x + 1 < count) text.append(table.widths[x] - string_width(value), ' ');
     }
-    rows.push_back({.text = std::move(text), .color = heading ? ACCENT : ftxui::Color::Default,
-                    .bold = heading, .copy_text = false});
+    rows.push_back(
+        {.text = std::move(text), .role = heading ? StyleRole::Heading : StyleRole::AgentReply, .copy_text = false});
     prefix = "  ";
   }
 }
@@ -118,7 +117,7 @@ void ReplyLayout::render_line(std::vector<Row>& rows, std::string_view reply, st
         trim(block.substr(fence_length)).empty()) {
       state.fence.reset();
     } else {
-      wrap(rows, line, width, ftxui::Color::Default, false, width >= 8 ? "  │ " : prefix);
+      wrap(rows, line, width, StyleRole::AgentReply, width >= 8 ? "  │ " : prefix);
     }
     return;
   }
@@ -136,7 +135,7 @@ void ReplyLayout::render_line(std::vector<Row>& rows, std::string_view reply, st
     if (fence_char != '`' || !info.contains('`')) {
       state.fence = Fence{fence_char, fence_length};
       const auto first = rows.size();
-      wrap(rows, info.empty() ? "Code" : info, width, ACCENT, true, prefix);
+      wrap(rows, info.empty() ? "Code" : info, width, StyleRole::Heading, prefix);
       for (auto i = first; i < rows.size(); ++i) rows[i].copy_text = false;
       return;
     }
@@ -163,7 +162,7 @@ void ReplyLayout::render_line(std::vector<Row>& rows, std::string_view reply, st
     if (closing != heading.npos && closing + 1 < heading.size() && heading[closing] == ' ') {
       heading = trim(heading.substr(0, closing));
     }
-    wrap(rows, heading, width, hashes <= 2 ? ACCENT : ftxui::Color::Default, true, prefix);
+    wrap(rows, heading, width, hashes <= 2 ? StyleRole::Heading : StyleRole::AgentReply, prefix, true);
     return;
   }
   if (const auto marker = list_marker(block); marker > 0) {
@@ -171,11 +170,11 @@ void ReplyLayout::render_line(std::vector<Row>& rows, std::string_view reply, st
     const auto bullet =
         std::string(prefix) + std::string(std::min<std::size_t>(indent, std::max(0, width - 8)), ' ') + label;
     if (string_width(bullet) + 2 <= width) {
-      wrap(rows, block.substr(marker + 1), width, ftxui::Color::Default, false, bullet);
+      wrap(rows, block.substr(marker + 1), width, StyleRole::AgentReply, bullet);
       return;
     }
   }
-  wrap(rows, line, width, ftxui::Color::Default, false, prefix);
+  wrap(rows, line, width, StyleRole::AgentReply, prefix);
 }
 
 std::optional<std::string_view> code_block_at(std::string_view reply, std::size_t offset) {

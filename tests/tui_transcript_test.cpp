@@ -51,6 +51,10 @@ TEST(Transcript, SummarizesPartialDiffsAndAlignsWrappedChanges) {
   EXPECT_TRUE(std::ranges::contains(text, "  界"));
   EXPECT_TRUE(std::ranges::contains(text, "+     next"));
   EXPECT_FALSE(std::ranges::any_of(text, [](const auto& row) { return row.starts_with('1'); }));
+  EXPECT_TRUE(std::ranges::any_of(
+      rows, [](const Row& row) { return row.text == "-     old" && row.role == StyleRole::DiffRemoved; }));
+  EXPECT_TRUE(std::ranges::any_of(
+      rows, [](const Row& row) { return row.text == "+     next" && row.role == StyleRole::DiffAdded; }));
 }
 
 TEST(Transcript, NumbersGitPatchLinesFromExplicitHunkRanges) {
@@ -659,8 +663,8 @@ TEST(Transcript, StylesTheToolVerbAndResultSeparately) {
   transcript.add(ToolCall{.tool_call_id = "write", .title = "Write '/tmp/test'", .kind = "write", .status = "completed"});
   const auto previous_palette = Terminal::ColorSupport();
   Terminal::SetColorSupport(Terminal::Palette16);
-  const Color white = Color::White;
   const Color green = Color::GreenLight;
+  const Color cyan = Color::CyanLight;
   const auto plain = screen_for(transcript, 45, 1);
   EXPECT_TRUE(transcript.select_details());
   const auto selected = screen_for(transcript, 45, 1);
@@ -672,7 +676,7 @@ TEST(Transcript, StylesTheToolVerbAndResultSeparately) {
       const auto& cell = screen->CellAt(x, 0);
       const bool verb = x >= 2 && x < 7;
       const bool result = x >= 21;
-      EXPECT_EQ(cell.foreground_color, verb ? white : result ? ACCENT : green);
+      EXPECT_EQ(cell.foreground_color, verb ? Color::Default : result ? cyan : green);
       EXPECT_EQ(cell.background_color, Color::Default);
       EXPECT_EQ(cell.bold, verb);
       EXPECT_EQ(cell.inverted, screen == &selected && !verb);
@@ -684,6 +688,7 @@ TEST(Transcript, ColorsTerminalCommandsByStateAndKeepsStatusCyanAtNarrowWidths) 
   using namespace ftxui;
   const auto previous_palette = Terminal::ColorSupport();
   Terminal::SetColorSupport(Terminal::Palette16);
+  const Color cyan = Color::CyanLight;
   const struct {
     std::string_view status;
     std::string_view result;
@@ -691,8 +696,8 @@ TEST(Transcript, ColorsTerminalCommandsByStateAndKeepsStatusCyanAtNarrowWidths) 
   } cases[] = {
       {"exited (0)", "✓ exit 0", Color::GreenLight},
       {"exited (2)", "✗ exit 2", Color::RedLight},
-      {"running", "… running", ATTENTION},
-      {"cancelled", "× cancelled", MUTED},
+      {"running", "… running", Color::YellowLight},
+      {"cancelled", "× cancelled", Color::Default},
   };
   for (const auto& [status, result, foreground] : cases) {
     SCOPED_TRACE(status);
@@ -706,11 +711,11 @@ TEST(Transcript, ColorsTerminalCommandsByStateAndKeepsStatusCyanAtNarrowWidths) 
     EXPECT_EQ(wide.CellAt(0, 0).foreground_color, foreground);
     EXPECT_EQ(wide.CellAt(6, 0).foreground_color, foreground);
     EXPECT_EQ(wide.CellAt(12, 0).foreground_color, foreground);
-    EXPECT_EQ(wide.CellAt(13, 0).foreground_color, ACCENT);
+    EXPECT_EQ(wide.CellAt(13, 0).foreground_color, cyan);
 
     const auto narrow = screen_for(transcript, 7, 1);
     EXPECT_EQ(narrow.CellAt(0, 0).foreground_color, foreground);
-    EXPECT_EQ(narrow.CellAt(2, 0).foreground_color, ACCENT);
+    EXPECT_EQ(narrow.CellAt(2, 0).foreground_color, cyan);
   }
   Terminal::SetColorSupport(previous_palette);
 }
@@ -788,7 +793,7 @@ TEST(Transcript, ShadesOnlyUserMessagesAndTheirSharedSeparatorsAcrossTheFullWidt
   const auto previous_palette = Terminal::ColorSupport();
   Terminal::SetColorSupport(Terminal::Palette256);
   const Color gray = Color::Grey15;
-  const Color white = Color::White;
+  const Color white = Color::Grey93;
   Transcript transcript;
   transcript.add(reply("before", "Before"));
   transcript.add(Message{.role = Role::User, .text = "1234567\nother"});
@@ -814,8 +819,8 @@ TEST(Transcript, ShadesOnlyUserMessagesAndTheirSharedSeparatorsAcrossTheFullWidt
 TEST(Transcript, ShadesTheEdgesOfASingleUserMessageAndKeepsItVisibleInOneRow) {
   using namespace ftxui;
   const auto previous_palette = Terminal::ColorSupport();
-  Terminal::SetColorSupport(Terminal::Palette16);
-  const Color gray = Color::GrayDark;
+  Terminal::SetColorSupport(Terminal::Palette256);
+  const Color gray = Color::Grey15;
   Transcript transcript;
   transcript.add(Message{.role = Role::User, .text = "First prompt"});
   const auto padded = screen_for(transcript, 20, 4);
@@ -832,6 +837,29 @@ TEST(Transcript, ShadesTheEdgesOfASingleUserMessageAndKeepsItVisibleInOneRow) {
   EXPECT_EQ(padded.CellAt(0, 1).character, ">");
   EXPECT_EQ(compact.CellAt(0, 0).character, ">");
   EXPECT_EQ(with_reply.CellAt(0, 3).character, "*");
+}
+
+TEST(Transcript, StylesCachedRowsForTheCurrentColorDepth) {
+  using namespace ftxui;
+  const auto previous_palette = Terminal::ColorSupport();
+  Transcript transcript;
+  transcript.add(Message{.role = Role::User, .text = "Prompt"});
+  transcript.add(reply("reply", "Answer"));
+
+  Terminal::SetColorSupport(Terminal::Palette256);
+  const auto expected_text = draw(transcript, 20, 4);
+  for (const auto palette : {Terminal::Palette16, Terminal::Palette1, Terminal::TrueColor}) {
+    SCOPED_TRACE(palette);
+    Terminal::SetColorSupport(palette);
+    const auto screen = screen_for(transcript, 20, 4);
+    const bool shaded = palette == Terminal::TrueColor;
+    EXPECT_EQ(screen_text(screen), expected_text);
+    EXPECT_EQ(screen.CellAt(0, 1).foreground_color, shaded ? Color(Color::Grey93) : Color::Default);
+    EXPECT_EQ(screen.CellAt(19, 1).background_color, shaded ? Color(Color::Grey15) : Color::Default);
+    EXPECT_EQ(screen.CellAt(0, 3).foreground_color, Color::Default);
+    EXPECT_EQ(screen.CellAt(0, 3).background_color, Color::Default);
+  }
+  Terminal::SetColorSupport(previous_palette);
 }
 
 TEST(Transcript, PinsAtMostTwoPromptLinesWhileWorkingAndOnlyAfterThePromptScrollsOut) {

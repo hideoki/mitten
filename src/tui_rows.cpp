@@ -68,7 +68,7 @@ namespace {
 
 int wrap_indent(int width, int prefix_width) { return width >= prefix_width + 2 ? prefix_width : 0; }
 
-void wrap_text(std::vector<Row>& rows, std::string_view clean, int width, Color color, bool bold,
+void wrap_text(std::vector<Row>& rows, std::string_view clean, int width, StyleRole role, bool emphasized,
                std::string_view prefix, int indent_width) {
   const std::string indent(indent_width, ' ');
   std::string line(prefix);
@@ -80,8 +80,11 @@ void wrap_text(std::vector<Row>& rows, std::string_view clean, int width, Color 
     for (const auto& glyph : Utf8ToGlyphs(line_text)) {
       const int glyph_width = string_width(glyph);
       if (columns > indent_width && columns + glyph_width > width) {
-        rows.push_back({.text = std::exchange(line, indent), .color = color, .bold = bold,
-                        .copy_prefix = decoration, .continuation = continuation});
+        rows.push_back({.text = std::exchange(line, indent),
+                        .role = role,
+                        .emphasized = emphasized,
+                        .copy_prefix = decoration,
+                        .continuation = continuation});
         columns = indent_width;
         decoration = indent.size();
         continuation = true;
@@ -89,8 +92,11 @@ void wrap_text(std::vector<Row>& rows, std::string_view clean, int width, Color 
       line += glyph;
       columns += glyph_width;
     }
-    rows.push_back({.text = std::exchange(line, indent), .color = color, .bold = bold,
-                    .copy_prefix = decoration, .continuation = continuation});
+    rows.push_back({.text = std::exchange(line, indent),
+                    .role = role,
+                    .emphasized = emphasized,
+                    .copy_prefix = decoration,
+                    .continuation = continuation});
     columns = indent_width;
     decoration = indent.size();
   }
@@ -98,8 +104,9 @@ void wrap_text(std::vector<Row>& rows, std::string_view clean, int width, Color 
 
 }  // namespace
 
-void wrap(std::vector<Row>& rows, std::string_view value, int width, Color color, bool bold, std::string_view prefix) {
-  wrap_text(rows, display_text(value), width, color, bold, prefix, wrap_indent(width, string_width(prefix)));
+void wrap(std::vector<Row>& rows, std::string_view value, int width, StyleRole role, std::string_view prefix,
+          bool emphasized) {
+  wrap_text(rows, display_text(value), width, role, emphasized, prefix, wrap_indent(width, string_width(prefix)));
 }
 
 int last_page(std::size_t rows, int height) { return std::max(0, static_cast<int>(rows) - height); }
@@ -112,43 +119,43 @@ Element render_rows(const std::vector<Row>& rows, int top, int height, int highl
   for (int index = top; index < static_cast<int>(rows.size()) && index < top + height; ++index) {
     const auto& row = rows[index];
     const bool highlighted = index >= highlight_start && index < highlight_end;
-    const auto row_text = [&](std::size_t begin, std::size_t end, Color foreground, bool strong = false) {
+    const auto row_text = [&](std::size_t begin, std::size_t end, StyleRole role) {
       const auto segment = [&](std::size_t first, std::size_t last, bool matching = false) {
-        auto element = text(row.text.substr(first, last - first)) | color(foreground);
-        if (row.bold || strong) element |= bold;
-        if (matching || (highlighted && !strong)) element |= inverted;
+        auto element = text(row.text.substr(first, last - first));
+        if (matching) return element | style(StyleRole::SearchMatch);
+        if (highlighted && role != StyleRole::ToolAction) return element | style(StyleRole::Selection);
         return element;
       };
+      const auto appearance = style(role, row.emphasized);
       if (!match || match->row != index || match->offset >= end || match->offset + match->length <= begin) {
-        return segment(begin, end);
+        return segment(begin, end) | appearance;
       }
       const auto first = std::max(begin, match->offset);
       const auto last = std::min(end, match->offset + match->length);
-      return hbox({segment(begin, first), segment(first, last, true), segment(last, end)});
+      return hbox({segment(begin, first), segment(first, last, true), segment(last, end)}) | appearance;
     };
     const auto add_line = [&](Element element) {
       if (suffix != suffixes.end() && suffix->row == index) {
         element = hbox({std::move(element), suffix->element});
         ++suffix;
       }
-      if (row.background != Color::Default) element = element | bgcolor(row.background);
       lines.push_back(std::move(element));
     };
     const auto [offset, length] = row.action_label;
     if (length == 0 && !row.status_offset) {
-      add_line(row_text(0, row.text.size(), row.color));
+      add_line(row_text(0, row.text.size(), row.role));
       continue;
     }
     Elements parts;
     if (length > 0) {
-      parts.push_back(row_text(0, offset, row.color));
-      parts.push_back(row_text(offset, offset + length, Color::White, true));
+      parts.push_back(row_text(0, offset, row.role));
+      parts.push_back(row_text(offset, offset + length, StyleRole::ToolAction));
     }
     const auto title_offset = offset + length;
     const auto status_offset = row.status_offset.value_or(row.text.size());
-    parts.push_back(row_text(title_offset, status_offset, row.color));
+    parts.push_back(row_text(title_offset, status_offset, row.role));
     if (row.status_offset) {
-      parts.push_back(row_text(status_offset, row.text.size(), ACCENT));
+      parts.push_back(row_text(status_offset, row.text.size(), StyleRole::ToolStatus));
     }
     add_line(hbox(std::move(parts)));
   }

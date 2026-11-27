@@ -92,17 +92,11 @@ std::string_view spinner_frame(SpinnerType type) {
   return frames[tick % frames.size()];
 }
 
-Element style_status_line(Element line, bool use_colors) {
-  if (!use_colors) return line | inverted;
-  return line | color(Color::RGB(28, 28, 28)) | bgcolor(Color::RGB(238, 238, 238));
-}
-
 }  // namespace
 
 Element Tui::Spinner::render(std::string_view frame) const {
-  auto marker = text(std::string(frame)) | color(ACCENT);
-  if (bold) marker |= ftxui::bold;
-  if (inverted) marker |= ftxui::inverted;
+  auto marker = text(std::string(frame)) | style(role);
+  if (selected) marker |= style(StyleRole::Selection);
   return marker;
 }
 
@@ -131,7 +125,6 @@ void Tui::draw_spinners() {
 }
 
 Element Tui::render_status_line(int width, bool attention) {
-  const bool use_colors = Terminal::ColorSupport() >= Terminal::Palette256;
   const bool waiting_for_user = active_session().permission() || active_session().url_elicitation() || active_session().form();
   const bool stopped = active_session().agent_stopped();
   const bool timed_out = active_session().cancel_timed_out();
@@ -164,26 +157,24 @@ Element Tui::render_status_line(int width, bool attention) {
     const auto directory =
         fit_directory(std::move(cwd), branch, details_space - string_width(settings) - separator_width);
     if (!settings.empty()) {
-      bar.push_back(text(settings) | color(use_colors ? Color::RGB(0, 95, 135) : Color::Default));
+      bar.push_back(text(settings) | style(StyleRole::StatusSettings));
     }
     if (!directory.empty()) {
       if (separator_width > 0) bar.push_back(text(" · "));
-      bar.push_back(text(directory) | color(use_colors ? Color::RGB(0, 95, 0) : Color::Default));
+      bar.push_back(text(directory) | style(StyleRole::StatusDirectory));
     }
   }
 
   bar.push_back(filler());
-  auto status_text = text(status) | bold;
-  if (attention && use_colors) status_text |= color(Color::RGB(135, 0, 0));
-  bar.push_back(std::move(status_text));
+  bar.push_back(text(status) | style(attention ? StyleRole::StatusAttention : StyleRole::StatusLabel));
   if (show_context) bar.push_back(text("  " + context));
 
-  return style_status_line(hbox(std::move(bar)) | xflex, use_colors);
+  return hbox(std::move(bar)) | xflex | style(StyleRole::StatusBar);
 }
 
 Element Tui::render_permission(const acp_v1::PermissionRequest& request, int width) {
   std::vector<Row> rows;
-  wrap(rows, "Permission request", width, ATTENTION, true);
+  wrap(rows, "Permission request", width, StyleRole::Warning, {}, true);
   wrap(rows, request.tool_call.title.value_or(request.tool_call.tool_call_id), width);
   describe_tool(rows, request.tool_call, width);
   rows.push_back({});
@@ -217,7 +208,7 @@ Element Tui::render_config() const {
   std::vector<Row> rows;
   if (browser.choice) {
     const auto& option = browser.options[browser.selected];
-    rows.push_back({display_text(option.name, false), ACCENT, true});
+    rows.push_back({display_text(option.name, false), StyleRole::Heading});
     for (const auto& choice : option.choices) {
       auto name = display_text(choice.name, false);
       if (choice.value == option.current) name += " (current)";
@@ -225,8 +216,8 @@ Element Tui::render_config() const {
       rows.push_back({std::move(name)});
     }
   } else {
-    rows.push_back({"Session settings", ACCENT, true});
-    if (browser.options.empty()) rows.push_back({"No session settings available", MUTED});
+    rows.push_back({"Session settings", StyleRole::Heading});
+    if (browser.options.empty()) rows.push_back({"No session settings available", StyleRole::Secondary});
     for (const auto& option : browser.options) {
       auto line = display_text(option.name, false);
       const auto selected = std::ranges::find(option.choices, option.current, &acp_v1::ConfigChoice::value);
@@ -249,13 +240,13 @@ Element Tui::render_tools(int width) {
   if (!tool) {
     browser.details.reset();
     const auto tools = tool_choices();
-    rows.push_back({browser.background_only ? "Background work" : "Tool calls", ACCENT, true});
+    rows.push_back({browser.background_only ? "Background work" : "Tool calls", StyleRole::Heading});
     if (tools.empty()) {
       browser.selection.reset();
       const auto message = !browser.background_only ? "No tool calls in this conversation."
                            : active_session().background()  ? "No background work."
                                                     : "The agent has not reported background work.";
-      rows.push_back({message, MUTED});
+      rows.push_back({message, StyleRole::Secondary});
       return render_rows(rows, 0, pane_height_);
     }
     if (browser.selection) {
@@ -275,8 +266,8 @@ Element Tui::render_tools(int width) {
     }
     return render_menu(rows, pane_height_, browser.selected + 1);
   }
-  wrap(rows, tool->title.value_or(tool->tool_call_id), width, ACCENT, true);
-  wrap(rows, activity_status(*tool), width, MUTED);
+  wrap(rows, tool->title.value_or(tool->tool_call_id), width, StyleRole::Heading);
+  wrap(rows, activity_status(*tool), width, StyleRole::Secondary);
   describe_tool(rows, *tool, width);
   browser.bottom = last_page(rows.size(), pane_height_);
   browser.top = std::clamp(browser.top, 0, browser.bottom);
@@ -284,7 +275,7 @@ Element Tui::render_tools(int width) {
 }
 
 Element Tui::render_attachments(int width) const {
-  auto heading = text(fit_head("Queued attachments", width)) | color(ACCENT) | bold;
+  auto heading = text(fit_head("Queued attachments", width)) | style(StyleRole::Heading);
   if (pane_height_ <= 1) return heading;
   std::vector<Row> rows;
   for (const auto& attachment : active_view().attachments) {
@@ -305,7 +296,7 @@ Element Tui::render_attachments(int width) const {
     }
   }
   const int selected = rows.empty() ? -1 : *active_view().attachment_selection;
-  if (rows.empty()) rows.push_back({fit_head("No queued attachments", width), MUTED});
+  if (rows.empty()) rows.push_back({fit_head("No queued attachments", width), StyleRole::Secondary});
   return vbox({std::move(heading), render_menu(rows, pane_height_ - 1, selected)});
 }
 
@@ -331,7 +322,7 @@ Element Tui::render_prefix_hints(int width, int height, const KeybindingContext&
   if (show_title) {
     auto title = pending_key_ + " bindings";
     if (count < static_cast<int>(hints.size())) title += std::format(" · {} more", hints.size() - count);
-    rows.push_back(text(fit_head(std::move(title), width)) | bold);
+    rows.push_back(text(fit_head(std::move(title), width)) | style(StyleRole::HintLabel));
   }
   for (int index = 0; index < count;) {
     Elements row;
@@ -340,11 +331,12 @@ Element Tui::render_prefix_hints(int width, int height, const KeybindingContext&
       auto label = fit_head(std::string(key), cell_width);
       const auto remaining = cell_width - string_width(label);
       auto name = remaining > 2 ? "  " + fit_head(std::string(action), remaining - 2) : std::string{};
-      row.push_back(hbox({text(std::move(label)) | bold, text(std::move(name))}) | size(WIDTH, EQUAL, cell_width));
+      row.push_back(hbox({text(std::move(label)) | style(StyleRole::HintLabel), text(std::move(name))}) |
+                    size(WIDTH, EQUAL, cell_width));
     }
     rows.push_back(hbox(std::move(row)));
   }
-  return clear_under(style_status_line(vbox(std::move(rows)), Terminal::ColorSupport() >= Terminal::Palette256));
+  return clear_under(vbox(std::move(rows)) | style(StyleRole::PrefixHints));
 }
 
 Element Tui::render() {
@@ -411,44 +403,46 @@ Element Tui::render() {
   if (divider_height) layout.push_back(separator());
   if (hint_height) {
     layout.push_back(text(fit_head(active_view().transcript.searching() && !modal ? view_hint(palette) : hint, width)) |
-                     color(MUTED));
+                     style(StyleRole::Secondary));
   }
   if (mention && input_height) {
     if (matches_height > 0) {
       std::vector<Row> rows;
       for (const auto& match : mention_matches_) {
-        rows.push_back({fit_tail(display_text(match, false), width), MUTED});
+        rows.push_back({fit_tail(display_text(match, false), width), StyleRole::Secondary});
       }
       layout.push_back(render_menu(rows, matches_height, palette_selected_));
     }
-    layout.push_back(hbox({text("@ File path ") | color(ACCENT) | bold, palette_input_->Render() | flex}));
+    layout.push_back(hbox({text("@ File path ") | style(StyleRole::Heading), palette_input_->Render() | flex}));
   } else if (palette && input_height) {
     std::vector<Row> rows;
     for (const auto& match : matches) {
       auto label = std::string(match.name);
       if (!match.description.empty()) label += "  " + std::string(match.description);
-      rows.push_back({display_text(label, false), MUTED});
+      rows.push_back({display_text(label, false), StyleRole::Secondary});
     }
     if (rows.empty()) {
       if (snippet_prefix()) {
         const auto message = *snippet_files_ ? "No matching prompt snippets" : snippet_files_->error();
-        rows.push_back({display_text(message, false), MUTED});
+        rows.push_back({display_text(message, false), StyleRole::Secondary});
       } else {
-        rows.push_back({"No matching local commands", MUTED});
+        rows.push_back({"No matching local commands", StyleRole::Secondary});
       }
     }
     if (matches_height > 0) {
       layout.push_back(render_menu(rows, matches_height, matches.empty() ? -1 : palette_selected_));
     }
-    layout.push_back(hbox({text("M-x ") | color(ACCENT) | bold, palette_input_->Render() | flex}));
+    layout.push_back(hbox({text("M-x ") | style(StyleRole::Heading), palette_input_->Render() | flex}));
   } else if (input_height) {
     for (int index = 0; index < matches_height; ++index) {
       const auto& match = matches[index];
       const std::string name = "/" + std::string(match.name);
-      layout.push_back(hbox({text(display_text(name, false)) | color(ACCENT) | bold,
-                             text("  " + display_text(match.description, false)) | color(MUTED) | flex}));
+      layout.push_back(
+          hbox({text(display_text(name, false)) | style(StyleRole::Heading),
+                text("  " + display_text(match.description, false)) | style(StyleRole::Secondary) | flex}));
     }
-    auto marker = animate_prompt ? render_spinner({.bold = true}) : text("›") | color(ACCENT) | bold;
+    auto marker =
+        animate_prompt ? render_spinner({.role = StyleRole::PromptMarker}) : text("›") | style(StyleRole::PromptMarker);
     layout.push_back(hbox({std::move(marker), text(" "), input_->Render() | flex}) | size(HEIGHT, EQUAL, input_height));
   }
 

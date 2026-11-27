@@ -7,7 +7,6 @@
 #include <limits>
 #include <ranges>
 #include <ftxui/screen/string.hpp>
-#include <ftxui/screen/terminal.hpp>
 #include <iterator>
 #include <utility>
 
@@ -62,34 +61,28 @@ bool is_compact_activity(const acp_v1::TranscriptContent::Entry& entry) {
   return std::holds_alternative<acp_v1::ThoughtGroup>(entry);
 }
 
-Color user_message_background() {
-  const auto palette = Terminal::ColorSupport();
-  if (palette >= Terminal::Palette256) return Color::Grey15;
-  if (palette == Terminal::Palette16) return Color::GrayDark;
-  return Color::Default;
-}
-
 enum class ToolOutcome { Succeeded, Failed, Cancelled, Finished, Active };
 
 struct HeadingStatus {
   std::string text;
-  Color color;
+  StyleRole role;
   ToolOutcome outcome = ToolOutcome::Active;
 };
 
 HeadingStatus section_status(std::string_view status) {
-  if (status == "pending") return {"· pending", MUTED};
-  if (status == "in_progress" || status == "running") return {"… running", ATTENTION};
-  if (status == "completed") return {"✓ completed", Color::GreenLight, ToolOutcome::Succeeded};
-  if (status == "failed") return {"✗ failed", Color::RedLight, ToolOutcome::Failed};
-  if (status == "cancelled") return {"× cancelled", MUTED, ToolOutcome::Cancelled};
-  return {display_text(status, false), MUTED};
+  if (status == "pending") return {"· pending", StyleRole::Secondary};
+  if (status == "in_progress" || status == "running") return {"… running", StyleRole::ActivityRunning};
+  if (status == "completed") return {"✓ completed", StyleRole::ActivitySucceeded, ToolOutcome::Succeeded};
+  if (status == "failed") return {"✗ failed", StyleRole::Error, ToolOutcome::Failed};
+  if (status == "cancelled") return {"× cancelled", StyleRole::Secondary, ToolOutcome::Cancelled};
+  return {display_text(status, false), StyleRole::Secondary};
 }
 
 HeadingStatus exit_status(int code, bool failed = false) {
-  if (failed && code == 0) return {"✗ failed (exit 0)", Color::RedLight, ToolOutcome::Failed};
+  if (failed && code == 0) return {"✗ failed (exit 0)", StyleRole::Error, ToolOutcome::Failed};
   const bool success = code == 0;
-  return {(success ? "✓ exit " : "✗ exit ") + std::to_string(code), success ? Color::GreenLight : Color::RedLight,
+  return {(success ? "✓ exit " : "✗ exit ") + std::to_string(code),
+          success ? StyleRole::ActivitySucceeded : StyleRole::Error,
           success ? ToolOutcome::Succeeded : ToolOutcome::Failed};
 }
 
@@ -105,12 +98,12 @@ HeadingStatus tool_heading_status(const ToolCall& tool) {
       if (error == std::errc{} && end == number.data() + number.size()) {
         const auto suffix = value.substr(close + 1);
         if (suffix.empty()) return exit_status(code);
-        return {"✗ exit " + std::to_string(code) + display_text(suffix, false), Color::RedLight, ToolOutcome::Failed};
+        return {"✗ exit " + std::to_string(code) + display_text(suffix, false), StyleRole::Error, ToolOutcome::Failed};
       }
     } else if (value.starts_with("exited ") && !value.starts_with("exited (")) {
-      return {"✗ " + display_text(value.substr(7), false), Color::RedLight, ToolOutcome::Failed};
+      return {"✗ " + display_text(value.substr(7), false), StyleRole::Error, ToolOutcome::Failed};
     }
-    if (value == "exited") return {"exited", MUTED, ToolOutcome::Finished};
+    if (value == "exited") return {"exited", StyleRole::Secondary, ToolOutcome::Finished};
   }
   if (tool.kind == "execute" && tool.raw_output && (status == "completed" || status == "failed")) {
     if (const auto result = rpc::read<tool_detail::Output>(tool.raw_output->str)) {
@@ -186,7 +179,7 @@ ToolHeading tool_heading(const ToolCall& tool, bool paired) {
 
 Row section_heading(std::string_view arrow, std::string_view title, HeadingStatus status, int width,
                     std::string_view verb = {}) {
-  Row heading{.text = std::string(arrow), .color = status.color, .bold = true};
+  Row heading{.text = std::string(arrow), .role = status.role, .emphasized = true};
   if (width <= 2) return heading;
   heading.text += ' ';
   const auto append_status = [&](std::string_view label) {
@@ -205,7 +198,7 @@ Row section_heading(std::string_view arrow, std::string_view title, HeadingStatu
   if (!verb.empty()) {
     heading.action_label = {heading.text.size(), verb.size()};
     heading.text += verb;
-    heading.bold = false;
+    heading.emphasized = false;
   }
   if (title_width > 0 && !title.empty()) {
     if (!verb.empty()) heading.text += ' ';
@@ -217,13 +210,13 @@ Row section_heading(std::string_view arrow, std::string_view title, HeadingStatu
 }
 
 Row thought_heading(const acp_v1::ThoughtGroup& group, std::string_view arrow, int width, bool expanded) {
-  if (width == 1) return {std::string(arrow), MUTED, true};
+  if (width == 1) return {std::string(arrow), StyleRole::Thinking, true};
   std::string title = std::string(arrow) + " Thinking(" + std::to_string(group.messages.size()) + ")";
   if (!expanded && width - string_width(title) > 2) {
     const auto preview = display_text(group.messages.back().text, false);
     if (!preview.empty()) title += "  " + preview;
   }
-  return {fit_head(std::move(title), width), MUTED, true};
+  return {fit_head(std::move(title), width), StyleRole::Thinking, true};
 }
 
 std::string change_count(std::size_t added, std::size_t removed) {
@@ -231,15 +224,17 @@ std::string change_count(std::size_t added, std::size_t removed) {
 }
 
 void wrap_diff_line(std::vector<Row>& rows, std::string_view line, std::string prefix, char marker, int width) {
-  const auto color = marker == '+' ? Color::GreenLight : marker == '-' ? Color::RedLight : MUTED;
+  const auto role = marker == '+'   ? StyleRole::DiffAdded
+                    : marker == '-' ? StyleRole::DiffRemoved
+                                    : StyleRole::Secondary;
   if (string_width(prefix) + 4 > width) prefix.clear();
   prefix += marker;
   if (width > 1) prefix += ' ';
   if (width == 1) {
-    wrap(rows, prefix, width, color);
-    wrap(rows, line, width, color);
+    wrap(rows, prefix, width, role);
+    wrap(rows, line, width, role);
   } else {
-    wrap(rows, line, width, color, false, prefix);
+    wrap(rows, line, width, role, prefix);
   }
 }
 
@@ -248,23 +243,23 @@ void describe_diff(std::vector<Row>& rows, std::string_view path, std::string_vi
   const auto diff = line_diff(before, after);
   const auto mark_unterminated = [&](std::string_view text) {
     if (!text.empty() && !text.ends_with('\n')) {
-      wrap(rows, "\\ No newline at end of file", width, MUTED);
+      wrap(rows, "\\ No newline at end of file", width, StyleRole::Secondary);
     }
   };
   if (!diff) {
-    if (!path.empty()) wrap(rows, path, width, ACCENT, true);
-    wrap(rows, "Before", width, ATTENTION, true);
+    if (!path.empty()) wrap(rows, path, width, StyleRole::Heading);
+    wrap(rows, "Before", width, StyleRole::Warning, {}, true);
     wrap(rows, before, width);
     mark_unterminated(before);
-    wrap(rows, "After", width, ACCENT, true);
+    wrap(rows, "After", width, StyleRole::Heading);
     wrap(rows, after, width);
     mark_unterminated(after);
     return;
   }
   const auto added = std::ranges::count(*diff, DiffLine::Kind::Added, &DiffLine::kind);
   const auto removed = std::ranges::count(*diff, DiffLine::Kind::Removed, &DiffLine::kind);
-  wrap(rows, (path.empty() ? std::string("Changes") : std::string(path)) + "  " + change_count(added, removed),
-       width, ACCENT, true);
+  wrap(rows, (path.empty() ? std::string("Changes") : std::string(path)) + "  " + change_count(added, removed), width,
+       StyleRole::Heading);
   for (const auto& [kind, line] : *diff) {
     auto text = line;
     if (text.ends_with('\n')) text.remove_suffix(1);
@@ -347,11 +342,11 @@ void describe_patch(std::vector<Row>& rows, std::string_view patch, int width) {
         after.reset();
       }
     }
-    wrap(rows, line, width, MUTED);
+    wrap(rows, line, width, StyleRole::Secondary);
   }
   if (has_hunk && complete && !unfinished()) {
     std::vector<Row> summary;
-    wrap(summary, "Patch  " + change_count(added, removed), width, ACCENT, true);
+    wrap(summary, "Patch  " + change_count(added, removed), width, StyleRole::Heading);
     rows.insert(rows.begin() + first_row, std::make_move_iterator(summary.begin()), std::make_move_iterator(summary.end()));
   }
 }
@@ -361,7 +356,7 @@ void describe_file_changes(std::vector<Row>& rows, const acp_v1::ToolContent& di
     auto label = change.operation;
     if (change.file_type) label += " (" + *change.file_type + ")";
     if (change.old_path) label += "  " + *change.old_path + " →";
-    wrap(rows, label + "  " + change.path, width, ATTENTION);
+    wrap(rows, label + "  " + change.path, width, StyleRole::Warning);
   }
   if (diff.patch && diff.patch->format == "git_patch") describe_patch(rows, diff.patch->text, width);
 }
@@ -390,7 +385,7 @@ std::string activity_status(const ToolCall& tool) {
 
 void describe_tool(std::vector<Row>& rows, const ToolCall& tool, int width) {
   if (tool.kind) {
-    wrap(rows, "Kind  " + *tool.kind, width, MUTED);
+    wrap(rows, "Kind  " + *tool.kind, width, StyleRole::Secondary);
   }
   if (tool.locations) {
     for (const auto& location : *tool.locations) {
@@ -402,7 +397,7 @@ void describe_tool(std::vector<Row>& rows, const ToolCall& tool, int width) {
     wrap(rows, tool.raw_input->str, width);
   }
   if (tool.raw_output) {
-    wrap(rows, "Output", width, MUTED, true);
+    wrap(rows, "Output", width, StyleRole::Secondary, {}, true);
     const auto text = rpc::read<std::string>(tool.raw_output->str);
     wrap(rows, text ? *text : tool.raw_output->str, width);
   }
@@ -413,7 +408,8 @@ void describe_tool(std::vector<Row>& rows, const ToolCall& tool, int width) {
       if (item.path && !(item.type == "diff" && item.new_text && !item.changes)) {
         wrap(rows, *item.path, width);
       }
-      if (item.type == "terminal" && item.terminal_id) wrap(rows, "Terminal  " + *item.terminal_id, width, MUTED);
+      if (item.type == "terminal" && item.terminal_id)
+        wrap(rows, "Terminal  " + *item.terminal_id, width, StyleRole::Secondary);
       if (item.content && item.content->text) {
         auto text = *item.content->text;
         while (tool.join_content_text && next != tool.content->end() && next->type == "content" && next->content &&
@@ -782,7 +778,7 @@ std::vector<Row> Transcript::prompt_preview(int width, int height, int top) cons
   if (last < end) preview.back().text += "…";
   for (auto& row : preview) {
     row.text = fit_head(std::move(row.text), width);
-    row.color = ACCENT;
+    row.role = StyleRole::PromptPreview;
   }
   return preview;
 }
@@ -803,13 +799,12 @@ Element Transcript::render(int width, int height, bool working) {
   const bool compact = detail_level_ == TranscriptDetailLevel::Compact;
   compact_headings_.erase(std::ranges::lower_bound(compact_headings_, entry_rows_.size()), compact_headings_.end());
   if (compact_thought_heading_ && *compact_thought_heading_ >= entry_rows_.size()) compact_thought_heading_.reset();
-  const auto user_background = user_message_background();
   while (entry_rows_.size() < entries.size()) {
     const auto index = entry_rows_.size();
     if (compact && is_compact_activity(entries[index])) {
       render_compact_activity(index, width);
     } else {
-      render_entry(index, width, user_background);
+      render_entry(index, width);
     }
   }
   const auto& headings = detail_headings();
@@ -891,7 +886,7 @@ Element Transcript::render(int width, int height, bool working) {
   return body | reflect(box_);
 }
 
-void Transcript::start_entry(std::size_t index, Color background) {
+void Transcript::start_entry(std::size_t index, StyleRole role) {
   auto previous = index;
   if (detail_level_ == TranscriptDetailLevel::Compact) {
     const auto hidden = std::ranges::lower_bound(entry_rows_, rows_.size(), {}, &EntryRows::start);
@@ -901,7 +896,7 @@ void Transcript::start_entry(std::size_t index, Color background) {
   const auto& entries = content_.entries();
   const bool separator = previous == 0 ? is_user_message(entries[index]) : !is_user_message(entries[previous - 1]);
   entry_rows_.push_back({rows_.size(), rows_.size() + separator});
-  if (separator) rows_.push_back({.text = {}, .background = background});
+  if (separator) rows_.push_back({.text = {}, .role = role});
 }
 
 std::size_t Transcript::entry_end(std::size_t index) const {
@@ -929,21 +924,21 @@ void Transcript::invalidate(std::size_t index) {
   }
 }
 
-void Transcript::render_entry(std::size_t index, int width, Color user_background) {
+void Transcript::render_entry(std::size_t index, int width) {
   const auto& entry = content_.entries()[index];
-  const auto background = is_user_message(entry) ? user_background : Color::Default;
-  start_entry(index, background);
+  start_entry(index, is_user_message(entry) ? StyleRole::UserMessage : StyleRole::Plain);
   if (const auto* message = std::get_if<Message>(&entry)) {
     if (message->role == Message::Role::Agent) {
       replies_[index].append(rows_, message->text, width);
     } else {
-      render_message(*message, width, background);
+      render_message(*message, width);
     }
   } else if (const auto* notice = std::get_if<acp_v1::Notice>(&entry)) {
     const bool error = notice->severity == "error";
     const bool warning = notice->severity == "warning";
     const auto prefix = error ? "Error · " : warning ? "Warning · " : "Notice · ";
-    wrap(rows_, prefix + notice->title, width, error ? Color::RedLight : warning ? ATTENTION : ACCENT, true);
+    const auto role = error ? StyleRole::Error : warning ? StyleRole::Warning : StyleRole::Heading;
+    wrap(rows_, prefix + notice->title, width, role, {}, true);
     if (notice->description) wrap(rows_, *notice->description, width);
   } else {
     render_details(index, width, details_expanded(index));
@@ -954,14 +949,14 @@ void Transcript::render_compact_activity(std::size_t first, int width) {
   struct Summary {
     ToolOutcome outcome;
     std::string_view label;
-    Color color;
+    StyleRole role;
     std::vector<std::pair<std::string_view, std::size_t>> counts{};
   };
   std::array summaries{
-      Summary{ToolOutcome::Succeeded, "Succeeded", Color::Yellow},
-      Summary{ToolOutcome::Failed, "Failed", Color::RedLight},
-      Summary{ToolOutcome::Cancelled, "Cancelled", MUTED},
-      Summary{ToolOutcome::Finished, "Finished", MUTED},
+      Summary{ToolOutcome::Succeeded, "Succeeded", StyleRole::ActivitySummarySucceeded},
+      Summary{ToolOutcome::Failed, "Failed", StyleRole::Error},
+      Summary{ToolOutcome::Cancelled, "Cancelled", StyleRole::Secondary},
+      Summary{ToolOutcome::Finished, "Finished", StyleRole::Secondary},
   };
   const auto& entries = content_.entries();
   const bool expanded = detail_overrides_.contains(first);
@@ -993,8 +988,8 @@ void Transcript::render_compact_activity(std::size_t first, int width) {
     start_entry(first);
     compact_headings_.push_back(first);
     std::string_view prefix = expanded ? "▾ " : "▸ ";
-    if (!has_summary) wrap(rows_, "Activity", width, MUTED, false, prefix);
-    for (const auto& [outcome, label, color, counts] : summaries) {
+    if (!has_summary) wrap(rows_, "Activity", width, StyleRole::Secondary, prefix);
+    for (const auto& [outcome, label, role, counts] : summaries) {
       if (counts.empty()) continue;
       std::string text = std::string(label) + " -";
       for (const auto& [verb, count] : counts) {
@@ -1004,7 +999,7 @@ void Transcript::render_compact_activity(std::size_t first, int width) {
         text += std::to_string(count);
         text += ')';
       }
-      wrap(rows_, text, width, color, false, prefix);
+      wrap(rows_, text, width, role, prefix);
       prefix = "  ";
     }
     auto& layout = entry_rows_.back();
@@ -1032,27 +1027,18 @@ void Transcript::render_compact_activity(std::size_t first, int width) {
   }
 }
 
-void Transcript::render_message(const Message& message, int width, Color background) {
-  std::string_view prefix;
-  Color color = Color::Default;
+void Transcript::render_message(const Message& message, int width) {
   switch (message.role) {
     case Message::Role::User:
-      prefix = "> ";
-      if (background != Color::Default) color = Color::White;
+      wrap(rows_, message.text, width, StyleRole::UserMessage, "> ");
+      rows_.push_back({.text = {}, .role = StyleRole::UserMessage});
       break;
     case Message::Role::Agent:
     case Message::Role::Thought:
       std::unreachable();
     case Message::Role::System:
-      prefix = "! ";
-      color = ATTENTION;
+      wrap(rows_, message.text, width, StyleRole::Warning, "! ");
       break;
-  }
-  const auto first = rows_.size();
-  wrap(rows_, message.text, width, color, false, prefix);
-  if (message.role == Message::Role::User) {
-    for (auto index = first; index < rows_.size(); ++index) rows_[index].background = background;
-    rows_.push_back({.text = {}, .background = background});
   }
 }
 
@@ -1070,7 +1056,7 @@ void Transcript::render_details(std::size_t index, int width, bool expanded, boo
     rows_.push_back(thought_heading(*group, arrow, width, expanded));
     if (expanded) {
       for (const auto& message : group->messages) {
-        wrap(rows_, message.text, inner_width, MUTED, false, inner_width >= 4 ? "• " : "");
+        wrap(rows_, message.text, inner_width, StyleRole::Thinking, inner_width >= 4 ? "• " : "");
       }
     }
   } else if (const auto* tool = std::get_if<ToolCall>(&entry)) {
@@ -1085,7 +1071,8 @@ void Transcript::render_details(std::size_t index, int width, bool expanded, boo
       if (count > INLINE_TOOL_LINES) {
         const auto omitted = count - INLINE_TOOL_LINES + 1;
         rows_.erase(rows_.begin() + body, rows_.begin() + body + omitted - 1);
-        rows_[body] = {fit_head("… " + std::to_string(omitted) + " earlier lines · M-x tools", inner_width), MUTED};
+        rows_[body] = {fit_head("… " + std::to_string(omitted) + " earlier lines · M-x tools", inner_width),
+                       StyleRole::Secondary};
       }
     }
   } else {
@@ -1095,10 +1082,10 @@ void Transcript::render_details(std::size_t index, int width, bool expanded, boo
       for (const auto& block : *compaction.summary) wrap(rows_, block, inner_width);
     }
     if ((expanded || compact) && compaction.error && !compaction.error->empty()) {
-      wrap(rows_, *compaction.error, inner_width, Color::RedLight);
+      wrap(rows_, *compaction.error, inner_width, StyleRole::Error);
     }
   }
-  if (expanded && rows_.size() == heading + 1) wrap(rows_, "No details reported", inner_width, MUTED);
+  if (expanded && rows_.size() == heading + 1) wrap(rows_, "No details reported", inner_width, StyleRole::Secondary);
   if (heading_indent > 0) {
     auto& row = rows_[heading];
     row.text.insert(0, heading_indent, ' ');

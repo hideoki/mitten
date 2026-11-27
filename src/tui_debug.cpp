@@ -105,13 +105,13 @@ void Tui::append_debug_rows(std::vector<Row>& rows, int width) {
   auto& view = *help_view_->debug;
   if (auto snapshot = manager_.take_debug_snapshot(); snapshot && snapshot->request == view.request)
     view.snapshot = std::move(snapshot);
-  wrap(rows, "Debug snapshot", width, ACCENT, true);
+  wrap(rows, "Debug snapshot", width, StyleRole::Heading);
   wrap(rows, view.ui, width);
   rows.emplace_back();
-  wrap(rows, "Session manager", width, ACCENT, true);
+  wrap(rows, "Session manager", width, StyleRole::Heading);
   if (!view.snapshot) {
     wrap(rows, view.queued ? "Manager state unavailable · collection pending" : "Manager state unavailable · try again",
-         width, MUTED);
+         width, StyleRole::Secondary);
     return;
   }
   const auto& snapshot = *view.snapshot;
@@ -121,18 +121,19 @@ void Tui::append_debug_rows(std::vector<Row>& rows, int width) {
     wrap(rows, std::format("Queued  {} operations, {} transport notifications", queues->operations,
                            queues->transport_notifications), width);
   } else {
-    wrap(rows, "Manager queues unavailable", width, MUTED);
+    wrap(rows, "Manager queues unavailable", width, StyleRole::Secondary);
   }
   for (const auto& buffer : snapshot.buffers) {
     wrap(rows, std::format("Buffer {} · connection {} · {}{}", buffer.target.handle, buffer.target.generation,
                            state_name(buffer.state), buffer.catalog ? " · catalog" : ""), width);
   }
   if (snapshot.buffer_count > snapshot.buffers.size())
-    wrap(rows, std::format("{} more buffers", snapshot.buffer_count - snapshot.buffers.size()), width, MUTED);
+    wrap(rows, std::format("{} more buffers", snapshot.buffer_count - snapshot.buffers.size()), width,
+         StyleRole::Secondary);
   rows.emplace_back();
-  wrap(rows, "Active connection", width, ACCENT, true);
+  wrap(rows, "Active connection", width, StyleRole::Heading);
   if (!snapshot.active_connection) {
-    wrap(rows, "Active connection unavailable", width, MUTED);
+    wrap(rows, "Active connection unavailable", width, StyleRole::Secondary);
     return;
   }
   const auto& connection = *snapshot.active_connection;
@@ -153,7 +154,7 @@ void Tui::append_debug_rows(std::vector<Row>& rows, int width) {
     wrap(rows, std::format("Transport send  {} frames, {} bytes\nTransport receive  {} frames, {} bytes",
                            queues->send_frames, queues->send_bytes, queues->receive_frames, queues->receive_bytes), width);
   } else {
-    wrap(rows, "Transport queues and child PID unavailable", width, MUTED);
+    wrap(rows, "Transport queues and child PID unavailable", width, StyleRole::Secondary);
   }
 }
 

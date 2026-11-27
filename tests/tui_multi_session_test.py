@@ -391,10 +391,11 @@ class Terminal:
     def check_spinner_updates(self, *cells):
         glyphs = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
         glyph = b"(" + b"|".join(char.encode() for char in glyphs) + b")"
+        colors = b"" if os.environ.get("NO_COLOR") else b"\x1b[96m\x1b[49m"
         update = re.escape(SYNC_BEGIN + b"\x1b7")
         for index, (row, column, highlighted) in enumerate(cells):
             inverse = b"\x1b[7m" if highlighted else b""
-            update += re.escape(f"\x1b[{row};{column}H".encode() + inverse) + rb"\x1b\[(?:39|96)m\x1b\[49m"
+            update += re.escape(f"\x1b[{row};{column}H".encode() + inverse + colors)
             update += (glyph if index == 0 else rb"\1") + rb"(?:" + SGR + rb")*"
         pattern = re.compile(update + re.escape(b"\x1b8" + SYNC_END))
         deadline = time.monotonic() + 4

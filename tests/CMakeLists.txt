@@ -19,9 +19,11 @@ target_link_libraries(mitten_tests PRIVATE mitten_core GTest::gtest_main)
 gtest_discover_tests(mitten_tests)
 
 add_executable(mitten_tui_tests
+    tui_style_test.cpp
     tui_transcript_test.cpp
     ../src/tui_markdown.cpp
     ../src/tui_rows.cpp
+    ../src/tui_style.cpp
     ../src/tui_transcript.cpp
 )
 target_link_libraries(mitten_tui_tests PRIVATE mitten_core ftxui::dom GTest::gtest_main)
@@ -196,6 +198,10 @@ if(Python3_Interpreter_FOUND)
         )
         set_tests_properties(Mitten.Spinner.${spinner} PROPERTIES TIMEOUT 20)
     endforeach()
+    add_test(NAME Mitten.Spinner.Monochrome
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_spinner_test.py"
+            "$<TARGET_FILE:mitten>" braille monochrome)
+    set_tests_properties(Mitten.Spinner.Monochrome PROPERTIES TIMEOUT 20)
 
     get_property(terminal_tests DIRECTORY PROPERTY TESTS)
     foreach(test_name IN LISTS terminal_tests)

@@ -300,15 +300,15 @@ Elements Tui::render_catalog_filter(std::string_view heading, int width, int& he
   Elements layout;
   if (!filter.search || height > 1) {
     const std::string scope = std::string(heading) + (filter.all ? " · all directories" : " · current directory");
-    layout.push_back(text(fit_head(scope, width)) | color(ACCENT) | bold);
+    layout.push_back(text(fit_head(scope, width)) | style(StyleRole::Heading));
     --height;
   }
   if (height > (filter.search ? 2 : 1)) {
-    layout.push_back(text(fit_tail(display_text(filter.cwd, false), width)) | color(MUTED));
+    layout.push_back(text(fit_tail(display_text(filter.cwd, false), width)) | style(StyleRole::Secondary));
     --height;
   }
   if (filter.search) {
-    layout.push_back(hbox({text("Search ") | color(ACCENT) | bold, filter.search->input->Render() | flex}) |
+    layout.push_back(hbox({text("Search ") | style(StyleRole::Heading), filter.search->input->Render() | flex}) |
                      size(HEIGHT, EQUAL, 1));
     --height;
   }
@@ -320,16 +320,16 @@ Element Tui::render_sessions(int width) const {
   std::vector<Row> rows;
   if (browser.confirm_delete) {
     const auto& target = *browser.confirm_delete;
-    wrap(rows, "Remove this session from the session list?", width, ATTENTION, true);
+    wrap(rows, "Remove this session from the session list?", width, StyleRole::Warning, {}, true);
     if (target.title) wrap(rows, *target.title, width);
     wrap(rows, "Session  " + target.session_id, width);
-    wrap(rows, target.cwd, width, MUTED);
+    wrap(rows, target.cwd, width, StyleRole::Secondary);
     return render_menu(rows, pane_height_, -1);
   }
   if (browser.snapshot() && browser.snapshot()->catalog_only()) {
     if (browser.snapshot()->state() == State::AuthenticationRequired) {
-      rows.push_back({"Sign in to list sessions", ACCENT, true});
-      if (!browser.error.empty()) wrap(rows, browser.error, width, ATTENTION);
+      rows.push_back({"Sign in to list sessions", StyleRole::Heading});
+      if (!browser.error.empty()) wrap(rows, browser.error, width, StyleRole::Warning);
       const int first = static_cast<int>(rows.size());
       const auto methods = catalog_auth_methods();
       for (const auto* method : methods) {
@@ -338,13 +338,13 @@ Element Tui::render_sessions(int width) const {
         rows.push_back({fit_head(display_text(label, false), width)});
       }
       if (methods.empty()) {
-        rows.push_back({"No sign-in methods available", MUTED});
+        rows.push_back({"No sign-in methods available", StyleRole::Secondary});
         return render_menu(rows, pane_height_, -1);
       }
       return render_menu(rows, pane_height_, first + browser.auth_selected);
     }
     if (browser.snapshot()->state() == State::Authenticating) {
-      rows.push_back({"Signing in…", ACCENT, true});
+      rows.push_back({"Signing in…", StyleRole::Heading});
       return render_menu(rows, pane_height_, -1);
     }
   }
@@ -355,13 +355,13 @@ Element Tui::render_sessions(int width) const {
   const auto& metadata = active_session().session_metadata();
   const auto matches = browser.matches(filter, active_session().session_id(), metadata);
   if (!browser.error.empty()) {
-    wrap(rows, browser.error, width, ATTENTION);
+    wrap(rows, browser.error, width, StyleRole::Warning);
   } else if (matches.empty()) {
     const auto message = browser.waiting       ? "Loading sessions…"
                          : browser.next_cursor ? "No matches on loaded pages"
                          : filter.filtering() ? "No matching sessions"
                                               : "No sessions found";
-    rows.push_back({message, MUTED});
+    rows.push_back({message, StyleRole::Secondary});
   }
   const int first = static_cast<int>(rows.size());
   for (const auto* entry : matches) {
@@ -371,7 +371,7 @@ Element Tui::render_sessions(int width) const {
     rows.push_back({fit_head(display_text(title && !title->empty() ? *title : entry->session_id, false), width)});
     auto details = display_text(entry->cwd.empty() ? "Directory required" : entry->cwd, false);
     if (timestamp && !timestamp->empty()) details += "  " + display_text(*timestamp, false);
-    rows.push_back({fit_tail(std::move(details), width), MUTED});
+    rows.push_back({fit_tail(std::move(details), width), StyleRole::Secondary});
   }
   const int selected = matches.empty() ? -1 : first + browser.selected_index(matches) * 2;
   const int selection_height = std::min(height, 2);

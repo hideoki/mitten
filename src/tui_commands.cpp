@@ -39,7 +39,7 @@ void help_row(std::vector<Row>& rows, std::string label, std::string_view descri
               bool summarize = false) {
   const int label_width = string_width(label);
   if (label_width >= indent || width - indent < 12) {
-    rows.push_back({fit_head(std::move(label), width), Color::Default, true});
+    rows.push_back({fit_head(std::move(label), width), StyleRole::Plain, true});
     label.clear();
     indent = std::min(2, width - 1);
   }
@@ -47,7 +47,7 @@ void help_row(std::vector<Row>& rows, std::string label, std::string_view descri
   if (summarize) {
     rows.push_back({label + fit_head(display_text(description, false), width - indent)});
   } else {
-    wrap(rows, description, width, Color::Default, false, label);
+    wrap(rows, description, width, StyleRole::Plain, label);
   }
 }
 
@@ -73,8 +73,9 @@ Element Tui::render_help(int width) {
   if (view.debug) {
     append_debug_rows(rows, width);
   } else if (view.agent_commands) {
-    rows.push_back({"Agent commands", ACCENT, true});
-    if (active_session().commands().empty()) rows.push_back({"The agent has not advertised any commands.", MUTED});
+    rows.push_back({"Agent commands", StyleRole::Heading});
+    if (active_session().commands().empty())
+      rows.push_back({"The agent has not advertised any commands.", StyleRole::Secondary});
     const int indent = std::min(24, width / 2);
     for (const auto& command : active_session().commands()) {
       if (command.name.empty()) continue;
@@ -84,12 +85,12 @@ Element Tui::render_help(int width) {
     }
   } else {
     const int indent = std::min(18, width / 2);
-    rows.push_back({"Local commands (M-x)", ACCENT, true});
+    rows.push_back({"Local commands (M-x)", StyleRole::Heading});
     for (const auto& command : LOCAL_COMMANDS) {
       help_row(rows, std::string(command.name), command.description, width, indent);
     }
     rows.push_back({});
-    rows.push_back({"Keybindings", ACCENT, true});
+    rows.push_back({"Keybindings", StyleRole::Heading});
     for (const auto& [sequence, command] : keybindings_) {
       if (command == ESCAPE_BINDING) {
         help_row(rows, sequence, "Go back or close the active view", width, indent);

@@ -19,6 +19,8 @@ HIDE_CURSOR = b"\x1b[?25l"
 SHOW_CURSOR = b"\x1b[?25h"
 SGR = rb"\x1b\[[0-9;]+m"
 PROMPT_STYLE = b"\x1b[1m\x1b[96m\x1b[49m"
+MONOCHROME_PROMPT_STYLE = b"\x1b[1m"
+COLOR_SGR = rb"\x1b\[(?:3[0-7]|4[0-7]|9[0-7]|10[0-7]|[34]8;[0-9;]+)m"
 
 
 def agent():
@@ -116,18 +118,22 @@ def check_frame(terminal, marker):
     return payload
 
 
-def check_prompt_frame(terminal, marker, glyphs, *, input_height=1):
-    rows = check_frame(terminal, marker).split(b"\r\n")
+def check_prompt_frame(terminal, marker, glyphs, prompt_style, *, input_height=1):
+    frame = check_frame(terminal, marker)
+    rows = frame.split(b"\r\n")
     prompt = rows[-1 - input_height]
-    assert prompt.startswith(tuple(PROMPT_STYLE + char.encode() for char in glyphs)), prompt
+    assert prompt.startswith(tuple(prompt_style + char.encode() for char in glyphs)), prompt
+    if prompt_style == MONOCHROME_PROMPT_STYLE:
+        assert not re.search(COLOR_SGR, frame), frame
+        assert b"\x1b[7m" in rows[-1], rows[-1]
     status = re.sub(SGR, b"", rows[-1])
     assert not status.startswith(tuple((char + " ").encode() for char in glyphs)), status
 
 
-def check_animation(terminal, row, column, glyphs):
+def check_animation(terminal, row, column, glyphs, prompt_style):
     glyph = b"(" + b"|".join(re.escape(char.encode()) for char in glyphs) + b")"
     position = re.escape(f"\x1b[{row};{column}H".encode())
-    update = re.compile(re.escape(SYNC_BEGIN) + rb"\x1b7" + position + re.escape(PROMPT_STYLE)
+    update = re.compile(re.escape(SYNC_BEGIN) + rb"\x1b7" + position + re.escape(prompt_style)
                         + glyph + rb"(?:" + SGR + rb")*\x1b8"
                         + re.escape(SYNC_END))
     seen = set()
@@ -140,8 +146,10 @@ def check_animation(terminal, row, column, glyphs):
         seen.add(match[1])
 
 
-def test(executable, spinner):
+def test(executable, spinner, palette="color"):
     glyphs = {"braille": "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏", "line": "|/-\\", "circle": "◐◓◑◒"}[spinner]
+    monochrome = palette == "monochrome"
+    prompt_style = MONOCHROME_PROMPT_STYLE if monochrome else PROMPT_STYLE
     with TemporaryDirectory(prefix="mitten-spinner-") as directory:
         config = Path(directory, "mitten")
         config.mkdir()
@@ -151,39 +159,39 @@ def test(executable, spinner):
             os.chdir(directory)
             set_size(0, 22, 89)
             command = [executable, "--acp-version", "1", "--", sys.executable, __file__, "--agent"]
-            env = dict(os.environ, TERM="xterm-256color", NO_COLOR="", XDG_CONFIG_HOME=directory,
+            env = dict(os.environ, TERM="xterm-256color", NO_COLOR="1" if monochrome else "", XDG_CONFIG_HOME=directory,
                        XDG_STATE_HOME=str(Path(directory, "state")))
             os.execve(executable, command, env)
         try:
             terminal = TerminalOutput(fd)
-            check_prompt_frame(terminal, b"Ready", "›")
+            check_prompt_frame(terminal, b"Ready", "›", prompt_style)
             os.write(fd, b"probe\r")
-            check_prompt_frame(terminal, b"Running", glyphs)
-            check_animation(terminal, 21, 1, glyphs)
+            check_prompt_frame(terminal, b"Running", glyphs, prompt_style)
+            check_animation(terminal, 21, 1, glyphs, prompt_style)
 
             set_size(fd, 17, 50)
-            check_prompt_frame(terminal, b"Running", glyphs)
-            check_animation(terminal, 16, 1, glyphs)
+            check_prompt_frame(terminal, b"Running", glyphs, prompt_style)
+            check_animation(terminal, 16, 1, glyphs, prompt_style)
 
             os.write(fd, b"\x18b")
             output = terminal.read_through(b"\0", time.monotonic() + 4, after=b"Open buffers")
             picker = re.sub(SGR, b"", output)
             assert any(("* spinner-test  Running " + glyph).encode() in picker for glyph in glyphs), output
             os.write(fd, b"\x1b")
-            check_prompt_frame(terminal, b"Type a prompt", glyphs)
+            check_prompt_frame(terminal, b"Type a prompt", glyphs, prompt_style)
 
             os.write(fd, b"next draft\nsecond line")
-            check_prompt_frame(terminal, b"second line", glyphs, input_height=2)
-            check_animation(terminal, 15, 1, glyphs)
+            check_prompt_frame(terminal, b"second line", glyphs, prompt_style, input_height=2)
+            check_animation(terminal, 15, 1, glyphs, prompt_style)
             os.write(fd, b"\x03")
             check_frame(terminal, b"C-c bindings")
             os.write(fd, b"\x07")
             check_frame(terminal, b"Running")
             os.write(fd, b"\x03\x03")
-            check_prompt_frame(terminal, b"Cancelling", glyphs, input_height=2)
-            check_animation(terminal, 15, 1, glyphs)
+            check_prompt_frame(terminal, b"Cancelling", glyphs, prompt_style, input_height=2)
+            check_animation(terminal, 15, 1, glyphs, prompt_style)
             Path(directory, "finish-cancel").touch()
-            check_prompt_frame(terminal, b"Ready", "›", input_height=2)
+            check_prompt_frame(terminal, b"Ready", "›", prompt_style, input_height=2)
             assert not terminal.pending, terminal.pending
             idle_output = read_output(fd, time.monotonic() + 0.3)
             assert not idle_output, idle_output

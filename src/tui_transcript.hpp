@@ -93,10 +93,10 @@ private:
   void invalidate(std::size_t index);
   void invalidate_compact_activity(std::size_t index);
   std::size_t compact_activity_start(std::size_t index) const;
-  void start_entry(std::size_t index, ftxui::Color background = ftxui::Color::Default);
-  void render_entry(std::size_t index, int width, ftxui::Color user_background);
+  void start_entry(std::size_t index, StyleRole role = StyleRole::Plain);
+  void render_entry(std::size_t index, int width);
   void render_compact_activity(std::size_t first, int width);
-  void render_message(const acp_v1::Message& message, int width, ftxui::Color background);
+  void render_message(const acp_v1::Message& message, int width);
   void render_details(std::size_t index, int width, bool expanded, bool nested = false);
   std::vector<Row> prompt_preview(int width, int height, int top) const;
   std::size_t entry_end(std::size_t index) const;

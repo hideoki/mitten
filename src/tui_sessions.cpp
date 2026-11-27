@@ -497,26 +497,26 @@ ftxui::Element Tui::render_buffers(int width) {
   if (restart_confirmation_) {
     auto& review = *restart_confirmation_;
     std::vector<Row> rows;
-    wrap(rows, review.mode == SessionManager::RestartMode::NewSession
-                   ? "Force restart the agent and start a new session?"
-                   : "Force restart the agent and reopen this session?",
-         width, ATTENTION, true);
+    wrap(rows,
+         review.mode == SessionManager::RestartMode::NewSession ? "Force restart the agent and start a new session?"
+                                                                : "Force restart the agent and reopen this session?",
+         width, StyleRole::Warning, {}, true);
     for (const auto& [handle, view] : views_) {
       const auto& snapshot = *view.snapshot;
       if (!handle || snapshot.target().generation != review.target.generation) continue;
       const auto& title = snapshot.session_metadata().title;
       const auto label = title && !title->empty() ? *title :
                         snapshot.session_id().empty() ? "(opening session)" : std::string(snapshot.session_id());
-      wrap(rows, label + "  " + std::string(snapshot.cwd()), width, Color::Default, false, "  ");
+      wrap(rows, label + "  " + std::string(snapshot.cwd()), width, StyleRole::Plain, "  ");
     }
-    wrap(rows, "Unsent drafts and attachments stay in their buffers.", width, MUTED);
+    wrap(rows, "Unsent drafts and attachments stay in their buffers.", width, StyleRole::Secondary);
     review.bottom = last_page(rows.size(), pane_height_);
     review.top = std::clamp(review.top, 0, review.bottom);
     return render_rows(rows, review.top, pane_height_);
   }
   if (close_confirmation_) {
     std::vector<Row> rows;
-    wrap(rows, "Discard unsent draft and attachments and close this buffer?", width, ATTENTION, true);
+    wrap(rows, "Discard unsent draft and attachments and close this buffer?", width, StyleRole::Warning, {}, true);
     return render_rows(rows, 0, pane_height_);
   }
   int height = pane_height_;
@@ -525,7 +525,7 @@ ftxui::Element Tui::render_buffers(int width) {
   const auto& filter = *catalog_filter_;
   const auto choices = buffer_choices();
   const int selected_choice = selected_buffer_choice(choices);
-  std::vector<Row> rows{{"Open buffers", ACCENT, true}};
+  std::vector<Row> rows{{"Open buffers", StyleRole::Heading}};
   std::vector<RowSuffix> spinners;
   int selected = -1;
   int index = 0;
@@ -555,18 +555,20 @@ ftxui::Element Tui::render_buffers(int width) {
     heading += label;
     if (animate) {
       heading += ' ';
-      spinners.push_back({static_cast<int>(rows.size()), render_spinner({.inverted = index == selected_choice})});
+      spinners.push_back({static_cast<int>(rows.size()), render_spinner({.selected = index == selected_choice})});
     }
-    rows.push_back({std::move(heading), question || unseen ? ATTENTION : running ? ACCENT : Color::Default});
-    rows.push_back({fit_head(display_text(snapshot.cwd(), false), width), MUTED});
+    const auto role = question || unseen ? StyleRole::Warning : running ? StyleRole::RunningBuffer : StyleRole::Plain;
+    rows.push_back({std::move(heading), role});
+    rows.push_back({fit_head(display_text(snapshot.cwd(), false), width), StyleRole::Secondary});
   }
-  if (rows.size() == 1) rows.push_back({filter.filtering() ? "No matching open buffers" : "No open sessions", MUTED});
+  if (rows.size() == 1)
+    rows.push_back({filter.filtering() ? "No matching open buffers" : "No open sessions", StyleRole::Secondary});
   rows.push_back({});
-  rows.push_back({"Saved sessions", ACCENT, true});
+  rows.push_back({"Saved sessions", StyleRole::Heading});
   int selection_height = 2;
   const bool has_saved_choices = index < static_cast<int>(choices.size());
   const auto& error = session_browser_ ? session_browser_->error : buffer_picker_->error;
-  if (!error.empty()) wrap(rows, error, width, MUTED);
+  if (!error.empty()) wrap(rows, error, width, StyleRole::Secondary);
   if (!has_saved_choices && error.empty()) {
     const char* status = filter.filtering() ? "No matching saved sessions" : "No saved sessions to open";
     if (session_browser_ && session_browser_->waiting) {
@@ -574,7 +576,7 @@ ftxui::Element Tui::render_buffers(int width) {
     } else if (session_browser_ && session_browser_->next_cursor) {
       status = filter.filtering() ? "No matches on loaded pages" : "No saved sessions on this page";
     }
-    rows.push_back({status, MUTED});
+    rows.push_back({status, StyleRole::Secondary});
   }
   for (; index < static_cast<int>(choices.size()); ++index) {
     const auto choice = choices[index];
@@ -583,12 +585,12 @@ ftxui::Element Tui::render_buffers(int width) {
       const auto& entry = *choice.saved;
       const auto& title = entry.title && !entry.title->empty() ? *entry.title : entry.session_id;
       rows.push_back({fit_head(display_text(title, false), width)});
-      rows.push_back(
-          {fit_tail(display_text(entry.cwd.empty() ? "Directory required" : entry.cwd, false), width), MUTED});
+      rows.push_back({fit_tail(display_text(entry.cwd.empty() ? "Directory required" : entry.cwd, false), width),
+                      StyleRole::Secondary});
     } else {
       const auto action =
           session_browser_->interaction.question() ? "Answer question to list sessions" : "Sign in to list sessions";
-      rows.push_back({fit_head(action, width), ATTENTION});
+      rows.push_back({fit_head(action, width), StyleRole::Warning});
       if (index == selected_choice) selection_height = 1;
     }
   }

@@ -406,8 +406,8 @@ private:
   ftxui::Element render_status_line(int width, bool attention);
   struct Spinner {
     ftxui::Box box{.x_max = -1};
-    bool bold = false;
-    bool inverted = false;
+    StyleRole role = StyleRole::Spinner;
+    bool selected = false;
     ftxui::Element render(std::string_view frame) const;
   };
   ftxui::Element render_spinner(Spinner spinner);

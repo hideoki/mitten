@@ -125,6 +125,15 @@ output beyond the inline preview. The link picker dispatches HTTP(S) URLs,
 directories, and local files to the configured opener or pager. Transcript
 text can be copied through the configured clipboard command.
 
+Ordinary reply text and tool action labels use the terminal's default foreground.
+With 256 colors or more, user messages, pinned prompt previews, the status
+bar, and prefix hints use paired foreground and background colors. When
+the terminal has a smaller palette, user messages and pinned previews use
+the terminal defaults, and the status bar and prefix hints use reverse
+video. Selection and search matches also use reverse video. A nonempty
+`NO_COLOR` disables colors while preserving emphasis, selection, and
+spinner animation.
+
 The agent manages saved sessions. Local persistent prompt recall stores
 sent prompt text by default. A worker accesses the owner-only archive.
 The optional protocol log appends raw frames with their directions and

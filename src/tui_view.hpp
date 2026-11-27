@@ -8,11 +8,9 @@
 #include <string_view>
 #include <vector>
 
-namespace mitten::tui {
+#include "tui_style.hpp"
 
-inline const ftxui::Color ACCENT = ftxui::Color::CyanLight;
-inline const ftxui::Color MUTED = ftxui::Color::GrayLight;
-inline const ftxui::Color ATTENTION = ftxui::Color::YellowLight;
+namespace mitten::tui {
 
 struct Row {
   struct ActionLabel {
@@ -21,11 +19,10 @@ struct Row {
   };
 
   std::string text;
-  ftxui::Color color = ftxui::Color::Default;
-  bool bold = false;
+  StyleRole role = StyleRole::Plain;
+  bool emphasized = false;
   ActionLabel action_label{};
   std::optional<std::size_t> status_offset{};
-  ftxui::Color background = ftxui::Color::Default;
   std::size_t source_offset = 0;
   std::size_t copy_prefix = 0;
   bool continuation = false;
@@ -46,8 +43,8 @@ struct RowSuffix {
 std::string display_text(std::string_view input, bool multiline = true);
 std::string fit_head(std::string text, int width);
 std::string fit_tail(std::string text, int width);
-void wrap(std::vector<Row>& rows, std::string_view value, int width, ftxui::Color color = ftxui::Color::Default,
-          bool bold = false, std::string_view prefix = {});
+void wrap(std::vector<Row>& rows, std::string_view value, int width, StyleRole role = StyleRole::Plain,
+          std::string_view prefix = {}, bool emphasized = false);
 int last_page(std::size_t rows, int height);
 ftxui::Element render_rows(const std::vector<Row>& rows, int top, int height, int highlight_start = -1,
                            int highlight_end = -1, std::optional<RowMatch> match = std::nullopt,

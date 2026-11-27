@@ -124,10 +124,10 @@ ftxui::Element Tui::render_links(int width) const {
   using namespace ftxui;
   const auto& browser = *active_view().link_browser;
   const auto title = browser.all ? "Links · entire conversation" : "Links · current reply";
-  Elements view{text(fit_head(title, width)) | color(ACCENT) | bold};
+  Elements view{text(fit_head(title, width)) | style(StyleRole::Heading)};
   int menu_height = pane_height_ - 1;
   if (!browser.error.empty() && menu_height > 1) {
-    view.push_back(text(fit_head(display_text(browser.error, false), width)) | color(ATTENTION));
+    view.push_back(text(fit_head(display_text(browser.error, false), width)) | style(StyleRole::Warning));
     --menu_height;
   }
   if (menu_height > 0) {
@@ -150,9 +150,9 @@ ftxui::Element Tui::render_links(int width) const {
         if (label.empty()) label = file.path.filename().empty() ? target : file.path.filename().string();
       }
       rows.push_back({fit_head(type + display_text(label, false), width)});
-      rows.push_back({fit_tail(display_text(target, false), width), MUTED});
+      rows.push_back({fit_tail(display_text(target, false), width), StyleRole::Secondary});
     }
-    if (rows.empty()) rows.push_back({"No links found", MUTED});
+    if (rows.empty()) rows.push_back({"No links found", StyleRole::Secondary});
     view.push_back(render_menu(rows, menu_height, links.empty() ? -1 : browser.selected * 2, 2));
   }
   return vbox(std::move(view));
