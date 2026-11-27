@@ -5,6 +5,7 @@
 #include <map>
 
 #include "acp_types.hpp"
+#include "event_trace.hpp"
 #include "stdio_transport.hpp"
 
 namespace mitten {
@@ -46,7 +47,7 @@ public:
   explicit AgentConnection(bool prefer_v2 = false, AgentDeadlines deadlines = {});
   AgentConnection(Send send, bool prefer_v2 = false);
   void replace_transport(const AgentCommand& command, std::function<void()> notify, const std::string& log_path,
-                         ConnectionGeneration generation);
+                         ConnectionGeneration generation, EventTrace* trace = nullptr);
   StdioTransport::Batch drain(std::size_t limit);
   StdioTransport::Batch stop_transport();
 
@@ -58,11 +59,14 @@ public:
   template <class Params>
   std::expected<rpc::Id, std::string_view> request_checked(std::string_view method, const Params& params,
                                                           SessionHandle owner) {
-    const rpc::Id id = ++next_id_;
+    const auto id = ++next_id_;
     auto sent = send_checked(rpc::Request<Params>{.id = id, .method = method, .params = params});
+    if (trace_) {
+      trace_->record(sent ? EventTrace::Kind::RpcSent : EventTrace::Kind::RpcSendFailed, owner, generation_, id, method);
+    }
     if (!sent) return std::unexpected(sent.error());
     pending_.emplace(id, PendingRpc{owner, std::string(method), request_deadline(method), Clock::now()});
-    return id;
+    return rpc::Id{id};
   }
 
   template <class Params>
@@ -150,6 +154,8 @@ private:
   Capabilities capabilities_;
   std::vector<AuthMethod> auth_methods_;
   std::int64_t next_id_ = 0;
+  ConnectionGeneration generation_ = 0;
+  EventTrace* trace_ = nullptr;
   std::map<rpc::Id, PendingRpc> pending_;
   std::optional<StdioTransport> transport_;
 };

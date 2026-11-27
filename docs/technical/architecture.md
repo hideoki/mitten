@@ -65,6 +65,24 @@ The manager takes a separate sample from the UI, so the results can represent
 slightly different instants. The view uses fixed state and failure categories
 plus locally generated numeric IDs.
 
+The opt-in internal event trace records manager dispatch, agent connection
+lifecycle, RPC send and response correlation, timeouts, buffer selection,
+and meaningful snapshot transitions. Publication and consumption events
+carry the snapshot revision. Rendering and individual transcript chunks
+produce no entries on their own. The manager and UI make a single try-lock
+attempt per event. The fixed ring retains 512 entries, counting overwritten
+entries and events dropped due to contention separately.
+
+An explicit export copies the latest trace and sends it to a file worker.
+The versioned TSV uses a monotonic sequence and elapsed microseconds. The
+`value` column carries a local RPC ID for outbound RPCs, a revision for
+snapshot events, a `Session::State` ordinal for buffer-state events, a failure
+category for connection-end events (0 orderly, 1 transport, 2 protocol,
+3 timeout, 4 setup), or the stop signal for agent-stop events. Zero in the
+buffer or connection column means the event has no identifier of that kind.
+Unknown RPC methods are recorded as `other`. Agent-assigned IDs, paths,
+arguments, prompt and tool text, and protocol payloads are excluded.
+
 The transport queues protect frames, queue accounting, and process status.
 The worker releases the transport mutex before waking the manager. The
 manager releases its queue mutex before draining a transport or running

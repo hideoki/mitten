@@ -10,10 +10,11 @@
 namespace mitten {
 
 std::string_view diagnostic_rpc_method(std::string_view method) {
-  static constexpr std::array<std::string_view, 16> methods{
+  static constexpr std::array<std::string_view, 18> methods{
       "initialize", "authenticate", "logout", "session/new", "session/load", "session/resume", "session/list",
       "session/close", "session/delete", "session/prompt", "session/cancel", "session/set_config_option",
-      "session/set_mode", "session/set_model", "terminal/cancel", "subagent/cancel"};
+      "session/set_mode", "session/set_model", "terminal/cancel", "subagent/cancel", "session/request_permission",
+      "elicitation/create"};
   const auto found = std::ranges::find(methods, method);
   return found == methods.end() ? "other" : *found;
 }
@@ -223,7 +224,9 @@ AgentConnection::AgentConnection(bool prefer_v2, AgentDeadlines deadlines)
 AgentConnection::AgentConnection(Send send, bool prefer_v2) : send_(std::move(send)), use_v2_(prefer_v2) {}
 
 void AgentConnection::replace_transport(const AgentCommand& command, std::function<void()> notify,
-                                        const std::string& log_path, ConnectionGeneration generation) {
+                                        const std::string& log_path, ConnectionGeneration generation, EventTrace* trace) {
+  generation_ = generation;
+  trace_ = trace;
   transport_.emplace(AgentCommand{command.argv, command.env}, std::move(notify), log_path, generation);
 }
 

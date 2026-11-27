@@ -79,6 +79,7 @@ add_library(mitten_core STATIC
     src/agent_connection.cpp
     src/clipboard.cpp
     src/elicitation.cpp
+    src/event_trace.cpp
     src/http_url.cpp
     src/interactive_command.cpp
     src/json_rpc.cpp

@@ -3,6 +3,7 @@ add_executable(mitten_tests
     acp_v1_turn_test.cpp
     acp_v2_test.cpp
     agent_config_test.cpp
+    event_trace_test.cpp
     json_rpc_test.cpp
     line_diff_test.cpp
     markdown_link_test.cpp
@@ -52,6 +53,10 @@ if(Python3_Interpreter_FOUND)
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_keybindings_test.py"
             "$<TARGET_FILE:mitten>" --debug-snapshot)
     set_tests_properties(Mitten.DebugSnapshot PROPERTIES TIMEOUT 20)
+    add_test(NAME Mitten.EventTrace
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_keybindings_test.py"
+            "$<TARGET_FILE:mitten>" --event-trace)
+    set_tests_properties(Mitten.EventTrace PROPERTIES TIMEOUT 20)
 
     add_test(NAME Mitten.SessionWorkspaceRoots
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_keybindings_test.py"
