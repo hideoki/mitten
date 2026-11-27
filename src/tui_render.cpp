@@ -92,10 +92,6 @@ std::string_view spinner_frame(SpinnerType type) {
   return frames[tick % frames.size()];
 }
 
-Element render_prompt_marker(std::string_view marker) {
-  return text(std::string(marker)) | color(ACCENT) | bold;
-}
-
 Element style_status_line(Element line, bool use_colors) {
   if (!use_colors) return line | inverted;
   return line | color(Color::RGB(28, 28, 28)) | bgcolor(Color::RGB(238, 238, 238));
@@ -103,19 +99,34 @@ Element style_status_line(Element line, bool use_colors) {
 
 }  // namespace
 
-void Tui::draw_spinner() {
+Element Tui::Spinner::render(std::string_view frame) const {
+  auto marker = text(std::string(frame)) | color(ACCENT);
+  if (bold) marker |= ftxui::bold;
+  if (inverted) marker |= ftxui::inverted;
+  return marker;
+}
+
+Element Tui::render_spinner(Spinner spinner) {
+  auto& target = spinners_.emplace_back(std::move(spinner));
+  return target.render(drawn_spinner_) | reflect(target.box);
+}
+
+void Tui::draw_spinners() {
   if (!animate_spinner_) return;
   const auto frame = spinner_frame(settings_.spinner_type);
-  if (frame == drawn_spinner_ || spinner_box_.IsEmpty()) return;
+  if (frame == drawn_spinner_) return;
   const auto [columns, lines] = Terminal::Size();
   if (columns != screen_.dimx() || lines != screen_.dimy() || !screen_.GetSelection().empty()) return;
 
-  Screen glyph(string_width(frame), 1);
-  Render(glyph, render_prompt_marker(frame));
-  // Save and restore the terminal cursor around the single-cell update.
-  std::cout << std::format("\033[?2026h\0337\033[{};{}H{}\0338\033[?2026l", spinner_box_.y_min + 1,
-                           spinner_box_.x_min + 1, glyph.ToString())
-            << std::flush;
+  // Batch the cell updates and leave the cursor at the input position.
+  std::string output = "\033[?2026h\0337";
+  for (const auto& spinner : spinners_) {
+    if (spinner.box.IsEmpty()) continue;
+    Screen glyph(string_width(frame), 1);
+    Render(glyph, spinner.render(frame));
+    output += std::format("\033[{};{}H{}", spinner.box.y_min + 1, spinner.box.x_min + 1, glyph.ToString());
+  }
+  std::cout << output << "\0338\033[?2026l" << std::flush;
   drawn_spinner_ = frame;
 }
 
@@ -336,9 +347,9 @@ Element Tui::render() {
   pane_height_ = std::max(1, lines - 1 - input_height - matches_height - hint_height - divider_height);
   const bool working = !active_session().agent_stopped() &&
                        (active_session().state() == State::Running || active_session().state() == State::Cancelling);
-  const bool animate_spinner = input_height > 0 && !palette && working && !active_session().cancel_timed_out();
-  animate_spinner_ = animate_spinner;
-  drawn_spinner_ = animate_spinner ? spinner_frame(settings_.spinner_type) : std::string_view{};
+  const bool animate_prompt = input_height > 0 && !palette && working && !active_session().cancel_timed_out();
+  spinners_.clear();
+  drawn_spinner_ = spinner_frame(settings_.spinner_type);
 
   Elements layout;
   if (lines > 1) {
@@ -397,8 +408,7 @@ Element Tui::render() {
       layout.push_back(hbox({text(display_text(name, false)) | color(ACCENT) | bold,
                              text("  " + display_text(match.description, false)) | color(MUTED) | flex}));
     }
-    auto marker = render_prompt_marker(animate_spinner ? drawn_spinner_ : "›");
-    if (animate_spinner) marker |= reflect(spinner_box_);
+    auto marker = animate_prompt ? render_spinner({.bold = true}) : text("›") | color(ACCENT) | bold;
     layout.push_back(hbox({std::move(marker), text(" "), input_->Render() | flex}) | size(HEIGHT, EQUAL, input_height));
   }
 

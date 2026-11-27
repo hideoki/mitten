@@ -12,7 +12,7 @@ import threading
 import time
 
 sys.dont_write_bytecode = True
-from tui_spinner_test import set_size
+from tui_spinner_test import SGR, SYNC_BEGIN, SYNC_END, set_size
 
 
 FIRST = "first"
@@ -361,6 +361,27 @@ class Terminal:
                 remaining = deadline - time.monotonic()
                 assert remaining > 0 and not self.eof, f"Missing {marker!r} in {self.output[-3000:]!r}"
                 self.changed.wait(remaining)
+
+    def check_spinner_updates(self, *cells):
+        glyphs = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
+        glyph = b"(" + b"|".join(char.encode() for char in glyphs) + b")"
+        update = re.escape(SYNC_BEGIN + b"\x1b7")
+        for index, (row, column, highlighted) in enumerate(cells):
+            inverse = b"\x1b[7m" if highlighted else b""
+            update += re.escape(f"\x1b[{row};{column}H".encode() + inverse) + rb"\x1b\[(?:39|96)m\x1b\[49m"
+            update += (glyph if index == 0 else rb"\1") + rb"(?:" + SGR + rb")*"
+        pattern = re.compile(update + re.escape(b"\x1b8" + SYNC_END))
+        deadline = time.monotonic() + 4
+        seen = set()
+        with self.changed:
+            while len(seen) < 2:
+                if match := pattern.search(self.output):
+                    seen.add(match[1])
+                    del self.output[:match.end()]
+                else:
+                    remaining = deadline - time.monotonic()
+                    assert remaining > 0 and not self.eof, f"Missing spinner updates in {self.output[-800:]!r}"
+                    self.changed.wait(remaining)
 
     def cmd(self, command):
         self.send(b"\x1bx" + command.encode() + b"\r")
@@ -1210,9 +1231,22 @@ def matrix(executable, version, mode):
             assert second["params"]["prompt"][1]["uri"] == (root / SECOND / "data with spaces.txt").as_uri()
             assert not any(e.get("method") == "mock/finished" for e in records(root))
 
-            (root / "request-a").touch()
             tty.send(b"\x18b")
+            tty.wait("Saved workspace")
+            first_spinner = (4, len("  First workspace  Running ") + 1, False)
+            second_spinner = (6, len("* Second workspace  Running ") + 1, True)
+            tty.check_spinner_updates(first_spinner, second_spinner)
+
+            set_size(tty.fd, 7, 108)
+            frame = tty.wait("Second workspace  Running")
+            assert b"First workspace" not in frame, frame
+            tty.check_spinner_updates((4, second_spinner[1], True))
+            set_size(tty.fd, 27, 108)
+            tty.wait("Saved workspace")
+
+            (root / "request-a").touch()
             tty.wait("Action required")
+            tty.check_spinner_updates(second_spinner)
             tty.send(b"\x1b[A\r")
             tty.wait("Approve job A")
             if version == 1:

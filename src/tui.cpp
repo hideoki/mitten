@@ -63,7 +63,9 @@ int Tui::run() {
     });
     while (!loop.HasQuitted()) {
       loop.RunOnceBlocking();
-      if (!loop.HasQuitted() && spinner_tick_pending.exchange(false)) draw_spinner();
+      if (loop.HasQuitted()) break;
+      animate_spinner_ = std::ranges::any_of(spinners_, [](const auto& spinner) { return !spinner.box.IsEmpty(); });
+      if (spinner_tick_pending.exchange(false)) draw_spinners();
     }
   }
   manager_.subscribe({});

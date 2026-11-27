@@ -98,8 +98,10 @@ void wrap(std::vector<Row>& rows, std::string_view value, int width, Color color
 int last_page(std::size_t rows, int height) { return std::max(0, static_cast<int>(rows) - height); }
 
 Element render_rows(const std::vector<Row>& rows, int top, int height, int highlight_start, int highlight_end,
-                    std::optional<RowMatch> match) {
+                    std::optional<RowMatch> match, std::span<const RowSuffix> suffixes) {
   Elements lines;
+  // The caller supplies suffixes in row order, including offscreen rows.
+  auto suffix = std::ranges::lower_bound(suffixes, top, {}, &RowSuffix::row);
   for (int index = top; index < static_cast<int>(rows.size()) && index < top + height; ++index) {
     const auto& row = rows[index];
     const bool highlighted = index >= highlight_start && index < highlight_end;
@@ -118,6 +120,10 @@ Element render_rows(const std::vector<Row>& rows, int top, int height, int highl
       return hbox({segment(begin, first), segment(first, last, true), segment(last, end)});
     };
     const auto add_line = [&](Element element) {
+      if (suffix != suffixes.end() && suffix->row == index) {
+        element = hbox({std::move(element), suffix->element});
+        ++suffix;
+      }
       if (row.background != Color::Default) element = element | bgcolor(row.background);
       lines.push_back(std::move(element));
     };
@@ -145,9 +151,11 @@ Element render_rows(const std::vector<Row>& rows, int top, int height, int highl
   return vbox(std::move(lines)) | size(HEIGHT, EQUAL, height);
 }
 
-Element render_menu(const std::vector<Row>& rows, int height, int selected, int selection_height) {
+Element render_menu(const std::vector<Row>& rows, int height, int selected, int selection_height,
+                    std::span<const RowSuffix> suffixes) {
   const int top = std::clamp(selected + selection_height - height, 0, last_page(rows.size(), height));
-  return render_rows(rows, top, height, selected, selected < 0 ? -1 : selected + selection_height);
+  return render_rows(rows, top, height, selected, selected < 0 ? -1 : selected + selection_height, std::nullopt,
+                     suffixes);
 }
 
 }  // namespace mitten::tui
