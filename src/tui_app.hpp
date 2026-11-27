@@ -142,6 +142,17 @@ private:
     void apply_snapshot(std::shared_ptr<const SessionSnapshot> next);
   };
 
+  struct PromptArchiveLoad {
+    std::uint64_t id;
+    std::size_t repeats = 0;
+    bool accept = false;
+  };
+
+  struct PromptArchiveClear {
+    std::uint64_t id;
+    std::vector<std::pair<SessionHandle, std::size_t>> counts{};
+  };
+
   struct BufferView : InteractionView {
     explicit BufferView(TranscriptDetailLevel detail_level) : transcript(detail_level) {}
 
@@ -161,6 +172,7 @@ private:
     std::optional<SnippetEditor> snippet_editor;
     std::optional<DirectoryEditor> directory_editor;
     PromptHistory prompt_history;
+    std::optional<PromptArchiveLoad> prompt_archive_load;
     int permission_top = 0;
     int permission_bottom = 0;
     std::optional<std::uint64_t> permission_sequence;
@@ -323,6 +335,8 @@ private:
                          const std::optional<TextInput>& text_input);
   void run_prompt_binding(std::string_view action);
   void handle_history_search(const ftxui::Event& event);
+  void poll_prompt_archive();
+  void clear_prompt_history();
   static int move_selection(const ftxui::Event& event, int selected, int count, int page_size);
   void move_choice(int step);
   void handle_sessions(const ftxui::Event& event);
@@ -364,9 +378,10 @@ private:
   LoadAgentCommand load_command_;
   AgentCommand command_;
   const AppSettings settings_;
-  std::optional<PromptArchive> prompt_archive_;
   const std::string startup_cwd_;
   std::atomic_bool external_terminal_ = false;
+  std::optional<PromptArchiveWorker> prompt_archive_;
+  std::optional<PromptArchiveClear> prompt_archive_clear_;
   GitBranchStatus git_branch_status_{[this] { wake_ui(); }};
   WorkspaceFileSearch workspace_file_search_{[this] { wake_ui(); }};
   SessionManager manager_;

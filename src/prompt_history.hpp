@@ -19,9 +19,13 @@ public:
   bool search_matched() const { return search_->match.has_value(); }
   bool search_previous(std::string& draft, int& cursor,
                        std::optional<std::vector<std::string>> archive = std::nullopt);
+  void begin_archive_search(std::string& draft, int& cursor);
+  bool finish_archive_load(std::vector<std::string> entries, std::size_t repeats, std::string& draft, int& cursor);
   void search_edit(std::string query, std::string& draft, int& cursor);
   void finish_search(bool accept, std::string& draft, int& cursor);
   void clear(std::string& draft, int& cursor);
+  void clear_prefix(std::size_t count, std::string& draft, int& cursor, bool keep_search = false);
+  std::size_t size() const { return entries_.size(); }
 
 private:
   struct Browse {

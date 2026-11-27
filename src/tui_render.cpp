@@ -531,6 +531,10 @@ std::string Tui::view_hint(bool palette) {
   if (active_view().transcript.selecting_details())
     return std::format("↑/↓ select · Enter/Space toggle · {} back to prompt", escape);
   if (active_view().prompt_history.searching()) {
+    if (active_view().prompt_archive_load) {
+      return std::format("Loading prompt history · {} · {} cancel",
+                         display_text(active_view().prompt_history.search_query(), false), escape);
+    }
     return std::format("{} history search · {} · Enter keep · {} cancel",
                        active_view().prompt_history.search_matched() ? "Reverse" : "No match in",
                        display_text(active_view().prompt_history.search_query(), false), escape);
