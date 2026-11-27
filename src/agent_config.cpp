@@ -37,6 +37,7 @@ struct File {
   std::optional<Command> editor;
   std::optional<Command> pager;
   std::optional<Command> open_url_command;
+  std::optional<Command> clipboard_command;
 };
 
 }  // namespace config
@@ -57,7 +58,8 @@ struct glz::meta<mitten::config::File> {
   static constexpr auto value =
       glz::object("agents", &T::agents, "spinner-type", &T::spinner_type, "acp-version", &T::acp_version, "editor",
                   &T::editor, "pager", &T::pager, "open-url-cmnd", &T::open_url_command, "prompt-history",
-                  &T::prompt_history, "transcript-detail-level", &T::transcript_detail_level);
+                  &T::prompt_history, "transcript-detail-level", &T::transcript_detail_level, "clipboard-command",
+                  &T::clipboard_command);
 };
 
 namespace mitten {
@@ -270,6 +272,9 @@ std::expected<AppSettings, std::string> load_app_settings(const std::filesystem:
   if (!assign_command(settings.open_url_command, std::move(config->open_url_command))) {
     return std::unexpected("Invalid open-url-cmnd in " + path.string());
   }
+  if (!assign_command(settings.clipboard_command, std::move(config->clipboard_command))) {
+    return std::unexpected("Invalid clipboard-command in " + path.string());
+  }
   return settings;
 }
 
@@ -285,7 +290,7 @@ std::expected<AgentCommand, std::string> load_agent_preset(const std::filesystem
     if (!config) return std::unexpected(config.error());
     if (filename == CONFIG_YML && !config->agents &&
         (config->spinner_type || config->acp_version || config->editor || config->pager || config->open_url_command ||
-         config->prompt_history || config->transcript_detail_level)) {
+         config->prompt_history || config->transcript_detail_level || config->clipboard_command)) {
       continue;
     }
     if (config->agents) {

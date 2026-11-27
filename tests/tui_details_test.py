@@ -35,6 +35,10 @@ def agent():
         else:
             assert method == "session/prompt", method
             session_id = request["params"]["sessionId"]
+            if request["params"]["prompt"][0].get("text") == "clipboard":
+                update("agent_message_chunk", content={"type": "text", "text": CLIPBOARD_REPLY})
+                send({"id": request["id"], "result": {"stopReason": "end_turn"}})
+                continue
             if session_id == "details-test-2":
                 update("agent_thought_chunk", content={"type": "text", "text": "A second buffer thought"})
                 update("agent_message_chunk", content={"type": "text", "text": "A second buffer reply"})
@@ -71,12 +75,39 @@ def click_heading(fd, frame, heading):
     os.write(fd, f"\x1b[<0;1;{y}M\x1b[<0;1;{y}m".encode())
 
 
+CLIPBOARD_REPLY = "Select this sentence\n\n```cpp\n  // 世界\n  int n = 1;\n```"
+
+
+def check_clipboard(fd, terminal, directory):
+    target = Path(directory, "clipboard.txt")
+    os.write(fd, b"clipboard\r")
+    frame = frame_with(terminal, "int n = 1;")
+    y, line = next((i, row) for i, row in enumerate(frame.split("\n"), 1) if "Select this sentence" in row)
+    x = line.index("Select this sentence") + 1
+    os.write(fd, f"\x1b[<0;{x};{y}M\x1b[<32;{x + 5};{y}M\x1b[<0;{x + 5};{y}m".encode())
+    frame_with(terminal, "Select this sentence")
+    assert not target.exists()
+    os.write(fd, b"\x1bw")
+    frame_with(terminal, "Copied transcript text")
+    assert target.read_text(encoding="utf-8") == "Select"
+    os.write(fd, b"\x07\x1bw")
+    frame_with(terminal, "Select transcript text with the mouse first")
+    for command, expected in [("copy-reply", CLIPBOARD_REPLY), ("copy-code", "  // 世界\n  int n = 1;\n")]:
+        os.write(fd, f"\x1bx{command}\r".encode())
+        frame_with(terminal, "Copied transcript text")
+        assert target.read_text(encoding="utf-8") == expected
+    os.write(fd, b"kill me\x15\x19")
+    frame_with(terminal, "kill me")
+
+
 def test(executable):
     columns = 89
     with TemporaryDirectory(prefix="mitten-details-") as directory:
         config = Path(directory, "mitten")
         config.mkdir()
-        (config / "config.yml").write_text("transcript-detail-level: expanded\n", encoding="utf-8")
+        clipboard = json.dumps([sys.executable, __file__, "--clipboard"])
+        (config / "config.yml").write_text(f"transcript-detail-level: expanded\nclipboard-command: {clipboard}\n",
+                                           encoding="utf-8")
         child, fd = pty.fork()
         if child == 0:
             os.chdir(directory)
@@ -172,6 +203,8 @@ def test(executable):
             frame = frame_with(terminal, "next draft")
             assert "Succeeded - Run(1)" in frame and "Failed - Run(1)" in frame, frame
             assert "A second buffer reply" not in frame, frame
+            os.write(fd, b"\x15")
+            check_clipboard(fd, terminal, directory)
             os.write(fd, b"\x18\x03")
             terminal.read_through(b"\x1b[?1049l", time.monotonic() + 4)
         except BaseException:
@@ -186,5 +219,7 @@ def test(executable):
 if __name__ == "__main__":
     if sys.argv[1] == "--agent":
         agent()
+    elif sys.argv[1] == "--clipboard":
+        Path("clipboard.txt").write_bytes(sys.stdin.buffer.read())
     else:
         test(sys.argv[1])

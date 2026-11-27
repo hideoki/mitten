@@ -29,6 +29,8 @@ inline constexpr std::array LOCAL_COMMANDS{
     CommandSuggestion{"close-session", "Close the current session and keep its history"},
     CommandSuggestion{"collapse-all-details", "Collapse transcript details in this buffer"},
     CommandSuggestion{"compact-all-details", "Summarize transcript activity in this buffer"},
+    CommandSuggestion{"copy-code", "Copy the fenced code block nearest the visible reply"},
+    CommandSuggestion{"copy-reply", "Copy the current agent reply as Markdown"},
     CommandSuggestion{CYCLE_DETAILS_COMMAND, "Cycle transcript detail levels in this buffer"},
     CommandSuggestion{CYCLE_MODE_COMMAND, "Cycle the agent's session modes"},
     CommandSuggestion{"detach", "Clear explicit attachments from the next prompt"},

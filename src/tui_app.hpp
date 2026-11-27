@@ -12,6 +12,8 @@
 #include <ftxui/screen/box.hpp>
 #include <span>
 #include <string_view>
+#include <mutex>
+#include <thread>
 #include <utility>
 
 #include "keybindings.hpp"
@@ -348,6 +350,8 @@ private:
   ftxui::Element render_status_line(int width, bool attention);
   void draw_spinner();
   void wake_ui();
+  void copy_transcript_text(std::string_view text);
+  void poll_clipboard();
   void with_external_terminal(const ftxui::Closure& command);
   std::string view_hint(bool palette);
   ftxui::Element render_permission(const acp_v1::PermissionRequest& request, int width);
@@ -407,6 +411,10 @@ private:
   ftxui::Box spinner_box_;
   std::string_view drawn_spinner_;
   std::atomic_bool animate_spinner_ = false;
+  std::mutex clipboard_mutex_;
+  std::optional<std::string> clipboard_result_;
+  bool clipboard_busy_ = false;
+  std::jthread clipboard_worker_;
 };
 
 }  // namespace mitten::tui

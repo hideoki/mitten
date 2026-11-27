@@ -20,6 +20,7 @@ application settings before applying command-line overrides.
 | `transcript-detail-level` | Initial display for each buffer. Use `collapsed` (default), `compact`, or `expanded`. See [Change transcript detail](usage.md#change-transcript-detail). |
 | `prompt-history` | `true` (default) saves sent prompt text across launches. `false` keeps prompt recall in memory. |
 | `editor`, `pager`, `open-url-cmnd` | Executables for editing drafts, opening local files, and opening agent URLs. See [External commands](#external-commands). |
+| `clipboard-command` | Executable or argument list that reads transcript text on standard input. The default on macOS is `/usr/bin/pbcopy`. On Wayland, for example, set `clipboard-command: [wl-copy]`. |
 
 ### Prompt history
 

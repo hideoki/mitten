@@ -6,6 +6,8 @@
 
 namespace mitten::tui {
 
+std::optional<std::string_view> code_block_at(std::string_view reply, std::size_t offset);
+
 class ReplyLayout {
 public:
   void append(std::vector<Row>& rows, std::string_view reply, int width);

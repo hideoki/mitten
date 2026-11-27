@@ -73,19 +73,26 @@ void wrap_text(std::vector<Row>& rows, std::string_view clean, int width, Color 
   const std::string indent(indent_width, ' ');
   std::string line(prefix);
   int columns = string_width(prefix);
+  std::size_t decoration = prefix.size();
   for (const auto part : std::views::split(clean, '\n')) {
+    bool continuation = false;
     const auto line_text = std::string_view(part);
     for (const auto& glyph : Utf8ToGlyphs(line_text)) {
       const int glyph_width = string_width(glyph);
       if (columns > indent_width && columns + glyph_width > width) {
-        rows.push_back({std::exchange(line, indent), color, bold});
+        rows.push_back({.text = std::exchange(line, indent), .color = color, .bold = bold,
+                        .copy_prefix = decoration, .continuation = continuation});
         columns = indent_width;
+        decoration = indent.size();
+        continuation = true;
       }
       line += glyph;
       columns += glyph_width;
     }
-    rows.push_back({std::exchange(line, indent), color, bold});
+    rows.push_back({.text = std::exchange(line, indent), .color = color, .bold = bold,
+                    .copy_prefix = decoration, .continuation = continuation});
     columns = indent_width;
+    decoration = indent.size();
   }
 }
 

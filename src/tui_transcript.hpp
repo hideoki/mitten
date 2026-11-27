@@ -2,6 +2,7 @@
 
 #include <map>
 #include <set>
+#include <ftxui/component/mouse.hpp>
 
 #include "markdown_link.hpp"
 #include "transcript_content.hpp"
@@ -48,6 +49,11 @@ public:
   void move_details(int direction);
   void toggle_selected_details();
   bool toggle_details_at(int x, int y);
+  bool select_text(const ftxui::Mouse& mouse);
+  bool has_text_selection() const;
+  void clear_text_selection() { text_selection_.reset(); }
+  std::optional<std::string> selected_text() const;
+  std::optional<std::string_view> reply_text(bool code_only) const;
   std::vector<acp_v1::ActivityId> tools() const { return content_.tools(); }
   const acp_v1::ToolCall* tool(const acp_v1::ActivityId& id) const { return content_.tool(id); }
   TranscriptLinks file_links() const;
@@ -91,6 +97,19 @@ private:
   void render_details(std::size_t index, int width, bool expanded, bool nested = false);
   std::vector<Row> prompt_preview(int width, int height, int top) const;
   std::size_t entry_end(std::size_t index) const;
+  std::optional<std::size_t> current_reply() const;
+
+  struct SelectionPoint {
+    int row;
+    int column;
+    auto operator<=>(const SelectionPoint&) const = default;
+  };
+
+  struct TextSelection {
+    SelectionPoint start;
+    SelectionPoint end;
+    bool dragging = true;
+  };
 
   acp_v1::TranscriptContent content_;
   std::optional<std::size_t> preview_prompt_;
@@ -108,6 +127,8 @@ private:
   std::optional<DetailsHeading> scroll_anchor_;
   std::optional<Search> search_;
   ftxui::Box box_{};
+  std::optional<TextSelection> text_selection_;
+  int preview_height_ = 0;
   std::optional<int> top_;
   std::size_t viewport_entry_ = 0;
   std::size_t viewport_offset_ = 0;

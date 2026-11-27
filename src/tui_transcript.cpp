@@ -386,6 +386,7 @@ void Transcript::add(acp_v1::Event event) {
 }
 
 void Transcript::scroll(int lines) {
+  clear_text_selection();
   leave_details();
   scroll_anchor_.reset();
   restore_viewport_ = false;
@@ -394,6 +395,7 @@ void Transcript::scroll(int lines) {
 }
 
 void Transcript::follow() {
+  clear_text_selection();
   leave_details();
   top_.reset();
   scroll_anchor_.reset();
@@ -554,29 +556,94 @@ bool Transcript::toggle_details(std::size_t entry) {
   return true;
 }
 
-TranscriptLinks Transcript::file_links() const {
-  TranscriptLinks result;
+bool Transcript::select_text(const Mouse& mouse) {
+  const auto point = SelectionPoint{std::clamp(mouse.y - box_.y_min - preview_height_, 0, std::max(0, height_ - 1)),
+                                    std::max(0, mouse.x - box_.x_min)};
+  if (mouse.motion == Mouse::Pressed) {
+    clear_text_selection();
+    if (box_.Contain(mouse.x, mouse.y) && mouse.y >= box_.y_min + preview_height_) {
+      text_selection_ = TextSelection{point, point};
+    }
+  } else if (text_selection_ && text_selection_->dragging) {
+    text_selection_->end = point;
+    if (mouse.motion == Mouse::Released) {
+      if (text_selection_->start == point) {
+        clear_text_selection();
+        toggle_details_at(mouse.x, mouse.y);
+        return true;
+      }
+      text_selection_->dragging = false;
+    }
+  }
+  return false;
+}
+
+bool Transcript::has_text_selection() const {
+  return text_selection_ && text_selection_->start != text_selection_->end;
+}
+
+std::optional<std::string> Transcript::selected_text() const {
+  if (!has_text_selection()) return {};
+  const auto [first, last] = std::minmax(text_selection_->start, text_selection_->end);
+  std::string result;
+  bool have_row = false;
+  for (int y = first.row; y <= last.row && rendered_top_ + y < std::ssize(rows_); ++y) {
+    const auto& row = rows_[rendered_top_ + y];
+    if (!row.copy_text) continue;
+    const auto begin = y == first.row ? first.column : 0;
+    const auto end = y == last.row ? last.column + 1 : width_;
+    int column = string_width(row.text.substr(0, row.copy_prefix));
+    if (have_row && !row.continuation) result += '\n';
+    // The range is measured in terminal columns. Keep a wide glyph intact at a boundary.
+    for (const auto& glyph : Utf8ToGlyphs(row.text.substr(row.copy_prefix))) {
+      const auto next = column + string_width(glyph);
+      if (column < end && next > begin) result += glyph;
+      column = next;
+    }
+    have_row = true;
+  }
+  if (result.empty()) return {};
+  return result;
+}
+
+std::optional<std::size_t> Transcript::current_reply() const {
   const auto is_reply = [](const auto& event) {
     const auto* message = std::get_if<Message>(&event);
     return message && message->role == Message::Role::Agent;
   };
   const auto top = static_cast<std::size_t>(rendered_top_);
   const auto viewport_end = top + height_;
-  std::size_t reply = content_.entries().size();
   auto end = rows_.size();
   for (auto index = entry_rows_.size(); index > 0 && end > top; --index) {
     const auto start = entry_rows_[index - 1].heading;
     if (start < viewport_end && is_reply(content_.entries()[index - 1])) {
-      reply = index - 1;
-      break;
+      return index - 1;
     }
     end = entry_rows_[index - 1].start;
   }
-  if (reply == content_.entries().size()) {
-    const auto latest = std::find_if(content_.entries().rbegin(), content_.entries().rend(), is_reply);
-    if (latest != content_.entries().rend())
-      reply = static_cast<std::size_t>(latest.base() - content_.entries().begin() - 1);
+  const auto latest = std::find_if(content_.entries().rbegin(), content_.entries().rend(), is_reply);
+  if (latest == content_.entries().rend()) return {};
+  return static_cast<std::size_t>(latest.base() - content_.entries().begin() - 1);
+}
+
+std::optional<std::string_view> Transcript::reply_text(bool code_only) const {
+  const auto index = current_reply();
+  if (!index) return {};
+  const std::string_view reply = std::get<Message>(content_.entries()[*index]).text;
+  if (!code_only) return reply;
+  std::size_t offset = 0;
+  const auto top = static_cast<std::size_t>(rendered_top_);
+  if (*index < entry_rows_.size()) {
+    if (top >= entry_end(*index)) offset = reply.size();
+    else if (top > entry_rows_[*index].heading) offset = rows_[top].source_offset;
   }
+  return code_block_at(reply, offset);
+}
+
+TranscriptLinks Transcript::file_links() const {
+  TranscriptLinks result;
+  const auto reply = current_reply();
+  const auto top = static_cast<std::size_t>(rendered_top_);
 
   for (std::size_t index = 0; index < content_.entries().size(); ++index) {
     const auto* message = std::get_if<Message>(&content_.entries()[index]);
@@ -622,6 +689,7 @@ std::vector<Row> Transcript::prompt_preview(int width, int height, int top) cons
 }
 
 Element Transcript::render(int width, int height, bool working) {
+  if (width != width_ || height != height_ + preview_height_) clear_text_selection();
   if (width != width_) {
     width_ = width;
     invalidate(0);
@@ -689,10 +757,17 @@ Element Transcript::render(int width, int height, bool working) {
   const int unpinned_top = view_top(0);
   const auto preview = working ? prompt_preview(width, height, unpinned_top) : std::vector<Row>{};
   const int preview_height = static_cast<int>(preview.size());
+  if (preview_height != preview_height_) clear_text_selection();
+  preview_height_ = preview_height;
   height_ = height - preview_height;
   rendered_bottom_ = bottom_for(height_);
   const int top = preview_height ? view_top(preview_height) : unpinned_top;
-  if (!search_) top_ = selected_details_ || scroll_anchor_ || top != rendered_bottom_ ? std::optional{top} : std::nullopt;
+  if (top != rendered_top_) clear_text_selection();
+  if (!search_) {
+    top_ = selected_details_ || scroll_anchor_ || top != rendered_bottom_
+               ? std::optional{top}
+               : std::nullopt;
+  }
   rendered_top_ = top;
 
   visible_details_.clear();
@@ -712,7 +787,7 @@ Element Transcript::render(int width, int height, bool working) {
   }
   auto body = render_rows(rows_, top, height_, highlighted, highlighted + 1, match);
   if (preview_height) {
-    return vbox({render_rows(preview, 0, preview_height), std::move(body)}) | reflect(box_);
+    return vbox({render_rows(preview, 0, preview_height) | selectionStyleReset, std::move(body)}) | reflect(box_);
   }
   return body | reflect(box_);
 }

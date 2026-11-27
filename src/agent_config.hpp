@@ -55,6 +55,7 @@ struct AppSettings {
   std::vector<std::string> editor{};
   std::vector<std::string> pager{};
   std::vector<std::string> open_url_command{};
+  std::vector<std::string> clipboard_command{};
 };
 
 std::expected<std::filesystem::path, std::string> agent_config_directory();
