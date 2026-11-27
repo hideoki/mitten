@@ -15,7 +15,7 @@ std::string_view activity_label(acp_v1::ActivityKind kind);
 std::string activity_status(const acp_v1::ToolCall& tool);
 
 struct TranscriptLinks {
-  std::vector<MarkdownFileLink> entries;
+  std::vector<MarkdownLink> entries;
   std::size_t reply_start = 0;
   std::size_t reply_count = 0;
   int selected = 0;

@@ -81,7 +81,7 @@ TEST(Transcript, SelectsTheLastReplyLinkWhenTheViewportFollowsLaterActivity) {
   const auto links = transcript.file_links();
   ASSERT_EQ(links.reply_count, 2);
   EXPECT_EQ(links.selected, 1);
-  EXPECT_EQ(links.entries[links.reply_start + links.selected].path, "two.cpp");
+  EXPECT_EQ(std::get<MarkdownFileTarget>(links.entries[links.reply_start + links.selected].target).path, "two.cpp");
 }
 
 TEST(Transcript, WrapsTableCellsAndStacksColumnsInNarrowTerminals) {

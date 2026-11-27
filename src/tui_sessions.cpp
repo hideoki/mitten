@@ -98,6 +98,7 @@ void Tui::apply_publication(BufferView& view, SessionManager::Publication& publi
 
 void Tui::update() {
   poll_prompt_archive();
+  update_link_openers();
   if (palette_open_ && palette_mode_ == PaletteMode::FileMention) {
     if (auto matches = workspace_file_search_.take_matches()) {
       mention_matches_ = std::move(matches->matches);

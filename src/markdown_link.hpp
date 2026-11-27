@@ -4,17 +4,23 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <variant>
 #include <vector>
 
 namespace mitten {
 
-struct MarkdownFileLink {
-  std::string label;
+struct MarkdownFileTarget {
   std::filesystem::path path;
   std::optional<unsigned> line;
-  std::size_t offset;
 };
 
-std::vector<MarkdownFileLink> markdown_file_links(std::string_view text);
+struct MarkdownLink {
+  std::string label;
+  std::variant<MarkdownFileTarget, std::string> target;
+  std::size_t offset;
+  bool image;
+};
+
+std::vector<MarkdownLink> markdown_links(std::string_view text);
 
 }  // namespace mitten

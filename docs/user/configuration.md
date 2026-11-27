@@ -19,7 +19,7 @@ application settings before applying command-line overrides.
 | `acp-version` | `1` (default) or `2` (preview). `--acp-version 1`, `--acp-version 2`, or `--acp-v2` overrides the file for a single launch. |
 | `transcript-detail-level` | Initial display for each buffer. Use `collapsed` (default), `compact`, or `expanded`. See [Change transcript detail](usage.md#change-transcript-detail). |
 | `prompt-history` | `true` (default) saves sent prompt text across launches. `false` keeps prompt recall in memory. |
-| `editor`, `pager`, `open-url-cmnd` | Executables for editing drafts, opening local files, and opening agent URLs. See [External commands](#external-commands). |
+| `editor`, `pager`, `open-url-cmnd`, `file-openers`, `directory-opener` | Executables for editing drafts and opening links. See [External commands](#external-commands). |
 
 ### Prompt history
 
@@ -43,13 +43,31 @@ final argument.
 editor: [code, --wait]
 pager: [less, -R]
 open-url-cmnd: open
+file-openers:
+  - extensions: [png, jpg, jpeg, gif, svg, webp, pdf]
+    command: [open, -a, Preview]
+  - extensions: [html, htm]
+    command: [open, -a, Safari]
+directory-opener:
+  command: open
 ```
 
 | Setting | Fallback |
 | --- | --- |
 | `editor` | `$VISUAL`, then `$EDITOR`, then `vi`. Use an editor command that waits for editing to finish. |
 | `pager` | `$PAGER`, then `less`. |
-| `open-url-cmnd` | `open` on macOS or `xdg-open` on Debian. The opener runs in the background. |
+| `open-url-cmnd` | `open` on macOS or `xdg-open` on Debian. Used for HTTP/HTTPS links and URL requests. |
+| `file-openers` | The pager opens files without a matching extension rule. |
+| `directory-opener` | `open` on macOS or `xdg-open` on Debian. |
+
+File rules match the linked filename's last extension without regard to ASCII
+case. A leading dot is optional, and each extension can appear once. Regular
+file links to a particular line always use the pager. Mitten resolves the path
+and passes it as one absolute argument to the configured command.
+
+URL and file openers run in the background by default. Set `terminal: true`
+on a file rule or directory opener that needs the foreground terminal.
+The picker launches an opener when you press Enter.
 
 ## Agent presets
 

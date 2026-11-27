@@ -78,10 +78,12 @@ add_library(mitten_core STATIC
     src/agent_config.cpp
     src/agent_connection.cpp
     src/elicitation.cpp
+    src/http_url.cpp
     src/interactive_command.cpp
     src/json_rpc.cpp
     src/keybindings.cpp
     src/line_diff.cpp
+    src/link_openers.cpp
     src/markdown_link.cpp
     src/prompt_archive.cpp
     src/prompt_attachment.cpp

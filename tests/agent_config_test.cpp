@@ -96,6 +96,44 @@ TEST_F(AgentConfig, RejectsInvalidExternalCommands) {
   }
 }
 
+TEST_F(AgentConfig, LoadsFileAndDirectoryOpenersWithCaseInsensitiveExtensions) {
+  write(R"(
+file-openers:
+  - extensions: [png, .JPEG]
+    command: [viewer, --preview]
+  - extensions: [pdf]
+    command: reader
+    terminal: true
+directory-opener:
+  command: file-manager
+)", "config.yml");
+  const auto settings = load_app_settings(directory);
+  ASSERT_TRUE(settings) << settings.error();
+  const auto* image = settings->file_opener("site/header.JpEg");
+  ASSERT_NE(image, nullptr);
+  EXPECT_EQ(image->command, (std::vector<std::string>{"viewer", "--preview"}));
+  EXPECT_FALSE(image->terminal);
+  const auto* pdf = settings->file_opener("manual.PDF");
+  ASSERT_NE(pdf, nullptr);
+  EXPECT_TRUE(pdf->terminal);
+  EXPECT_EQ(settings->file_opener("readme.txt"), nullptr);
+  ASSERT_TRUE(settings->directory_opener);
+  EXPECT_EQ(settings->directory_opener->command, (std::vector<std::string>{"file-manager"}));
+}
+
+TEST_F(AgentConfig, RejectsMissingAndDuplicateOpenerRules) {
+  for (const auto yaml : {
+           "file-openers: [{extensions: [png]}]",
+           "file-openers: [{extensions: [png, .PNG], command: viewer}]",
+           "file-openers: [{extensions: [a/b], command: viewer}]",
+           "directory-opener: {command: []}",
+       }) {
+    SCOPED_TRACE(yaml);
+    write(yaml, "config.yml");
+    EXPECT_FALSE(load_app_settings(directory));
+  }
+}
+
 TEST_F(AgentConfig, ReadsSpinnerTypesAlongsideAgentPresets) {
   for (const auto [name, type] : {std::pair{"braille", SpinnerType::Braille}, std::pair{"line", SpinnerType::Line},
                                   std::pair{"circle", SpinnerType::Circle}}) {

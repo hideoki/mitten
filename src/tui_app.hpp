@@ -15,6 +15,7 @@
 #include <utility>
 
 #include "keybindings.hpp"
+#include "link_openers.hpp"
 #include "prompt_history.hpp"
 #include "prompt_snippet.hpp"
 #include "session_manager.hpp"
@@ -72,8 +73,8 @@ private:
     int selected = links.selected;
     std::string error{};
 
-    std::span<const MarkdownFileLink> choices() const {
-      const std::span<const MarkdownFileLink> entries(links.entries);
+    std::span<const MarkdownLink> choices() const {
+      const std::span<const MarkdownLink> entries(links.entries);
       return all ? entries : entries.subspan(links.reply_start, links.reply_count);
     }
   };
@@ -173,7 +174,7 @@ private:
     std::string draft;
     int cursor = 0;
     std::uint64_t edited = 0;
-    std::uint64_t pager_operation = 0;
+    std::uint64_t link_operation = 0;
     std::uint64_t visited = 0;
     std::uint64_t seen_turns = 0;
     Transcript transcript;
@@ -367,6 +368,7 @@ private:
   void handle_tools(const ftxui::Event& event, int scroll);
   std::vector<acp_v1::ActivityId> tool_choices() const;
   void handle_links(const ftxui::Event& event);
+  void update_link_openers();
   void handle_attachments(const ftxui::Event& event);
   void handle_help(const ftxui::Event& event, int scroll);
 
@@ -405,6 +407,8 @@ private:
   std::optional<PromptArchiveClear> prompt_archive_clear_;
   GitBranchStatus git_branch_status_{[this] { wake_ui(); }};
   WorkspaceFileSearch workspace_file_search_{[this] { wake_ui(); }};
+  BackgroundOpeners link_openers_{[this] { wake_ui(); }};
+  std::uint64_t link_operation_ = 0;
   SessionManager manager_;
   SessionHandle active_handle_ = 0;
   std::map<SessionHandle, BufferView> views_;
