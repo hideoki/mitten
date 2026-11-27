@@ -13,6 +13,7 @@ struct Empty {};
 
 struct NewSessionParams {
   std::string_view cwd;
+  std::optional<std::vector<std::string>> additional_directories;
 };
 
 struct ResumeSessionParams {
@@ -21,6 +22,7 @@ struct ResumeSessionParams {
   struct ReplayFrom {
     std::string_view type = "start";
   } replay_from{};
+  std::optional<std::vector<std::string>> additional_directories;
 };
 
 struct SessionSetupResult {
@@ -68,6 +70,8 @@ struct MessageUpdate {
 
 }  // namespace mitten::acp_v2::wire
 
+template <>
+struct glz::meta<mitten::acp_v2::wire::NewSessionParams> : glz::camel_case {};
 template <>
 struct glz::meta<mitten::acp_v2::wire::ResumeSessionParams> : glz::camel_case {};
 template <>
@@ -139,13 +143,14 @@ void Session::open_v2_session() {
   if (load_target_) {
     state_ = State::LoadingSession;
     status_ = "Resuming session";
-    if (!request("session/resume", v2::ResumeSessionParams{load_target_->session_id, load_target_->cwd})) {
+    if (!request("session/resume", v2::ResumeSessionParams{load_target_->session_id, load_target_->cwd, {},
+                                                           wire_workspace_roots()})) {
       transport_error();
     }
   } else {
     state_ = State::CreatingSession;
     status_ = "Creating session";
-    if (!request("session/new", v2::NewSessionParams{cwd_})) transport_error();
+    if (!request("session/new", v2::NewSessionParams{cwd_, wire_workspace_roots()})) transport_error();
   }
 }
 
@@ -179,7 +184,7 @@ void Session::on_v2_response(const rpc::Incoming& message) {
       if (session_closed_)
         restore_idle_state();
       else
-        open_v2_session();
+        open_session();
     }
     return;
   }
@@ -266,6 +271,7 @@ void Session::on_v2_session_setup(const rpc::Incoming& message) {
   if (auto target = std::exchange(load_target_, {})) {
     awaiting_first_prompt_ = false;
     cwd_ = std::move(target->cwd);
+    options_.additional_directories = std::move(target->additional_directories).value_or(std::vector<std::string>{});
     session_metadata_ = {std::move(target->title), std::move(target->updated_at)};
   }
   session_id_ = std::move(session_id);

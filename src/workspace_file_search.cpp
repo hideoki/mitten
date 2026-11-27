@@ -8,8 +8,9 @@
 #include <array>
 #include <chrono>
 #include <ranges>
+#include <span>
 #include <string_view>
-#include <unordered_set>
+#include <unordered_map>
 #include <utility>
 
 #include "file_descriptor.hpp"
@@ -33,7 +34,8 @@ struct GitListing {
   bool limited = false;
 };
 
-std::optional<GitListing> git_files(const fs::path& cwd, std::stop_token stop) {
+std::optional<GitListing> git_files(const fs::path& cwd, std::stop_token stop, Clock::time_point deadline,
+                                    std::size_t& byte_budget) {
   int descriptors[2];
   if (pipe(descriptors) != 0) return std::nullopt;
   FileDescriptor input(descriptors[0]);
@@ -60,7 +62,6 @@ std::optional<GitListing> git_files(const fs::path& cwd, std::stop_token stop) {
   }
   output.reset();
   GitListing listing;
-  const auto deadline = Clock::now() + SCAN_TIME;
   bool complete = false;
   pollfd descriptor{input.get(), POLLIN, 0};
   std::array<char, 16384> buffer;
@@ -74,9 +75,10 @@ std::optional<GitListing> git_files(const fs::path& cwd, std::stop_token stop) {
       complete = count == 0;
       break;
     }
-    const auto remaining = MAX_BYTES - listing.output.size();
-    listing.output.append(buffer.data(), std::min(static_cast<std::size_t>(count), remaining));
-    if (static_cast<std::size_t>(count) > remaining) {
+    const auto used = std::min(static_cast<std::size_t>(count), byte_budget);
+    listing.output.append(buffer.data(), used);
+    byte_budget -= used;
+    if (static_cast<std::size_t>(count) > used) {
       listing.limited = true;
       break;
     }
@@ -106,44 +108,55 @@ bool valid_path(std::string_view path) {
 }
 
 struct WorkspaceIndex {
-  std::unordered_set<std::string> paths;
+  struct PathOffsets { std::size_t match; std::size_t display; };
+  std::unordered_map<std::string, PathOffsets> paths;
   std::size_t bytes = 0;
+  std::size_t visited = 0;
+  std::size_t git_bytes_left = MAX_BYTES;
   bool limited = false;
 
-  bool add(std::string_view path) {
-    if (paths.size() == MAX_PATHS || path.size() > MAX_BYTES - bytes) {
+  bool within_budget(Clock::time_point deadline) {
+    if (visited++ >= MAX_PATHS || Clock::now() >= deadline) limited = true;
+    return !limited;
+  }
+
+  void add(std::string_view prefix, bool primary, std::string_view relative) {
+    if (!valid_path(relative)) return;
+    const auto size = prefix.size() + relative.size();
+    if (paths.size() == MAX_PATHS || size > MAX_BYTES - bytes) {
       limited = true;
-      return false;
+      return;
     }
-    if (!paths.emplace(path).second) return false;
-    bytes += path.size();
-    return true;
+    std::string path(prefix);
+    path.append(relative);
+    if (paths.emplace(std::move(path), PathOffsets{prefix.size(), primary ? prefix.size() : 0}).second) bytes += size;
   }
 };
 
-WorkspaceIndex workspace_paths(const fs::path& cwd, std::stop_token stop) {
-  WorkspaceIndex index;
-  if (const auto listing = git_files(cwd, stop)) {
+void scan_root(WorkspaceIndex& index, const fs::path& cwd, bool primary, std::stop_token stop,
+               Clock::time_point deadline) {
+  if (stop.stop_requested() || !index.within_budget(deadline)) return;
+  auto prefix = cwd.string();
+  if (!valid_path(prefix)) return;
+  if (!prefix.ends_with('/')) prefix += '/';
+  if (const auto listing = git_files(cwd, stop, deadline, index.git_bytes_left)) {
     for (const auto part : listing->output | std::views::split('\0')) {
-      if (stop.stop_requested() || index.limited) break;
+      if (stop.stop_requested() || !index.within_budget(deadline)) break;
       const std::string_view path(part);
-      if (!valid_path(path) || !index.add(path)) continue;
+      if (!valid_path(path)) continue;
+      index.add(prefix, primary, path);
       for (auto slash = path.rfind('/'); slash != path.npos;
            slash = slash == 0 ? path.npos : path.rfind('/', slash - 1)) {
-        if (!index.add(path.substr(0, slash + 1))) break;
+        if (index.limited) break;
+        index.add(prefix, primary, path.substr(0, slash + 1));
       }
     }
     index.limited = index.limited || listing->limited;
   } else if (!stop.stop_requested()) {
-    const auto deadline = Clock::now() + SCAN_TIME;
-    std::size_t visited = 0;
     std::error_code error;
     auto entry = fs::recursive_directory_iterator(cwd, fs::directory_options::skip_permission_denied, error);
     for (; !error && !stop.stop_requested() && entry != fs::recursive_directory_iterator{}; entry.increment(error)) {
-      if (index.limited || visited++ == MAX_PATHS || Clock::now() >= deadline) {
-        index.limited = true;
-        break;
-      }
+      if (!index.within_budget(deadline)) break;
       const auto filename = entry->path().filename().native();
       if (filename.starts_with('.')) {
         entry.disable_recursion_pending();
@@ -153,10 +166,20 @@ WorkspaceIndex workspace_paths(const fs::path& cwd, std::stop_token stop) {
       if (!valid_path(name)) continue;
       std::error_code type_error;
       if (entry->is_directory(type_error))
-        index.add(name + '/');
+        index.add(prefix, primary, name + '/');
       else if (entry->is_regular_file(type_error))
-        index.add(name);
+        index.add(prefix, primary, name);
     }
+  }
+}
+
+WorkspaceIndex workspace_paths(const fs::path& cwd, std::span<const std::string> roots, std::stop_token stop) {
+  WorkspaceIndex index;
+  const auto deadline = Clock::now() + SCAN_TIME;
+  scan_root(index, cwd, true, stop, deadline);
+  for (const auto& root : roots) {
+    if (index.limited || stop.stop_requested()) break;
+    scan_root(index, root, false, stop, deadline);
   }
   return index;
 }
@@ -183,9 +206,11 @@ std::optional<std::size_t> match_cost(std::string_view path, std::string_view qu
 
 std::vector<std::string> fuzzy_matches(const WorkspaceIndex& index, std::string_view query, std::stop_token stop) {
   std::vector<std::pair<std::size_t, std::string_view>> ranked;
-  for (const auto& path : index.paths) {
+  for (const auto& [path, offsets] : index.paths) {
     if (stop.stop_requested()) return {};
-    if (const auto cost = match_cost(path, query)) ranked.emplace_back(*cost, path);
+    const std::string_view absolute(path);
+    if (const auto cost = match_cost(absolute.substr(offsets.match), query))
+      ranked.emplace_back(*cost, absolute.substr(offsets.display));
   }
   const auto end = ranked.begin() + std::min(ranked.size(), MAX_MATCHES);
   std::partial_sort(ranked.begin(), end, ranked.end());
@@ -204,15 +229,16 @@ WorkspaceFileSearch::~WorkspaceFileSearch() {
   cancel();
 }
 
-void WorkspaceFileSearch::request(fs::path cwd, std::string query, bool new_palette) {
+void WorkspaceFileSearch::request(fs::path cwd, std::vector<std::string> roots, std::string query, bool new_palette) {
   {
     std::lock_guard lock(mutex_);
-    if (new_palette || cwd != cwd_ || scan_.stop_requested()) {
+    if (new_palette || cwd != cwd_ || roots != roots_ || scan_.stop_requested()) {
       scan_.request_stop();
       scan_ = std::stop_source{};
       cwd_ = cwd;
+      roots_ = roots;
     }
-    pending_ = Request{std::move(cwd), std::move(query), scan_.get_token(), ++revision_};
+    pending_ = Request{std::move(cwd), std::move(roots), std::move(query), scan_.get_token(), ++revision_};
     matches_.reset();
   }
   changed_.notify_one();
@@ -243,7 +269,7 @@ void WorkspaceFileSearch::run(std::stop_token stop) {
       result.matches = complete_attachment_path(request.cwd, request.query, request.scan);
     } else {
       if (indexed_scan != request.scan) {
-        index = workspace_paths(request.cwd, request.scan);
+        index = workspace_paths(request.cwd, request.roots, request.scan);
         indexed_scan = request.scan;
       }
       lock.lock();

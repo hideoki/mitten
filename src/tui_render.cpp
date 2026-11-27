@@ -458,11 +458,11 @@ std::string Tui::view_hint(bool palette) {
       auto hint = std::string("Tab scope");
       if (more && !search_key.empty()) hint += " · " + search_key + " more";
       hint += keybindings_.contains("C-g") ? " · Esc/C-g clear" : " · Esc clear";
-      hint += " · ↑/↓ select · Enter open";
+      hint += " · ↑/↓ select · Enter open · e edit roots";
       if (can_delete && !delete_key.empty()) hint += " · " + delete_key + " remove";
       return hint;
     }
-    auto hint = std::string("Tab scope");
+    auto hint = std::string("Tab scope · e edit roots");
     if (!search_key.empty()) hint += " · " + search_key + " search";
     if (more) hint += " · n more";
     hint += " · ↑/↓ select · Enter open";
@@ -481,7 +481,8 @@ std::string Tui::view_hint(bool palette) {
   if (editor) {
     switch (editor->mode) {
       case FormEditor::Mode::Review:
-        return (interaction->form_editor || active_view().directory_editor)
+        return ((interaction && interaction->form_editor) || active_view().directory_editor ||
+                active_view().workspace_editor)
                    ? "↑/↓ select · Enter edit or submit · Del clear · Esc cancel"
                    : "↑/↓ select · Enter edit or insert · Del clear · Esc cancel";
       case FormEditor::Mode::Text:

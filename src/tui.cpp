@@ -12,13 +12,13 @@ namespace mitten::tui {
 using namespace ftxui;
 
 Tui::Tui(AgentCommand command, LoadAgentCommand load_command, std::string cwd, std::string resume_id,
-         std::string protocol_log_path, AppSettings settings)
+         std::string protocol_log_path, AppSettings settings, std::optional<std::vector<std::string>> startup_roots)
     : load_command_(std::move(load_command)),
       command_(std::move(command)),
       settings_(std::move(settings)),
       startup_cwd_(cwd),
       manager_(command_, std::move(cwd), std::move(resume_id), std::move(protocol_log_path),
-               settings_.acp_version == 2) {
+               settings_.acp_version == 2, {}, std::move(startup_roots)) {
   auto initial = manager_.snapshot();
   active_handle_ = initial->target().handle;
   auto& startup_view = views_.try_emplace(0, settings_.transcript_detail_level).first->second;
@@ -165,9 +165,10 @@ void Tui::say(std::string text) {
 namespace mitten {
 
 int run_tui(AgentCommand command, LoadAgentCommand load_command, std::string cwd, std::string resume_id,
-            std::string protocol_log_path, AppSettings settings) {
+            std::string protocol_log_path, AppSettings settings,
+            std::optional<std::vector<std::string>> startup_roots) {
   return tui::Tui(std::move(command), std::move(load_command), std::move(cwd), std::move(resume_id),
-                  std::move(protocol_log_path), std::move(settings))
+                  std::move(protocol_log_path), std::move(settings), std::move(startup_roots))
       .run();
 }
 

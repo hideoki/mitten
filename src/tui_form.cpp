@@ -93,6 +93,11 @@ void Tui::store_form_value(FormEditor& editor, const FormField& field, FormValue
   editor.values.insert_or_assign(field.name, std::move(value));
   editor.mode = FormEditor::Mode::Review;
   editor.error.clear();
+  if (auto& workspace = active_view().workspace_editor;
+      workspace && &editor == &workspace->editor && &field == &workspace->form.fields.back() &&
+      !std::get<std::string>(editor.values.at(field.name)).empty()) {
+    workspace->add_directory_field();
+  }
 }
 
 void Tui::handle_form_edit(const Event& event, FormEditor& editor, const FormField& field) {
@@ -129,6 +134,7 @@ Tui::FormEditor* Tui::active_form_editor() {
   }
   if (session_browser_ || active_session().state() == State::ClosingSession) return nullptr;
   if (active_view().directory_editor) return &active_view().directory_editor->editor;
+  if (active_view().workspace_editor) return &active_view().workspace_editor->editor;
   return active_view().snippet_editor ? &active_view().snippet_editor->form : nullptr;
 }
 
@@ -137,6 +143,7 @@ const ElicitationForm& Tui::active_form() {
     return *interaction->question()->form();
   }
   if (active_view().directory_editor) return active_view().directory_editor->form;
+  if (active_view().workspace_editor) return active_view().workspace_editor->form;
   return active_view().snippet_editor->snippet.form;
 }
 
@@ -147,6 +154,10 @@ void Tui::finish_form(FormEditor& editor, FormAction action) {
   }
   if (active_view().directory_editor) {
     finish_directory(editor, action);
+    return;
+  }
+  if (active_view().workspace_editor) {
+    finish_workspace(editor, action);
     return;
   }
   if (action == FormAction::Accept) {
@@ -264,10 +275,17 @@ Element Tui::render_url(int width, const acp_v1::UrlElicitation& request) {
 Element Tui::render_form(int width, const FormEditor& editor) {
   const auto& form = active_form();
   const auto* interaction = interaction_view();
-  const bool snippet = !interaction->form_editor;
+  const bool agent_form = interaction && interaction->form_editor;
+  const bool workspace = !agent_form && active_view().workspace_editor.has_value() &&
+                         !active_view().directory_editor.has_value();
+  const bool snippet = !agent_form && !workspace;
   std::vector<Row> rows;
-  wrap(rows, snippet ? "Prompt snippet" : "Question from " + agent_name(*interaction->snapshot), width, ACCENT, true);
-  wrap(rows, form.message, width);
+  if (workspace) {
+    wrap(rows, form.message, width, ACCENT, true);
+  } else {
+    wrap(rows, snippet ? "Prompt snippet" : "Question from " + agent_name(*interaction->snapshot), width, ACCENT, true);
+    wrap(rows, form.message, width);
+  }
   int selection = static_cast<int>(rows.size());
   const bool editing_text = editor.mode == FormEditor::Mode::Text;
   if (editor.mode == FormEditor::Mode::Review) {
@@ -278,8 +296,8 @@ Element Tui::render_form(int width, const FormEditor& editor) {
       const auto response = value == editor.values.end() ? "—" : form_value_label(field, value->second);
       rows.push_back({label + "  " + display_text(response, false)});
     }
-    rows.push_back({snippet ? "Insert into prompt" : "Submit answer", ACCENT});
-    rows.push_back({snippet ? "Cancel" : "Decline", ATTENTION});
+    rows.push_back({workspace ? "Submit" : snippet ? "Insert into prompt" : "Submit answer", ACCENT});
+    rows.push_back({agent_form ? "Decline" : "Cancel", ATTENTION});
   } else {
     const auto& field = form.fields[editor.selected];
     wrap(rows, field.title, width, ACCENT, true);

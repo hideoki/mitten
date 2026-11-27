@@ -61,6 +61,42 @@ def agent(version):
         print(json.dumps({"jsonrpc": "2.0", "id": request["id"], "result": result}), flush=True)
 
 
+def workspace_roots_agent():
+    session_count = 0
+
+    def record(filename, value):
+        pending = Path(filename + ".tmp")
+        pending.write_text(json.dumps(value), encoding="utf-8")
+        pending.rename(filename)
+
+    for line in sys.stdin:
+        request = json.loads(line)
+        method = request["method"]
+        if method == "initialize":
+            result = {"protocolVersion": 1, "agentCapabilities": {
+                "loadSession": True, "sessionCapabilities": {"additionalDirectories": {}, "list": {}}}}
+        elif method == "session/new":
+            session_count += 1
+            ident = f"roots-{session_count}"
+            record(f"{ident}.json", request["params"])
+            result = {"sessionId": ident}
+        elif method == "session/list":
+            saved = {"sessionId": "external", "cwd": os.getcwd()}
+            reported = Path("reported-roots.json")
+            if reported.exists():
+                saved["additionalDirectories"] = json.loads(reported.read_text(encoding="utf-8"))
+            result = {"sessions": [saved]}
+        elif method == "session/load":
+            record(f'load-{request["params"]["sessionId"]}.json', request["params"])
+            result = {}
+        elif method == "session/prompt":
+            record("roots-prompt.json", request["params"])
+            result = {"stopReason": "end_turn"}
+        else:
+            raise AssertionError(method)
+        print(json.dumps({"jsonrpc": "2.0", "id": request["id"], "result": result}), flush=True)
+
+
 FORM_VALUE = "界 tail " + "z" * 60
 
 
@@ -258,7 +294,8 @@ def settings_agent(version):
 
 
 @contextmanager
-def running_mitten(executable, directory, version=1, agent_args=("--agent",), options=(), path=None):
+def running_mitten(executable, directory, version=1, agent_args=("--agent",), options=(), path=None,
+                   first_screen=b"Ready"):
     child, fd = pty.fork()
     if child == 0:
         os.chdir(directory)
@@ -270,7 +307,7 @@ def running_mitten(executable, directory, version=1, agent_args=("--agent",), op
             env["PATH"] = path
         os.execve(executable, command, env)
     try:
-        get_output(fd, 4, b"Ready")
+        get_output(fd, 4, first_screen)
         yield fd
         os.write(fd, b"\x18\x03")
         get_output(fd, 4, b"\x1b[?1049l")
@@ -544,6 +581,75 @@ exec {shlex.quote(shutil.which("git"))} "$@"
         ], prompt
 
 
+def test_workspace_roots(executable):
+    with TemporaryDirectory(prefix="mitten-roots-", dir="/tmp") as directory:
+        base = Path(directory).resolve()
+        workspace, first, second = (base / name for name in ("primary", "first", "second root"))
+        for root in (workspace, first, second):
+            root.mkdir()
+        for root in (first, second):
+            (root / "duplicate-marker.txt").touch()
+        (first / "only-in-first.txt").touch()
+        (second / "only-in-second.txt").touch()
+        (base / "alias").symlink_to(first)
+
+        def read(name):
+            path = workspace / name
+            wait_for_file(path)
+            return json.loads(path.read_text(encoding="utf-8"))
+
+        options = ("--add-dir", "../first", "--add-dir", "../second root", "--add-dir", "../alias", "--add-dir", ".")
+        with running_mitten(executable, workspace, agent_args=("--workspace-roots-agent",), options=options) as fd:
+            assert read("roots-1.json") == {
+                "cwd": str(workspace), "mcpServers": [], "additionalDirectories": [str(first), str(second)]}
+            os.write(fd, b"@duplicate")
+            first_file, second_file = (root / "duplicate-marker.txt" for root in (first, second))
+            output = get_output(fd, 4, str(second_file).encode())
+            assert str(first_file).encode() in output, output[-2500:]
+            os.write(fd, b"\x0e\r\r")
+            assert read("roots-prompt.json")["prompt"] == [
+                {"type": "text", "text": f'@"{second_file}"'},
+                {"type": "resource_link", "uri": second_file.as_uri(), "name": second_file.name}]
+
+            os.write(fd, b"\x1bxnew-session-with-roots\r")
+            get_output(fd, 4, b"Additional workspace roots for new session")
+            os.write(fd, b"\r../first\r\x0e\r../second root\r\x0e\x0e\r")
+            assert read("roots-2.json")["additionalDirectories"] == [str(first), str(second)]
+            get_output(fd, 4, b"Type a prompt")
+            os.write(fd, b"\x1bxnew-session\r")
+            assert read("roots-3.json")["additionalDirectories"] == []
+            get_output(fd, 4, b"Type a prompt")
+            os.write(fd, b"@only-in-first\r")
+            get_output(fd, 4, b"Could not find a file or directory at only-in-first")
+            os.write(fd, b"\x07\x18b")
+            get_output(fd, 4, b"Open buffers")
+            os.write(fd, b"\x1b[A\r")
+            get_output(fd, 4, b"Type a prompt")
+            os.write(fd, b"@only-in-first")
+            get_output(fd, 4, b"only-in-first.txt")
+            os.write(fd, b"\x07\x1bxrestart-agent\r")
+            assert read("load-roots-2.json")["additionalDirectories"] == [str(first), str(second)]
+
+        with running_mitten(executable, workspace, agent_args=("--workspace-roots-agent",),
+                            options=("--resume", "external"), first_screen=b"Review additional workspace roots") as fd:
+            assert not (workspace / "load-external.json").exists()
+            os.write(fd, b"\x0e\r")
+            assert read("load-external.json")["additionalDirectories"] == []
+            get_output(fd, 4, b"Ready")
+
+        (workspace / "load-external.json").unlink()
+        (workspace / "reported-roots.json").write_text(json.dumps([str(first)]), encoding="utf-8")
+        with running_mitten(executable, workspace, agent_args=("--workspace-roots-agent",),
+                            options=("--clear-add-dirs",)) as fd:
+            os.write(fd, b"\x18\x06")
+            get_output(fd, 4, b"external")
+            os.write(fd, b"e")
+            frame = get_output(fd, 4, b"Additional workspace roots for reopening")
+            assert str(first).encode() in frame, frame[-2500:]
+            os.write(fd, b"\x1b[3~\x0e\r../second root\r\x0e\x0e\r")
+            assert read("load-external.json")["additionalDirectories"] == [str(second)]
+
+
 def test_settings(executable, version):
     with TemporaryDirectory(prefix="mitten-settings-keys-") as directory:
         config_dir = Path(directory, "mitten")
@@ -606,6 +712,8 @@ if __name__ == "__main__":
         agent(int(sys.argv[2]) if len(sys.argv) > 2 else 1)
     elif sys.argv[1] == "--text-input-agent":
         text_input_agent()
+    elif sys.argv[1] == "--workspace-roots-agent":
+        workspace_roots_agent()
     elif len(sys.argv) > 2 and sys.argv[2] == "--text-inputs":
         test_text_inputs(sys.argv[1])
     elif sys.argv[1] == "--settings-agent":
@@ -614,6 +722,8 @@ if __name__ == "__main__":
         test_attachment(sys.argv[1], int(sys.argv[3]))
     elif len(sys.argv) > 2 and sys.argv[2] == "--file-search":
         test_workspace_file_search(sys.argv[1])
+    elif len(sys.argv) > 2 and sys.argv[2] == "--workspace-roots":
+        test_workspace_roots(sys.argv[1])
     elif len(sys.argv) > 2 and sys.argv[2] == "--prompt-history":
         test_persistent_prompt_history(sys.argv[1])
     elif len(sys.argv) > 2:

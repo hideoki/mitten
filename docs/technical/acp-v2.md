@@ -16,8 +16,8 @@ reference. The sections below describe Mitten's implementation.
 
 The v2 `initialize` sends `info` and `capabilities`. A v2 result needs
 implementation info and the session capability. The session capability
-enables list, resume, and close. Mitten checks deletion and image input
-separately against their advertised capabilities.
+enables list, resume, and close. Mitten checks deletion, image input, and
+`session.additionalDirectories` separately.
 
 | Initialize result | Mitten action |
 | --- | --- |
@@ -40,6 +40,11 @@ Mitten resumes with `replayFrom: {"type":"start"}`. A successful response
 must follow a single `replay_complete` marker and a valid `state_update` for
 the target session. Empty history is valid. Other sessions on the same
 connection keep receiving their updates during replay.
+
+When the agent advertises `session.additionalDirectories`, `session/new` and
+`session/resume` carry the full effective list of absolute paths, including
+an empty list. `cwd` remains the primary directory. See the
+[current v2 session setup schema](https://agentclientprotocol.com/protocol/v2/session-setup#additional-workspace-roots).
 
 ```mermaid
 sequenceDiagram
@@ -147,8 +152,7 @@ slash commands as typed entries. It supports session-scoped and
 request-scoped form and URL elicitations.
 
 Use ACP v1 for tool permission requests, Mitten-managed sign-in and
-sign-out, preset MCP servers, system prompts, and additional workspace
-roots. V2 session setup reports when direct agent sign-in is required
+sign-out, preset MCP servers, and system prompts. V2 session setup reports when direct agent sign-in is required
 and rejects presets that request the v1-only session options.
 [Session setup](../../src/acp_v1.cpp), [Configuration requests](../../src/acp_v1_turn.cpp),
 [Elicitation dispatch](../../src/acp_v1_turn.cpp).

@@ -11,6 +11,7 @@
 
 #include "build_info.hpp"
 #include "tui.hpp"
+#include "working_directory.hpp"
 
 namespace {
 
@@ -27,6 +28,9 @@ struct Args {
   cli::Flag<"acp-v2"> acp_v2{{.help = "Try the ACP v2 preview for text conversations"}};
   cli::IntOption<"acp-version"> acp_version{{.help = "Override the configured ACP version (1 or 2)"}};
   cli::Flag<"no-prompt-history"> no_prompt_history{{.help = "Keep sent prompt history only in memory for this launch"}};
+  cli::ListOption<std::string, "add-dir", '\0', cli::nargs::one> add_dir{
+      {.help = "Set an additional workspace root (repeat to supply multiple directories)"}};
+  cli::Flag<"clear-add-dirs"> clear_add_dirs{{.help = "Explicitly use no additional workspace roots"}};
   cli::StringOption<"protocol-log"> protocol_log{{.help = "Append raw ACP messages to a debug log file"}};
   cli::StringOption<"resume"> resume{{.help = "Reopen an existing ACP session by ID"}};
   cli::Positional<std::string, cli::nargs::one_or_more> agent{
@@ -75,6 +79,10 @@ std::expected<mitten::AgentCommand, std::string> resolve_command(bool explicit_c
 
 int main(int argc, char** argv) {
   auto args = cli::parse_or_exit<Args>(argc, argv);
+  if (args.add_dir.provided() && args.clear_add_dirs.value()) {
+    std::cerr << "--clear-add-dirs conflicts with --add-dir.\n";
+    return 1;
+  }
   if (args.resume.provided() && args.resume.value().empty()) {
     std::cerr << "--resume requires a non-empty session ID.\n";
     return 1;
@@ -130,6 +138,15 @@ int main(int argc, char** argv) {
     return 1;
   }
 
+  std::optional<std::vector<std::string>> roots;
+  if (args.add_dir.provided() || args.clear_add_dirs.value()) {
+    auto resolved = mitten::resolve_workspace_roots(cwd.string(), args.add_dir.value());
+    if (!resolved) {
+      std::cerr << "mitten: " << resolved.error() << '\n';
+      return 1;
+    }
+    roots = std::move(*resolved);
+  }
   return mitten::run_tui(std::move(*command), std::move(load_command), cwd.string(), std::move(args.resume.value()),
-                         std::move(args.protocol_log.value()), std::move(settings));
+                         std::move(args.protocol_log.value()), std::move(settings), std::move(roots));
 }

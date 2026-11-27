@@ -2,17 +2,23 @@
 
 #include <condition_variable>
 #include <cstdint>
+#include <expected>
 #include <filesystem>
 #include <functional>
 #include <mutex>
+#include <span>
 #include <string>
 #include <string_view>
 #include <thread>
+#include <vector>
 
 namespace mitten {
 
 std::string abbreviate_home(std::string_view directory, std::string_view home);
 std::string git_branch(const std::filesystem::path& directory);
+std::expected<std::string, std::string> resolve_directory(std::string_view base, std::string_view path);
+std::expected<std::vector<std::string>, std::string> resolve_workspace_roots(
+    std::string_view primary, std::span<const std::string> paths);
 
 class GitBranchStatus {
 public:

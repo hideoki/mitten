@@ -10,6 +10,8 @@ using acp_v1::Message;
 
 constexpr auto V2_INITIALIZE = R"({"protocolVersion":2,"info":{"name":"fixture","version":"2"},)"
                                R"("capabilities":{"session":{}}})";
+constexpr auto V2_WITH_ROOTS = R"({"protocolVersion":2,"info":{"name":"fixture","version":"2"},)"
+                               R"("capabilities":{"session":{"additionalDirectories":{}}}})";
 
 class AcpV2 : public AcpV1 {
 protected:
@@ -108,6 +110,39 @@ TEST_F(AcpV2, StartsFullV1InitializationOnlyAfterTheConnectionIsReplaced) {
   reply(R"({"protocolVersion":1})");
   EXPECT_EQ(client.state(), State::CreatingSession);
   EXPECT_NE(sent.back().find(R"("method":"session/new")"), std::string::npos);
+}
+
+TEST_F(AcpV2, SendsRootsOnlyWhenTheSelectedVersionNegotiatesSupport) {
+  client.configure_workspace_roots({"/shared", "/different root"});
+  initialize(V2_WITH_ROOTS);
+  const auto create = rpc::parse(sent.back());
+  ASSERT_TRUE(create);
+  EXPECT_EQ(create->method, "session/new");
+  EXPECT_EQ(create->params.str, R"({"cwd":"/workspace","additionalDirectories":["/shared","/different root"]})");
+  reply(R"({"sessionId":"session"})");
+  EXPECT_EQ(snapshot().additional_directories(), (std::vector<std::string>{"/shared", "/different root"}));
+}
+
+TEST_F(AcpV2, ReportsUnsupportedRootsBeforeCreatingASession) {
+  client.configure_workspace_roots({"/shared"});
+  initialize(V2_INITIALIZE);
+  EXPECT_EQ(sent.size(), 1);
+  EXPECT_EQ(client.state(), State::Failed);
+  const auto events = client.take_events();
+  ASSERT_EQ(events.size(), 1);
+  EXPECT_TRUE(std::get<Message>(events.front()).text.contains("session.additionalDirectories"));
+}
+
+TEST_F(AcpV2, RetainsExplicitWorkspaceRootsWhenFallingBackToV1) {
+  client.configure_workspace_roots({"/shared"});
+  initialize(R"({"protocolVersion":1})");
+  ASSERT_TRUE(client.needs_v1_fallback());
+  client.start_v1_fallback();
+  reply(R"({"protocolVersion":1,"agentCapabilities":{"sessionCapabilities":{"additionalDirectories":{}}}})");
+  const auto create = rpc::parse(sent.back());
+  ASSERT_TRUE(create);
+  EXPECT_EQ(create->method, "session/new");
+  EXPECT_EQ(create->params.str, R"({"cwd":"/workspace","mcpServers":[],"additionalDirectories":["/shared"]})");
 }
 
 TEST_F(AcpV2, StopsOnUnsupportedVersionError) {
@@ -600,6 +635,28 @@ TEST_F(AcpV2Resume, RequestsFullReplayAtStartupAndAcceptsEmptyHistory) {
   EXPECT_EQ(client.state(), State::Ready);
   EXPECT_EQ(client.session_id(), "existing");
   EXPECT_TRUE(client.replays_session_history());
+}
+
+TEST_F(AcpV2Resume, DiscoversTheSavedWorkspaceAndSendsTheCompleteRootsWithReplay) {
+  initialize(V2_WITH_ROOTS);
+  auto list = rpc::parse(sent.back());
+  ASSERT_TRUE(list);
+  EXPECT_EQ(list->method, "session/list");
+  reply(R"({"sessions":[],"nextCursor":"1"})");
+  list = rpc::parse(sent.back());
+  ASSERT_TRUE(list);
+  EXPECT_TRUE(list->params.str.contains(R"("cursor":"1")"));
+  reply(R"({"sessions":[{"sessionId":"existing","cwd":"/workspace","additionalDirectories":[)"
+        R"("/shared","/shared","/workspace","/other"]}]})");
+  const auto resume = rpc::parse(sent.back());
+  ASSERT_TRUE(resume);
+  EXPECT_EQ(resume->method, "session/resume");
+  EXPECT_EQ(resume->params.str,
+            R"({"sessionId":"existing","cwd":"/workspace","replayFrom":{"type":"start"},"additionalDirectories":["/shared","/other"]})");
+  update(R"({"sessionUpdate":"replay_complete"})", "existing");
+  update(R"({"sessionUpdate":"state_update","state":"idle"})", "existing");
+  reply("{}");
+  EXPECT_EQ(snapshot().additional_directories(), (std::vector<std::string>{"/shared", "/other"}));
 }
 
 TEST_F(AcpV2, KeepsWaitingWhenAcceptancePrecedesForegroundWork) {

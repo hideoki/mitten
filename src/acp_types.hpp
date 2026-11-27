@@ -153,6 +153,7 @@ struct SessionInfo {
   std::string cwd;
   std::optional<std::string> title;
   std::optional<std::string> updated_at;
+  std::optional<std::vector<std::string>> additional_directories{};
 };
 
 struct SessionMetadata {

@@ -166,7 +166,7 @@ TEST_F(AcpV1AdditionalDirectories, SendsAllConfiguredRootsWhenCreatingOrLoading)
   EXPECT_EQ(request->params.str,
             R"({"cwd":"/workspace","mcpServers":[],"additionalDirectories":["/shared","/with spaces"]})");
   reply(R"({"sessionId":"session"})");
-  ASSERT_TRUE(client.load_session({"past", "/old", {}, {}}));
+  ASSERT_TRUE(client.load_session({"past", "/old", {}, {}, std::vector<std::string>{"/shared", "/with spaces"}}));
   const auto loaded = rpc::parse(sent.back());
   ASSERT_TRUE(loaded);
   EXPECT_EQ(loaded->method, "session/load");
@@ -181,6 +181,22 @@ TEST_F(AcpV1AdditionalDirectories, RequiresAgentSupportBeforeSendingRoots) {
   const auto events = client.take_events();
   ASSERT_EQ(events.size(), 1);
   EXPECT_TRUE(std::get<Message>(events.front()).text.contains("sessionCapabilities.additionalDirectories"));
+}
+
+TEST_F(AcpV1AdditionalDirectories, ConfirmsUnknownRootsAndKeepsAnExplicitEmptyOverride) {
+  initialize(R"({"protocolVersion":1,"agentCapabilities":{"loadSession":true,"sessionCapabilities":)"
+             R"({"additionalDirectories":{},"list":{}}}})");
+  reply(R"({"sessionId":"session"})");
+  ASSERT_TRUE(client.load_session({"past", "/old", {}, {}}));
+  EXPECT_EQ(rpc::parse(sent.back())->method, "session/list");
+  reply(R"({"sessions":[{"sessionId":"past","cwd":"/old"}]})");
+  ASSERT_TRUE(client.needs_root_review());
+  ASSERT_TRUE(client.complete_root_review(std::vector<std::string>{}));
+  EXPECT_EQ(rpc::parse(sent.back())->method, "session/load");
+  EXPECT_TRUE(rpc::parse(sent.back())->params.str.contains(R"("additionalDirectories":[])"));
+  reply("{}");
+  EXPECT_EQ(client.state(), State::Ready);
+  EXPECT_TRUE(client.additional_directories().empty());
 }
 
 TEST_F(AcpV1, ListsSessionsWithScopeAndOpaqueCursor) {

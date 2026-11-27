@@ -18,7 +18,7 @@ SessionManager::AgentIdentity SessionManager::identity(const AgentCommand& comma
 
 acp_v1::SessionInfo SessionManager::saved_info(const Session& session) {
   return {std::string(session.session_id()), std::string(session.cwd()), session.session_metadata().title,
-          session.session_metadata().updated_at};
+          session.session_metadata().updated_at, session.additional_directories()};
 }
 
 void SessionManager::report_connection(Connection& connection, std::string text) {
@@ -150,7 +150,8 @@ std::expected<SessionHandle, std::string> SessionManager::restart(SessionTarget 
         auto& session = buffer.session;
         std::optional<acp_v1::SessionInfo> saved;
         if (mode == RestartMode::Reopen) {
-          saved = session.session_id().empty() ? session.load_target() : std::optional{saved_info(session)};
+          saved = session.load_target();
+          if (!saved && !session.session_id().empty()) saved = saved_info(session);
         }
         if (saved) {
           if (identity(command) != buffer.identity) {
@@ -188,9 +189,12 @@ std::expected<SessionHandle, std::string> SessionManager::restart(SessionTarget 
       force ? TransitionAccess::ForceRestart : TransitionAccess::RestartStopped);
 }
 
-std::expected<void, std::string> SessionManager::reopen(SessionTarget target, bool terminal_auth) {
-  return execute(target, [this, terminal_auth](Buffer& buffer) -> std::expected<void, std::string> {
-    if (buffer.session.state() != State::Failed || buffer.session.session_id().empty()) {
+std::expected<void, std::string> SessionManager::reopen(SessionTarget target, bool terminal_auth,
+                                                        std::optional<std::vector<std::string>> roots) {
+  return execute(target, [this, terminal_auth, roots = std::move(roots)](Buffer& buffer) mutable
+                           -> std::expected<void, std::string> {
+    if (buffer.session.state() != State::Failed ||
+        (buffer.session.session_id().empty() && !buffer.session.load_target())) {
       return std::unexpected("This buffer has no disconnected saved session to reopen.");
     }
     const auto previous = buffer.connection;
@@ -200,7 +204,8 @@ std::expected<void, std::string> SessionManager::reopen(SessionTarget target, bo
                              })))
       return std::unexpected("This buffer is already reopening.");
     const auto& command = buffer.identity == identity(command_) ? command_ : previous->command;
-    auto saved = saved_info(buffer.session);
+    auto saved = buffer.session.load_target().value_or(saved_info(buffer.session));
+    if (roots) saved.additional_directories = std::move(roots);
     auto connection =
         command.connection_mode == ConnectionMode::Shared ? find_shared_connection(buffer.identity) : nullptr;
     if (find_saved_buffer(buffer.identity, saved, connection.get(), buffer.target.handle)) {

@@ -212,12 +212,14 @@ void Tui::run_local_command(std::string_view command, std::string_view argument)
     retry_prompt(argument);
   } else if (command == "new-session") {
     open_buffer(argument);
+  } else if (command == "new-session-with-roots") {
+    edit_new_workspace(argument);
   } else if (command == "close-session") {
     close_buffer(highlighted_buffer());
   } else if (command == "switch-session") {
     show_buffers();
-  } else if (command == "reopen-session") {
-    reopen_buffer();
+  } else if (command == "reopen-session" || command == "reopen-session-with-roots") {
+    reopen_buffer(command == "reopen-session-with-roots");
   } else if (command == "sessions") {
     show_catalog();
   } else if (command == CYCLE_MODE_COMMAND) {
@@ -355,7 +357,8 @@ void Tui::close_palette() {
 
 void Tui::update_mention_matches(bool new_palette) {
   if (new_palette) mention_keys_.clear();
-  workspace_file_search_.request(active_session().cwd(), palette_query_, new_palette);
+  workspace_file_search_.request(active_session().cwd(), active_session().additional_directories(), palette_query_,
+                                 new_palette);
   mention_matches_.clear();
   mention_search_pending_ = true;
   mention_selection_moved_ = false;
