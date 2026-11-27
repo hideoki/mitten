@@ -4,6 +4,7 @@
 #include <iostream>
 #include <utility>
 
+#include "clipboard.hpp"
 #include "tui_app.hpp"
 
 namespace mitten::tui {
@@ -537,6 +538,30 @@ bool Tui::handle_keybinding(Event& event, bool local_allowed, bool escape_allowe
   return false;
 }
 
+void Tui::copy_transcript_text(std::string_view text) {
+  if (clipboard_busy_) {
+    binding_notice_ = "Clipboard command is still running";
+    return;
+  }
+  clipboard_busy_ = true;
+  clipboard_worker_ = std::jthread([this, text = std::string(text)](std::stop_token stop) {
+    auto copied = copy_to_clipboard(settings_.clipboard_command, text, stop);
+    {
+      const std::lock_guard lock(clipboard_mutex_);
+      clipboard_result_ = copied ? std::string("Copied transcript text") : std::move(copied.error());
+    }
+    wake_ui();
+  });
+}
+
+void Tui::poll_clipboard() {
+  const std::lock_guard lock(clipboard_mutex_);
+  if (!clipboard_result_) return;
+  binding_notice_ = std::move(*clipboard_result_);
+  clipboard_result_.reset();
+  clipboard_busy_ = false;
+}
+
 bool Tui::handle(Event event) {
   const auto drawn = active_view().snapshot;
   const auto* drawn_view = interaction_view();
@@ -544,7 +569,8 @@ bool Tui::handle(Event event) {
   const auto drawn_question = drawn_view ? drawn_view->question_sequence() : std::nullopt;
   const auto drawn_permission = session_browser_ ? std::nullopt : drawn->permission_sequence();
   update();
-  if (event == Event::Custom || drawn->target().handle != active_session().target().handle) return true;
+  if (event == Event::Custom) return false;
+  if (drawn->target().handle != active_session().target().handle) return true;
   const auto* interaction = interaction_view();
   const auto* next = interaction ? interaction->snapshot.get() : nullptr;
   if (drawn_interaction && (drawn_permission || drawn_question)) {
@@ -572,6 +598,18 @@ bool Tui::handle(Event event) {
   const bool transcript_search = !modal && !palette_open_ && transcript.searching();
   const bool prompt = !modal && !palette_open_ && (!transcript.selecting_details() || transcript_search);
   const bool searching = active_view().prompt_history.searching() || transcript_search;
+  if (!modal && !palette_open_ && !searching) {
+    if (keybinding_stroke(event) == "M-w" && pending_key_.empty()) {
+      if (const auto text = transcript.selected_text()) copy_transcript_text(*text);
+      else binding_notice_ = "Select transcript text with the mouse first";
+      return false;
+    }
+    if (transcript.has_text_selection() && (event == Event::CtrlG || event == Event::Escape)) {
+      transcript.clear_text_selection();
+      return true;
+    }
+  }
+  if (modal || !event.is_mouse()) transcript.clear_text_selection();
   const bool escape_allowed = modal || palette_open_ || searching || active_view().transcript.selecting_details() ||
                               (active_view().welcome && active_view().welcome->selected);
   std::optional<TextInput> text_input;
@@ -675,10 +713,8 @@ bool Tui::handle(Event event) {
     }
     if (event.is_mouse()) {
       const auto& mouse = event.mouse();
-      if (mouse.button == Mouse::Left && mouse.motion == Mouse::Pressed && !mouse.shift && !mouse.meta &&
-          !mouse.control && active_view().transcript.toggle_details_at(mouse.x, mouse.y)) {
-        return true;
-      }
+      if (mouse.button == Mouse::Left && !mouse.shift && !mouse.meta && !mouse.control)
+        return transcript.select_text(mouse);
     }
   }
   int scroll = 0;

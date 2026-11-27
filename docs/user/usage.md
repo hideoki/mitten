@@ -298,6 +298,16 @@ unordered lists, fenced code blocks, and pipe tables as they stream. Table
 cells wrap when there is room for columns. Narrow terminals show each cell
 on its own labeled line.
 
+### Copy conversation text
+
+Drag over the transcript to select text, then press `M-w` to copy it to the
+system clipboard. Release the mouse to finish selecting, and press `C-g` or
+Escape to clear the selection. Copying joins lines split by the terminal width.
+Use `M-x copy-reply` for the original Markdown of the current reply, including
+tables, or `M-x copy-code` for the fenced code block nearest the visible part of
+that reply. Mitten uses `pbcopy` on macOS and accepts a configured
+[`clipboard-command`](configuration.md#mitten-settings) on other platforms.
+
 ### Search the conversation
 
 Press `C-s` to start a forward search from the current view, or `C-x C-r` to

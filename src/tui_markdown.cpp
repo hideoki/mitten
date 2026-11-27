@@ -98,7 +98,8 @@ void ReplyLayout::render_table_row(std::vector<Row>& rows, const Table& table, c
       text += value;
       if (x + 1 < count) text.append(table.widths[x] - string_width(value), ' ');
     }
-    rows.push_back({std::move(text), heading ? ACCENT : ftxui::Color::Default, heading});
+    rows.push_back({.text = std::move(text), .color = heading ? ACCENT : ftxui::Color::Default,
+                    .bold = heading, .copy_text = false});
     prefix = "  ";
   }
 }
@@ -134,7 +135,9 @@ void ReplyLayout::render_line(std::vector<Row>& rows, std::string_view reply, st
     const auto info = trim(block.substr(fence_length));
     if (fence_char != '`' || !info.contains('`')) {
       state.fence = Fence{fence_char, fence_length};
+      const auto first = rows.size();
       wrap(rows, info.empty() ? "Code" : info, width, ACCENT, true, prefix);
+      for (auto i = first; i < rows.size(); ++i) rows[i].copy_text = false;
       return;
     }
   }
@@ -173,6 +176,35 @@ void ReplyLayout::render_line(std::vector<Row>& rows, std::string_view reply, st
     }
   }
   wrap(rows, line, width, ftxui::Color::Default, false, prefix);
+}
+
+std::optional<std::string_view> code_block_at(std::string_view reply, std::size_t offset) {
+  std::optional<std::string_view> previous;
+  std::optional<std::size_t> start;
+  char marker = '\0';
+  std::size_t size = 0;
+  for (std::size_t at = 0; at < reply.size();) {
+    auto line = read_line(reply, at);
+    const auto next = std::min(at + line.size() + 1, reply.size());
+    if (line.ends_with('\r')) line.remove_suffix(1);
+    const auto indent = leading_run(line, ' ');
+    const auto part = line.substr(indent);
+    if (indent <= 3 && !part.empty() && (part.front() == '`' || part.front() == '~')) {
+      const auto length = leading_run(part, part.front());
+      const auto info = trim(part.substr(length));
+      if (start && part.front() == marker && length >= size && info.empty()) {
+        previous = reply.substr(*start, at - *start);
+        if (offset <= at) return previous;
+        start.reset();
+      } else if (!start && length >= 3 && (part.front() != '`' || !info.contains('`'))) {
+        start = next;
+        marker = part.front();
+        size = length;
+      }
+    }
+    at = next;
+  }
+  return start ? std::optional{reply.substr(*start)} : previous;
 }
 
 void ReplyLayout::append(std::vector<Row>& rows, std::string_view reply, int width) {

@@ -48,6 +48,8 @@ Up and Down or C-p and C-n select suggestions.
 | Keep the transcript search position | Enter |
 | Cancel transcript search and restore the previous position | Escape, C-g, or C-c |
 | Scroll the conversation | M-v, C-v, Page Up, Page Down, or mouse wheel |
+| Copy the selected transcript text | M-w after dragging in the transcript |
+| Clear the transcript selection | C-g or Escape |
 | Follow new output | M-> or scroll to the end |
 | Cancel the current turn | C-c C-c |
 | Exit and stop the agent processes | C-x C-c or `M-x quit` |

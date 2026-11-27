@@ -77,6 +77,7 @@ add_library(mitten_core STATIC
     src/acp_v2_tools.cpp
     src/agent_config.cpp
     src/agent_connection.cpp
+    src/clipboard.cpp
     src/elicitation.cpp
     src/http_url.cpp
     src/interactive_command.cpp

@@ -26,6 +26,9 @@ struct Row {
   std::optional<std::size_t> status_offset{};
   ftxui::Color background = ftxui::Color::Default;
   std::size_t source_offset = 0;
+  std::size_t copy_prefix = 0;
+  bool continuation = false;
+  bool copy_text = true;
 };
 
 struct RowMatch {

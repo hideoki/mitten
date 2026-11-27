@@ -62,6 +62,7 @@ struct AppSettings {
   std::vector<std::string> open_url_command{};
   std::map<std::string, ExternalOpener, std::less<>> file_openers{};
   std::optional<ExternalOpener> directory_opener{};
+  std::vector<std::string> clipboard_command{};
 
   const ExternalOpener* file_opener(const std::filesystem::path& path) const;
 };

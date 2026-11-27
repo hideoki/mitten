@@ -177,6 +177,10 @@ void Tui::run_local_command(std::string_view command, std::string_view argument)
     help_view_ = HelpView{.agent_commands = command == "agent-commands"};
   } else if (command == "build-info") {
     say(std::string(build_info()));
+  } else if (command == "copy-reply" || command == "copy-code") {
+    const bool code = command == "copy-code";
+    if (const auto text = transcript.reply_text(code)) copy_transcript_text(*text);
+    else binding_notice_ = code ? "No fenced code block to copy" : "No agent reply to copy";
   } else if (command == "clear-prompt-history") {
     clear_prompt_history();
   } else if (command == "status") {
