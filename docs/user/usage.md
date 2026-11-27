@@ -393,7 +393,9 @@ configured file types can open in external applications.
 Read the tool details and any diff the agent provides. Use Page Up and
 Page Down to scroll. Nothing is selected when the request opens. Use Up or
 Down to choose an option, then press Enter. Escape or `C-g` clears the
-selection and keeps the request open. `C-c C-c` cancels the turn and its
+selection and keeps the request open. Diffs show the affected path and change
+counts when available. `+` and `-` mark changes, and Git patch hunk ranges
+provide source line numbers when the terminal has room. `C-c C-c` cancels the turn and its
 pending permission requests.
 
 ### Answer a form or open a URL
