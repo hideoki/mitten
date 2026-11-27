@@ -524,6 +524,7 @@ std::string Tui::view_hint(bool palette) {
   }
   if (palette && palette_mode_ == PaletteMode::FileMention) {
     if (mention_search_pending_) return "Searching files… · Esc cancel";
+    if (mention_index_limited_) return "File index limit reached · type an explicit path for more · Esc cancel";
     return "↑/↓ select · Tab complete · Enter open or insert · Esc cancel · @@ insert @";
   }
   if (palette) return "↑/↓ select · Tab complete · Enter run · Esc close";

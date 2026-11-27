@@ -66,6 +66,7 @@ int Tui::run() {
       if (!loop.HasQuitted() && spinner_tick_pending.exchange(false)) draw_spinner();
     }
   }
+  close_palette();
   manager_.subscribe({});
   for (const auto& [handle, publication] : manager_.read_all()) {
     if (publication.snapshot->can_cancel()) {

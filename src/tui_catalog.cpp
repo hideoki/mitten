@@ -69,6 +69,7 @@ int Tui::SessionBrowser::selected_index(std::span<const acp_v1::SessionInfo* con
 
 void Tui::show_catalog() {
   ++navigation_sequence_;
+  close_palette();
   buffer_picker_.reset();
   dismiss_catalog();
   start_catalog(false);

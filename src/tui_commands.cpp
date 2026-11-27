@@ -335,6 +335,7 @@ std::optional<std::string_view> Tui::snippet_prefix() const {
 }
 
 void Tui::open_palette(std::string query, PaletteMode mode) {
+  close_palette();
   active_view().transcript.leave_details();
   if (active_view().welcome) active_view().welcome->selected.reset();
   palette_query_ = std::move(query);
@@ -345,6 +346,11 @@ void Tui::open_palette(std::string query, PaletteMode mode) {
   palette_placeholder_ = mode == PaletteMode::FileMention ? "" : "Local command";
   palette_open_ = true;
   if (mode == PaletteMode::FileMention) update_mention_matches(true);
+}
+
+void Tui::close_palette() {
+  if (palette_open_ && palette_mode_ == PaletteMode::FileMention) workspace_file_search_.cancel();
+  palette_open_ = false;
 }
 
 void Tui::update_mention_matches(bool new_palette) {
@@ -397,7 +403,7 @@ std::vector<CommandSuggestion> Tui::local_suggestions() {
 
 void Tui::handle_palette(Event event) {
   if (event == Event::Escape || event == Event::CtrlC || event == Event::AltX) {
-    palette_open_ = false;
+    close_palette();
     return;
   }
   const bool selecting =
@@ -426,13 +432,13 @@ void Tui::handle_palette(Event event) {
         complete_selection();
       } else {
         insert_draft(*reference);
-        palette_open_ = false;
+        close_palette();
       }
       return;
     }
     if (palette_query_.empty() && event == Event::Character('@')) {
       insert_draft("@");
-      palette_open_ = false;
+      close_palette();
       return;
     }
     if (selecting || event == Event::Tab) {
@@ -459,7 +465,7 @@ void Tui::handle_palette(Event event) {
           palette_cursor_ = static_cast<int>(palette_query_.size());
           palette_selected_ = 0;
         } else {
-          palette_open_ = false;
+          close_palette();
           open_snippet(snippet_files_->value().find(match.name)->second);
         }
       } else if (separator == std::string::npos && (event == Event::Tab || match.name == "snippet")) {
@@ -470,7 +476,7 @@ void Tui::handle_palette(Event event) {
       } else if (event == Event::Return) {
         const auto start = palette_query_.find_first_not_of(" \t", separator);
         const auto argument = std::string_view(palette_query_).substr(std::min(start, palette_query_.size()));
-        palette_open_ = false;
+        close_palette();
         run_local_command(match.name, argument);
       }
     }

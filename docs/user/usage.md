@@ -183,7 +183,8 @@ the order they appear in a workspace-relative path. For example, `tuitr`
 can find `src/tui_transcript.cpp`. In Git worktrees, Git supplies tracked
 files and unignored untracked files. If Git cannot list the workspace, Mitten
 searches nonhidden paths on disk. Search runs in the background and shows up
-to 100 matches. For conventional prefix completion, type a path with a
+to 100 matches. Mitten marks partial results when indexing reaches its time,
+path-count, or size limit. For conventional prefix completion, type a path with a
 directory separator, such as `./src/tu` or `../`. Explicit paths can reach
 ignored files.
 
