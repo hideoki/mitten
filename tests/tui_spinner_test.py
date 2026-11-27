@@ -159,7 +159,7 @@ def test(executable, spinner):
             check_prompt_frame(terminal, b"second line", glyphs, input_height=2)
             check_animation(terminal, 15, 1, glyphs)
             os.write(fd, b"\x03")
-            check_frame(terminal, b"C-c again stops the turn")
+            check_frame(terminal, b"C-c bindings")
             os.write(fd, b"\x07")
             check_frame(terminal, b"Running")
             os.write(fd, b"\x03\x03")

@@ -52,6 +52,10 @@ Up and Down or C-p and C-n select suggestions.
 | Cancel the current turn | C-c C-c |
 | Exit and stop the agent processes | C-x C-c or `M-x quit` |
 
+Pause for half a second after `C-x` or `C-c` to see the available
+second keys and their action names. Complete the sequence or press
+`C-g` or Escape to dismiss the hints. The list uses your configured bindings.
+
 ## Commands and views
 
 | Action | Default keys |

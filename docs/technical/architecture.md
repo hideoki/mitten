@@ -53,7 +53,7 @@ Tests use GoogleTest and Python PTY fixtures. [Build targets](../../CMakeLists.t
 | Main thread | Runs the FTXUI event loop. Owns terminal input, event dispatch, all buffer views, layout, and rendering. |
 | Manager executor | Owns sessions, connection records, routing tables, open reservations, and protocol deadlines. A condition variable wakes it for a queued command, transport wake, deadline, or shutdown. |
 | One stdio worker per live connection | Owns the child and its pipe descriptors. It polls stdin, stdout, and stderr, assembles frames, and offers completed frames to the executor. |
-| Helper threads | A timer posts spinner ticks and the UI draws them. `GitBranchStatus` reads Git metadata on a worker and discards results for a superseded directory or buffer. A detached thread reaps the browser launcher by PID. |
+| Helper threads | A timer wakes the UI for spinner ticks and delayed prefix key hints. `GitBranchStatus` reads Git metadata on a worker and discards results for a superseded directory or buffer. A detached thread reaps the browser launcher by PID. |
 
 The transport queues protect frames, queue accounting, and process status.
 The worker releases the transport mutex before waking the manager. The

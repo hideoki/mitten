@@ -34,7 +34,7 @@ void Tui::select_buffer(SessionHandle handle) {
   if (!handle) active_view().welcome.emplace();
   ++navigation_sequence_;
   palette_open_ = false;
-  pending_key_.clear();
+  clear_pending_key();
   help_view_.reset();
   if (!buffer_picker_) dismiss_catalog();
   close_confirmation_.reset();
@@ -86,7 +86,7 @@ void Tui::apply_publication(BufferView& view, SessionManager::Publication& publi
     view.seen_turns = next->completed_turns();
     if ((generation_changed || view.snapshot->can_cancel() != next->can_cancel()) &&
         pending_key_ == TURN_CANCEL_PREFIX) {
-      pending_key_.clear();
+      clear_pending_key();
     }
   }
   view.apply_snapshot(next);

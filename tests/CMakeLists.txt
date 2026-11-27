@@ -39,6 +39,11 @@ if(Python3_Interpreter_FOUND)
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_keybindings_test.py" "$<TARGET_FILE:mitten>")
     set_tests_properties(Mitten.PromptKeybindings PROPERTIES TIMEOUT 30)
 
+    add_test(NAME Mitten.PrefixKeyHints
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_keybindings_test.py"
+            "$<TARGET_FILE:mitten>" --prefix-hints)
+    set_tests_properties(Mitten.PrefixKeyHints PROPERTIES TIMEOUT 25)
+
     add_test(NAME Mitten.PersistentPromptHistory
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_keybindings_test.py"
             "$<TARGET_FILE:mitten>" --prompt-history)

@@ -298,6 +298,44 @@ Element Tui::render_attachments(int width) const {
   return vbox({std::move(heading), render_menu(rows, pane_height_ - 1, selected)});
 }
 
+Element Tui::render_prefix_hints(int width, int height, const KeybindingContext& context) const {
+  if (height <= 0 || width < 5) return {};
+  const auto prefix = pending_key_ + ' ';
+  std::vector<std::pair<std::string_view, std::string_view>> hints;
+  int widest = 0;
+  for (auto binding = keybindings_.lower_bound(prefix);
+       binding != keybindings_.end() && binding->first.starts_with(prefix); ++binding) {
+    if (!keybinding_available(*binding, context)) continue;
+    const auto key = std::string_view(binding->first).substr(prefix.size());
+    hints.emplace_back(key, binding->second);
+    widest = std::max(widest, static_cast<int>(key.size() + 2 + binding->second.size()));
+  }
+  if (hints.empty()) return {};
+
+  const int cell_width = std::min(widest + 2, width);
+  const int columns = width / cell_width;
+  const bool show_title = height > 1;
+  const int count = std::min(static_cast<int>(hints.size()), (height - show_title) * columns);
+  Elements rows;
+  if (show_title) {
+    auto title = pending_key_ + " bindings";
+    if (count < static_cast<int>(hints.size())) title += std::format(" · {} more", hints.size() - count);
+    rows.push_back(text(fit_head(std::move(title), width)) | bold);
+  }
+  for (int index = 0; index < count;) {
+    Elements row;
+    for (int column = 0; column < columns && index < count; ++column, ++index) {
+      const auto& [key, action] = hints[index];
+      auto label = fit_head(std::string(key), cell_width);
+      const auto remaining = cell_width - string_width(label);
+      auto name = remaining > 2 ? "  " + fit_head(std::string(action), remaining - 2) : std::string{};
+      row.push_back(hbox({text(std::move(label)) | bold, text(std::move(name))}) | size(WIDTH, EQUAL, cell_width));
+    }
+    rows.push_back(hbox(std::move(row)));
+  }
+  return clear_under(style_status_line(vbox(std::move(rows)), Terminal::ColorSupport() >= Terminal::Palette256));
+}
+
 Element Tui::render() {
   update();
   const auto [columns, lines] = Terminal::Size();
@@ -305,7 +343,7 @@ Element Tui::render() {
   const auto* interaction = interaction_view();
   const auto* permission = session_browser_ ? nullptr : active_session().permission();
   const auto* url = interaction ? interaction->url() : nullptr;
-  const auto* editor = active_form_editor();
+  auto* editor = active_form_editor();
   const bool auth_review = interaction && interaction->auth_review;
   const bool choosing_buffer = restart_confirmation_ || close_confirmation_ || showing_buffer_picker();
   const bool closing = active_session().state() == State::ClosingSession;
@@ -405,16 +443,27 @@ Element Tui::render() {
   const bool attention = permission || url || editor || auth_review || active_session().state() == State::Failed;
   auto status = render_status_line(width, attention);
   if (layout.empty()) return status;
-  return vbox({vbox(std::move(layout)), std::move(status)});
+  auto frame = vbox({vbox(std::move(layout)), std::move(status)});
+  const auto hint_at = prefix_hint_at_.load();
+  if (hint_at != std::chrono::steady_clock::time_point{} && std::chrono::steady_clock::now() >= hint_at) {
+    const int bottom = input_height + 1;
+    const int height = std::min(lines - bottom, std::max(2, lines / 2));
+    const auto context = keybinding_context(modal || buffer_picker_, editor, permission || url);
+    if (auto hints = render_prefix_hints(width, height, context)) {
+      // Keep the transcript and input in the original layout under the overlay.
+      auto overlay = vbox({filler(), std::move(hints), filler() | size(HEIGHT, EQUAL, bottom)});
+      frame = dbox({std::move(frame), std::move(overlay)});
+    }
+  }
+  return frame;
 }
 
 std::string Tui::view_hint(bool palette) {
   const auto stop = keybindings_.find(TURN_CANCEL_SEQUENCE);
   const bool default_turn_cancel = stop != keybindings_.end() && stop->second == "cancel";
-  if (pending_key_ == TURN_CANCEL_PREFIX && default_turn_cancel && active_session().can_cancel()) {
-    return "C-c again stops the turn · C-g / Esc backs out";
+  if (!pending_key_.empty() && prefix_hint_at_.load() == std::chrono::steady_clock::time_point{}) {
+    return pending_key_ + " …";
   }
-  if (!pending_key_.empty()) return pending_key_ + " …";
   if (!binding_notice_.empty()) return display_text(binding_notice_, false);
   if (restart_confirmation_) return "y restart · n/Esc keep running · PgUp/PgDn scroll";
   if (palette && palette_mode_ == PaletteMode::Recovery) return "Type restart-agent force · Enter review · Esc close";

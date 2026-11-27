@@ -31,6 +31,11 @@ std::string keybinding_stroke(const Event& event) {
   return {};
 }
 
+bool is_text_binding(std::string_view action) {
+  return action == KILL_LINE_START_BINDING || action == KILL_WORD_BACKWARD_BINDING ||
+         action == KILL_WORD_FORWARD_BINDING;
+}
+
 std::size_t line_start(std::string_view draft, std::size_t position) {
   if (position == 0) return 0;
   const auto newline = draft.rfind('\n', position - 1);
@@ -377,38 +382,68 @@ void Tui::run_prompt_binding(std::string_view action) {
   }
 }
 
-bool Tui::handle_keybinding(Event& event, bool local_allowed, bool escape_allowed, bool prompt_allowed,
-                            const std::optional<TextInput>& text_input) {
+Tui::KeybindingContext Tui::keybinding_context(bool modal, FormEditor* editor, bool hide_form) {
+  const auto& transcript = active_view().transcript;
+  const bool transcript_search = !modal && !palette_open_ && transcript.searching();
+  const bool prompt = !modal && !palette_open_ && (!transcript.selecting_details() || transcript_search);
+  const bool searching = active_view().prompt_history.searching() || transcript_search;
+  const bool escape_allowed = modal || palette_open_ || searching || transcript.selecting_details() ||
+                              (active_view().welcome && active_view().welcome->selected);
+  KeybindingContext context{.local_allowed = !modal && !palette_open_ && !searching,
+                            .escape_allowed = escape_allowed,
+                            .prompt = prompt,
+                            .transcript_search = transcript_search,
+                            .searching = searching,
+                            .text_input = std::nullopt};
+  const bool choosing_buffer = close_confirmation_ || showing_buffer_picker();
+  if (editor && editor->mode == FormEditor::Mode::Text && !choosing_buffer && !hide_form) {
+    context.text_input.emplace(editor->text, editor->cursor, editor->input);
+  } else if (catalog_search_available() && catalog_filter_->search) {
+    auto& search = *catalog_filter_->search;
+    context.text_input.emplace(search.text, search.cursor, search.input);
+  } else if (palette_open_ && !modal) {
+    context.text_input.emplace(palette_query_, palette_cursor_, palette_input_);
+  } else if (prompt && !searching) {
+    context.text_input.emplace(draft_, cursor_, input_, true);
+  }
+  return context;
+}
+
+bool Tui::keybinding_available(const NamedValues::value_type& binding, const KeybindingContext& context) const {
+  const auto& [sequence, command] = binding;
+  if (sequence == TURN_CANCEL_SEQUENCE && command == "cancel") {
+    return (context.local_allowed || active_session().permission()) && active_session().can_cancel();
+  }
+  if (command == REDRAW_BINDING || command == "switch-session" || command == "sessions") return true;
+  if (command == "close-session" && buffer_picker_) return true;
+  if (command == CATALOG_SEARCH_BINDING) {
+    return catalog_search_available() || context.local_allowed || context.transcript_search;
+  }
+  if (command == TRANSCRIPT_REVERSE_SEARCH_BINDING) {
+    return context.local_allowed || context.transcript_search;
+  }
+  if (command == CATALOG_DELETE_BINDING) {
+    return !showing_buffer_picker() && catalog_search_available() && session_browser_->can_delete();
+  }
+  if (is_text_binding(command)) return context.text_input.has_value();
+  if (command == HISTORY_SEARCH_BINDING) return context.prompt;
+  if (command == CYCLE_DETAILS_COMMAND) return context.local_allowed;
+  if (command == CYCLE_MODE_COMMAND || std::ranges::contains(CONTEXT_BINDINGS, command, &ContextBinding::action)) {
+    return context.prompt && !active_view().prompt_history.searching();
+  }
+  return command == ESCAPE_BINDING ? context.escape_allowed : context.local_allowed || command == "quit";
+}
+
+void Tui::clear_pending_key() {
+  pending_key_.clear();
+  prefix_hint_at_.store({});
+}
+
+bool Tui::handle_keybinding(Event& event, const KeybindingContext& context) {
   if (event.is_mouse() || event.is_cursor_position() || event.is_cursor_shape()) return false;
   const auto stroke = keybinding_stroke(event);
-  const auto text_binding = [](std::string_view action) {
-    return action == KILL_LINE_START_BINDING || action == KILL_WORD_BACKWARD_BINDING ||
-           action == KILL_WORD_FORWARD_BINDING;
-  };
-  const auto available = [&](const auto& binding) {
-    const auto& [sequence, command] = binding;
-    if (sequence == TURN_CANCEL_SEQUENCE && command == "cancel") {
-      return (local_allowed || active_session().permission()) && active_session().can_cancel();
-    }
-    if (command == REDRAW_BINDING || command == "switch-session" || command == "sessions") return true;
-    if (command == "close-session" && buffer_picker_) return true;
-    if (command == CATALOG_SEARCH_BINDING) {
-      return catalog_search_available() || local_allowed || (prompt_allowed && active_view().transcript.searching());
-    }
-    if (command == TRANSCRIPT_REVERSE_SEARCH_BINDING)
-      return local_allowed || (prompt_allowed && active_view().transcript.searching());
-    if (command == CATALOG_DELETE_BINDING) {
-      return !showing_buffer_picker() && catalog_search_available() && session_browser_->can_delete();
-    }
-    if (text_binding(command)) return text_input.has_value();
-    if (command == HISTORY_SEARCH_BINDING) return prompt_allowed;
-    if (command == CYCLE_DETAILS_COMMAND) return local_allowed;
-    if (command == CYCLE_MODE_COMMAND || std::ranges::contains(CONTEXT_BINDINGS, command, &ContextBinding::action)) {
-      return prompt_allowed && !active_view().prompt_history.searching();
-    }
-    return command == ESCAPE_BINDING ? escape_allowed : local_allowed || command == "quit";
-  };
-  const auto first = std::exchange(pending_key_, {});
+  const auto first = std::move(pending_key_);
+  clear_pending_key();
   const auto sequence = first.empty() ? stroke : first + " " + stroke;
   const auto binding = keybindings_.find(sequence);
   if (binding != keybindings_.end() && binding->second == REDRAW_BINDING) {
@@ -416,14 +451,14 @@ bool Tui::handle_keybinding(Event& event, bool local_allowed, bool escape_allowe
     return true;
   }
   if (!stroke.empty() || event.is_character() || event == Event::Escape) binding_notice_.clear();
-  if (binding != keybindings_.end() && available(*binding)) {
+  if (binding != keybindings_.end() && keybinding_available(*binding, context)) {
     if (binding->second == ESCAPE_BINDING) {
       event = Event::Escape;
       return false;
     }
     const auto command = std::ranges::find(LOCAL_COMMANDS, binding->second, &CommandSuggestion::name);
-    if (text_binding(binding->second)) {
-      run_text_binding(binding->second, *text_input);
+    if (is_text_binding(binding->second)) {
+      run_text_binding(binding->second, *context.text_input);
     } else if ((binding->second == CATALOG_SEARCH_BINDING && catalog_search_available()) ||
                binding->second == CATALOG_DELETE_BINDING) {
       run_catalog_binding(binding->second);
@@ -448,8 +483,11 @@ bool Tui::handle_keybinding(Event& event, bool local_allowed, bool escape_allowe
   const auto prefix = stroke + " ";
   for (auto binding = keybindings_.lower_bound(prefix);
        binding != keybindings_.end() && binding->first.starts_with(prefix); ++binding) {
-    if (available(*binding)) {
+    if (keybinding_available(*binding, context)) {
       pending_key_ = stroke;
+      if (stroke == "C-x" || stroke == TURN_CANCEL_PREFIX) {
+        prefix_hint_at_ = std::chrono::steady_clock::now() + PREFIX_HINT_DELAY;
+      }
       return true;
     }
   }
@@ -488,26 +526,12 @@ bool Tui::handle(Event event) {
                      active_view().link_browser || active_view().attachment_selection || help_view_;
   if (!modal && !active_session().agent_stopped()) replay_mention_keys();
   auto& transcript = active_view().transcript;
-  const bool transcript_search = !modal && !palette_open_ && transcript.searching();
-  const bool prompt = !modal && !palette_open_ && (!transcript.selecting_details() || transcript_search);
-  const bool searching = active_view().prompt_history.searching() || transcript_search;
-  const bool escape_allowed = modal || palette_open_ || searching || active_view().transcript.selecting_details() ||
-                              (active_view().welcome && active_view().welcome->selected);
-  std::optional<TextInput> text_input;
-  const bool choosing_buffer = close_confirmation_ || showing_buffer_picker();
-  if (editor && editor->mode == FormEditor::Mode::Text && !choosing_buffer && !permission && !url) {
-    text_input.emplace(editor->text, editor->cursor, editor->input);
-  } else if (catalog_search_available() && catalog_filter_->search) {
-    auto& search = *catalog_filter_->search;
-    text_input.emplace(search.text, search.cursor, search.input);
-  } else if (palette_open_ && !modal) {
-    text_input.emplace(palette_query_, palette_cursor_, palette_input_);
-  } else if (prompt && !searching) {
-    text_input.emplace(draft_, cursor_, input_, true);
-  }
-  if (handle_keybinding(event, !modal && !palette_open_ && !searching, escape_allowed, prompt, text_input)) return true;
+  const auto context = keybinding_context(modal, editor, permission || url);
+  const bool prompt = context.prompt;
+  const bool searching = context.searching;
+  if (handle_keybinding(event, context)) return true;
   if (handle_buffers(event)) return true;
-  if (transcript_search) {
+  if (context.transcript_search) {
     if (event == Event::Escape || event == Event::CtrlG || event == Event::CtrlC) {
       transcript.finish_search(false);
     } else if (event == Event::Return) {
