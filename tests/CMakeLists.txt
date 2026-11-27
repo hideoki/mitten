@@ -176,7 +176,7 @@ if(Python3_Interpreter_FOUND)
         set_tests_properties(Mitten.AgentJobControl.${mode} PROPERTIES TIMEOUT 30)
     endforeach()
 
-    foreach(mode IN ITEMS editor pager links)
+    foreach(mode IN ITEMS editor pager links editor-screen editor-tty editor-failure editor-interrupt)
         add_test(NAME Mitten.ExternalTerminal.${mode}
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_external_terminal_test.py"
                 "$<TARGET_FILE:mitten>" "${mode}"

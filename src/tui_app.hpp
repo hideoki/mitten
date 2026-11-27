@@ -396,7 +396,8 @@ private:
   void wake_ui();
   void copy_transcript_text(std::string_view text);
   void poll_clipboard();
-  void with_external_terminal(const ftxui::Closure& command);
+  enum class ExternalScreen { Restore, KeepVisible };
+  void with_external_terminal(const ftxui::Closure& command, ExternalScreen mode = ExternalScreen::Restore);
   std::string view_hint(bool palette);
   ftxui::Element render_permission(const acp_v1::PermissionRequest& request, int width);
   ftxui::Element render_sessions(int width) const;

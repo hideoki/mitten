@@ -308,7 +308,13 @@ elicitation ID.
   [Markdown layout](../../src/tui_markdown.cpp).
 - **External commands.** The TUI unsubscribes and restores terminal I/O
   before invoking an editor, pager, or reviewed terminal sign-in command
-  in the foreground process group. It resubscribes and reads accumulated
+  in the foreground process group. Prompt editing captures a full TUI
+  frame before the handoff and paints it in the alternate screen with
+  ordinary input modes. It batches the screen switch and frame with
+  synchronized output when the terminal supports it. Terminal editors
+  can redraw and change modes. Mitten restores the saved terminal settings
+  when the editor exits or when the process receives a stop or termination
+  signal during the handoff. It resubscribes and reads accumulated
   publications when the command returns. The editor and pager use the
   invoking buffer's directory. An editor result applies only to the
   originating buffer and edit operation if its draft still matches.

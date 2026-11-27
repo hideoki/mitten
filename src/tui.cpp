@@ -1,8 +1,16 @@
+#include <signal.h>
+#include <termios.h>
+#include <unistd.h>
+
 #include <algorithm>
+#include <array>
+#include <cerrno>
 #include <ftxui/component/component.hpp>
 #include <ftxui/component/loop.hpp>
+#include <iostream>
 #include <ranges>
 #include <thread>
+#include <tuple>
 #include <utility>
 
 #include "tui_app.hpp"
@@ -10,6 +18,73 @@
 namespace mitten::tui {
 
 using namespace ftxui;
+
+namespace {
+
+class EditorScreen {
+public:
+  explicit EditorScreen(std::string_view frame) {
+    presented_ = tcgetattr(STDIN_FILENO, &original_terminal_) == 0 && install_handlers();
+    if (presented_) {
+      visible_ = true;
+      std::cout << "\x1b[?1049h\x1b[H" << frame << "\x1b[H";
+    }
+    std::cout << "\x1b[?2026l" << std::flush;
+  }
+
+  ~EditorScreen() {
+    // After a job-control stop the editor can change screens or modes again.
+    restore_terminal(presented_);
+    for (std::size_t index = 0; index < installed_; ++index)
+      sigaction(SIGNALS[index], &previous_[index], nullptr);
+  }
+
+  EditorScreen(const EditorScreen&) = delete;
+  EditorScreen& operator=(const EditorScreen&) = delete;
+
+private:
+  static constexpr std::array SIGNALS{SIGTERM, SIGHUP, SIGTSTP};
+  static inline std::array<struct sigaction, SIGNALS.size()> previous_{};
+  static inline termios original_terminal_{};
+  static inline std::atomic_bool visible_ = false;
+  static_assert(std::atomic_bool::is_always_lock_free);
+  std::size_t installed_ = 0;
+  bool presented_ = false;
+
+  static void restore_terminal(bool force = false) {
+    if (!visible_.exchange(false, std::memory_order_relaxed) && !force) return;
+    constexpr char restore[] = "\x1b[?2026l\x1b[?1049l\x1b[?25h";
+    std::ignore = write(STDOUT_FILENO, restore, sizeof(restore) - 1);
+    tcsetattr(STDIN_FILENO, TCSANOW, &original_terminal_);
+  }
+
+  static void signal(int number) {
+    const int previous_errno = errno;
+    // Give the shell back its screen before letting a stop or exit signal act.
+    restore_terminal();
+    for (std::size_t index = 0; index < SIGNALS.size(); ++index) {
+      if (SIGNALS[index] != number) continue;
+      if (sigaction(number, &previous_[index], nullptr) == 0) kill(getpid(), number);
+      break;
+    }
+    errno = previous_errno;
+  }
+
+  bool install_handlers() {
+    struct sigaction action{};
+    action.sa_handler = signal;
+    sigemptyset(&action.sa_mask);
+    for (const int number : SIGNALS) sigaddset(&action.sa_mask, number);
+    for (; installed_ < SIGNALS.size(); ++installed_) {
+      const int number = SIGNALS[installed_];
+      if (sigaction(number, nullptr, &previous_[installed_]) != 0) return false;
+      if (previous_[installed_].sa_handler != SIG_IGN && sigaction(number, &action, nullptr) != 0) return false;
+    }
+    return true;
+  }
+};
+
+}  // namespace
 
 Tui::Tui(AgentCommand command, LoadAgentCommand load_command, std::string cwd, std::string resume_id,
          std::string protocol_log_path, AppSettings settings, std::optional<std::vector<std::string>> startup_roots)
@@ -82,11 +157,28 @@ void Tui::wake_ui() {
   if (!external_terminal_) screen_.PostEvent(Event::Custom);
 }
 
-void Tui::with_external_terminal(const Closure& command) {
+void Tui::with_external_terminal(const Closure& command, ExternalScreen mode) {
+  std::string frame;
+  if (mode == ExternalScreen::KeepVisible) {
+    const auto [columns, lines] = Terminal::Size();
+    Screen preview(columns, lines);
+    Render(preview, render());
+    frame = preview.ToString();
+  }
   animate_spinner_ = false;
   external_terminal_ = true;
   manager_.subscribe({});
-  screen_.WithRestoredIO(command)();
+  if (mode == ExternalScreen::KeepVisible) {
+    // Batch FTXUI's screen switch with the frozen frame on terminals that
+    // support synchronized output. Terminal modes are restored before the editor starts.
+    std::cout << "\x1b[?2026h" << std::flush;
+    screen_.WithRestoredIO([&] {
+      const EditorScreen visible(frame);
+      command();
+    })();
+  } else {
+    screen_.WithRestoredIO(command)();
+  }
   external_terminal_ = false;
   manager_.subscribe([this] { wake_ui(); });
   update();
