@@ -151,7 +151,9 @@ def test(executable, spinner):
             os.chdir(directory)
             set_size(0, 22, 89)
             command = [executable, "--acp-version", "1", "--", sys.executable, __file__, "--agent"]
-            os.execve(executable, command, dict(os.environ, TERM="xterm-256color", NO_COLOR="", XDG_CONFIG_HOME=directory))
+            env = dict(os.environ, TERM="xterm-256color", NO_COLOR="", XDG_CONFIG_HOME=directory,
+                       XDG_STATE_HOME=str(Path(directory, "state")))
+            os.execve(executable, command, env)
         try:
             terminal = TerminalOutput(fd)
             check_prompt_frame(terminal, b"Ready", "›")
