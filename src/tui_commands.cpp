@@ -309,7 +309,8 @@ void Tui::edit_prompt() {
   const auto original = draft_;
   const auto cwd = std::string(active_session().cwd());
   std::expected<std::string, std::string> edited;
-  with_external_terminal([&] { edited = edit_prompt_in_editor(original, settings_.editor, {}, cwd); });
+  with_external_terminal([&] { edited = edit_prompt_in_editor(original, settings_.editor, {}, cwd); },
+                         ExternalScreen::KeepVisible);
   const auto found = views_.find(handle);
   if (found == views_.end() || found->second.edited != operation) return;
   auto& buffer = found->second;

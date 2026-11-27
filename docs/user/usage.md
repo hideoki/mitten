@@ -160,6 +160,13 @@ Press `C-x C-e` or run `M-x edit-prompt` to open the draft in an external
 editor from the active buffer's directory. Save and exit to bring the edited
 text back, then press Enter to send. Mitten keeps the original draft if the
 editor fails or Mitten cannot read the file.
+
+While a separate-window editor is waiting, Mitten displays a frozen frame.
+Terminal editors can use the same terminal normally. A job-control stop
+returns the terminal to the shell. Terminals without synchronized output
+may briefly show the shell during the handoff. Mitten redraws when editing
+ends.
+
 [Configure the editor](configuration.md#external-commands).
 
 From the first line of the prompt, press `C-p` to recall the latest prompt

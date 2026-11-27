@@ -348,7 +348,8 @@ private:
   ftxui::Element render_status_line(int width, bool attention);
   void draw_spinner();
   void wake_ui();
-  void with_external_terminal(const ftxui::Closure& command);
+  enum class ExternalScreen { Restore, KeepVisible };
+  void with_external_terminal(const ftxui::Closure& command, ExternalScreen mode = ExternalScreen::Restore);
   std::string view_hint(bool palette);
   ftxui::Element render_permission(const acp_v1::PermissionRequest& request, int width);
   ftxui::Element render_sessions(int width) const;
