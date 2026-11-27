@@ -47,6 +47,11 @@ struct AgentCommand {
 enum class SpinnerType { Braille, Line, Circle };
 enum class TranscriptDetailLevel { Expanded, Collapsed, Compact };
 
+struct ExternalOpener {
+  std::vector<std::string> command;
+  bool terminal = false;
+};
+
 struct AppSettings {
   SpinnerType spinner_type = SpinnerType::Braille;
   TranscriptDetailLevel transcript_detail_level = TranscriptDetailLevel::Collapsed;
@@ -55,6 +60,10 @@ struct AppSettings {
   std::vector<std::string> editor{};
   std::vector<std::string> pager{};
   std::vector<std::string> open_url_command{};
+  std::map<std::string, ExternalOpener, std::less<>> file_openers{};
+  std::optional<ExternalOpener> directory_opener{};
+
+  const ExternalOpener* file_opener(const std::filesystem::path& path) const;
 };
 
 std::expected<std::filesystem::path, std::string> agent_config_directory();

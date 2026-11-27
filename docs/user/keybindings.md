@@ -40,7 +40,7 @@ Up and Down or C-p and C-n select suggestions.
 | Open session settings | C-x c |
 | Cycle transcript detail levels in the current buffer | Shift-Tab |
 | Open the agent's model picker | M-p |
-| Browse Markdown file links | C-x l |
+| Browse Markdown links | C-x l |
 | Select a conversation heading | C-x t, then Up or Down |
 | Toggle the selected heading | Enter or Space |
 | Start transcript search forward or backward | C-s or C-x C-r |

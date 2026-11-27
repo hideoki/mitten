@@ -513,7 +513,7 @@ std::string Tui::view_hint(bool palette) {
     const auto keys = browser.details ? "PgUp/PgDn scroll" : "↑/↓ select · Enter inspect";
     return std::format("{} · {} {}{}", keys, escape, browser.details ? "back" : "close", stoppable ? " · x stop" : "");
   }
-  if (active_view().link_browser) return "↑/↓ select · Enter open in pager · Tab scope · Esc back";
+  if (active_view().link_browser) return "↑/↓ select · Enter open · Tab scope · Esc back";
   if (active_view().attachment_selection) {
     return active_view().attachments.empty() ? std::format("{} close", escape)
                                              : std::format("↑/↓ select · Del/d remove · {} close", escape);

@@ -8,14 +8,8 @@
 namespace mitten::tui {
 namespace {
 
-std::expected<void, std::string> open_in_pager(std::string_view cwd, const MarkdownFileLink& link,
-                                               std::span<const std::string> pager_args) {
-  std::error_code error;
-  const auto file = std::filesystem::canonical(std::filesystem::path(cwd) / link.path, error);
-  if (error || !std::filesystem::is_regular_file(file, error)) {
-    return std::unexpected("Could not open a regular file at " + link.path.string());
-  }
-
+std::expected<void, std::string> open_in_pager(std::string_view cwd, const std::filesystem::path& file,
+                                              std::optional<unsigned> line, std::span<const std::string> pager_args) {
   AgentCommand command;
   std::string_view executable;
   if (pager_args.empty()) {
@@ -29,14 +23,32 @@ std::expected<void, std::string> open_in_pager(std::string_view cwd, const Markd
     executable = pager_args.front();
     command.argv.assign(pager_args.begin(), pager_args.end());
   }
-  if (link.line && std::filesystem::path(executable).filename() == "less") {
-    command.argv.push_back("+" + std::to_string(*link.line));
+  if (line && std::filesystem::path(executable).filename() == "less") {
+    command.argv.push_back("+" + std::to_string(*line));
   }
   command.argv.push_back(file.string());
   return run_interactive_command(std::move(command), "Pager", {}, cwd);
 }
 
 }  // namespace
+
+void Tui::update_link_openers() {
+  for (auto& failure : link_openers_.take_failures()) {
+    if (failure.operation == 0) {
+      binding_notice_ = std::move(failure.message);
+      continue;
+    }
+    const auto view = std::ranges::find_if(views_, [&](const auto& entry) {
+      return entry.second.link_operation == failure.operation;
+    });
+    if (view == views_.end()) continue;
+    if (view->second.link_browser) {
+      view->second.link_browser->error = std::move(failure.message);
+    } else if (view->first == active_handle_) {
+      binding_notice_ = std::move(failure.message);
+    }
+  }
+}
 
 void Tui::handle_links(const ftxui::Event& event) {
   using namespace ftxui;
@@ -65,12 +77,44 @@ void Tui::handle_links(const ftxui::Event& event) {
   if (event == Event::Return) {
     const auto link = links[browser.selected];
     const auto handle = active_handle_;
-    const auto operation = ++active_view().pager_operation;
-    std::expected<void, std::string> opened;
+    const auto operation = ++link_operation_;
+    active_view().link_operation = operation;
     const auto cwd = std::string(active_session().cwd());
-    with_external_terminal([&] { opened = open_in_pager(cwd, link, settings_.pager); });
+    const auto open_external = [&](std::vector<std::string> argv, bool terminal) -> std::expected<void, std::string> {
+      AgentCommand command{.argv = std::move(argv), .env = {}};
+      if (!terminal) return link_openers_.open(std::move(command), cwd, operation);
+      std::expected<void, std::string> result;
+      with_external_terminal([&] { result = run_interactive_command(std::move(command), "External opener", {}, cwd); });
+      return result;
+    };
+    const auto open_target = [&]() -> std::expected<void, std::string> {
+      if (const auto* url = std::get_if<std::string>(&link.target)) {
+        return open_external(desktop_open_command(settings_.open_url_command, *url), false);
+      }
+      const auto& target = std::get<MarkdownFileTarget>(link.target);
+      std::error_code error;
+      const auto file = std::filesystem::canonical(std::filesystem::path(cwd) / target.path, error);
+      const auto status = error ? std::filesystem::file_status{} : std::filesystem::status(file, error);
+      if (error || (!std::filesystem::is_directory(status) && !std::filesystem::is_regular_file(status))) {
+        return std::unexpected("Could not open a file or directory at " + target.path.string());
+      }
+      if (std::filesystem::is_directory(status)) {
+        const auto& rule = settings_.directory_opener;
+        const auto args = rule ? std::span<const std::string>(rule->command) : std::span<const std::string>{};
+        return open_external(desktop_open_command(args, file.string()), rule && rule->terminal);
+      }
+      if (!target.line) {
+        if (const auto* rule = settings_.file_opener(target.path)) {
+          return open_external(desktop_open_command(rule->command, file.string()), rule->terminal);
+        }
+      }
+      std::expected<void, std::string> result;
+      with_external_terminal([&] { result = open_in_pager(cwd, file, target.line, settings_.pager); });
+      return result;
+    };
+    auto opened = open_target();
     if (auto found = views_.find(handle);
-        found != views_.end() && found->second.pager_operation == operation && found->second.link_browser) {
+        found != views_.end() && found->second.link_operation == operation && found->second.link_browser) {
       found->second.link_browser->error = opened ? std::string{} : std::move(opened.error());
     }
   }
@@ -90,13 +134,25 @@ ftxui::Element Tui::render_links(int width) const {
     const auto links = browser.choices();
     std::vector<Row> rows;
     for (const auto& link : links) {
-      auto path = link.path.string();
-      if (link.line) path += ':' + std::to_string(*link.line);
-      rows.push_back(
-          {fit_head(display_text(link.label.empty() ? link.path.filename().string() : link.label, false), width)});
-      rows.push_back({fit_tail(display_text(path, false), width), MUTED});
+      const auto* url = std::get_if<std::string>(&link.target);
+      std::string type;
+      std::string target;
+      std::string label = link.label;
+      if (url) {
+        type = link.image ? "[Web image] " : "[Web] ";
+        target = *url;
+        if (label.empty()) label = target;
+      } else {
+        const auto& file = std::get<MarkdownFileTarget>(link.target);
+        type = file.path.filename().empty() ? "[Directory] " : link.image ? "[Image] " : "[Path] ";
+        target = file.path.string();
+        if (file.line) target += ':' + std::to_string(*file.line);
+        if (label.empty()) label = file.path.filename().empty() ? target : file.path.filename().string();
+      }
+      rows.push_back({fit_head(type + display_text(label, false), width)});
+      rows.push_back({fit_tail(display_text(target, false), width), MUTED});
     }
-    if (rows.empty()) rows.push_back({"No file links found", MUTED});
+    if (rows.empty()) rows.push_back({"No links found", MUTED});
     view.push_back(render_menu(rows, menu_height, links.empty() ? -1 : browser.selected * 2, 2));
   }
   return vbox(std::move(view));

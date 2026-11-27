@@ -34,7 +34,7 @@ inline constexpr std::array LOCAL_COMMANDS{
     CommandSuggestion{"detach", "Clear explicit attachments from the next prompt"},
     CommandSuggestion{"edit-prompt", "Edit the draft in an external editor"},
     CommandSuggestion{"expand-all-details", "Expand transcript details in this buffer"},
-    CommandSuggestion{"links", "Open files linked in the conversation"},
+    CommandSuggestion{"links", "Open links in the conversation"},
     CommandSuggestion{"logout", "Sign out of the agent"},
     CommandSuggestion{"new-session", "Start a conversation in an optional directory", true},
     CommandSuggestion{"plan", "Show the agent's execution plan"},

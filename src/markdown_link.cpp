@@ -6,6 +6,7 @@
 #include <utility>
 
 #include "file_uri.hpp"
+#include "http_url.hpp"
 namespace mitten {
 namespace {
 
@@ -30,9 +31,7 @@ std::optional<unsigned> line_number(std::string_view text) {
   return number;
 }
 
-std::optional<MarkdownFileLink> file_link(std::string_view label, std::string_view target, std::size_t offset) {
-  const auto url = unescape(target);
-  std::string_view path = url;
+std::optional<MarkdownFileTarget> file_target(std::string_view path) {
   if (path.starts_with("file://")) {
     path.remove_prefix(7);
     if (path.starts_with("localhost/")) path.remove_prefix(9);
@@ -59,7 +58,7 @@ std::optional<MarkdownFileLink> file_link(std::string_view label, std::string_vi
 
   auto decoded = decode_uri_path(path);
   if (!decoded) return std::nullopt;
-  return MarkdownFileLink{unescape(label), std::move(*decoded), line, offset};
+  return MarkdownFileTarget{std::move(*decoded), line};
 }
 
 struct Destination {
@@ -127,7 +126,7 @@ std::size_t code_span_end(std::string_view text, std::size_t start) {
   return start + width;
 }
 
-void read_line(std::vector<MarkdownFileLink>& links, std::string_view text, std::size_t offset) {
+void read_line(std::vector<MarkdownLink>& links, std::string_view text, std::size_t offset) {
   struct Label {
     std::size_t start;
     bool image;
@@ -152,12 +151,15 @@ void read_line(std::vector<MarkdownFileLink>& links, std::string_view text, std:
       labels.pop_back();
       if (text.substr(index + 1).starts_with('(')) {
         if (const auto dest = destination(text, index + 2)) {
-          if (!image) {
-            if (auto link = file_link(text.substr(start + 1, index - start - 1), dest->path, offset + start)) {
-              links.push_back(std::move(*link));
-            }
-            labels.clear();
+          const auto label = text.substr(start + 1, index - start - 1);
+          auto target = unescape(dest->path);
+          const auto position = offset + start - image;
+          if (http_url_host(target)) {
+            links.push_back({unescape(label), std::move(target), position, image});
+          } else if (auto file = file_target(target)) {
+            links.push_back({unescape(label), std::move(*file), position, image});
           }
+          if (!image) labels.clear();
           index = dest->end;
           continue;
         }
@@ -169,8 +171,8 @@ void read_line(std::vector<MarkdownFileLink>& links, std::string_view text, std:
 
 }  // namespace
 
-std::vector<MarkdownFileLink> markdown_file_links(std::string_view text) {
-  std::vector<MarkdownFileLink> links;
+std::vector<MarkdownLink> markdown_links(std::string_view text) {
+  std::vector<MarkdownLink> links;
   std::string_view fence;
   for (std::size_t start = 0; start < text.size();) {
     const auto end = std::min(text.find('\n', start), text.size());
@@ -192,6 +194,7 @@ std::vector<MarkdownFileLink> markdown_file_links(std::string_view text) {
     }
     start = end + 1;
   }
+  std::ranges::stable_sort(links, {}, &MarkdownLink::offset);
   return links;
 }
 

@@ -28,6 +28,17 @@ struct Preset {
   std::optional<std::string> connection_mode;
 };
 
+struct FileOpener {
+  std::vector<std::string> extensions;
+  std::optional<Command> command;
+  bool terminal = false;
+};
+
+struct DirectoryOpener {
+  std::optional<Command> command;
+  bool terminal = false;
+};
+
 struct File {
   std::optional<std::map<std::string, Preset, std::less<>>> agents;
   std::optional<std::string> spinner_type;
@@ -37,6 +48,8 @@ struct File {
   std::optional<Command> editor;
   std::optional<Command> pager;
   std::optional<Command> open_url_command;
+  std::optional<std::vector<FileOpener>> file_openers;
+  std::optional<DirectoryOpener> directory_opener;
 };
 
 }  // namespace config
@@ -57,7 +70,8 @@ struct glz::meta<mitten::config::File> {
   static constexpr auto value =
       glz::object("agents", &T::agents, "spinner-type", &T::spinner_type, "acp-version", &T::acp_version, "editor",
                   &T::editor, "pager", &T::pager, "open-url-cmnd", &T::open_url_command, "prompt-history",
-                  &T::prompt_history, "transcript-detail-level", &T::transcript_detail_level);
+                  &T::prompt_history, "transcript-detail-level", &T::transcript_detail_level, "file-openers",
+                  &T::file_openers, "directory-opener", &T::directory_opener);
 };
 
 namespace mitten {
@@ -72,6 +86,15 @@ struct ConfigReadOptions : glz::opts {
 };
 
 bool has_nul(std::string_view value) { return value.contains('\0'); }
+
+std::string extension_key(std::string_view extension) {
+  if (extension.starts_with('.')) extension.remove_prefix(1);
+  std::string key(extension);
+  for (auto& ch : key) {
+    if (ch >= 'A' && ch <= 'Z') ch += 'a' - 'A';
+  }
+  return key;
+}
 
 bool assign_command(std::vector<std::string>& argv, std::optional<config::Command> command) {
   if (!command) return true;
@@ -270,7 +293,37 @@ std::expected<AppSettings, std::string> load_app_settings(const std::filesystem:
   if (!assign_command(settings.open_url_command, std::move(config->open_url_command))) {
     return std::unexpected("Invalid open-url-cmnd in " + path.string());
   }
+  if (config->file_openers) {
+    for (auto& rule : *config->file_openers) {
+      ExternalOpener opener{.command = {}, .terminal = rule.terminal};
+      if (rule.extensions.empty() || !rule.command || !assign_command(opener.command, std::move(rule.command))) {
+        return std::unexpected("Each file-openers entry requires extensions and a command in " + path.string());
+      }
+      for (const auto& extension : rule.extensions) {
+        auto key = extension_key(extension);
+        if (key.empty() || key.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789_-+") != std::string::npos) {
+          return std::unexpected("Invalid extension in file-openers in " + path.string());
+        }
+        if (!settings.file_openers.emplace(std::move(key), opener).second) {
+          return std::unexpected("Duplicate extension in file-openers in " + path.string() + ": " + extension);
+        }
+      }
+    }
+  }
+  if (config->directory_opener) {
+    auto& rule = *config->directory_opener;
+    ExternalOpener opener{.command = {}, .terminal = rule.terminal};
+    if (!rule.command || !assign_command(opener.command, std::move(rule.command))) {
+      return std::unexpected("Invalid directory-opener in " + path.string());
+    }
+    settings.directory_opener = std::move(opener);
+  }
   return settings;
+}
+
+const ExternalOpener* AppSettings::file_opener(const std::filesystem::path& path) const {
+  const auto found = file_openers.find(extension_key(path.extension().string()));
+  return found == file_openers.end() ? nullptr : &found->second;
 }
 
 std::expected<AgentCommand, std::string> load_agent_preset(const std::filesystem::path& directory,
@@ -285,7 +338,7 @@ std::expected<AgentCommand, std::string> load_agent_preset(const std::filesystem
     if (!config) return std::unexpected(config.error());
     if (filename == CONFIG_YML && !config->agents &&
         (config->spinner_type || config->acp_version || config->editor || config->pager || config->open_url_command ||
-         config->prompt_history || config->transcript_detail_level)) {
+         config->prompt_history || config->transcript_detail_level || config->file_openers || config->directory_opener)) {
       continue;
     }
     if (config->agents) {

@@ -581,7 +581,7 @@ TranscriptLinks Transcript::file_links() const {
   for (std::size_t index = 0; index < content_.entries().size(); ++index) {
     const auto* message = std::get_if<Message>(&content_.entries()[index]);
     if (!message || (message->role != Message::Role::Agent && message->role != Message::Role::User)) continue;
-    auto links = markdown_file_links(message->text);
+    auto links = markdown_links(message->text);
     if (index == reply) {
       result.reply_start = result.entries.size();
       result.reply_count = links.size();
@@ -591,7 +591,7 @@ TranscriptLinks Transcript::file_links() const {
         if (top >= end) {
           result.selected = static_cast<int>(links.size() - 1);
         } else if (top > start) {
-          const auto visible = std::ranges::lower_bound(links, rows_[top].source_offset, {}, &MarkdownFileLink::offset);
+          const auto visible = std::ranges::lower_bound(links, rows_[top].source_offset, {}, &MarkdownLink::offset);
           result.selected = static_cast<int>(std::min(visible, links.end() - 1) - links.begin());
         }
       }
