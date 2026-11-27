@@ -39,7 +39,7 @@ An RPC error or invalid v2 initialize result fails setup.
 | Send prompts | One outstanding prompt per session. The transcript shows the submitted text locally and the RPC reply settles the turn. | Follow-ups can be submitted during a turn. The RPC reply acknowledges insertion, the agent's `user_message` supplies the transcript entry, and foreground state determines turn progress. |
 | Agent questions | Tool permissions and supported form or URL elicitation. | Session-scoped and request-scoped form or URL elicitation. |
 | Authentication | Mitten can use the agent's advertised sign-in and sign-out methods. Terminal sign-in requires an eligible command. | Sign in with the agent directly. |
-| Session options | Preset MCP servers, system prompts, and additional directories depend on the applicable capability or transport. | Session setup rejects presets with these v1-only options. |
+| Session options | Preset MCP servers, system prompts, and additional workspace roots depend on the applicable capability or transport. | Additional workspace roots require `session.additionalDirectories`. System prompts and preset MCP servers require v1. |
 | Activity | Session updates include messages, thoughts, and tool calls. | Updates also describe terminals, subagents, and background work. Stopping an activity requires its advertised cancellation capability. |
 
 Both versions support agent-reported plans, usage, session metadata, notices,
@@ -53,10 +53,11 @@ the saved settings.
 
 ## Sessions and recovery
 
-- Each buffer has its own working directory, draft, queued attachments, and
-  view state. Switching buffers leaves the other sessions running. Relative
-  file paths and external editor and pager commands use the owning buffer's
-  directory. The Mitten process keeps its startup directory.
+- Each buffer has a primary working directory, optional additional workspace
+  roots, a draft, queued attachments, and view state. Relative paths, editor
+  commands, pagers, and link openers use the owning buffer's primary directory.
+  Switching buffers leaves other sessions running. Mitten keeps its startup
+  directory.
 - Shared mode can run several sessions on one initialized child. The
   agent schedules their work. Per-session mode launches and initializes
   a separate child for each conversation. Opening saved history on a fresh
@@ -94,7 +95,10 @@ the saved settings.
 | Early session updates | At most 65,536 updates and 64 MiB of session IDs and update payloads per open. Overflow fails the open and discards staged updates. |
 | Embedded images | Up to 4 MiB per source file and 6 MiB of total encoded image data per prompt, within the frame limit. |
 | Prompt snippets | Up to 8 MiB each for the source and the expanded text. |
-| Persistent prompt history | Up to 500 entries and 256 KiB of prompt text. A prompt over 32 KiB is excluded from the archive and remains eligible for in-memory recall. |
+| Workspace file index | A shared scan budget across roots of 20,000 paths, 4 MiB of path text, and 2 seconds. The scan checks the deadline between filesystem calls. A partial index still provides up to 100 fuzzy matches. |
+| Persistent prompt history | Up to 500 entries and 256 KiB of prompt text, with a 32 KiB limit per archived prompt. The archive worker allows up to 128 queued jobs and unread replies combined and waits up to 2 seconds for the file lock. |
+| Clipboard command | 3 seconds to accept the text and exit after launch. |
+| Internal event trace | Disabled by default. Keeps the latest 512 recorded events in memory and counts overwrites and drops caused by lock contention. |
 | ACP v2 terminal output | Up to 256 KiB of recent plain text per terminal activity. |
 | Transcript retention | Ordinary transcript history and unread transcript events have no aggregate size cap. Compaction entries preserve prior displayed history. |
 
@@ -109,19 +113,24 @@ Inline file mentions resolve to resource links at submission. A path
 that cannot be resolved stays in the prompt text. Explicit attachments
 follow the prompt, with supported images embedded when the agent
 advertises image input. Workspace completion uses tracked and unignored
-untracked files in Git worktrees and falls back to nonhidden paths when
-Git cannot list the workspace. An explicit path can reach ignored files.
+untracked files in Git worktrees and walks nonhidden paths when Git cannot
+list a root. The primary directory uses relative matches. Matches in
+additional roots use absolute paths. An explicit path can reach ignored
+files.
 
 Each buffer keeps its own transcript detail level and scroll position.
 Transcript search matches the displayed rows, including expanded details,
 and ignores case for ASCII letters. The tool browser exposes retained
-output beyond the inline preview.
+output beyond the inline preview. The link picker dispatches HTTP(S) URLs,
+directories, and local files to the configured opener or pager. Transcript
+text can be copied through the configured clipboard command.
 
 The agent manages saved sessions. Local persistent prompt recall stores
-sent prompt text by default. Mitten creates the archive with owner-only
-permissions. The optional protocol log appends raw frames with their
-directions and connection generations. Mitten rejects unsafe log files,
-including files with extended ACLs on macOS.
+sent prompt text by default. A worker accesses the owner-only archive.
+The optional protocol log appends raw frames with their directions and
+connection generations. Mitten rejects unsafe log files, including files
+with extended ACLs on macOS. Internal diagnostic snapshots and event trace
+exports carry local IDs, counts, and categories and omit raw ACP content.
 
 [Prompts and attachments](../user/usage.md#write-and-send-prompts) ·
 [Prompt history settings](../user/configuration.md#prompt-history) ·

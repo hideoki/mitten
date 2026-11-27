@@ -59,7 +59,8 @@ The v2 preview supports streaming replies, session browsing and reopening,
 attachments, session settings, plans, usage, tool details, and form and URL
 questions. It also supports follow-up prompts during a turn and inspection of
 reported background work and additional workspace roots on compatible agents.
-Use v1 for tool permission prompts, sign-in, preset MCP servers, and system prompts.
+Use v1 for tool permission prompts, Mitten-managed sign-in, preset MCP servers,
+and system prompts.
 See the [agent compatibility matrix](agent-compatibility.md) for tested
 adapter versions and features.
 
@@ -95,8 +96,8 @@ paths start in the launch directory. Mitten checks each directory, resolves
 symlinks, and removes duplicate paths and the primary working directory.
 These flags set the complete list for the startup session, including when
 used with `--resume ID`. Use `--clear-add-dirs` to supply an empty list.
-Without flags, new sessions use
-the preset's [optional defaults](configuration.md#session-setup-options).
+New sessions use the preset's [default roots](configuration.md#session-setup-options)
+when you omit an explicit list.
 
 In the TUI, run `M-x new-session-with-roots`, optionally followed by the
 primary directory. Select a row and press Enter to edit it. Filling the last
@@ -106,9 +107,9 @@ Paths in the form are relative to that session's primary working directory.
 An open buffer remembers its roots for reconnects. Use
 `M-x reopen-session-with-roots` to change them before reconnecting a
 disconnected buffer. Press `e` on a saved session in the catalog or buffer
-switcher to review or change its roots before opening it. After restarting
-Mitten, it uses the roots reported by the agent when available. If a compatible
-agent does not report them, Mitten asks you to specify or confirm an empty list.
+switcher to review or change its roots before opening it. After a restart,
+Mitten uses roots reported by the agent. When a compatible agent omits the
+list, Mitten asks you to enter roots or confirm an empty list.
 Mitten sends the complete list on resume. The agent still applies its own
 access and permission rules.
 
@@ -138,11 +139,11 @@ process that stops when you leave the catalog. You can also sign in from
 the catalog if that agent asks you to.
 
 The startup screen shows the Mitten version, agent, ACP version, and working
-directory. It can show up to five recent sessions if the agent supports listing
-and reopening, with last activity in UTC when available. With an empty prompt,
-select one with Up or Down and press Enter. A new session shows its current
-agent-reported settings until you send the first prompt. Reopening a session
-returns directly to the conversation view after setup completes.
+directory. It can show up to five recent sessions from that directory if the
+agent supports listing and reopening. It shows the last activity in UTC when
+available. With an empty prompt, select a session with Up or Down and press
+Enter. A new session shows the agent's current settings until you send the
+first prompt. A reopened session returns to the conversation view after setup.
 
 For a specific session ID, run `M-x status` in its buffer. Start Mitten from
 that session's working directory with the same agent and the ID.
@@ -217,10 +218,10 @@ the operation fails. Prompts sent after requesting a clear remain in history.
 ### Mention or attach files
 
 Type `@` at the start of the prompt or after whitespace. Type characters in
-the order they appear in a path relative to one of the session's roots. For example, `tuitr`
-can find `src/tui_transcript.cpp`. In Git worktrees, Git supplies tracked
-files and unignored untracked files. If Git cannot list the workspace, Mitten
-searches nonhidden paths on disk. Search runs in the background and shows up
+the order they appear in a path relative to one of the session's roots.
+For example, `tuitr` can find `src/tui_transcript.cpp`. In a Git worktree,
+Mitten uses tracked files and unignored untracked files. If Git cannot list
+a root, Mitten searches nonhidden paths on disk. Background search shows up
 to 100 matches. Mitten marks partial results when indexing reaches its time,
 path-count, or size limit. For conventional prefix completion, type a path with a
 directory separator, such as `./src/tu` or `../`. Explicit paths can reach
@@ -313,8 +314,8 @@ system clipboard. Release the mouse to finish selecting, and press `C-g` or
 Escape to clear the selection. Copying joins lines split by the terminal width.
 Use `M-x copy-reply` for the original Markdown of the current reply, including
 tables, or `M-x copy-code` for the fenced code block nearest the visible part of
-that reply. Mitten uses `pbcopy` on macOS and accepts a configured
-[`clipboard-command`](configuration.md#mitten-settings) on other platforms.
+that reply. By default, macOS uses `pbcopy`. On any platform you can set
+[`clipboard-command`](configuration.md#mitten-settings) to choose the command.
 
 ### Search the conversation
 
@@ -413,8 +414,8 @@ Page Down to scroll. Nothing is selected when the request opens. Use Up or
 Down to choose an option, then press Enter. Escape or `C-g` clears the
 selection and keeps the request open. Diffs show the affected path and change
 counts when available. `+` and `-` mark changes, and Git patch hunk ranges
-provide source line numbers when the terminal has room. `C-c C-c` cancels the turn and its
-pending permission requests.
+provide source line numbers when the terminal has room. `C-c C-c` cancels the
+turn and its pending permission requests.
 
 ### Answer a form or open a URL
 

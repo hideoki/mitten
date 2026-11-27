@@ -66,7 +66,7 @@ case. A leading dot is optional, and each extension can appear once. Regular
 file links to a particular line always use the pager. Mitten resolves the path
 and passes it as one absolute argument to the configured command.
 
-URL and file openers run in the background by default. Set `terminal: true`
+URL, file, and directory openers run in the background by default. Set `terminal: true`
 on a file rule or directory opener that needs the foreground terminal.
 The picker launches an opener when you press Enter.
 

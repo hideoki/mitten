@@ -53,7 +53,25 @@ Tests use GoogleTest and Python PTY fixtures. [Build targets](../../CMakeLists.t
 | Main thread | Runs the FTXUI event loop. Owns terminal input, event dispatch, all buffer views, layout, and rendering. |
 | Manager executor | Owns sessions, connection records, routing tables, open reservations, and protocol deadlines. A condition variable wakes it for a queued command, transport wake, deadline, or shutdown. |
 | One stdio worker per live connection | Owns the child and its pipe descriptors. It polls stdin, stdout, and stderr, assembles frames, and offers completed frames to the executor. |
-| Helper threads | A timer wakes the UI for spinner ticks and delayed prefix key hints. `GitBranchStatus` reads Git metadata on a worker and discards results for a superseded directory or buffer. Detached waiters reap background link openers and publish failures by operation. |
+| UI timer | Posts spinner ticks and wakes the UI when a prefix hint becomes due. The UI decides what to draw. |
+| File search and Git status workers | Read workspace paths and Git metadata. Results carry revisions so the UI receives only results for its current request. |
+| Prompt archive worker | Runs archive reads, writes, and clears in queue order. The UI owns each buffer's in-memory history and applies archive replies by operation ID. |
+| External command and export workers | Write selected text to the clipboard command, reap background openers, and export a copy of the event trace. The UI applies completion results and shows failures. |
+
+The transport queues protect frames, queue accounting, and process status.
+The worker releases the transport mutex before waking the manager. The
+manager releases its queue mutex before draining a transport or running
+a command. The executor drains up to 64 frames from one generation per
+normal iteration and then runs a waiting command. Before expiring a
+deadline, it drains frames already queued for that generation. The
+publication mutex protects snapshots, unread events, and the subscriber.
+The subscriber runs under that lock and only posts a UI event. Protocol
+log writes use a separate mutex across transport workers.
+[Executor and publications](../../src/session_manager.cpp),
+[Transport queues](../../src/stdio_transport.cpp),
+[Status helpers](../../src/tui.cpp) and [working_directory.cpp](../../src/working_directory.cpp).
+
+### Diagnostic snapshots and events
 
 `M-x debug-info` captures transcript layout counters on the UI thread and
 queues one collection on the manager executor. The manager publishes the
@@ -83,19 +101,6 @@ buffer or connection column means the event has no identifier of that kind.
 Unknown RPC methods are recorded as `other`. Agent-assigned IDs, paths,
 arguments, prompt and tool text, and protocol payloads are excluded.
 
-The transport queues protect frames, queue accounting, and process status.
-The worker releases the transport mutex before waking the manager. The
-manager releases its queue mutex before draining a transport or running
-a command. The executor drains up to 64 frames from one generation per
-normal iteration and then runs a waiting command. Before expiring a
-deadline, it drains frames already queued for that generation. The
-publication mutex protects snapshots, unread events, and the subscriber.
-The subscriber runs under that lock and only posts a UI event. Protocol
-log writes use a separate mutex across transport workers.
-[Executor and publications](../../src/session_manager.cpp),
-[Transport queues](../../src/stdio_transport.cpp),
-[Status helpers](../../src/tui.cpp) and [working_directory.cpp](../../src/working_directory.cpp).
-
 ### Blocking operations
 
 Agent replies arrive asynchronously, including while a different buffer
@@ -103,13 +108,13 @@ is visible. Most TUI commands still wait on a future for the executor to
 finish the local operation. The wait can include protocol encoding, file
 mention resolution, or joining a transport worker during replacement or
 cleanup. While the executor joins a worker, every connection waits for
-its next dispatch. A worker indexes workspace paths and completes explicit
-paths for the file picker. The UI applies results for the current query and
-discards superseded results. Attachment reads and prompt-history file
-operations run on the UI thread. Editor, pager, and terminal sign-in
-commands pause the TUI event loop for the duration
-of the handoff. The executor and stdio workers continue to process
-eligible work during that handoff.
+its next dispatch. Attachment reads and workspace path validation still
+run on the UI thread. A worker indexes workspace paths and completes
+explicit paths for the file picker. Changing the roots, closing the picker,
+or switching buffers cancels its index scan. Archive operations, clipboard
+writes, and trace exports run on workers. Editor, pager, terminal sign-in,
+and foreground opener commands pause the UI event loop. The executor and
+stdio workers continue processing eligible work during those handoffs.
 [Command dispatch](../../src/session_manager.hpp),
 [Prompt preparation](../../src/acp_v1_turn.cpp),
 [File operations](../../src/prompt_attachment.cpp),
@@ -286,7 +291,9 @@ elicitation ID.
   replaced in the meantime. Context routes keys to the buffer switcher,
   dialogs, command palette, transcript controls, or text entry.
   Configurable bindings map strokes or chords to actions. Local modal
-  cancellation and agent turn cancellation are separate actions.
+  cancellation and agent turn cancellation are separate actions. The
+  delayed prefix overlay uses the same availability checks as dispatch.
+  Spinner ticks redraw only visible cells outside the overlay.
   [Dispatch](../../src/tui_input.cpp), [Keybinding loader](../../src/keybindings.cpp),
   [Default bindings](../user/keybindings.md).
 - **Drafts.** The TUI prompt input holds the active draft and cursor.
@@ -307,14 +314,14 @@ elicitation ID.
   [Transcript view](../../src/tui_transcript.cpp),
   [Markdown layout](../../src/tui_markdown.cpp).
 - **External commands.** The TUI unsubscribes and restores terminal I/O
-  before invoking an editor, pager, or reviewed terminal sign-in command
-  in the foreground process group. Prompt editing captures a full TUI
+  before invoking an editor, pager, foreground opener, or reviewed terminal
+  sign-in command in the foreground process group. Prompt editing captures a TUI
   frame before the handoff and paints it in the alternate screen with
   ordinary input modes. It batches the screen switch and frame with
   synchronized output when the terminal supports it. Terminal editors
   can redraw and change modes. Mitten restores the saved terminal settings
-  when the editor exits or when the process receives a stop or termination
-  signal during the handoff. It resubscribes and reads accumulated
+  when the editor exits and restores the screen on handled job-control and
+  termination signals. It resubscribes and reads accumulated
   publications when the command returns. The editor and pager use the
   invoking buffer's directory. An editor result applies only to the
   originating buffer and edit operation if its draft still matches.

@@ -151,9 +151,9 @@ choice or boolean values for configuration requests, and advertises
 slash commands as typed entries. It supports session-scoped and
 request-scoped form and URL elicitations.
 
-Use ACP v1 for tool permission requests, Mitten-managed sign-in and
-sign-out, preset MCP servers, and system prompts. V2 session setup reports when direct agent sign-in is required
-and rejects presets that request the v1-only session options.
+Use ACP v1 for tool permission requests, Mitten-managed sign-in and sign-out,
+preset MCP servers, and system prompts. V2 session setup reports when direct
+agent sign-in is required and rejects presets with MCP servers or system prompts.
 [Session setup](../../src/acp_v1.cpp), [Configuration requests](../../src/acp_v1_turn.cpp),
 [Elicitation dispatch](../../src/acp_v1_turn.cpp).
 
