@@ -81,7 +81,8 @@ search. Use Up and Down to select an entry and Enter to switch or open it.
 Each open buffer keeps its draft, attachments, scroll position, and unfinished
 answers.
 
-The switcher shows which buffers are working or waiting for an answer.
+The switcher shows which buffers are working or waiting for an answer. A
+spinner appears beside the status of each visible buffer processing a turn.
 `(new session)` identifies a conversation before its first prompt.
 `Ready · unseen` means a turn finished while another buffer was selected.
 Visiting the buffer clears the marker.

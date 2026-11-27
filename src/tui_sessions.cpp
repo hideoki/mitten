@@ -526,6 +526,7 @@ ftxui::Element Tui::render_buffers(int width) {
   const auto choices = buffer_choices();
   const int selected_choice = selected_buffer_choice(choices);
   std::vector<Row> rows{{"Open buffers", ACCENT, true}};
+  std::vector<RowSuffix> spinners;
   int selected = -1;
   int index = 0;
   for (; index < static_cast<int>(choices.size()) && choices[index].handle; ++index) {
@@ -545,10 +546,18 @@ ftxui::Element Tui::render_buffers(int width) {
                         : unseen ? std::string_view("Ready · unseen")
                                  : snapshot.status();
     const auto label = fit_head(display_text(status, false), std::max(1, width / 2));
-    const auto name_width = std::max(0, width - string_width(label) - 2);
+    const int label_width = string_width(label);
+    const bool animate = running && !question && !snapshot.agent_stopped() && !snapshot.cancel_timed_out() &&
+                         width > label_width + 4;
+    const auto name_width = std::max(0, width - label_width - 2 - (animate ? 2 : 0));
     auto heading = fit_head(display_text((handle == active_handle_ ? "* " : "  ") + name, false), name_width);
     if (!heading.empty()) heading += "  ";
-    rows.push_back({std::move(heading) + label, question || unseen ? ATTENTION : running ? ACCENT : Color::Default});
+    heading += label;
+    if (animate) {
+      heading += ' ';
+      spinners.push_back({static_cast<int>(rows.size()), render_spinner({.inverted = index == selected_choice})});
+    }
+    rows.push_back({std::move(heading), question || unseen ? ATTENTION : running ? ACCENT : Color::Default});
     rows.push_back({fit_head(display_text(snapshot.cwd(), false), width), MUTED});
   }
   if (rows.size() == 1) rows.push_back({filter.filtering() ? "No matching open buffers" : "No open sessions", MUTED});
@@ -583,7 +592,7 @@ ftxui::Element Tui::render_buffers(int width) {
       if (index == selected_choice) selection_height = 1;
     }
   }
-  layout.push_back(render_menu(rows, height, selected, std::min(selection_height, height)));
+  layout.push_back(render_menu(rows, height, selected, std::min(selection_height, height), spinners));
   return vbox(std::move(layout));
 }
 

@@ -392,7 +392,14 @@ private:
   ftxui::Element render();
   ftxui::Element render_session_intro(int width) const;
   ftxui::Element render_status_line(int width, bool attention);
-  void draw_spinner();
+  struct Spinner {
+    ftxui::Box box{.x_max = -1};
+    bool bold = false;
+    bool inverted = false;
+    ftxui::Element render(std::string_view frame) const;
+  };
+  ftxui::Element render_spinner(Spinner spinner);
+  void draw_spinners();
   void wake_ui();
   void copy_transcript_text(std::string_view text);
   void poll_clipboard();
@@ -464,7 +471,8 @@ private:
   NamedValues keybindings_ = default_keybindings();
   std::string pending_key_;
   std::string binding_notice_;
-  ftxui::Box spinner_box_;
+  // Reflected boxes must keep their addresses while the frame is assembled.
+  std::deque<Spinner> spinners_;
   std::string_view drawn_spinner_;
   std::atomic_bool animate_spinner_ = false;
   std::mutex clipboard_mutex_;

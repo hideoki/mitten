@@ -155,6 +155,13 @@ def test(executable, spinner):
             check_prompt_frame(terminal, b"Running", glyphs)
             check_animation(terminal, 16, 1, glyphs)
 
+            os.write(fd, b"\x18b")
+            output = terminal.read_through(b"\0", time.monotonic() + 4, after=b"Open buffers")
+            picker = re.sub(SGR, b"", output)
+            assert any(("* spinner-test  Running " + glyph).encode() in picker for glyph in glyphs), output
+            os.write(fd, b"\x1b")
+            check_prompt_frame(terminal, b"Type a prompt", glyphs)
+
             os.write(fd, b"next draft\nsecond line")
             check_prompt_frame(terminal, b"second line", glyphs, input_height=2)
             check_animation(terminal, 15, 1, glyphs)
