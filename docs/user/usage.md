@@ -461,6 +461,19 @@ The snapshot shows local numeric handles and fixed state names. It excludes
 working paths, prompt and tool text, credentials, agent-assigned IDs, and
 protocol payloads.
 
+Run `M-x start-event-trace` before reproducing a problem. Mitten records
+the latest 512 internal events in memory. Run `M-x stop-event-trace` to stop
+collecting while keeping the recent events. Use `M-x dump-event-trace trace.tsv`
+to save a copy, with the path resolved from the active working directory.
+Export creates a new owner-only file. Use a fresh filename for each export.
+
+The trace contains relative timestamps, local handles, RPC method names
+from a fixed list, and state transitions. Compare sequence numbers and
+connection generations when following a request through the trace. An
+overwritten or dropped count indicates that some events are missing. The
+trace starts disabled on each launch and contains events recorded while
+it was enabled.
+
 For ACP traffic, pass `--protocol-log=FILE` before the preset name or `--`.
 
 ```sh

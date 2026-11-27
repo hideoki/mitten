@@ -8,6 +8,7 @@ import re
 import shlex
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -39,6 +40,8 @@ def agent(version):
             result = {"sessions": []}
         elif method == "session/prompt":
             prompt = request["params"]["prompt"]
+            if version == 1 and prompt[0].get("text") == "trace-private-prompt":
+                wait_for_file("release-trace-prompt")
             prompts.append(prompt)
             Path("prompts.json").write_text(json.dumps(prompts), encoding="utf-8")
             reply = f"Received prompt {len(prompts)}"
@@ -296,6 +299,53 @@ def test_debug_snapshot(executable):
                 assert secret not in snapshot_frame, snapshot_frame
             os.write(fd, b"\x07")
             get_output(fd, 4, b"unsent secret")
+
+
+def test_event_trace(executable):
+    with TemporaryDirectory(prefix="mitten-trace-private-path-") as directory:
+        target = Path(directory, "recent trace.tsv")
+        with running_mitten(executable, directory, options=("--no-prompt-history",)) as fd:
+            def run_command(command, marker):
+                os.write(fd, b"\x1bx" + command + b"\r")
+                get_output(fd, 4, marker)
+
+            run_command(b"dump-event-trace empty.tsv", b"Event trace exported")
+            empty_path = Path(directory, "empty.tsv")
+            wait_for_file(empty_path)
+            empty = empty_path.read_text(encoding="utf-8").splitlines()
+            assert empty[1] == "enabled\tfalse" and len(empty) == 5, empty
+
+            run_command(b"start-event-trace", b"Event tracing enabled")
+            os.write(fd, b"trace-private-prompt\r")
+            get_output(fd, 4, b"Running")
+            Path(directory, "release-trace-prompt").touch()
+            get_output(fd, 4, b"Received prompt 1")
+            run_command(b"stop-event-trace", b"Event tracing stopped")
+            run_command(b"dump-event-trace recent trace.tsv", b"Event trace exported")
+
+            wait_for_file(target)
+            data = target.read_text(encoding="utf-8")
+            for secret in (directory, "trace-private-prompt", "Received prompt 1", "keybindings-test", "jsonrpc"):
+                assert secret not in data, data
+            assert stat.S_IMODE(target.stat().st_mode) == 0o600
+            top, enabled, overwritten, dropped, columns, *entries = data.splitlines()
+            assert top == "mitten-event-trace-v1" and enabled == "enabled\tfalse", data
+            assert overwritten.startswith("overwritten\t") and dropped.startswith("dropped\t"), data
+            assert columns == "sequence\telapsed_us\tevent\tbuffer\tconnection\tvalue\tmethod", data
+            events = [entry.split("\t") for entry in entries]
+            request, = [e for e in events if e[2] == "rpc-sent" and e[6] == "session/prompt"]
+            response, = [e for e in events if e[2] == "rpc-response" and e[6] == "session/prompt"]
+            assert request[3:7] == response[3:7] and int(request[0]) < int(response[0]), data
+            assert any(e[2] == "snapshot-published" for e in events), data
+            assert any(e[2] == "snapshot-applied" for e in events), data
+
+            run_command(b"dump-event-trace recent trace.tsv", b"A file already exists")
+            assert target.read_text(encoding="utf-8") == data
+            alias = Path(directory, "alias.tsv")
+            alias.symlink_to(target.name)
+            run_command(b"dump-event-trace alias.tsv", b"A file already exists")
+            assert alias.is_symlink() and target.read_text(encoding="utf-8") == data
+            assert not list(Path(directory).glob(".mitten-trace-*"))
 
 
 def test(executable):
@@ -583,6 +633,8 @@ if __name__ == "__main__":
         test_text_inputs(sys.argv[1])
     elif len(sys.argv) > 2 and sys.argv[2] == "--debug-snapshot":
         test_debug_snapshot(sys.argv[1])
+    elif len(sys.argv) > 2 and sys.argv[2] == "--event-trace":
+        test_event_trace(sys.argv[1])
     elif sys.argv[1] == "--settings-agent":
         settings_agent(int(sys.argv[2]))
     elif len(sys.argv) > 2 and sys.argv[2] == "--attachment":

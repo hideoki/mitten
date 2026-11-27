@@ -63,6 +63,7 @@ public:
   std::optional<std::uint64_t> elicitation_sequence() const {
     return elicitation_ ? std::optional{elicitation_->sequence} : std::nullopt;
   }
+  bool changed_interaction_or_state(const SessionSnapshot* previous) const;
 
   struct UnansweredSummary {
     std::uint64_t number;
@@ -163,6 +164,7 @@ public:
   std::shared_ptr<const SessionSnapshot> snapshot(SessionHandle handle = 0) const;
   bool request_debug_snapshot(SessionHandle active, std::uint64_t request);
   std::optional<DebugSnapshot> take_debug_snapshot();
+  EventTrace& event_trace() { return event_trace_; }
   std::expected<SessionHandle, std::string> open(SessionTarget invoking, std::string cwd,
                                                  std::optional<acp_v1::SessionInfo> saved = {});
   std::expected<bool, std::string> submit_prompt(SessionTarget target, std::string prompt,
@@ -335,6 +337,7 @@ private:
   const bool prefer_v2_;
   const AgentDeadlines deadlines_;
   const SessionHandle primary_handle_;
+  EventTrace event_trace_;
   std::map<ConnectionGeneration, std::shared_ptr<Connection>> connections_;
   std::map<SessionHandle, Buffer> buffers_;
   std::set<SessionHandle> changed_;

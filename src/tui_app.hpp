@@ -10,8 +10,10 @@
 #include <ftxui/component/event.hpp>
 #include <ftxui/dom/elements.hpp>
 #include <ftxui/screen/box.hpp>
+#include <mutex>
 #include <span>
 #include <string_view>
+#include <thread>
 #include <utility>
 
 #include "keybindings.hpp"
@@ -366,6 +368,9 @@ private:
   ftxui::Element render_help(int width);
   void show_debug_info();
   void append_debug_rows(std::vector<Row>& rows, int width);
+  void set_event_trace_enabled(bool enabled);
+  void dump_event_trace(std::string_view path);
+  void poll_event_trace_export();
   ftxui::Element render_form(int width, const FormEditor& editor);
   ftxui::Element render_url(int width, const acp_v1::UrlElicitation& request);
 
@@ -418,6 +423,10 @@ private:
   ftxui::Box spinner_box_;
   std::string_view drawn_spinner_;
   std::atomic_bool animate_spinner_ = false;
+  std::mutex event_trace_export_mutex_;
+  std::optional<std::string> event_trace_export_result_;
+  bool event_trace_export_pending_ = false;
+  std::jthread event_trace_export_worker_;
 };
 
 }  // namespace mitten::tui

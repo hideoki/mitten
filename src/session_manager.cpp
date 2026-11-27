@@ -23,6 +23,7 @@ namespace {
 
 using acp_v1::Session;
 using State = Session::State;
+using Trace = EventTrace::Kind;
 
 template <class T>
 std::optional<T> copy_question(const T* question) {
@@ -43,6 +44,17 @@ std::string stop_signal_name(int signal) {
 }  // namespace
 
 SessionSnapshot::SessionSnapshot(std::string cwd) : status_("No open session"), cwd_(std::move(cwd)) {}
+
+bool SessionSnapshot::changed_interaction_or_state(const SessionSnapshot* previous) const {
+  const auto catalog_sequence = [](const SessionSnapshot& snapshot) {
+    return snapshot.catalog_elicitation_ ? snapshot.catalog_elicitation_->sequence : 0;
+  };
+  return !previous || previous->target_ != target_ || previous->state_ != state_ ||
+         previous->agent_stopped_ != agent_stopped_ || previous->cancel_timed_out_ != cancel_timed_out_ ||
+         previous->permission_sequence_ != permission_sequence_ ||
+         previous->elicitation_sequence() != elicitation_sequence() ||
+         catalog_sequence(*previous) != catalog_sequence(*this);
+}
 
 SessionSnapshot::SessionSnapshot(SessionTarget target, std::uint64_t revision, const Session& session,
                                  bool catalog_only, bool agent_stopped, bool cancel_timed_out)
@@ -178,13 +190,16 @@ void SessionManager::wake_transport(ConnectionGeneration generation) {
 void SessionManager::start_transport(Connection& connection) {
   const auto generation = connection.generation;
   connection.protocol.replace_transport(
-      connection.command, [this, generation] { wake_transport(generation); }, protocol_log_path_, generation);
+      connection.command, [this, generation] { wake_transport(generation); }, protocol_log_path_, generation,
+      &event_trace_);
   connection.active = true;
   connection.agent_stopped = false;
   connection.failure = DebugSnapshot::Failure::None;
+  event_trace_.record(Trace::ConnectionStarted, 0, generation);
 }
 
 void SessionManager::stop_transport(Connection& connection) {
+  if (connection.active) event_trace_.record(Trace::ConnectionEnded, 0, connection.generation);
   connection.active = false;
   connection.agent_stopped = false;
   auto batch = connection.protocol.stop_transport();
@@ -192,6 +207,7 @@ void SessionManager::stop_transport(Connection& connection) {
 }
 
 void SessionManager::retire_connection(Connection& connection) {
+  if (connection.active) event_trace_.record(Trace::ConnectionEnded, 0, connection.generation);
   connection.active = false;
   connection.protocol.stop_transport();
   connections_.erase(connection.generation);
@@ -218,6 +234,7 @@ void SessionManager::apply_batch(Connection& connection, StdioTransport::Batch& 
   for (const auto& message : batch.messages) {
     route(connection, message);
     if (connection.protocol.needs_v1_fallback() && connection.active) {
+      event_trace_.record(Trace::ConnectionEnded, 0, connection.generation);
       connection.protocol.stop_transport();
       auto link = connections_.extract(connection.generation);
       connection.generation = next_generation();
@@ -241,6 +258,7 @@ void SessionManager::apply_batch(Connection& connection, StdioTransport::Batch& 
     disconnect(connection, std::move(batch.disconnect_reason), DebugSnapshot::Failure::Transport);
   } else if (batch.job_control && connection.active) {
     const int signal = batch.job_control->stop_signal;
+    event_trace_.record(signal == 0 ? Trace::AgentContinued : Trace::AgentStopped, 0, connection.generation, signal);
     if (signal == 0 && connection.agent_stopped) {
       connection.protocol.extend_deadlines(Clock::now() - connection.stopped_at);
     } else if (signal != 0 && !connection.agent_stopped) {
@@ -261,6 +279,8 @@ void SessionManager::apply_batch(Connection& connection, StdioTransport::Batch& 
 }
 
 void SessionManager::disconnect(Connection& connection, std::string reason, DebugSnapshot::Failure failure) {
+  if (connection.active)
+    event_trace_.record(Trace::ConnectionEnded, 0, connection.generation, static_cast<std::uint64_t>(failure));
   connection.active = false;
   connection.agent_stopped = false;
   connection.failure = failure;
@@ -297,6 +317,9 @@ void SessionManager::route(Connection& connection, std::string_view line) {
   if (!frame.message) return;
   const auto& message = *frame.message;
   if (frame.request) {
+    const auto correlation = std::get_if<std::int64_t>(&*message.id);
+    event_trace_.record(message.error ? Trace::RpcError : Trace::RpcResponse, frame.request->owner,
+                        connection.generation, correlation ? *correlation : 0, frame.request->method);
     route_response(connection, *frame.request, message);
   } else if (message.id) {
     route_request(connection, message);
@@ -423,6 +446,8 @@ void SessionManager::route_request(Connection& connection, const rpc::Incoming& 
     }
     return;
   }
+  if (message.method)
+    event_trace_.record(Trace::AgentRequest, buffer->target.handle, connection.generation, 0, *message.method);
   buffer->session.apply(message);
   update_routes(*buffer);
   changed_.insert(buffer->target.handle);
@@ -499,7 +524,9 @@ std::expected<bool, std::string> SessionManager::retry_prompt(SessionTarget targ
 }
 
 std::expected<void, std::string> SessionManager::cancel_turn(SessionTarget target) {
-  return execute(target, [](Buffer& buffer) -> std::expected<void, std::string> {
+  return execute(target, [this](Buffer& buffer) -> std::expected<void, std::string> {
+    if (buffer.session.can_cancel())
+      event_trace_.record(Trace::TurnCancelRequested, buffer.target.handle, buffer.target.generation);
     buffer.session.cancel();
     return {};
   });
@@ -678,6 +705,7 @@ void SessionManager::expire_deadlines() {
       auto expired = connection->protocol.take_expired_request(now);
       if (!expired) break;
       auto& [id, request] = *expired;
+      event_trace_.record(Trace::RpcTimeout, request.owner, generation, std::get<std::int64_t>(id), request.method);
       auto reason = "No response to " + request.method + " before its deadline.";
       if (request.method == "session/list") {
         // Listing is read-only. Fail the query and let the connection finish other work.
@@ -695,6 +723,7 @@ void SessionManager::expire_deadlines() {
           *buffer.cancel_deadline > now) continue;
       buffer.cancel_deadline.reset();
       buffer.cancel_timed_out = true;
+      event_trace_.record(Trace::CancelTimeout, handle, generation);
       buffer.session.report("The agent did not finish cancelling. Use M-x restart-agent force to recover.");
       changed_.insert(handle);
     }
@@ -726,7 +755,10 @@ void SessionManager::run() {
       }
     }
     if (transport) drain(*transport);
-    if (operation) operation();
+    if (operation) {
+      event_trace_.record(Trace::Dispatch);
+      operation();
+    }
     if (next_deadline() <= Clock::now()) expire_deadlines();
   }
   for (const auto& [generation, connection] : std::exchange(connections_, {})) stop_transport(*connection);
@@ -757,6 +789,15 @@ void SessionManager::publish(Buffer& buffer) {
   }
   std::lock_guard lock(publication_mutex_);
   auto& publication = publications_[buffer.target.handle];
+  if (event_trace_.enabled()) {
+    const auto* previous = publication.snapshot.get();
+    if (!previous || previous->state() != next.snapshot->state())
+      event_trace_.record(Trace::BufferState, buffer.target.handle, buffer.target.generation,
+                          static_cast<std::uint64_t>(next.snapshot->state()));
+    if (next.reset_transcript || next.snapshot->changed_interaction_or_state(previous))
+      event_trace_.record(Trace::SnapshotPublished, buffer.target.handle, buffer.target.generation,
+                          next.snapshot->revision());
+  }
   publication.snapshot = std::move(next.snapshot);
   if (next.reset_transcript) {
     publication.events.clear();

@@ -181,6 +181,10 @@ void Tui::run_local_command(std::string_view command, std::string_view argument)
     say(std::string(build_info()));
   } else if (command == "debug-info") {
     show_debug_info();
+  } else if (command == "start-event-trace" || command == "stop-event-trace") {
+    set_event_trace_enabled(command == "start-event-trace");
+  } else if (command == "dump-event-trace") {
+    dump_event_trace(argument);
   } else if (command == "clear-prompt-history") {
     if (prompt_archive_) {
       if (const auto cleared = prompt_archive_->clear(); !cleared) {
@@ -390,7 +394,8 @@ std::vector<CommandSuggestion> Tui::local_suggestions() {
   const bool has_argument = palette_query_.find_first_not_of(" \t", separator) != std::string::npos;
   std::vector<CommandSuggestion> matches;
   for (const auto& entry : LOCAL_COMMANDS) {
-    if (palette_mode_ == PaletteMode::Recovery && entry.name != "restart-agent" && entry.name != "debug-info")
+    if (palette_mode_ == PaletteMode::Recovery && entry.name != "restart-agent" && entry.name != "debug-info" &&
+        entry.name != "dump-event-trace")
       continue;
     if (separator == std::string::npos ? entry.name.starts_with(name)
                                        : entry.name == name && (!has_argument || entry.accepts_argument)) {

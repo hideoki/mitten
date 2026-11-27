@@ -29,6 +29,7 @@ void Tui::select_buffer(SessionHandle handle) {
   active_view().draft = std::exchange(draft_, std::move(next.draft));
   active_view().cursor = std::exchange(cursor_, next.cursor);
   active_handle_ = handle;
+  manager_.event_trace().record(EventTrace::Kind::BufferSelected, handle, active_session().target().generation);
   active_view().visited = ++visit_sequence_;
   active_view().seen_turns = active_session().completed_turns();
   if (!handle) active_view().welcome.emplace();
@@ -81,6 +82,11 @@ void Tui::InteractionView::apply_snapshot(std::shared_ptr<const SessionSnapshot>
 void Tui::apply_publication(BufferView& view, SessionManager::Publication& publication) {
   const auto& next = publication.snapshot;
   if (view.snapshot && view.snapshot->revision() == next->revision()) return;
+  auto& trace = manager_.event_trace();
+  if (trace.enabled() &&
+      (publication.reset_transcript || next->changed_interaction_or_state(view.snapshot.get()))) {
+    trace.record(EventTrace::Kind::SnapshotApplied, next->target().handle, next->target().generation, next->revision());
+  }
   const bool generation_changed = !view.snapshot || view.snapshot->target() != next->target();
   if (&view == &active_view()) {
     view.seen_turns = next->completed_turns();
@@ -106,6 +112,7 @@ void Tui::apply_publication(BufferView& view, SessionManager::Publication& publi
 }
 
 void Tui::update() {
+  poll_event_trace_export();
   if (palette_open_ && palette_mode_ == PaletteMode::FileMention) {
     if (auto matches = workspace_file_search_.take_matches()) {
       mention_matches_ = std::move(*matches);
