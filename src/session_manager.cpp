@@ -187,6 +187,7 @@ void SessionManager::start_transport(Connection& connection) {
       connection.command, [this, generation] { wake_transport(generation); }, protocol_log_path_, generation);
   connection.active = true;
   connection.agent_stopped = false;
+  connection.failure = DebugSnapshot::Failure::None;
 }
 
 void SessionManager::stop_transport(Connection& connection) {
@@ -243,7 +244,7 @@ void SessionManager::apply_batch(Connection& connection, StdioTransport::Batch& 
     }
   }
   if (!batch.disconnect_reason.empty()) {
-    disconnect(connection, std::move(batch.disconnect_reason));
+    disconnect(connection, std::move(batch.disconnect_reason), DebugSnapshot::Failure::Transport);
   } else if (batch.job_control && connection.active) {
     const int signal = batch.job_control->stop_signal;
     if (signal == 0 && connection.agent_stopped) {
@@ -265,9 +266,10 @@ void SessionManager::apply_batch(Connection& connection, StdioTransport::Batch& 
   publish_changed();
 }
 
-void SessionManager::disconnect(Connection& connection, std::string reason) {
+void SessionManager::disconnect(Connection& connection, std::string reason, DebugSnapshot::Failure failure) {
   connection.active = false;
   connection.agent_stopped = false;
+  connection.failure = failure;
   connection.opening.reset();
   const auto queued = std::exchange(connection.pending_opens, {});
   connection.remote_routes.clear();
@@ -292,7 +294,7 @@ void SessionManager::disconnect(Connection& connection, std::string reason) {
 void SessionManager::route(Connection& connection, std::string_view line) {
   auto frame = connection.protocol.decode(line);
   if (frame.fatal) {
-    disconnect(connection, std::move(frame.diagnostic));
+    disconnect(connection, std::move(frame.diagnostic), DebugSnapshot::Failure::Protocol);
     return;
   }
   if (!frame.diagnostic.empty()) {
@@ -354,7 +356,7 @@ void SessionManager::route_response(Connection& connection, const acp_v1::AgentC
   if (session.state() == State::Failed && connection.opening == request.owner &&
       (request.method == "initialize" || connection.catalog_only ||
        connection.command.connection_mode == ConnectionMode::PerSession)) {
-    disconnect(connection, "The session could not be opened on this agent connection.");
+    disconnect(connection, "The session could not be opened on this agent connection.", DebugSnapshot::Failure::Setup);
     retire_connection(connection);
     return;
   }
@@ -423,7 +425,7 @@ void SessionManager::route_request(Connection& connection, const rpc::Incoming& 
                        : recognized           ? rpc::Error{-32602, "Invalid session or request scope"}
                                               : rpc::Error{-32601, "Method not supported"};
     if (!connection.protocol.send(rpc::ErrorResponse{.id = id, .error = error})) {
-      disconnect(connection, "Could not send a JSON-RPC message to the agent");
+      disconnect(connection, "Could not send a JSON-RPC message to the agent", DebugSnapshot::Failure::Transport);
     }
     return;
   }
@@ -716,7 +718,7 @@ void SessionManager::expire_deadlines() {
                                      .error = rpc::Error{.code = -32001, .message = std::move(reason)}});
       } else {
         // The remote state is uncertain after a control request times out.
-        disconnect(*connection, reason + " Use M-x restart-agent to recover.");
+        disconnect(*connection, reason + " Use M-x restart-agent to recover.", DebugSnapshot::Failure::Timeout);
         retire_connection(*connection);
       }
     }
@@ -805,6 +807,60 @@ void SessionManager::subscribe(std::function<void()> wake) {
   subscriber_ = std::move(wake);
   repaint_pending_ = false;
   notify_subscriber();
+}
+
+bool SessionManager::request_debug_snapshot(SessionHandle active, std::uint64_t request) {
+  const auto requested = Clock::now();
+  {
+    const std::unique_lock lock(queue_mutex_, std::try_to_lock);
+    if (!lock || stopping_ || debug_snapshot_pending_.exchange(true)) return false;
+    queue_.emplace_back([this, active, request, requested] {
+      auto snapshot = collect_debug_snapshot(active, request, requested);
+      const std::lock_guard lock(publication_mutex_);
+      debug_snapshot_ = std::move(snapshot);
+      debug_snapshot_pending_ = false;
+      notify_subscriber();
+    });
+  }
+  work_.notify_one();
+  return true;
+}
+
+SessionManager::DebugSnapshot SessionManager::collect_debug_snapshot(SessionHandle active, std::uint64_t request,
+                                                                    Clock::time_point requested) {
+  constexpr std::size_t MAX_BUFFERS = 8;
+  const auto now = Clock::now();
+  DebugSnapshot snapshot{.request = request,
+                         .collection_delay = std::chrono::duration_cast<std::chrono::milliseconds>(now - requested),
+                         .buffer_count = buffers_.size(),
+                         .connection_count = connections_.size()};
+  {
+    const std::unique_lock lock(queue_mutex_, std::try_to_lock);
+    if (lock) snapshot.manager_queues = DebugSnapshot::ManagerQueues{queue_.size(), transport_pending_.size()};
+  }
+  const auto add_buffer = [&](const Buffer& buffer) {
+    snapshot.buffers.push_back({buffer.target, buffer.session.state(), buffer.connection->catalog_only});
+  };
+  if (const auto focused = buffers_.find(active); focused != buffers_.end()) {
+    const auto& buffer = focused->second;
+    auto& connection = *buffer.connection;
+    add_buffer(buffer);
+    snapshot.active_connection = DebugSnapshot::ConnectionInfo{
+        connection.generation, buffer.session.protocol_version(), connection.active, connection.agent_stopped,
+        connection.transition.has_value(), buffer.cancel_timed_out, connection.failure, connection.pending_opens.size(),
+        connection.inbound_routes.size(), connection.protocol.request_stats(now), connection.protocol.try_queue_stats()};
+  }
+  for (const auto& [handle, buffer] : buffers_) {
+    if (snapshot.buffers.size() == MAX_BUFFERS) break;
+    if (handle != active) add_buffer(buffer);
+  }
+  return snapshot;
+}
+
+std::optional<SessionManager::DebugSnapshot> SessionManager::take_debug_snapshot() {
+  const std::unique_lock lock(publication_mutex_, std::try_to_lock);
+  if (!lock) return {};
+  return std::exchange(debug_snapshot_, {});
 }
 
 void SessionManager::notify_subscriber() {

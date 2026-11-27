@@ -42,6 +42,62 @@ void read_transcript(TranscriptContent& transcript, SessionManager& manager, Ses
   for (auto& event : publication.events) transcript.add(std::move(event));
 }
 
+std::optional<SessionManager::DebugSnapshot> debug_snapshot(SessionManager& manager, SessionHandle handle,
+                                                            std::uint64_t request) {
+  const auto deadline = std::chrono::steady_clock::now() + 3s;
+  bool queued = false;
+  do {
+    if (!queued) queued = manager.request_debug_snapshot(handle, request);
+    auto snapshot = manager.take_debug_snapshot();
+    if (snapshot && snapshot->request == request) return snapshot;
+    std::this_thread::sleep_for(5ms);
+  } while (std::chrono::steady_clock::now() < deadline);
+  return {};
+}
+
+TEST(SessionManager, DiagnosesUnansweredRequestsAndDisconnectedBuffers) {
+  const std::string script = std::string(STARTUP) + R"(
+    IFS= read -r prompt
+    IFS= read -r cancel
+    exit 0
+  )";
+  SessionManager manager({{"/bin/sh", "-c", script}, {}}, "/workspace/private-path", {}, {}, false);
+  manager.start(false);
+  const auto ready = wait_for_snapshot(manager, [](const auto& s) { return s.state() == State::Ready; });
+  ASSERT_TRUE(ready);
+  const auto target = ready->target();
+  ASSERT_TRUE(manager.submit_prompt(target, "private prompt").value_or(false));
+  const auto running = debug_snapshot(manager, target.handle, 1);
+  ASSERT_TRUE(running && running->active_connection);
+  ASSERT_EQ(running->buffers.size(), 1u);
+  EXPECT_EQ(running->buffers.front().state, State::Running);
+  EXPECT_TRUE(running->active_connection->active);
+  EXPECT_EQ(running->active_connection->generation, target.generation);
+  ASSERT_EQ(running->active_connection->requests.count, 1u);
+  EXPECT_EQ(running->active_connection->requests.oldest.front().method, "session/prompt");
+  EXPECT_EQ(running->active_connection->requests.oldest.front().id, 3);
+
+  ASSERT_TRUE(manager.cancel_turn(target));
+  ASSERT_TRUE(wait_for_snapshot(manager, [](const auto& s) { return s.state() == State::Failed; }));
+  const auto disconnected = debug_snapshot(manager, target.handle, 2);
+  ASSERT_TRUE(disconnected && disconnected->active_connection);
+  EXPECT_EQ(disconnected->buffers.front().state, State::Failed);
+  EXPECT_FALSE(disconnected->active_connection->active);
+  EXPECT_EQ(disconnected->active_connection->failure, SessionManager::DebugSnapshot::Failure::Transport);
+  EXPECT_EQ(disconnected->active_connection->requests.count, 0u);
+}
+
+TEST(SessionManager, ReportsMissingConnectionAndRejectsRequestsAfterShutdown) {
+  SessionManager manager({{"/bin/false"}, {}}, "/workspace", {}, {}, false);
+  const auto snapshot = debug_snapshot(manager, 0, 1);
+  ASSERT_TRUE(snapshot);
+  EXPECT_EQ(snapshot->buffer_count, 1u);
+  EXPECT_FALSE(snapshot->active_connection);
+  manager.shutdown();
+  EXPECT_FALSE(manager.request_debug_snapshot(0, 2));
+  EXPECT_FALSE(manager.take_debug_snapshot());
+}
+
 TEST(SessionManager, TimesOutInitializationAndSessionLoad) {
   for (const bool hang_on_load : {false, true}) {
     const std::string script = hang_on_load ? R"(

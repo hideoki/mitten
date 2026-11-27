@@ -40,6 +40,9 @@ public:
   void finish_search(bool keep_position);
   std::string search_hint() const;
   int viewport_height() const { return height_; }
+  std::size_t cached_row_count() const { return rows_.size(); }
+  int rendered_top_row() const { return rendered_top_; }
+  bool layout_pending() const { return pending_append_.has_value() || entry_rows_.size() < content_.entries().size(); }
   void await_prompt() { preview_prompt_.reset(); }
   TranscriptDetailLevel detail_level() const { return detail_level_; }
   void set_detail_level(TranscriptDetailLevel level);

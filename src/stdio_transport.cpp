@@ -203,6 +203,12 @@ StdioTransport::Batch StdioTransport::drain(std::size_t limit) {
   return batch;
 }
 
+std::optional<StdioTransport::QueueStats> StdioTransport::try_queue_stats() {
+  const std::unique_lock lock(mutex_, std::try_to_lock);
+  if (!lock) return {};
+  return QueueStats{outgoing_.size(), outgoing_bytes_, incoming_.messages.size(), incoming_bytes_, child_pid_};
+}
+
 void StdioTransport::stop() {
   if (!worker_.joinable()) return;
   worker_.request_stop();
@@ -251,6 +257,7 @@ void StdioTransport::stop_sending() {
 void StdioTransport::report_disconnect(std::string reason) {
   {
     std::lock_guard lock(mutex_);
+    child_pid_ = 0;
     incoming_.disconnect_reason = std::move(reason);
   }
   wake_ui_();
@@ -310,6 +317,10 @@ void StdioTransport::run(std::stop_token stop, AgentCommand command, const std::
   const auto pid = options.spawn(command);
   AgentStderr agent_stderr{errors.read_end, {}};
   Child child{pid, agent_stderr};
+  {
+    std::lock_guard lock(mutex_);
+    child_pid_ = pid;
+  }
   input.read_end.reset();
   output.write_end.reset();
   errors.write_end.reset();
@@ -423,6 +434,10 @@ void StdioTransport::run(std::stop_token stop, AgentCommand command, const std::
   input.write_end.reset();
   output.read_end.reset();
   const auto status = child.finish();
+  {
+    std::lock_guard lock(mutex_);
+    child_pid_ = 0;
+  }
   if (!stop.stop_requested()) {
     // A descendant can inherit stderr and outlive the process group.
     const auto deadline = Clock::now() + 50ms;

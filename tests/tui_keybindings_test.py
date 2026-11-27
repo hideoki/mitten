@@ -321,6 +321,22 @@ def running_mitten(executable, directory, version=1, agent_args=("--agent",), op
     assert os.WIFEXITED(status) and os.WEXITSTATUS(status) == 0, status
 
 
+def test_debug_snapshot(executable):
+    with TemporaryDirectory(prefix="mitten-private-cwd-") as directory:
+        with running_mitten(executable, directory, options=("--no-prompt-history",)) as fd:
+            os.write(fd, b"private prompt text\r")
+            get_output(fd, 4, b"Received prompt 1")
+            os.write(fd, b"unsent secret\x1bxdebug-info\r")
+            output = get_output(fd, 4, b"outgoing RPCs")
+            snapshot_frame = next(frame for frame in output.split(b"\0") if b"outgoing RPCs" in frame)
+            for text in (b"Debug snapshot", b"Peak RSS", b"Active buffer", b"Active connection", b"ACP v1"):
+                assert text in snapshot_frame, snapshot_frame
+            for secret in (b"private prompt text", b"unsent secret", b"mitten-private-cwd-"):
+                assert secret not in snapshot_frame, snapshot_frame
+            os.write(fd, b"\x07")
+            get_output(fd, 4, b"unsent secret")
+
+
 def test(executable):
     with TemporaryDirectory(prefix="mitten-keybindings-") as directory:
         def send(keys, marker):
@@ -742,6 +758,8 @@ if __name__ == "__main__":
         workspace_roots_agent()
     elif len(sys.argv) > 2 and sys.argv[2] == "--text-inputs":
         test_text_inputs(sys.argv[1])
+    elif len(sys.argv) > 2 and sys.argv[2] == "--debug-snapshot":
+        test_debug_snapshot(sys.argv[1])
     elif sys.argv[1] == "--settings-agent":
         settings_agent(int(sys.argv[2]))
     elif len(sys.argv) > 2 and sys.argv[2] == "--attachment":
