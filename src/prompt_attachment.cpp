@@ -71,7 +71,8 @@ std::string base64(std::string_view bytes) {
 
 }  // namespace
 
-std::vector<std::string> complete_attachment_path(const std::filesystem::path& cwd, std::string_view query) {
+std::vector<std::string> complete_attachment_path(const std::filesystem::path& cwd, std::string_view query,
+                                                  std::stop_token stop) {
   if (query.contains('\0')) return {};
 
   const auto slash = query.rfind('/');
@@ -81,7 +82,7 @@ std::vector<std::string> complete_attachment_path(const std::filesystem::path& c
   std::vector<std::string> matches;
   std::error_code error;
   auto entry = std::filesystem::directory_iterator(cwd / std::filesystem::path(directory), error);
-  for (; !error && entry != std::filesystem::directory_iterator{}; entry.increment(error)) {
+  for (; !error && !stop.stop_requested() && entry != std::filesystem::directory_iterator{}; entry.increment(error)) {
     const auto name = entry->path().filename().string();
     if (!name.starts_with(prefix) || (name.starts_with('.') && !prefix.starts_with('.'))) continue;
 

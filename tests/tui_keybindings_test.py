@@ -11,6 +11,7 @@ import signal
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+import time
 
 sys.dont_write_bytecode = True
 from tui_spinner_test import get_output, set_size, wait_for_file
@@ -461,8 +462,24 @@ def test_workspace_file_search(executable):
         commands = workspace / ".test-bin"
         commands.mkdir()
         wrapper = commands / "git"
+        (workspace / ".git/large-listing.py").write_text(
+            'import sys\nfor index in range(30000):\n'
+            '    sys.stdout.buffer.write(f"synthetic-{index:05}-".encode() + b"x" * 200 + b"\\0")\n',
+            encoding="utf-8",
+        )
         wrapper.write_text(f"""#!/bin/sh
-if [ -f .git/pause-listing ]; then
+if [ "$1" = ls-files ]; then
+    echo $$ >> .git/listings
+    if [ -f .git/cancel-listing ]; then
+        rm .git/cancel-listing
+        echo $$ > .git/canceled-pid
+        exec sleep 12
+    fi
+    if [ -f .git/use-large-listing ]; then
+        exec {shlex.quote(sys.executable)} .git/large-listing.py
+    fi
+fi
+if [ "$1" = ls-files ] && [ -f .git/pause-listing ]; then
     touch .git/listing-started
     i=0
     while [ ! -f .git/release-listing ] && [ "$i" -lt 100 ]; do
@@ -494,6 +511,32 @@ exec {shlex.quote(shutil.which("git"))} "$@"
             get_output(fd, 4, b'@"./ignored/unwmar.txt"')
             os.write(fd, b"\r")
             get_output(fd, 4, b"Received prompt 1")
+
+            listing_log = workspace / ".git/listings"
+            calls_before = len(listing_log.read_text().splitlines())
+            (workspace / "reopened-search-marker.txt").touch()
+            (workspace / ".git/cancel-listing").touch()
+            os.write(fd, b"@")
+            canceled_pid = workspace / ".git/canceled-pid"
+            wait_for_file(canceled_pid)
+            os.write(fd, b"\x07@reopmar")
+            get_output(fd, 1.5, b"reopened-search-marker.txt")
+            assert len(listing_log.read_text().splitlines()) == calls_before + 2, listing_log.read_text()
+
+            (workspace / ".git/use-large-listing").touch()
+            os.write(fd, b"\x07@synthetic")
+            get_output(fd, 4, b"File index limit reached")
+            (ignored / "explicit-after-limit.txt").touch()
+            os.write(fd, b"\x07@./ignored/explicit")
+            get_output(fd, 4, b"./ignored/explicit-after-limit.txt")
+
+            canceled_pid.unlink()
+            (workspace / ".git/cancel-listing").touch()
+            os.write(fd, b"\x07@")
+            wait_for_file(canceled_pid)
+            quitting = time.monotonic()
+
+        assert time.monotonic() - quitting < 2
 
         prompt, = json.loads((workspace / "prompts.json").read_text(encoding="utf-8"))
         assert [block["uri"] for block in prompt if block["type"] == "resource_link"] == [

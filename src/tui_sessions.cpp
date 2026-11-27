@@ -33,7 +33,7 @@ void Tui::select_buffer(SessionHandle handle) {
   active_view().seen_turns = active_session().completed_turns();
   if (!handle) active_view().welcome.emplace();
   ++navigation_sequence_;
-  palette_open_ = false;
+  close_palette();
   pending_key_.clear();
   help_view_.reset();
   if (!buffer_picker_) dismiss_catalog();
@@ -108,7 +108,8 @@ void Tui::apply_publication(BufferView& view, SessionManager::Publication& publi
 void Tui::update() {
   if (palette_open_ && palette_mode_ == PaletteMode::FileMention) {
     if (auto matches = workspace_file_search_.take_matches()) {
-      mention_matches_ = std::move(*matches);
+      mention_matches_ = std::move(matches->matches);
+      mention_index_limited_ = matches->limited;
       mention_search_pending_ = false;
     }
   }
@@ -271,7 +272,7 @@ Tui::InteractionView* Tui::interaction_view() {
 void Tui::show_buffers() {
   ++navigation_sequence_;
   dismiss_catalog();
-  palette_open_ = false;
+  close_palette();
   buffer_picker_.emplace(BufferPicker{.selected_handle = active_handle_});
   start_catalog(true);
 }

@@ -293,6 +293,7 @@ private:
   void open_snippet(const std::filesystem::path& path);
   enum class PaletteMode { Commands, FileMention, Recovery };
   void open_palette(std::string query = {}, PaletteMode mode = PaletteMode::Commands);
+  void close_palette();
   void update_mention_matches(bool new_palette = false);
   void replay_mention_keys();
   std::optional<std::string_view> snippet_prefix() const;
@@ -392,6 +393,7 @@ private:
   std::vector<std::string> mention_matches_;
   std::deque<ftxui::Event> mention_keys_;
   bool mention_search_pending_ = false;
+  bool mention_index_limited_ = false;
   bool mention_selection_moved_ = false;
   int palette_cursor_ = 0;
   int palette_selected_ = 0;
