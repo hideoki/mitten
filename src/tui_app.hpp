@@ -483,6 +483,7 @@ private:
   NamedValues keybindings_ = default_keybindings();
   std::string pending_key_;
   std::atomic<std::chrono::steady_clock::time_point> prefix_hint_at_{};
+  ftxui::Box prefix_hint_box_{.x_max = -1};
   std::string binding_notice_;
   // Reflected boxes must keep their addresses while the frame is assembled.
   std::deque<Spinner> spinners_;

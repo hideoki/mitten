@@ -1322,6 +1322,15 @@ def matrix(executable, version, mode):
             frame = tty.wait("Second workspace  Running")
             assert b"First workspace" not in frame, frame
             tty.check_spinner_updates((4, second_spinner[1], True))
+            set_size(tty.fd, 7, 70)
+            tty.wait("Second workspace  Running")
+            tty.send(b"\x18")
+            tty.wait("C-x bindings")
+            time.sleep(0.4)
+            with tty.changed:
+                assert b"\x1b7\x1b[4;" not in tty.output, tty.output[-1500:]
+            tty.send(b"\x07")
+            tty.check_spinner_updates((4, second_spinner[1], True))
             set_size(tty.fd, 27, 108)
             tty.wait("Saved workspace")
 

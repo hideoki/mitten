@@ -117,21 +117,26 @@ def configure_link_openers(root):
 
 
 def exercise_link_openers(fd, root):
+    terminal_output = TerminalOutput(fd)
+
+    def wait_for_frame(marker):
+        return terminal_output.read_through(b"\0", time.monotonic() + 4, after=marker)
+
     def read_record(name, args, terminal=False):
         record = root / (name + ".json")
-        wait_for_file(record)
+        terminal_output.wait_for_file(record)
         value = json.loads(record.read_text())
         assert value == {"args": args, "terminal": terminal, "cwd": str(root)}, value
         record.unlink()
 
     os.write(fd, b"show links\r")
-    get_output(fd, 4, b"Link targets ready")
+    wait_for_frame(b"Link targets ready")
     os.write(fd, b"\x18l")
-    get_output(fd, 4, b"[Web] Docs")
+    wait_for_frame(b"[Web] Docs")
     os.write(fd, b"\r")
     read_record("web", ["https://example.test/a?q=1&view=2"])
     os.write(fd, b"\x0c")
-    output = get_output(fd, 4, b"\x1b[2J\x1b[H")
+    output = wait_for_frame(b"\x1b[2J\x1b[H")
     assert b"\x1b[?1049l" not in output, output[-3500:]
     (root / "release-browser").touch()
 
@@ -144,12 +149,12 @@ def exercise_link_openers(fd, root):
                        ("pager", ["+21", str(root / "notes/source.txt")])):
         os.write(fd, b"\x1b[B\r")
         read_record(name, args, terminal=True)
-        get_output(fd, 4, b"\x1b[?1049h")
+        wait_for_frame(ENTER_SCREEN)
 
     os.write(fd, b"\x1b[B\r")
-    get_output(fd, 4, b"External opener failed (exit 7)")
+    wait_for_frame(b"External opener failed (exit 7)")
     os.write(fd, b"\x1b[B\r")
-    get_output(fd, 4, b"External opener: Start")
+    wait_for_frame(b"External opener: Start")
 
 
 def handoff_editor(mode, file):

@@ -13,6 +13,7 @@ namespace {
 std::string_view state_name(State state) {
   switch (state) {
     case State::Starting: return "Starting";
+    case State::ReviewingRoots: return "Reviewing workspace roots";
     case State::CreatingSession: return "Creating session";
     case State::LoadingSession: return "Loading session";
     case State::ClosingSession: return "Closing session";

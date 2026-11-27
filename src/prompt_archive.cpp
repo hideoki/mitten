@@ -216,7 +216,8 @@ std::vector<PromptArchiveWorker::Reply> PromptArchiveWorker::take_replies() {
 
 void PromptArchiveWorker::run(std::stop_token stop) {
   std::unique_lock lock(mutex_);
-  while (changed_.wait(lock, stop, [this] { return closing_ || !jobs_.empty(); }) && !jobs_.empty()) {
+  while (changed_.wait(lock, stop, [this] { return closing_ || !jobs_.empty(); }) && !stop.stop_requested() &&
+         !jobs_.empty()) {
     auto job = std::move(jobs_.front());
     jobs_.pop_front();
     if (closing_ && job.action == Action::Load) continue;

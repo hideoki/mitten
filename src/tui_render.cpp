@@ -119,14 +119,14 @@ void Tui::draw_spinners() {
   if (columns != screen_.dimx() || lines != screen_.dimy() || !screen_.GetSelection().empty()) return;
 
   // Batch the cell updates and leave the cursor at the input position.
-  std::string output = "\033[?2026h\0337";
+  std::string output;
   for (const auto& spinner : spinners_) {
-    if (spinner.box.IsEmpty()) continue;
+    if (spinner.box.IsEmpty() || !Box::Intersection(spinner.box, prefix_hint_box_).IsEmpty()) continue;
     Screen glyph(string_width(frame), 1);
     Render(glyph, spinner.render(frame));
     output += std::format("\033[{};{}H{}", spinner.box.y_min + 1, spinner.box.x_min + 1, glyph.ToString());
   }
-  std::cout << output << "\0338\033[?2026l" << std::flush;
+  if (!output.empty()) std::cout << "\033[?2026h\0337" << output << "\0338\033[?2026l" << std::flush;
   drawn_spinner_ = frame;
 }
 
@@ -387,6 +387,7 @@ Element Tui::render() {
                        (active_session().state() == State::Running || active_session().state() == State::Cancelling);
   const bool animate_prompt = input_height > 0 && !palette && working && !active_session().cancel_timed_out();
   spinners_.clear();
+  prefix_hint_box_ = {.x_max = -1};
   drawn_spinner_ = spinner_frame(settings_.spinner_type);
 
   Elements layout;
@@ -462,7 +463,8 @@ Element Tui::render() {
     const auto context = keybinding_context(modal || buffer_picker_, editor, permission || url);
     if (auto hints = render_prefix_hints(width, height, context)) {
       // Keep the transcript and input in the original layout under the overlay.
-      auto overlay = vbox({filler(), std::move(hints), filler() | size(HEIGHT, EQUAL, bottom)});
+      auto overlay = vbox({filler(), std::move(hints) | reflect(prefix_hint_box_),
+                           filler() | size(HEIGHT, EQUAL, bottom)});
       frame = dbox({std::move(frame), std::move(overlay)});
     }
   }

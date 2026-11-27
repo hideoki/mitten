@@ -751,16 +751,20 @@ def test_workspace_roots(executable):
 
         def read(name):
             path = workspace / name
-            wait_for_file(path)
+            terminal.wait_for_file(path)
             return json.loads(path.read_text(encoding="utf-8"))
+
+        def wait_for_frame(marker):
+            return terminal.read_through(b"\0", time.monotonic() + 4, after=marker)
 
         options = ("--add-dir", "../first", "--add-dir", "../second root", "--add-dir", "../alias", "--add-dir", ".")
         with running_mitten(executable, workspace, agent_args=("--workspace-roots-agent",), options=options) as fd:
+            terminal = TerminalOutput(fd)
             assert read("roots-1.json") == {
                 "cwd": str(workspace), "mcpServers": [], "additionalDirectories": [str(first), str(second)]}
             os.write(fd, b"@duplicate")
             first_file, second_file = (root / "duplicate-marker.txt" for root in (first, second))
-            output = get_output(fd, 4, str(second_file).encode())
+            output = wait_for_frame(str(second_file).encode())
             assert str(first_file).encode() in output, output[-2500:]
             os.write(fd, b"\x0e\r\r")
             assert read("roots-prompt.json")["prompt"] == [
@@ -768,39 +772,41 @@ def test_workspace_roots(executable):
                 {"type": "resource_link", "uri": second_file.as_uri(), "name": second_file.name}]
 
             os.write(fd, b"\x1bxnew-session-with-roots\r")
-            get_output(fd, 4, b"Additional workspace roots for new session")
+            wait_for_frame(b"Additional workspace roots for new session")
             os.write(fd, b"\r../first\r\x0e\r../second root\r\x0e\x0e\r")
             assert read("roots-2.json")["additionalDirectories"] == [str(first), str(second)]
-            get_output(fd, 4, b"Type a prompt")
+            wait_for_frame(b"New session")
             os.write(fd, b"\x1bxnew-session\r")
             assert read("roots-3.json")["additionalDirectories"] == []
-            get_output(fd, 4, b"Type a prompt")
+            wait_for_frame(b"Type a prompt")
             os.write(fd, b"@only-in-first\r")
-            get_output(fd, 4, b"Could not find a file or directory at only-in-first")
+            wait_for_frame(b"Could not find a file or directory at only-in-first")
             os.write(fd, b"\x07\x18b")
-            get_output(fd, 4, b"Open buffers")
+            wait_for_frame(b"Open buffers")
             os.write(fd, b"\x1b[A\r")
-            get_output(fd, 4, b"Type a prompt")
+            wait_for_frame(b"Type a prompt")
             os.write(fd, b"@only-in-first")
-            get_output(fd, 4, b"only-in-first.txt")
+            wait_for_frame(b"only-in-first.txt")
             os.write(fd, b"\x07\x1bxrestart-agent\r")
             assert read("load-roots-2.json")["additionalDirectories"] == [str(first), str(second)]
 
         with running_mitten(executable, workspace, agent_args=("--workspace-roots-agent",),
                             options=("--resume", "external"), first_screen=b"Review additional workspace roots") as fd:
+            terminal = TerminalOutput(fd)
             assert not (workspace / "load-external.json").exists()
             os.write(fd, b"\x0e\r")
             assert read("load-external.json")["additionalDirectories"] == []
-            get_output(fd, 4, b"Ready")
+            wait_for_frame(b"Ready")
 
         (workspace / "load-external.json").unlink()
         (workspace / "reported-roots.json").write_text(json.dumps([str(first)]), encoding="utf-8")
         with running_mitten(executable, workspace, agent_args=("--workspace-roots-agent",),
                             options=("--clear-add-dirs",)) as fd:
+            terminal = TerminalOutput(fd)
             os.write(fd, b"\x18\x06")
-            get_output(fd, 4, b"external")
+            wait_for_frame(b"external")
             os.write(fd, b"e")
-            frame = get_output(fd, 4, b"Additional workspace roots for reopening")
+            frame = wait_for_frame(b"Additional workspace roots for reopening")
             assert str(first).encode() in frame, frame[-2500:]
             os.write(fd, b"\x1b[3~\x0e\r../second root\r\x0e\x0e\r")
             assert read("load-external.json")["additionalDirectories"] == [str(second)]

@@ -81,6 +81,14 @@ class TerminalOutput:
         self.fd = fd
         self.pending = bytearray()
 
+    def wait_for_file(self, path, timeout=5):
+        deadline = time.monotonic() + timeout
+        while not path.exists():
+            now = time.monotonic()
+            assert now < deadline, path
+            # Keep the application writing to the PTY while waiting for its side effect.
+            self.pending.extend(read_output(self.fd, min(now + 0.01, deadline)))
+
     def read_through(self, delimiter, deadline, *, after=b""):
         while True:
             start = self.pending.find(after)
