@@ -28,7 +28,7 @@ Tui::Tui(AgentCommand command, LoadAgentCommand load_command, std::string cwd, s
   active_view().welcome.emplace();
   active_view().visited = ++visit_sequence_;
   if (const auto directory = prompt_state_directory()) {
-    prompt_archive_.emplace(*directory);
+    prompt_archive_.emplace(*directory, [this] { wake_ui(); });
   } else if (settings_.prompt_history) {
     binding_notice_ = directory.error();
   }

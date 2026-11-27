@@ -1,5 +1,6 @@
 #include "prompt_history.hpp"
 
+#include <algorithm>
 #include <utility>
 
 namespace mitten {
@@ -50,6 +51,25 @@ bool PromptHistory::search_previous(std::string& draft, int& cursor,
   return true;
 }
 
+void PromptHistory::begin_archive_search(std::string& draft, int& cursor) {
+  search_.emplace(draft, cursor, std::string{}, std::nullopt, std::nullopt);
+  find_match(entries_.size(), draft, cursor);
+}
+
+bool PromptHistory::finish_archive_load(std::vector<std::string> entries, std::size_t repeats, std::string& draft,
+                                       int& cursor) {
+  if (!entries.empty()) search_->archive = std::move(entries);
+  if (search_entries().empty()) {
+    finish_search(false, draft, cursor);
+    return false;
+  }
+  search_edit(search_->query, draft, cursor);
+  for (; repeats > 0 && search_->match; --repeats) {
+    if (!find_match(*search_->match, draft, cursor)) break;
+  }
+  return true;
+}
+
 void PromptHistory::search_edit(std::string query, std::string& draft, int& cursor) {
   search_->query = std::move(query);
   if (!find_match(search_entries().size(), draft, cursor)) {
@@ -88,9 +108,14 @@ const std::vector<std::string>& PromptHistory::search_entries() const {
 }
 
 void PromptHistory::clear(std::string& draft, int& cursor) {
-  if (search_) finish_search(false, draft, cursor);
+  clear_prefix(entries_.size(), draft, cursor);
+}
+
+void PromptHistory::clear_prefix(std::size_t count, std::string& draft, int& cursor, bool keep_search) {
+  if (search_ && !keep_search) finish_search(false, draft, cursor);
   browse_.reset();
-  entries_.clear();
+  entries_.erase(entries_.begin(), entries_.begin() + std::min(count, entries_.size()));
+  if (search_) search_edit(search_->query, draft, cursor);
 }
 
 }  // namespace mitten

@@ -198,7 +198,9 @@ match. Enter or Tab puts the match in the draft. Escape, `C-g`, or `C-c`
 restores the original draft and cursor.
 
 Use `M-x clear-prompt-history` to delete the saved prompt archive and clear
-prompt recall in all buffers of the current Mitten process.
+prompt recall in all buffers of the current Mitten process. Archive reads,
+writes, and clearing run in the background. The prompt displays a notice if
+the operation fails. Prompts sent after requesting a clear remain in history.
 [Configure prompt history](configuration.md#prompt-history).
 
 ### Mention or attach files

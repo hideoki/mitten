@@ -1,5 +1,6 @@
 from base64 import b64decode
 from contextlib import contextmanager
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -416,6 +417,31 @@ def test_persistent_prompt_history(executable):
             os.write(fd, b"\x12")
             get_output(fd, 4, b"No sent prompts to search")
         assert not archive.exists()
+
+        with (state / "prompt-history.lock").open("r+b") as lock, running_mitten(executable, directory) as fd:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            try:
+                os.write(fd, b"unsent under contention\x12previous")
+                get_output(fd, 1, b"Loading prompt history")
+                os.write(fd, b"\x0c")
+                get_output(fd, 1, b"\x1b[2J\x1b[H")
+                os.write(fd, b"\x07\x15queued before clear\r")
+                get_output(fd, 1, b"Received prompt 1")
+                os.write(fd, b"\x1bxclear-prompt-history\r")
+                get_output(fd, 1, b"Clearing prompt history")
+                os.write(fd, b"queued after clear\r")
+                get_output(fd, 1, b"Received prompt 2")
+            finally:
+                fcntl.flock(lock, fcntl.LOCK_UN)
+            get_output(fd, 4, b"Prompt history cleared")
+        assert json.loads(archive.read_text(encoding="utf-8")) == ["queued after clear"]
+
+        archive.chmod(0o640)
+        with running_mitten(executable, directory) as fd:
+            os.write(fd, b"draft survives\x12")
+            get_output(fd, 4, b"History requires an owner-only directory")
+            os.write(fd, b" failure")
+            get_output(fd, 4, b"draft survives failure")
 
 
 def test_attachment(executable, version):

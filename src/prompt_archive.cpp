@@ -8,6 +8,7 @@
 #endif
 
 #include <array>
+#include <chrono>
 #include <cstdlib>
 #include <glaze/json.hpp>
 #include <utility>
@@ -27,6 +28,8 @@ constexpr std::size_t MAX_ENTRIES = 500;
 constexpr std::size_t MAX_PROMPT = 32 * 1024;
 constexpr std::size_t MAX_TEXT = 256 * 1024;
 constexpr std::size_t MAX_FILE = 6 * MAX_TEXT + 3 * MAX_ENTRIES + 2;
+constexpr std::size_t MAX_PENDING = 128;
+constexpr auto LOCK_TIMEOUT = std::chrono::seconds(2);
 
 using process::check_error;
 using process::check_syscall;
@@ -53,6 +56,17 @@ void check_private(int fd, bool directory) {
 
 void remove_if_present(int directory, const char* name) {
   if (unlinkat(directory, name, 0) != 0 && errno != ENOENT) check_error(errno, "Remove history file");
+}
+
+void lock_archive(int fd, std::stop_token stop) {
+  const auto deadline = std::chrono::steady_clock::now() + LOCK_TIMEOUT;
+  while (flock(fd, LOCK_EX | LOCK_NB) != 0) {
+    if (errno != EWOULDBLOCK && errno != EAGAIN && errno != EINTR) check_error(errno, "Lock history file");
+    if (stop.stop_requested() || std::chrono::steady_clock::now() >= deadline) {
+      check_error(ETIMEDOUT, "Wait for the history lock");
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  }
 }
 
 std::vector<std::string> read_entries(int directory) {
@@ -121,19 +135,22 @@ std::expected<fs::path, std::string> prompt_state_directory() {
 
 PromptArchive::PromptArchive(fs::path directory) : directory_(std::move(directory)) {}
 
-std::expected<std::vector<std::string>, std::string> PromptArchive::load() const { return access(Action::Read); }
-
-std::expected<void, std::string> PromptArchive::record(std::string_view prompt) const {
-  if (prompt.empty() || prompt.size() > MAX_PROMPT) return {};
-  return access(Action::Append, prompt).transform([](const auto&) {});
+std::expected<std::vector<std::string>, std::string> PromptArchive::load(std::stop_token stop) const {
+  return access(Action::Read, {}, stop);
 }
 
-std::expected<void, std::string> PromptArchive::clear() const {
-  return access(Action::Clear).transform([](const auto&) {});
+std::expected<void, std::string> PromptArchive::record(std::string_view prompt, std::stop_token stop) const {
+  if (prompt.empty() || prompt.size() > MAX_PROMPT) return {};
+  return access(Action::Append, prompt, stop).transform([](const auto&) {});
+}
+
+std::expected<void, std::string> PromptArchive::clear(std::stop_token stop) const {
+  return access(Action::Clear, {}, stop).transform([](const auto&) {});
 }
 
 std::expected<std::vector<std::string>, std::string> PromptArchive::access(Action action,
-                                                                           std::string_view prompt) const {
+                                                                         std::string_view prompt,
+                                                                         std::stop_token stop) const {
   try {
     if (action == Action::Append) {
       fs::create_directories(directory_.parent_path());
@@ -147,9 +164,7 @@ std::expected<std::vector<std::string>, std::string> PromptArchive::access(Actio
         openat(directory.get(), LOCK, O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK, 0600));
     check_syscall(lock.get(), "Open history lock");
     check_private(lock.get(), false);
-    while (flock(lock.get(), LOCK_EX) != 0) {
-      if (errno != EINTR) check_error(errno, "Lock history file");
-    }
+    lock_archive(lock.get(), stop);
 
     if (action == Action::Clear) {
       remove_if_present(directory.get(), TEMP);
@@ -164,6 +179,68 @@ std::expected<std::vector<std::string>, std::string> PromptArchive::access(Actio
   } catch (const std::system_error& error) {
     return std::unexpected("Prompt history: " + std::string(error.what()));
   }
+}
+
+PromptArchiveWorker::PromptArchiveWorker(fs::path directory, std::function<void()> wake)
+    : archive_(std::move(directory)), wake_(std::move(wake)), worker_([this](std::stop_token stop) { run(stop); }) {}
+
+PromptArchiveWorker::~PromptArchiveWorker() {
+  std::unique_lock lock(mutex_);
+  closing_ = true;
+  changed_.notify_all();
+  // Give queued writes a chance to reach disk on ordinary exit, even if the lock is briefly held.
+  if (!changed_.wait_for(lock, LOCK_TIMEOUT, [this] { return jobs_.empty() && !busy_; })) worker_.request_stop();
+}
+
+std::expected<std::uint64_t, std::string> PromptArchiveWorker::load() { return enqueue(Action::Load); }
+
+std::expected<void, std::string> PromptArchiveWorker::record(std::string_view prompt) {
+  if (prompt.empty() || prompt.size() > MAX_PROMPT) return {};
+  return enqueue(Action::Record, prompt).transform([](auto) {});
+}
+
+std::expected<std::uint64_t, std::string> PromptArchiveWorker::clear() { return enqueue(Action::Clear); }
+
+std::expected<std::uint64_t, std::string> PromptArchiveWorker::enqueue(Action action, std::string_view prompt) {
+  std::lock_guard lock(mutex_);
+  if (jobs_.size() + replies_.size() >= MAX_PENDING) return std::unexpected("Prompt history queue is full");
+  jobs_.push_back({action, ++sequence_, std::string(prompt)});
+  changed_.notify_one();
+  return sequence_;
+}
+
+std::vector<PromptArchiveWorker::Reply> PromptArchiveWorker::take_replies() {
+  std::lock_guard lock(mutex_);
+  return std::exchange(replies_, {});
+}
+
+void PromptArchiveWorker::run(std::stop_token stop) {
+  std::unique_lock lock(mutex_);
+  while (changed_.wait(lock, stop, [this] { return closing_ || !jobs_.empty(); }) && !jobs_.empty()) {
+    auto job = std::move(jobs_.front());
+    jobs_.pop_front();
+    if (closing_ && job.action == Action::Load) continue;
+    busy_ = true;
+    lock.unlock();
+    Reply reply{job.action, job.id, {}};
+    if (job.action == Action::Load) {
+      reply.entries = archive_.load(stop);
+    } else {
+      const auto result = job.action == Action::Clear ? archive_.clear(stop) : archive_.record(job.prompt, stop);
+      if (!result) reply.entries = std::unexpected(result.error());
+    }
+    lock.lock();
+    busy_ = false;
+    if (closing_) {
+      changed_.notify_all();
+    } else if (job.action != Action::Record || !reply.entries) {
+      replies_.push_back(std::move(reply));
+      lock.unlock();
+      wake_();
+      lock.lock();
+    }
+  }
+  changed_.notify_all();
 }
 
 }  // namespace mitten

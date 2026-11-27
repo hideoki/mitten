@@ -315,19 +315,95 @@ void Tui::handle_help(const Event& event, int scroll) {
 }
 
 void Tui::handle_history_search(const Event& event) {
+  auto& view = active_view();
+  auto& history = view.prompt_history;
   if (event == Event::Escape || event == Event::CtrlG || event == Event::CtrlC) {
-    active_view().prompt_history.finish_search(false, draft_, cursor_);
+    view.prompt_archive_load.reset();
+    history.finish_search(false, draft_, cursor_);
   } else if (event == Event::Return || event == Event::Tab) {
-    active_view().prompt_history.finish_search(true, draft_, cursor_);
+    if (view.prompt_archive_load) {
+      view.prompt_archive_load->accept = true;
+    } else {
+      history.finish_search(true, draft_, cursor_);
+    }
   } else if (event.is_character() || event == Event::Backspace || event == Event::CtrlH) {
-    auto query = std::string(active_view().prompt_history.search_query());
+    auto query = std::string(history.search_query());
     if (event.is_character()) {
       query += event.character();
     } else if (!query.empty()) {
       query.resize(GlyphPrevious(query, query.size()));
     }
-    active_view().prompt_history.search_edit(std::move(query), draft_, cursor_);
+    history.search_edit(std::move(query), draft_, cursor_);
   }
+}
+
+void Tui::clear_prompt_history() {
+  if (prompt_archive_) {
+    if (!prompt_archive_clear_) {
+      const auto queued = prompt_archive_->clear();
+      if (!queued) {
+        binding_notice_ = queued.error();
+        return;
+      }
+      auto& clear = prompt_archive_clear_.emplace(*queued);
+      for (const auto& [handle, view] : views_) clear.counts.emplace_back(handle, view.prompt_history.size());
+    }
+    binding_notice_ = "Clearing prompt history…";
+    return;
+  }
+  for (auto& [handle, view] : views_) {
+    const bool active = handle == active_handle_;
+    view.prompt_history.clear(active ? draft_ : view.draft, active ? cursor_ : view.cursor);
+  }
+  binding_notice_ = "Prompt history cleared";
+}
+
+void Tui::poll_prompt_archive() {
+  if (!prompt_archive_) return;
+  std::string error;
+  for (auto& reply : prompt_archive_->take_replies()) {
+    using Action = PromptArchiveWorker::Action;
+    if (reply.action == Action::Load) {
+      const auto found = std::ranges::find_if(views_, [&](const auto& pair) {
+        return pair.second.prompt_archive_load && pair.second.prompt_archive_load->id == reply.id;
+      });
+      if (found == views_.end()) continue;
+      auto& view = found->second;
+      const auto request = *std::exchange(view.prompt_archive_load, {});
+      auto& history = view.prompt_history;
+      if (!history.searching()) continue;
+      const bool active = found->first == active_handle_;
+      auto& draft = active ? draft_ : view.draft;
+      auto& cursor = active ? cursor_ : view.cursor;
+      if (!reply.entries) error = std::move(reply.entries.error());
+      auto entries = reply.entries ? std::move(*reply.entries) : std::vector<std::string>{};
+      if (history.finish_archive_load(std::move(entries), request.repeats, draft, cursor)) {
+        if (request.accept) history.finish_search(true, draft, cursor);
+      } else if (active && reply.entries) {
+        binding_notice_ = "No sent prompts to search";
+      }
+    } else if (reply.action == Action::Clear && prompt_archive_clear_ && reply.id == prompt_archive_clear_->id) {
+      auto clear = std::move(*std::exchange(prompt_archive_clear_, {}));
+      if (!reply.entries) {
+        error = std::move(reply.entries.error());
+        continue;
+      }
+      for (const auto& [handle, count] : clear.counts) {
+        const auto found = views_.find(handle);
+        if (found == views_.end()) continue;
+        auto& view = found->second;
+        const bool active = handle == active_handle_;
+        const bool newer_search = view.prompt_archive_load && view.prompt_archive_load->id > clear.id;
+        view.prompt_history.clear_prefix(count, active ? draft_ : view.draft, active ? cursor_ : view.cursor,
+                                         newer_search);
+        if (!newer_search) view.prompt_archive_load.reset();
+      }
+      binding_notice_ = "Prompt history cleared";
+    } else if (!reply.entries) {
+      error = std::move(reply.entries.error());
+    }
+  }
+  if (!error.empty()) binding_notice_ = std::move(error);
 }
 
 void Tui::handle_attachments(const Event& event) {
@@ -351,17 +427,22 @@ void Tui::run_prompt_binding(std::string_view action) {
     if (transcript.searching()) {
       transcript.repeat_search(false);
     } else {
-      auto& history = active_view().prompt_history;
-      std::optional<std::vector<std::string>> entries;
-      if (!history.searching() && settings_.prompt_history && prompt_archive_) {
-        auto saved = prompt_archive_->load();
-        if (!saved) {
-          binding_notice_ = saved.error();
-        } else if (!saved->empty()) {
-          entries = std::move(*saved);
-        }
+      auto& view = active_view();
+      auto& history = view.prompt_history;
+      if (view.prompt_archive_load) {
+        ++view.prompt_archive_load->repeats;
+        return;
       }
-      if (!history.search_previous(draft_, cursor_, std::move(entries)) && binding_notice_.empty()) {
+      if (!history.searching() && settings_.prompt_history && prompt_archive_) {
+        const auto queued = prompt_archive_->load();
+        if (queued) {
+          view.prompt_archive_load.emplace(*queued);
+          history.begin_archive_search(draft_, cursor_);
+          return;
+        }
+        binding_notice_ = queued.error();
+      }
+      if (!history.search_previous(draft_, cursor_) && binding_notice_.empty()) {
         binding_notice_ = "No sent prompts to search";
       }
     }

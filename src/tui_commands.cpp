@@ -178,20 +178,7 @@ void Tui::run_local_command(std::string_view command, std::string_view argument)
   } else if (command == "build-info") {
     say(std::string(build_info()));
   } else if (command == "clear-prompt-history") {
-    if (prompt_archive_) {
-      if (const auto cleared = prompt_archive_->clear(); !cleared) {
-        binding_notice_ = cleared.error();
-        return;
-      }
-    }
-    for (auto& [handle, view] : views_) {
-      if (handle == active_handle_) {
-        view.prompt_history.clear(draft_, cursor_);
-      } else {
-        view.prompt_history.clear(view.draft, view.cursor);
-      }
-    }
-    binding_notice_ = "Prompt history cleared";
+    clear_prompt_history();
   } else if (command == "status") {
     const auto& metadata = active_session().session_metadata();
     std::string session;
