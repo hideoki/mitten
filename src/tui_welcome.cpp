@@ -1,13 +1,19 @@
 #include <algorithm>
+#include <cstdlib>
 #include <ctime>
 #include <utility>
 
+#include "build_info.hpp"
 #include "tui_app.hpp"
 
 namespace mitten::tui {
 namespace {
 
 constexpr std::size_t RECENT_LIMIT = 5;
+
+bool opening_session(State state) {
+  return state == State::Starting || state == State::CreatingSession || state == State::LoadingSession;
+}
 
 std::optional<std::pair<std::time_t, std::string_view>> activity_time(const acp_v1::SessionInfo& session) {
   if (!session.updated_at) return {};
@@ -38,36 +44,48 @@ std::optional<std::pair<std::time_t, std::string_view>> activity_time(const acp_
   return std::pair{timegm(&wall) + (suffix[0] == '-' ? offset : -offset), fraction};
 }
 
+std::string last_activity(const acp_v1::SessionInfo& session) {
+  const auto activity = activity_time(session);
+  if (!activity) return {};
+  std::tm utc{};
+  char time[32];
+  if (!gmtime_r(&activity->first, &utc) || std::strftime(time, sizeof(time), "%Y-%m-%d %H:%MZ", &utc) == 0) return {};
+  return time;
+}
+
 }  // namespace
 
-void Tui::update_welcome(std::optional<std::vector<acp_v1::SessionInfo>> sessions) {
-  if (!active_view().welcome) return;
-  if (!active_view().transcript.empty()) {
-    active_view().welcome.reset();
-    return;
+void Tui::update_welcome(BufferView& view, std::optional<std::vector<acp_v1::SessionInfo>> sessions) {
+  auto& welcome = view.welcome;
+  const auto& snapshot = *view.snapshot;
+  if (!welcome || !snapshot.target().handle || !snapshot.awaiting_first_prompt()) return;
+  const auto generation = snapshot.target().generation;
+  if (welcome->generation != generation) {
+    welcome.emplace();
+    welcome->generation = generation;
   }
-  if (!active_view().welcome->requested && active_session().state() == State::Ready) {
-    active_view().welcome->requested = true;
-    report_session_result(manager_.list_recent_sessions(active_session().target()));
+  if (!welcome->requested && &view == &active_view() && snapshot.state() == State::Ready) {
+    welcome->requested = true;
+    report_session_result(manager_.list_recent_sessions(snapshot.target()));
   }
-  if (!sessions) return;
+  if (!welcome || !sessions) return;
 
   std::stable_sort(sessions->begin(), sessions->end(),
                    [](const auto& left, const auto& right) { return activity_time(left) > activity_time(right); });
   for (auto& session : *sessions) {
-    if (session.session_id == active_session().session_id() ||
-        std::ranges::contains(active_view().welcome->sessions, session.session_id, &acp_v1::SessionInfo::session_id)) {
+    if (session.session_id == snapshot.session_id() ||
+        std::ranges::contains(welcome->sessions, session.session_id, &acp_v1::SessionInfo::session_id)) {
       continue;
     }
-    active_view().welcome->sessions.push_back(std::move(session));
-    if (active_view().welcome->sessions.size() == RECENT_LIMIT) break;
+    welcome->sessions.push_back(std::move(session));
+    if (welcome->sessions.size() == RECENT_LIMIT) break;
   }
 }
 
 bool Tui::handle_welcome(const ftxui::Event& event) {
   using ftxui::Event;
-  if (!active_view().welcome || active_view().welcome->sessions.empty() || active_session().state() != State::Ready || !draft_.empty() ||
-      !active_view().attachments.empty() || event.is_mouse()) {
+  if (!active_view().welcome || active_view().welcome->sessions.empty() || !active_session().awaiting_first_prompt() ||
+      active_session().state() != State::Ready || !draft_.empty() || !active_view().attachments.empty() || event.is_mouse()) {
     return false;
   }
   auto& view = *active_view().welcome;
@@ -85,22 +103,81 @@ bool Tui::handle_welcome(const ftxui::Event& event) {
   return event == Event::Escape;
 }
 
-ftxui::Element Tui::render_welcome(int width) const {
-  const auto quit = std::ranges::find_if(keybindings_, [](const auto& binding) { return binding.second == "quit"; });
-  const auto quit_key = quit == keybindings_.end() ? "M-x quit" : quit->first;
-  std::vector<Row> rows{{"mitten", ACCENT, true}, {quit_key + "  Quit", MUTED}, {"M-x help  Help", MUTED}};
-  int selected = -1;
-  if (!active_handle_) {
-    rows.push_back({"No open sessions", MUTED});
-    rows.push_back({"M-x new-session  Start a conversation", MUTED});
+bool Tui::showing_session_intro() const {
+  if (!active_handle_) return active_view().welcome.has_value();
+  if (!active_view().transcript.empty() || active_session().agent_stopped()) return false;
+  const auto state = active_session().state();
+  return opening_session(state) ||
+         (active_session().awaiting_first_prompt() && (state == State::Ready || state == State::SettingConfig));
+}
+
+ftxui::Element Tui::render_session_intro(int width) const {
+  using ftxui::string_width;
+  const auto& snapshot = active_session();
+  const auto& welcome = active_view().welcome;
+  const bool opening = opening_session(snapshot.state());
+  const auto shortcut = [&](std::string_view command) {
+    const auto binding = std::ranges::find(keybindings_, command, [](const auto& entry) { return entry.second; });
+    return binding == keybindings_.end() ? "M-x " + std::string(command) : binding->first;
+  };
+  std::vector<Row> rows;
+  const auto heading = welcome ? "mitten v" + std::string(app_version()) : opening ? "Opening session" : "New session";
+  rows.push_back({fit_head(heading, width), ACCENT, true});
+
+  if (!active_handle_) rows.push_back({"No open sessions", MUTED});
+  if (opening) rows.push_back({fit_head(display_text(snapshot.status(), false), width), MUTED});
+  if (welcome && active_handle_ && !opening) rows.push_back({"New session", ACCENT, true});
+
+  const auto info = [&](std::string_view label, std::string_view value, bool keep_end = false) {
+    const int label_width = std::min(20, std::max(0, (width - 2) / 2));
+    auto name = fit_head(display_text(label, false), label_width);
+    auto content = display_text(value, false);
+    const auto remaining = width - label_width - 2;
+    if (remaining < 1) return;
+    name.append(label_width - string_width(name) + 2, ' ');
+    name += keep_end ? fit_tail(std::move(content), remaining) : fit_head(std::move(content), remaining);
+    rows.push_back({std::move(name)});
+  };
+  const auto agent = snapshot.agent().empty() && command_.preset_name ? *command_.preset_name : agent_name(snapshot);
+  info("Agent", agent);
+  const bool protocol_known = active_handle_ && snapshot.state() != State::Starting;
+  auto protocol = "ACP v" + std::to_string(protocol_known ? snapshot.protocol_version() : settings_.acp_version);
+  if (!protocol_known) protocol += " (configured)";
+  info("Protocol", protocol);
+  const auto* home = std::getenv("HOME");
+  info("Directory", abbreviate_home(snapshot.cwd(), home ? home : ""), true);
+
+  if (!opening && !snapshot.config_options().empty()) {
+    for (const auto& option : snapshot.config_options()) {
+      const auto choice = std::ranges::find(option.choices, option.current, &acp_v1::ConfigChoice::value);
+      if (choice != option.choices.end() && !option.name.empty() && !choice->name.empty()) info(option.name, choice->name);
+    }
+    rows.push_back({fit_head(shortcut(SESSION_SETTINGS_COMMAND) + "  Configure session", width), MUTED});
   }
-  if (!active_view().welcome->sessions.empty()) {
+
+  int selected = -1;
+  if (welcome && !opening) {
+    rows.push_back({});
+    if (!active_handle_) rows.push_back({"M-x new-session  Start a conversation", MUTED});
+    rows.push_back({fit_head(shortcut("switch-session") + "  Browse sessions", width), MUTED});
+    rows.push_back({"M-x  Commands", MUTED});
+    rows.push_back({"M-x help  Help", MUTED});
+  }
+  if (welcome && snapshot.state() == State::Ready && !welcome->sessions.empty()) {
     rows.push_back({});
     rows.push_back({"Recent sessions", ACCENT, true});
-    if (active_view().welcome->selected) selected = static_cast<int>(rows.size()) + *active_view().welcome->selected;
-    for (const auto& session : active_view().welcome->sessions) {
+    if (welcome->selected) selected = static_cast<int>(rows.size()) + *welcome->selected;
+    for (const auto& session : welcome->sessions) {
       const auto& title = session.title && !session.title->empty() ? *session.title : session.session_id;
-      rows.push_back({fit_head(display_text(title, false), width)});
+      auto label = display_text(title, false);
+      const auto activity = last_activity(session);
+      const int activity_width = string_width(activity);
+      if (!activity.empty() && width >= activity_width + 12) {
+        label = fit_head(std::move(label), width - activity_width - 2);
+        label.append(width - activity_width - string_width(label), ' ');
+        label += activity;
+      }
+      rows.push_back({fit_head(std::move(label), width)});
     }
   }
   return render_menu(rows, pane_height_, selected);

@@ -55,6 +55,8 @@ def agent():
     mode = os.environ.get("MITTEN_TEST_MODE", "shared")
     ids = {FIRST: "A", SECOND: "B", SAVED: "C"}
     titles = {"A": "First workspace", "B": "Second workspace", "C": "Saved workspace"}
+    welcome_fixture = (root / "welcome-views").exists()
+    engine = "local"
     sessions = set()
     prompt_a = None
     prompt_b = None
@@ -110,12 +112,22 @@ def agent():
     def open_session(request, session):
         sessions.add(session)
         if request["method"] in {"session/load", "session/resume"}:
-            message(session, "Replayed " + session)
+            if not welcome_fixture:
+                message(session, "Replayed " + session)
             if version == 2:
                 update(session, "replay_complete")
                 update(session, "state_update", state="idle")
-        reply(request, {"sessionId": session})
+        result = {"sessionId": session}
+        if welcome_fixture and request["method"] == "session/new":
+            result["configOptions"] = welcome_options()
+        reply(request, result)
         update(session, "session_info_update", title=titles.get(session, session))
+
+    def welcome_options():
+        key = "id" if version == 1 else "configId"
+        return [{key: "engine", "name": "Compute engine", "type": "select", "currentValue": engine, "options": [
+            {"value": "local", "name": "Local model"}, {"value": "remote", "name": "Remote model"},
+        ]}]
 
     while True:
         readable = select.select([0], [], [], 0.02)[0]
@@ -152,6 +164,8 @@ def agent():
                                                                 "title": "Catalog after answer"}]})
                         catalog_question = None
                 elif method == "initialize":
+                    if welcome_fixture:
+                        eventually(lambda: (root / "release-initialize").exists())
                     assert params["protocolVersion"] == version
                     if version == 1:
                         result = {"protocolVersion": 1, "agentInfo": {"name": "fixture", "version": "1"},
@@ -167,7 +181,13 @@ def agent():
                         reply(request, {"protocolVersion": 2, "info": {"name": "fixture", "version": "2"},
                                         "capabilities": {"session": capabilities}})
                 elif method == "session/list":
-                    if (root / "catalog-auth").exists():
+                    if welcome_fixture:
+                        reply(request, {"sessions": [
+                            {"sessionId": "legacy", "cwd": str(root / FIRST), "title": "Past session without a date"},
+                            {"sessionId": "C", "cwd": str(root / SAVED), "title": "Dated workspace",
+                             "updatedAt": "2026-06-03T01:02:03+02:00"},
+                        ]})
+                    elif (root / "catalog-auth").exists():
                         if not catalog_signed_in:
                             send({"id": request["id"], "error": {"code": -32000, "message": "Catalog needs login"}})
                         else:
@@ -223,6 +243,8 @@ def agent():
                         send({"id": request["id"], "error": {"code": -32010, "message": "One session per child"}})
                         continue
                     session = params.get("sessionId") or ids[Path(params["cwd"]).name]
+                    if welcome_fixture and method == "session/new" and session == "A":
+                        eventually(lambda: (root / "release-new").exists())
                     if (root / "auth-first-open").exists():
                         (root / "auth-first-open").unlink()
                         send({"id": request["id"], "error": {"code": -32000, "message": "Sign in first"}})
@@ -239,6 +261,10 @@ def agent():
                         load = request
                     else:
                         open_session(request, session)
+                elif method == "session/set_config_option" and welcome_fixture:
+                    assert params["configId"] == "engine", params
+                    engine = params["value"]
+                    reply(request, {"configOptions": welcome_options()})
                 elif method == "session/prompt":
                     session = params["sessionId"]
                     first_text = params["prompt"][0].get("text")
@@ -1017,6 +1043,61 @@ def catalog_during_turn_form(executable):
             tty.cleanup()
 
 
+def welcome_views(executable, version):
+    with TemporaryDirectory(prefix="mitten-welcome-views-") as temporary:
+        root = Path(temporary).resolve()
+        setup(root)
+        (root / "welcome-views").touch()
+        (root / "mitten" / "keybindings.yml").write_text('bindings: {"C-x b": "", "F2": switch-session}\n')
+        tty = Terminal(executable, root, version=version)
+        try:
+            frame = tty.wait(f"ACP v{version} (configured)").rsplit(b"\0", 2)[-2]
+            assert b"mitten v" in frame and b"Initializing ACP" in frame and b"Ready" not in frame, frame
+            (root / "release-initialize").touch()
+            tty.wait("Creating session")
+            watch(root, "session/new")
+            (root / "release-new").touch()
+            frame = tty.wait("2026-06-02 23:02Z").rsplit(b"\0", 2)[-2]
+            assert b"F2  Browse sessions" in frame and b"Recent sessions" in frame, frame
+            assert frame.find(b"Dated workspace") < frame.find(b"Past session without a date"), frame
+            assert b"Compute engine" in frame and b"Local model" in frame, frame
+
+            tty.cmd("new-session ../second folder")
+            frame = tty.wait("/second folder").rsplit(b"\0", 2)[-2]
+            assert b"New session" in frame and b"Compute engine" in frame and b"Local model" in frame, frame
+            assert b"Recent sessions" not in frame, frame
+            tty.cmd("session-settings")
+            tty.wait("Session settings")
+            tty.send(b"\r")
+            tty.wait("Local model (current)")
+            tty.send(b"\x1b[B\r")
+            assert watch(root, "session/set_config_option")["params"]["value"] == "remote"
+            tty.wait("Compute engine  Remote model")
+            tty.send(b"\x07")
+            frame = tty.wait("New session").rsplit(b"\0", 2)[-2]
+            assert b"Compute engine" in frame and b"Remote model" in frame, frame
+            set_size(tty.fd, 18, 32)
+            tty.send(b"\x0c")
+            tty.wait("New session")
+            set_size(tty.fd, 27, 108)
+
+            tty.send(b"First prompt in B\r")
+            frame = tty.wait("Job B started").rsplit(b"\0", 2)[-2]
+            assert b"New session" not in frame and b"Compute engine" not in frame, frame
+            tty.cmd("switch-session")
+            tty.wait("Open buffers")
+            tty.send(b"\x1b[A\r")
+            tty.wait("Dated workspace")
+            tty.send(b"\x1b[B\r")
+            reopened = watch(root, "session/load" if version == 1 else "session/resume")
+            assert reopened["params"]["sessionId"] == "C", reopened
+            frame = tty.wait("/saved folder").rsplit(b"\0", 2)[-2]
+            assert b"New session" not in frame and b"mitten v" not in frame, frame
+            tty.close()
+        finally:
+            tty.cleanup()
+
+
 def welcome_restart(executable):
     for restart, mode in (("restart-agent", "per-session"), ("restart-agent new", "shared")):
         with TemporaryDirectory(prefix="mitten-welcome-restart-") as temporary:
@@ -1279,6 +1360,8 @@ if __name__ == "__main__":
         catalog_during_turn_form(sys.argv[1])
     elif len(sys.argv) > 2 and sys.argv[2] == "welcome-restart":
         welcome_restart(sys.argv[1])
+    elif len(sys.argv) > 2 and sys.argv[2] == "welcome-views":
+        welcome_views(sys.argv[1], int(sys.argv[3]))
     elif len(sys.argv) > 2 and sys.argv[2] == "restart-saved-target":
         restart_owns_saved_target(sys.argv[1])
     elif len(sys.argv) > 2 and sys.argv[2] == "close-rejected-startup-load":

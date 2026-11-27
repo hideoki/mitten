@@ -2,6 +2,8 @@
 
 namespace mitten {
 
+std::string_view app_version() { return "@MITTEN_VERSION@"; }
+
 std::string_view build_info() {
   return "Project     mitten\n"
          "Version     @MITTEN_VERSION@\n"

@@ -45,6 +45,7 @@ public:
 private:
   struct WelcomeView {
     bool requested = false;
+    std::optional<ConnectionGeneration> generation;
     std::vector<acp_v1::SessionInfo> sessions;
     std::optional<int> selected;
   };
@@ -278,7 +279,7 @@ private:
   };
   void update();
   void update_config_browser();
-  void update_welcome(std::optional<std::vector<acp_v1::SessionInfo>> sessions);
+  void update_welcome(BufferView& view, std::optional<std::vector<acp_v1::SessionInfo>> sessions = {});
   void say(std::string text);
   std::string agent_name() const { return agent_name(active_session()); }
   std::string agent_name(const SessionSnapshot& snapshot) const;
@@ -319,6 +320,7 @@ private:
   void run_text_binding(std::string_view action, TextInput input);
   bool handle(ftxui::Event event);
   bool handle_welcome(const ftxui::Event& event);
+  bool showing_session_intro() const;
   bool handle_keybinding(ftxui::Event& event, bool local_allowed, bool escape_allowed, bool prompt_allowed,
                          const std::optional<TextInput>& text_input);
   void run_prompt_binding(std::string_view action);
@@ -344,7 +346,7 @@ private:
   void handle_url(const ftxui::Event& event, const acp_v1::UrlElicitation& request);
 
   ftxui::Element render();
-  ftxui::Element render_welcome(int width) const;
+  ftxui::Element render_session_intro(int width) const;
   ftxui::Element render_status_line(int width, bool attention);
   void draw_spinner();
   void wake_ui();
