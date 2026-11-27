@@ -28,12 +28,21 @@ public:
     std::optional<JobControl> job_control{};
   };
 
+  struct QueueStats {
+    std::size_t send_frames;
+    std::size_t send_bytes;
+    std::size_t receive_frames;
+    std::size_t receive_bytes;
+    int child_pid;
+  };
+
   StdioTransport(AgentCommand command, std::function<void()> wake_ui, std::string protocol_log_path = {},
                  std::uint64_t generation = 0);
   ~StdioTransport();
 
   bool send(std::string message);
   Batch drain(std::size_t limit = std::numeric_limits<std::size_t>::max());
+  std::optional<QueueStats> try_queue_stats();
   void stop();
 
 private:
@@ -52,6 +61,7 @@ private:
   std::deque<std::string> outgoing_;
   std::size_t incoming_bytes_ = 0;
   std::size_t outgoing_bytes_ = 0;
+  int child_pid_ = 0;
   std::jthread worker_;
 };
 

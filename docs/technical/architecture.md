@@ -55,6 +55,16 @@ Tests use GoogleTest and Python PTY fixtures. [Build targets](../../CMakeLists.t
 | One stdio worker per live connection | Owns the child and its pipe descriptors. It polls stdin, stdout, and stderr, assembles frames, and offers completed frames to the executor. |
 | Helper threads | A timer posts spinner ticks and the UI draws them. `GitBranchStatus` reads Git metadata on a worker and discards results for a superseded directory or buffer. A detached thread reaps the browser launcher by PID. |
 
+`M-x debug-info` captures transcript layout counters on the UI thread and
+queues one collection on the manager executor. The manager publishes the
+result as a value with a request identifier and a collection delay. It
+includes totals, up to eight buffer summaries, and up to four pending RPCs
+for the active connection. Transport queue counts and the child PID are
+copied under a try-lock. A busy lock means those fields are unavailable.
+The manager takes a separate sample from the UI, so the results can represent
+slightly different instants. The view uses fixed state and failure categories
+plus locally generated numeric IDs.
+
 The transport queues protect frames, queue accounting, and process status.
 The worker releases the transport mutex before waking the manager. The
 manager releases its queue mutex before draining a transport or running

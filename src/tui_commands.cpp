@@ -70,7 +70,9 @@ std::vector<CommandSuggestion> Tui::agent_suggestions() const {
 Element Tui::render_help(int width) {
   auto& view = *help_view_;
   std::vector<Row> rows;
-  if (view.agent_commands) {
+  if (view.debug) {
+    append_debug_rows(rows, width);
+  } else if (view.agent_commands) {
     rows.push_back({"Agent commands", ACCENT, true});
     if (active_session().commands().empty()) rows.push_back({"The agent has not advertised any commands.", MUTED});
     const int indent = std::min(24, width / 2);
@@ -177,6 +179,8 @@ void Tui::run_local_command(std::string_view command, std::string_view argument)
     help_view_ = HelpView{.agent_commands = command == "agent-commands"};
   } else if (command == "build-info") {
     say(std::string(build_info()));
+  } else if (command == "debug-info") {
+    show_debug_info();
   } else if (command == "clear-prompt-history") {
     if (prompt_archive_) {
       if (const auto cleared = prompt_archive_->clear(); !cleared) {
@@ -386,7 +390,8 @@ std::vector<CommandSuggestion> Tui::local_suggestions() {
   const bool has_argument = palette_query_.find_first_not_of(" \t", separator) != std::string::npos;
   std::vector<CommandSuggestion> matches;
   for (const auto& entry : LOCAL_COMMANDS) {
-    if (palette_mode_ == PaletteMode::Recovery && entry.name != "restart-agent") continue;
+    if (palette_mode_ == PaletteMode::Recovery && entry.name != "restart-agent" && entry.name != "debug-info")
+      continue;
     if (separator == std::string::npos ? entry.name.starts_with(name)
                                        : entry.name == name && (!has_argument || entry.accepts_argument)) {
       matches.push_back(entry);

@@ -342,7 +342,8 @@ Element Tui::render() {
 
   Elements layout;
   if (lines > 1) {
-    layout.push_back(choosing_buffer         ? render_buffers(width)
+    layout.push_back(help_view_ && help_view_->debug ? render_help(width)
+                     : choosing_buffer       ? render_buffers(width)
                      : permission            ? render_permission(*permission, width)
                      : url                   ? render_url(width, *url)
                      : editor                ? render_form(width, *editor)
@@ -403,7 +404,7 @@ Element Tui::render() {
   }
 
   const bool attention = permission || url || editor || auth_review || active_session().state() == State::Failed;
-  auto status = render_status_line(width, attention);
+  auto status = help_view_ && help_view_->debug ? text("") : render_status_line(width, attention);
   if (layout.empty()) return status;
   return vbox({vbox(std::move(layout)), std::move(status)});
 }
@@ -417,7 +418,8 @@ std::string Tui::view_hint(bool palette) {
   if (!pending_key_.empty()) return pending_key_ + " …";
   if (!binding_notice_.empty()) return display_text(binding_notice_, false);
   if (restart_confirmation_) return "y restart · n/Esc keep running · PgUp/PgDn scroll";
-  if (palette && palette_mode_ == PaletteMode::Recovery) return "Type restart-agent force · Enter review · Esc close";
+  if (palette && palette_mode_ == PaletteMode::Recovery) return "restart-agent force · debug-info · Esc close";
+  if (help_view_ && help_view_->debug) return "Esc close · ↑/↓ scroll";
   if (!palette && active_session().cancel_timed_out() && !session_browser_ && !buffer_picker_ && !close_confirmation_)
     return "M-x restart-agent force to recover";
   if (active_session().agent_stopped() && !session_browser_ && !buffer_picker_ && !close_confirmation_) {

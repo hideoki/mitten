@@ -81,6 +81,13 @@ private:
     bool agent_commands = false;
     int top = 0;
     int bottom = 0;
+    struct DebugView {
+      std::uint64_t request;
+      bool queued;
+      std::string ui;
+      std::optional<SessionManager::DebugSnapshot> snapshot{};
+    };
+    std::optional<DebugView> debug{};
   };
 
   struct FormEditor {
@@ -357,6 +364,8 @@ private:
   ftxui::Element render_links(int width) const;
   ftxui::Element render_attachments(int width) const;
   ftxui::Element render_help(int width);
+  void show_debug_info();
+  void append_debug_rows(std::vector<Row>& rows, int width);
   ftxui::Element render_form(int width, const FormEditor& editor);
   ftxui::Element render_url(int width, const acp_v1::UrlElicitation& request);
 
@@ -384,6 +393,8 @@ private:
   std::optional<CatalogFilter> catalog_filter_;
   std::optional<SessionBrowser> session_browser_;
   std::optional<HelpView> help_view_;
+  std::uint64_t debug_request_ = 0;
+  const std::chrono::steady_clock::time_point started_at_ = std::chrono::steady_clock::now();
   std::optional<std::expected<PromptSnippetFiles, std::string>> snippet_files_;
   bool palette_open_ = false;
   PaletteMode palette_mode_ = PaletteMode::Commands;

@@ -7,6 +7,19 @@
 #define MITTEN_VERSION "0.1.0"
 #endif
 
+namespace mitten {
+
+std::string_view diagnostic_rpc_method(std::string_view method) {
+  static constexpr std::array<std::string_view, 16> methods{
+      "initialize", "authenticate", "logout", "session/new", "session/load", "session/resume", "session/list",
+      "session/close", "session/delete", "session/prompt", "session/cancel", "session/set_config_option",
+      "session/set_mode", "session/set_model", "terminal/cancel", "subagent/cancel"};
+  const auto found = std::ranges::find(methods, method);
+  return found == methods.end() ? "other" : *found;
+}
+
+}  // namespace mitten
+
 namespace mitten::acp_v1::wire {
 
 inline constexpr int PROTOCOL_VERSION = 1;
@@ -321,6 +334,18 @@ void AgentConnection::extend_deadlines(Clock::duration pause) {
 const AgentConnection::PendingRpc* AgentConnection::pending(const rpc::Id& id) const {
   const auto entry = pending_.find(id);
   return entry == pending_.end() ? nullptr : &entry->second;
+}
+
+AgentConnection::RequestStats AgentConnection::request_stats(Clock::time_point now) const {
+  RequestStats stats{.count = pending_.size()};
+  auto request = pending_.begin();
+  for (auto& sample : stats.oldest) {
+    if (request == pending_.end()) break;
+    const auto& [id, pending] = *request++;
+    sample = {std::get<std::int64_t>(id), diagnostic_rpc_method(pending.method),
+              std::chrono::duration_cast<std::chrono::milliseconds>(now - pending.sent_at)};
+  }
+  return stats;
 }
 
 void AgentConnection::clear_pending(SessionHandle owner, const std::optional<rpc::Id>& keep_request) {

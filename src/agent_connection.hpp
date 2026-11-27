@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <chrono>
 #include <map>
 
@@ -10,6 +11,8 @@ namespace mitten {
 
 using SessionHandle = std::uint64_t;
 using ConnectionGeneration = std::uint64_t;
+
+std::string_view diagnostic_rpc_method(std::string_view method);
 
 struct AgentDeadlines {
   std::chrono::milliseconds control{30'000};
@@ -58,7 +61,7 @@ public:
     const rpc::Id id = ++next_id_;
     auto sent = send_checked(rpc::Request<Params>{.id = id, .method = method, .params = params});
     if (!sent) return std::unexpected(sent.error());
-    pending_.emplace(id, PendingRpc{owner, std::string(method), request_deadline(method)});
+    pending_.emplace(id, PendingRpc{owner, std::string(method), request_deadline(method), Clock::now()});
     return id;
   }
 
@@ -72,7 +75,24 @@ public:
     SessionHandle owner;
     std::string method;
     Clock::time_point deadline;
+    Clock::time_point sent_at;
   };
+
+  struct RequestSample {
+    std::int64_t id = 0;
+    std::string_view method;
+    std::chrono::milliseconds age{};
+  };
+
+  struct RequestStats {
+    std::size_t count = 0;
+    std::array<RequestSample, 4> oldest{};
+  };
+
+  RequestStats request_stats(Clock::time_point now) const;
+  std::optional<StdioTransport::QueueStats> try_queue_stats() {
+    return transport_ ? transport_->try_queue_stats() : std::nullopt;
+  }
 
   Clock::time_point next_deadline() const;
   std::optional<std::pair<rpc::Id, PendingRpc>> take_expired_request(Clock::time_point now);

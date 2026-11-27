@@ -450,6 +450,17 @@ idempotency key. The agent may run a resent prompt again.
 Run `mitten --build-info` or `M-x build-info` to see the build type, version,
 Git branch and commit, UTC build time, and compiler.
 
+Run `M-x debug-info` for a read-only snapshot of the active buffer and agent
+connection. It shows build identifiers, uptime, peak memory, buffer states,
+pending RPCs, queue counts, and the current transcript layout. Scroll with
+the arrow keys or Page Up and Page Down, and close with Escape. Run the
+command again to take a fresh snapshot. The view marks manager or transport
+data as unavailable when it cannot be read immediately.
+
+The snapshot shows local numeric handles and fixed state names. It excludes
+working paths, prompt and tool text, credentials, agent-assigned IDs, and
+protocol payloads.
+
 For ACP traffic, pass `--protocol-log=FILE` before the preset name or `--`.
 
 ```sh

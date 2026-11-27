@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <condition_variable>
 #include <future>
 #include <memory>
@@ -108,6 +109,39 @@ private:
 
 class SessionManager {
 public:
+  struct DebugSnapshot {
+    enum class Failure { None, Transport, Protocol, Timeout, Setup };
+    struct BufferInfo {
+      SessionTarget target;
+      acp_v1::Session::State state;
+      bool catalog;
+    };
+    struct ConnectionInfo {
+      ConnectionGeneration generation;
+      int protocol_version;
+      bool active;
+      bool agent_stopped;
+      bool changing;
+      bool cancel_timed_out;
+      Failure failure;
+      std::size_t queued_opens;
+      std::size_t incoming_requests;
+      acp_v1::AgentConnection::RequestStats requests;
+      std::optional<StdioTransport::QueueStats> queues;
+    };
+    struct ManagerQueues {
+      std::size_t operations;
+      std::size_t transport_notifications;
+    };
+    std::uint64_t request;
+    std::chrono::milliseconds collection_delay;
+    std::size_t buffer_count;
+    std::size_t connection_count;
+    std::vector<BufferInfo> buffers{};
+    std::optional<ConnectionInfo> active_connection{};
+    std::optional<ManagerQueues> manager_queues{};
+  };
+
   struct Publication {
     std::shared_ptr<const SessionSnapshot> snapshot;
     std::vector<acp_v1::Event> events;
@@ -127,6 +161,8 @@ public:
   Publication read(SessionHandle handle = 0);
   std::map<SessionHandle, Publication> read_all();
   std::shared_ptr<const SessionSnapshot> snapshot(SessionHandle handle = 0) const;
+  bool request_debug_snapshot(SessionHandle active, std::uint64_t request);
+  std::optional<DebugSnapshot> take_debug_snapshot();
   std::expected<SessionHandle, std::string> open(SessionTarget invoking, std::string cwd,
                                                  std::optional<acp_v1::SessionInfo> saved = {});
   std::expected<bool, std::string> submit_prompt(SessionTarget target, std::string prompt,
@@ -192,6 +228,7 @@ private:
     bool catalog_only;
     bool active = false;
     bool agent_stopped = false;
+    DebugSnapshot::Failure failure = DebugSnapshot::Failure::None;
     Clock::time_point stopped_at{};
     std::map<std::string, SessionHandle, std::less<>> remote_routes;
     std::map<rpc::Id, SessionHandle> inbound_routes;
@@ -258,6 +295,7 @@ private:
   void start_transport(Connection& connection);
   void wake_transport(ConnectionGeneration generation);
   void publish(Buffer& buffer);
+  DebugSnapshot collect_debug_snapshot(SessionHandle active, std::uint64_t request, Clock::time_point requested);
   void notify_subscriber();
   void stop_transport(Connection& connection);
   void retire_connection(Connection& connection);
@@ -283,7 +321,8 @@ private:
                                                          std::optional<acp_v1::SessionInfo> saved);
   std::optional<SessionHandle> find_saved_buffer(const AgentIdentity& agent, const acp_v1::SessionInfo& saved,
                                                 const Connection* shared, SessionHandle except = 0) const;
-  void disconnect(Connection& connection, std::string reason);
+  void disconnect(Connection& connection, std::string reason,
+                  DebugSnapshot::Failure failure = DebugSnapshot::Failure::None);
   void remove_buffer(SessionHandle handle);
   std::optional<std::string> busy_buffer(const Buffer& invoking) const;
   void report_connection(Connection& connection, std::string text);
@@ -306,6 +345,8 @@ private:
   std::map<SessionHandle, Publication> publications_;
   std::function<void()> subscriber_;
   bool repaint_pending_ = false;
+  std::optional<DebugSnapshot> debug_snapshot_;
+  std::atomic_bool debug_snapshot_pending_ = false;
 
   std::mutex queue_mutex_;
   std::condition_variable work_;

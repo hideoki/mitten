@@ -301,7 +301,7 @@ void Tui::handle_help(const Event& event, int scroll) {
   auto& view = *help_view_;
   if (event == Event::Escape || event == Event::CtrlC) {
     help_view_.reset();
-  } else if (event == Event::Tab) {
+  } else if (event == Event::Tab && !view.debug) {
     view = HelpView{.agent_commands = !view.agent_commands};
   } else if (event == Event::Home) {
     view.top = 0;
@@ -506,6 +506,17 @@ bool Tui::handle(Event event) {
     text_input.emplace(draft_, cursor_, input_, true);
   }
   if (handle_keybinding(event, !modal && !palette_open_ && !searching, escape_allowed, prompt, text_input)) return true;
+  int scroll = 0;
+  const int page =
+      std::max(1, (modal || active_view().welcome ? pane_height_ : transcript.viewport_height()) - 1);
+  if (event == Event::PageUp || event == Event::AltV) scroll = -page;
+  if (event == Event::PageDown || event == Event::CtrlV) scroll = page;
+  if (event.is_mouse() && event.mouse().button == Mouse::WheelUp) scroll = -3;
+  if (event.is_mouse() && event.mouse().button == Mouse::WheelDown) scroll = 3;
+  if (help_view_ && help_view_->debug) {
+    handle_help(event, scroll);
+    return true;
+  }
   if (handle_buffers(event)) return true;
   if (transcript_search) {
     if (event == Event::Escape || event == Event::CtrlG || event == Event::CtrlC) {
@@ -600,12 +611,6 @@ bool Tui::handle(Event event) {
       }
     }
   }
-  int scroll = 0;
-  const int page = std::max(1, (modal || active_view().welcome ? pane_height_ : active_view().transcript.viewport_height()) - 1);
-  if (event == Event::PageUp || event == Event::AltV) scroll = -page;
-  if (event == Event::PageDown || event == Event::CtrlV) scroll = page;
-  if (event.is_mouse() && event.mouse().button == Mouse::WheelUp) scroll = -3;
-  if (event.is_mouse() && event.mouse().button == Mouse::WheelDown) scroll = 3;
   if (help_view_ && !active_session().permission()) {
     handle_help(event, scroll);
     return true;

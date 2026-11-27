@@ -31,6 +31,7 @@ inline constexpr std::array LOCAL_COMMANDS{
     CommandSuggestion{"compact-all-details", "Summarize transcript activity in this buffer"},
     CommandSuggestion{CYCLE_DETAILS_COMMAND, "Cycle transcript detail levels in this buffer"},
     CommandSuggestion{CYCLE_MODE_COMMAND, "Cycle the agent's session modes"},
+    CommandSuggestion{"debug-info", "Inspect an internal state snapshot"},
     CommandSuggestion{"detach", "Clear explicit attachments from the next prompt"},
     CommandSuggestion{"edit-prompt", "Edit the draft in an external editor"},
     CommandSuggestion{"expand-all-details", "Expand transcript details in this buffer"},

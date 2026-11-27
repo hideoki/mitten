@@ -48,6 +48,10 @@ if(Python3_Interpreter_FOUND)
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_keybindings_test.py"
             "$<TARGET_FILE:mitten>" --text-inputs)
     set_tests_properties(Mitten.TextInputKeybindings PROPERTIES TIMEOUT 25)
+    add_test(NAME Mitten.DebugSnapshot
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_keybindings_test.py"
+            "$<TARGET_FILE:mitten>" --debug-snapshot)
+    set_tests_properties(Mitten.DebugSnapshot PROPERTIES TIMEOUT 20)
 
     if(GIT_FOUND)
         add_test(NAME Mitten.WorkspaceFileSearch
