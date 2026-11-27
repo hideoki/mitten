@@ -111,6 +111,7 @@ void Tui::update() {
     if (!publication.snapshot->catalog_only()) {
       auto& view = views_.try_emplace(handle, settings_.transcript_detail_level).first->second;
       apply_publication(view, publication);
+      if (publication.recent_sessions) update_welcome(view, std::move(publication.recent_sessions));
     }
   }
   if (active_handle_ && !publications.contains(active_handle_)) {
@@ -170,10 +171,7 @@ void Tui::update() {
       buffer_picker_->catalog_interaction = false;
     }
   }
-  const auto active = publications.find(active_handle_);
-  if (active != publications.end()) {
-    update_welcome(std::move(active->second.recent_sessions));
-  }
+  update_welcome(active_view());
 }
 
 std::expected<void, std::string> Tui::request_open(std::string_view path, std::optional<acp_v1::SessionInfo> saved,

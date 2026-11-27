@@ -136,9 +136,12 @@ in your conversation. From the welcome screen it uses a temporary agent
 process that stops when you leave the catalog. You can also sign in from
 the catalog if that agent asks you to.
 
-The welcome screen can show up to five recent sessions from the startup
-directory if the agent supports listing and reopening. With an empty prompt,
-select one with Up or Down and press Enter.
+The startup screen shows the Mitten version, agent, ACP version, and working
+directory. It can show up to five recent sessions if the agent supports listing
+and reopening, with last activity in UTC when available. With an empty prompt,
+select one with Up or Down and press Enter. A new session shows its current
+agent-reported settings until you send the first prompt. Reopening a session
+returns directly to the conversation view after setup completes.
 
 For a specific session ID, run `M-x status` in its buffer. Start Mitten from
 that session's working directory with the same agent and the ID.

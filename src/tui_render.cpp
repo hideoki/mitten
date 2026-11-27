@@ -354,7 +354,7 @@ Element Tui::render() {
                      : active_view().link_browser   ? render_links(width)
                      : active_view().attachment_selection ? render_attachments(width)
                      : help_view_            ? render_help(width)
-                     : active_view().welcome        ? render_welcome(width)
+                     : showing_session_intro()     ? render_session_intro(width)
                                              : active_view().transcript.render(width, pane_height_, working));
   }
   if (divider_height) layout.push_back(separator());
@@ -541,8 +541,17 @@ std::string Tui::view_hint(bool palette) {
                        active_view().prompt_history.search_matched() ? "Reverse" : "No match in",
                        display_text(active_view().prompt_history.search_query(), false), escape);
   }
-  if (active_view().welcome && !active_view().welcome->sessions.empty() && active_session().state() == State::Ready && draft_.empty() &&
-      active_view().attachments.empty()) {
+  if (navigation_ && navigation_->sequence == navigation_sequence_) {
+    if (const auto opening = views_.find(navigation_->target); opening != views_.end()) {
+      const auto& snapshot = *opening->second.snapshot;
+      const auto state = snapshot.state();
+      if (state == State::Starting || state == State::CreatingSession || state == State::LoadingSession) {
+        return display_text(snapshot.status(), false);
+      }
+    }
+  }
+  if (active_view().welcome && !active_view().welcome->sessions.empty() && active_session().awaiting_first_prompt() &&
+      active_session().state() == State::Ready && draft_.empty() && active_view().attachments.empty()) {
     return "↑/↓ select session · Enter reopen · Esc back to prompt";
   }
 
