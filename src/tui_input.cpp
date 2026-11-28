@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <array>
 #include <ftxui/screen/string_internal.hpp>
+#include <ftxui/screen/terminal.hpp>
 #include <iostream>
 #include <utility>
 
@@ -757,33 +758,32 @@ bool Tui::handle(Event event) {
     return true;
   }
   if (event == Event::CtrlG || event == Event::CtrlC) return true;
-  if (scroll != 0) {
-    if (active_session().permission()) {
-      active_view().permission_top = std::clamp(active_view().permission_top + scroll, 0, active_view().permission_bottom);
-    } else if (active_view().tool_browser) {
-      handle_tools(event, scroll);
-    } else {
-      active_view().transcript.scroll(scroll);
-    }
-    return true;
-  }
 
   if (active_session().permission()) {
     const bool v2_permission = active_session().protocol_version() == 2;
+    if (v2_permission) {
+      const auto [width, height] = Terminal::Size();
+      if (!rendered_permission_ || rendered_permission_->target != active_session().target() ||
+          rendered_permission_->sequence != active_session().permission_sequence() ||
+          rendered_permission_->width != width || rendered_permission_->height != height) {
+        return true;
+      }
+    }
+    if (scroll != 0) {
+      active_view().permission_top = std::clamp(active_view().permission_top + scroll, 0, active_view().permission_bottom);
+      return true;
+    }
     if (event == Event::Escape) {
       if (v2_permission) choose_permission(std::nullopt);
       active_view().permission_choice.reset();
       active_view().reveal_choice = false;
       return true;
     }
-    if (v2_permission) {
-      const auto sequence = active_session().permission_sequence();
-      // A publication can arrive while keys meant for the previous view are queued.
-      if (!sequence || rendered_permission_ != std::pair{active_session().target(), *sequence}) return true;
-    }
     if (event == Event::ArrowUp || event == Event::CtrlP) move_choice(-1);
     if (event == Event::ArrowDown || event == Event::CtrlN || event == Event::Tab) move_choice(1);
     if (event == Event::Return && active_view().permission_choice) {
+      // FTXUI can dispatch both a selection key and Enter before drawing the highlight.
+      if (v2_permission && rendered_permission_->choice != active_view().permission_choice) return true;
       choose_permission(static_cast<std::size_t>(*active_view().permission_choice));
       active_view().permission_choice.reset();
       active_view().permission_top = 0;
@@ -791,7 +791,11 @@ bool Tui::handle(Event event) {
     return true;
   }
   if (active_view().tool_browser) {
-    handle_tools(event, 0);
+    handle_tools(event, scroll);
+    return true;
+  }
+  if (scroll != 0) {
+    active_view().transcript.scroll(scroll);
     return true;
   }
   if (handle_welcome(event)) return true;

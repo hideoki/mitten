@@ -76,6 +76,10 @@ opened a session. Its prompt ended with authentication required before it
 sent a permission request. Codex ACP 2.12.1 stopped during initialization
 because its app-server state directory was read-only.
 
+On macOS 15.7.3, Codex ACP 2.9.0 in read-only mode sent a v2
+`session/request_permission` with a `tool_call` subject for a write to a
+temporary file. Escape returned `cancelled`, and the file was not created.
+
 ## Repeat the checks
 
 Use the adapter versions in the table. Check the client with

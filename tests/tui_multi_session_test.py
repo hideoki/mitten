@@ -288,15 +288,6 @@ def agent():
                     else:
                         prompt_b = request
                         message("B", "Job B started")
-                        if permission_fixture:
-                            update("A", "tool_call_update", toolCallId="read", title="Read A notes",
-                                   rawInput={"path": "a-notes.txt"})
-                            permission("A", "a-first", "Review first A permission",
-                                       {"type": "tool_call", "toolCall": {"toolCallId": "read"}})
-                            update("B", "state_update", state="requires_action")
-                            permission("B", "b-command", "Review B command",
-                                       {"type": "command", "command": "printf fixture", "cwd": str(root / SECOND)})
-                            permission("B", "b-dismiss", "Review an allow-only operation", reject=False)
                 elif method == "session/close":
                     if params["sessionId"] == "A" and (root / "hold-close").exists():
                         delayed_close = request
@@ -314,6 +305,16 @@ def agent():
         if prompt_a and (root / "request-a").exists() and not question_sent:
             question("question-a", "Approve job A")
             question_sent = True
+        if permission_fixture and (root / "request-permissions").exists():
+            (root / "request-permissions").unlink()
+            update("A", "tool_call_update", toolCallId="read", title="Read A notes",
+                   rawInput={"path": "a-notes.txt"})
+            permission("A", "a-first", "Review first A permission",
+                       {"type": "tool_call", "toolCall": {"toolCallId": "read"}})
+            update("B", "state_update", state="requires_action")
+            permission("B", "b-command", "Review B command",
+                       {"type": "command", "command": "printf fixture", "cwd": str(root / SECOND)})
+            permission("B", "b-dismiss", "Review an allow-only operation", reject=False)
         if permission_fixture and (root / "withdraw-a-permission").exists():
             (root / "withdraw-a-permission").unlink()
             send({"method": "$/cancel_request", "params": {"requestId": "a-first"}})
@@ -1015,19 +1016,27 @@ def v2_permissions(executable):
             tty.cmd("new-session ../second folder")
             tty.wait("/second folder")
             tty.send(b"Trigger approvals\r")
-            frame = tty.wait("Review B command").split(b"\0")[-2]
-            assert b"Review the requested operation." in frame and b"Command  printf fixture" in frame, frame
-            assert b"Directory  " + os.fsencode(root / SECOND) in frame, frame
-            assert b"Review first A permission" not in frame, frame
-
+            tty.wait("Job B started")
+            set_size(tty.fd, 2, 108)
+            (root / "request-permissions").touch()
+            frame = tty.wait("Permission request").split(b"\0")[-2]
+            assert b"Review B command" not in frame and b"Allow once" not in frame, frame
+            tty.send(b"\x1b[B\r")
+            tty.wait("Permission request")
+            assert not any(e.get("id") == "b-command" for e in records(root))
             set_size(tty.fd, 1, 108)
             frame = tty.wait("Action required").split(b"\0")[-2]
-            assert b"Review B command" not in frame, frame
-            tty.send(b"\x1b[B\r")
+            assert b"Permission request" not in frame, frame
+            tty.send(b"\x1b")
             tty.wait("Action required")
             assert not any(e.get("id") == "b-command" for e in records(root))
+
             set_size(tty.fd, 27, 108)
-            tty.wait("Review B command")
+            frame = tty.wait("Review B command").split(b"\0")[-2]
+            assert b"Review the requested operation." in frame and b"Command  printf fixture" in frame, frame
+            directory = re.sub(SGR, b"", frame).split(b"Directory  ", 1)[1]
+            assert b"".join(directory.splitlines()).startswith(os.fsencode(root / SECOND)), frame
+            assert b"Review first A permission" not in frame, frame
 
             tty.send(b"\x18b")
             frame = tty.wait("Action required").split(b"\0")[-2]
@@ -1044,14 +1053,28 @@ def v2_permissions(executable):
             tty.send(b"\r")
             tty.wait("Review replacement A permission")
             assert not any(e.get("id") == "a-replacement" for e in records(root))
-            tty.send(b"\x1b[B\r")
+            set_size(tty.fd, 6, 108)
+            tty.wait("Review replacement A permission")
+            tty.send(b"\x1b[B")
+            tty.wait("\x1b[7m  Allow once")
+            tty.send(b"\x1b[5~")
+            frame = tty.wait("Review replacement A permission").split(b"\0")[-2]
+            assert b"Allow once" not in frame, frame
+            tty.send(b"\r")
+            tty.wait("Review replacement A permission")
+            assert not any(e.get("id") == "a-replacement" for e in records(root))
+            set_size(tty.fd, 27, 108)
+            tty.wait("\x1b[7m  Allow once")
+            tty.send(b"\r")
             selected = answer("a-replacement")
             assert selected["result"] == {"outcome": {"outcome": "selected", "optionId": "allow-a-replacement"}}
             assert not any(e.get("id") == "b-command" for e in records(root))
 
             tty.switch(b"\x1b[B")
             tty.wait("Review B command")
-            tty.send(b"\x1b[B\x1b[B\r")
+            tty.send(b"\x1b[B\x1b[B")
+            tty.wait("\x1b[7m  Reject once")
+            tty.send(b"\r")
             rejected = answer("b-command")
             assert rejected["pid"] == selected["pid"]
             assert rejected["result"] == {"outcome": {"outcome": "selected", "optionId": "reject-b-command"}}

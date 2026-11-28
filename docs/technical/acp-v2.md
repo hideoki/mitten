@@ -157,8 +157,11 @@ subject shows the command, absolute working directory, and any supplied
 activity IDs. The adapter runs an approved operation.
 
 The view starts with no option selected. It shows the offered names and
-kinds, including custom kinds. Mitten accepts selection keys for the request
-shown in the active buffer. Choosing any option returns `selected`
+kinds, including custom kinds. Mitten accepts navigation and dismissal keys
+for the request shown in the active buffer. Enter confirms a choice after
+its highlighted rows have appeared in the viewport. If the pane is too
+small, enlarge the terminal to review the request and confirm a choice.
+Choosing any option returns `selected`
 with that option's ID, including for rejection. Dismissing the view and
 declining an unknown subject return `cancelled`. Malformed requests,
 duplicate option IDs, and requests that cannot be mapped to an attached
@@ -197,8 +200,9 @@ required and rejects presets with MCP servers or system prompts.
 
 The [ACP v2 fixtures](../../tests/acp_v2_test.cpp) cover fallback, staged replay,
 out-of-order submission and activity, cancellation, retries, and tool and
-terminal updates. The [multi-session PTY tests](../../tests/CMakeLists.txt)
-exercise v2 in both connection modes and verify permission choices and
-withdrawal across buffers with mock agents. See the
-[agent compatibility matrix](../user/agent-compatibility.md) for checks
+terminal updates. The [multi-session PTY matrix](../../tests/CMakeLists.txt)
+exercises v2 in both connection modes. A separate PTY test on a shared
+connection uses a mock agent to check permission choices and withdrawal
+across buffers, including input when a request or highlight is out of view.
+See the [agent compatibility matrix](../user/agent-compatibility.md) for checks
 with specific adapter versions.

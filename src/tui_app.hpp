@@ -206,6 +206,14 @@ private:
     bool reveal_choice = false;
   };
 
+  struct RenderedPermission {
+    SessionTarget target;
+    std::uint64_t sequence;
+    int width;
+    int height = 0;
+    std::optional<int> choice;
+  };
+
   struct CatalogSearch {
     CatalogSearch();
     std::string text;
@@ -455,7 +463,7 @@ private:
   std::uint64_t visit_sequence_ = 0;
   std::optional<Navigation> navigation_;
   std::optional<BufferPicker> buffer_picker_;
-  std::optional<std::pair<SessionTarget, std::uint64_t>> rendered_permission_;
+  std::optional<RenderedPermission> rendered_permission_;
   std::optional<SessionTarget> close_confirmation_;
   std::optional<RestartConfirmation> restart_confirmation_;
   std::optional<CatalogFilter> catalog_filter_;

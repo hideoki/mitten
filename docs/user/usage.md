@@ -411,8 +411,10 @@ configured file types can open in external applications.
 
 Read the request and any command details or diff the agent provides. Use
 Page Up and Page Down to scroll. Nothing is selected when the request opens.
-Use Up or Down to choose an option, then press Enter. In v2, Escape or `C-g`
-dismisses the request without approving it. In v1, these keys clear the
+Use Up or Down to choose an option, then press Enter. In v2, wait for the
+highlighted choice to appear before pressing Enter. Enlarge the terminal if
+the pane has too little room to show the request or the highlighted choice.
+Escape or `C-g` dismisses a visible v2 request. In v1, these keys clear the
 selection and keep the request open. Diffs show the affected path and change
 counts when available. `+` and `-` mark changes, and Git patch hunk ranges
 provide source line numbers when the terminal has room. `C-c C-c` requests
