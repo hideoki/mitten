@@ -600,6 +600,10 @@ void Tui::poll_clipboard() {
   clipboard_busy_ = false;
 }
 
+bool Tui::is_shift_enter(const Event& event) {
+  return event.input() == "\x1b[13;2u" || event.input() == "\x1b[27;2;13~";
+}
+
 bool Tui::handle(Event event) {
   const auto drawn = active_view().snapshot;
   const auto* drawn_view = interaction_view();
@@ -619,8 +623,8 @@ bool Tui::handle(Event event) {
     }
   }
   const auto& input = event.input();
-  const bool newline =
-      event == Event::CtrlJ || input == "\x1b[13;2u" || input == "\x1b[27;2;13~" || input == "\x1b[106;5u";
+  const bool shift_enter = is_shift_enter(event);
+  const bool newline = event == Event::CtrlJ || shift_enter || input == "\x1b[106;5u";
   // Keep the original Return stroke for custom two-key sequences.
   if (event == Event::CtrlM || input == "\x1b[13u" || input == "\x1b[13;1u") event = Event::Return;
   const auto* permission = session_browser_ ? nullptr : active_session().permission();
@@ -697,7 +701,7 @@ bool Tui::handle(Event event) {
       return true;
     }
   }
-  if (newline) {
+  if (newline && !(shift_enter && session_browser_ && !url && !editor && !auth_review)) {
     if (prompt && !searching) {
       if (active_view().welcome) active_view().welcome->selected.reset();
       insert_draft("\n");

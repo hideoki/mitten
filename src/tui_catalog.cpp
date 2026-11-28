@@ -1,6 +1,8 @@
 #include <algorithm>
 #include <cctype>
+#include <cstdlib>
 #include <ftxui/component/component.hpp>
+#include <ftxui/screen/string.hpp>
 #include <utility>
 
 #include "tui_app.hpp"
@@ -238,7 +240,7 @@ bool Tui::handle_catalog_filter(const Event& event) {
   }
   const bool navigation = event == Event::ArrowUp || event == Event::ArrowDown || event == Event::CtrlP ||
                           event == Event::CtrlN || event == Event::PageUp || event == Event::PageDown;
-  if (!filter.search || navigation || event == Event::Return) return false;
+  if (!filter.search || navigation || event == Event::Return || is_shift_enter(event)) return false;
   auto& search = *filter.search;
   if (!handle_text_editing(event, {search.text, search.cursor, search.input})) search.input->OnEvent(event);
   return true;
@@ -280,7 +282,7 @@ void Tui::handle_sessions(const Event& event) {
   const auto matches = browser.matches(filter, active_session().session_id(), active_session().session_metadata());
   if (matches.empty()) return;
   const auto selected = browser.selected_index(matches);
-  const bool edit_roots = !filter.search && event == Event::Character('e');
+  const bool edit_roots = is_shift_enter(event) || (!filter.search && event == Event::Character('e'));
   if (event == Event::Return || edit_roots) {
     const auto all = filter.all;
     auto saved = *matches[selected];
@@ -313,6 +315,19 @@ Elements Tui::render_catalog_filter(std::string_view heading, int width, int& he
     --height;
   }
   return layout;
+}
+
+Row Tui::session_directory_row(std::string_view cwd, int width, std::string_view timestamp) {
+  const auto* home = std::getenv("HOME");
+  auto path = cwd.empty() ? "Directory required" : display_text(abbreviate_home(cwd, home ? home : ""), false);
+  const auto activity = display_text(timestamp, false);
+  const int indent = std::min(width, 2);
+  const int available = width - indent;
+  const int activity_width = string_width(activity);
+  if (!activity.empty() && available >= activity_width + 6) {
+    path = fit_tail(std::move(path), available - activity_width - 2) + "  " + activity;
+  }
+  return {std::string(indent, ' ') + fit_tail(std::move(path), available), StyleRole::Secondary};
 }
 
 Element Tui::render_sessions(int width) const {
@@ -368,10 +383,9 @@ Element Tui::render_sessions(int width) const {
     const bool active = entry->session_id == active_session().session_id();
     const auto& title = active && metadata.title ? metadata.title : entry->title;
     const auto& timestamp = active && metadata.updated_at ? metadata.updated_at : entry->updated_at;
-    rows.push_back({fit_head(display_text(title && !title->empty() ? *title : entry->session_id, false), width)});
-    auto details = display_text(entry->cwd.empty() ? "Directory required" : entry->cwd, false);
-    if (timestamp && !timestamp->empty()) details += "  " + display_text(*timestamp, false);
-    rows.push_back({fit_tail(std::move(details), width), StyleRole::Secondary});
+    rows.push_back({fit_head(display_text(title && !title->empty() ? *title : entry->session_id, false), width),
+                    StyleRole::Plain, active});
+    rows.push_back(session_directory_row(entry->cwd, width, timestamp.value_or("")));
   }
   const int selected = matches.empty() ? -1 : first + browser.selected_index(matches) * 2;
   const int selection_height = std::min(height, 2);

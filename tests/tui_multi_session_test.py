@@ -332,7 +332,7 @@ def edit(file):
 
 
 class Terminal:
-    def __init__(self, executable, root, *, preset=False, resume=False, version=1, mode="shared", log=False):
+    def __init__(self, executable, root, *, preset=False, resume=False, version=1, mode="shared", log=False, home=None):
         self.root = root
         config = root / "mitten"
         config.mkdir(exist_ok=True)
@@ -342,6 +342,8 @@ class Terminal:
             set_size(0, 27, 108)
             env = dict(os.environ, TERM="xterm-256color", XDG_CONFIG_HOME=str(root),
                        MITTEN_TEST_ROOT=str(root), MITTEN_TEST_VERSION=str(version), MITTEN_TEST_MODE=mode)
+            if home is not None:
+                env["HOME"] = str(home)
             argv = [executable, "--acp-version", str(version)]
             if resume:
                 argv += ["--resume", "A"]
@@ -373,13 +375,21 @@ class Terminal:
     def send(self, data):
         os.write(self.fd, data)
 
-    def wait(self, marker):
+    def wait(self, marker, *, strip_sgr=False):
         needle = marker.encode()
+        if strip_sgr:
+            gap = rb"(?:" + SGR + rb")*"
+            pattern = re.compile(gap.join(re.escape(character.encode()) for character in marker))
         deadline = time.monotonic() + 6
         with self.changed:
             while True:
-                start = self.output.find(needle)
-                end = self.output.find(b"\0", start + len(needle)) if start >= 0 else -1
+                if strip_sgr:
+                    match = pattern.search(self.output)
+                    matched_end = match.end() if match else -1
+                else:
+                    start = self.output.find(needle)
+                    matched_end = start + len(needle) if start >= 0 else -1
+                end = self.output.find(b"\0", matched_end) if matched_end >= 0 else -1
                 if end >= 0:
                     frame = bytes(self.output[:end + 1])
                     del self.output[:end + 1]
@@ -908,14 +918,21 @@ def combined_switcher(executable, version):
     with TemporaryDirectory(prefix="mitten-combined-switcher-") as temporary:
         root = Path(temporary).resolve()
         setup(root)
-        tty = Terminal(executable, root, version=version)
+        tty = Terminal(executable, root, version=version, home=root)
         try:
             tty.wait("Ready")
             tty.cmd("new-session ../second folder")
             tty.wait("/second folder")
             tty.send(b"\x18b")
             frame = tty.wait("Saved sessions").split(b"\0")[-2]
-            assert frame.count(b"(new session)  Ready") == 2, frame
+            plain = re.sub(SGR, b"", frame)
+            lines = [line.rstrip() for line in plain.split(b"\r\n")]
+            assert lines.count(b"(new session)  Ready") == 2, frame
+            assert b"  ~/first" in lines and b"  ~/second folder" in lines, frame
+            assert not lines[lines.index(b"Open buffers") - 1].strip(), frame
+            assert re.search(rb"\x1b\[1m(?:" + SGR + rb")*\(new session\)", frame), frame
+            if not os.environ.get("NO_COLOR"):
+                assert b"\x1b[92m\x1b[49mReady" in frame, frame
             tty.send(b"\x1b")
             tty.wait("\x1b[?25h")
             tty.send(b"Background work\r")
@@ -934,28 +951,29 @@ def combined_switcher(executable, version):
             tty.send(b"\x13XSECOND FOLDER")
             tty.wait("No matching open buffers")
             tty.send(b"\x01\x04")
-            tty.wait("Second workspace  Running")
+            tty.wait("Second workspace  Running", strip_sgr=True)
             tty.send(b"\t")
             frame = tty.wait("No matching open buffers").rsplit(b"\0", 2)[-2]
             assert "Switch session · current directory".encode() in frame and b"SECOND FOLDER" in frame, frame
             assert [re.sub(SGR, b"", row).rstrip() for row in frame.split(b"\r\n")[-4:-2]] == prompt_rows, frame
             assert b"\x1b[?25h" in frame, frame
             tty.send(b"\t")
-            tty.wait("Second workspace  Running")
+            tty.wait("Second workspace  Running", strip_sgr=True)
             tty.send(b"\x07")
             tty.wait("n more")
             tty.send(b"n")
             frame = tty.wait("Saved workspace").split(b"\0")[-2]
             assert frame.find(b"Open buffers") < frame.find(b"Saved sessions") < frame.find(b"Saved workspace"), frame
             assert frame.count(b"(new session)") == 1 and frame.count(b"Second workspace") == 1, frame
-            lines = re.sub(rb"\x1b\[[0-9;?]*[A-Za-z]", b"", frame).splitlines()
+            lines = re.sub(rb"\x1b\[[0-9;?]*[A-Za-z]", b"", frame).split(b"\r\n")
             saved_heading = next(i for i, line in enumerate(lines) if b"Saved sessions" in line)
             assert not lines[saved_heading - 1].strip(), frame
-            assert b"Second workspace  Running" in frame, frame
-            assert b"Ready \xc2\xb7 unseen" not in frame, frame
+            assert lines[saved_heading + 2].rstrip() == b"  ~/saved folder", frame
+            assert b"Second workspace  Running" in b"\n".join(lines), frame
+            assert b"Ready \xc2\xb7 unseen" not in b"\n".join(lines), frame
 
             (root / "complete-b").touch()
-            tty.wait("Second workspace  Ready · unseen")
+            tty.wait("Second workspace  Ready · unseen", strip_sgr=True)
             tty.send(b"\x13sEcOnD wOrKsPaCe\r")
             tty.wait("Job B completed")
 
@@ -976,7 +994,14 @@ def combined_switcher(executable, version):
             assert load["params"]["sessionId"] == "C" and load["params"]["cwd"] == str(root / SAVED), load
             assert not any(e.get("method") == "session/close" for e in records(root))
             tty.send(b"\x18b")
-            tty.wait("Saved workspace  Ready")
+            tty.wait("Saved workspace  Ready", strip_sgr=True)
+            tty.send(b"\x07")
+            tty.wait("Replayed C")
+            tty.cmd("sessions")
+            frame = tty.wait("Saved workspace").rsplit(b"\0", 2)[-2]
+            assert "Sessions · current directory".encode() in frame, frame
+            assert re.search(rb"\x1b\[1m(?:" + SGR + rb")*Saved workspace", frame), frame
+            assert b"  ~/saved folder" in re.sub(SGR, b"", frame), frame
             tty.close()
         finally:
             tty.cleanup()
@@ -1088,6 +1113,9 @@ def welcome_views(executable, version):
             assert b"F2  Browse sessions" in frame and b"Recent sessions" in frame, frame
             assert frame.find(b"Dated workspace") < frame.find(b"Past session without a date"), frame
             assert b"Compute engine" in frame and b"Local model" in frame, frame
+            lines = re.sub(SGR, b"", frame).split(b"\r\n")
+            heading = next(index for index, line in enumerate(lines) if b"New session" in line)
+            assert not lines[heading - 1].strip(), frame
 
             tty.cmd("new-session ../second folder")
             frame = tty.wait("/second folder").rsplit(b"\0", 2)[-2]
@@ -1320,18 +1348,18 @@ def matrix(executable, version, mode):
 
             tty.send(b"\x18b")
             tty.wait("Saved workspace")
-            first_spinner = (4, len("  First workspace  Running ") + 1, False)
-            second_spinner = (6, len("* Second workspace  Running ") + 1, True)
+            first_spinner = (5, len("First workspace  Running ") + 1, False)
+            second_spinner = (7, len("Second workspace  Running ") + 1, True)
             tty.check_spinner_updates(first_spinner, second_spinner)
 
             set_size(tty.fd, 7, 108)
-            frame = tty.wait("Second workspace  Running")
+            frame = tty.wait("Second workspace  Running", strip_sgr=True)
             assert b"First workspace" not in frame, frame
             assert b"Type a prompt" in frame, frame
             narrow_spinner = (3, second_spinner[1], True)
             tty.check_spinner_updates(narrow_spinner)
             set_size(tty.fd, 7, 70)
-            tty.wait("Second workspace  Running")
+            tty.wait("Second workspace  Running", strip_sgr=True)
             tty.send(b"\x18")
             tty.wait("C-x bindings")
             time.sleep(0.4)

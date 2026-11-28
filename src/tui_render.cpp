@@ -182,7 +182,8 @@ Element Tui::render_attachments(int width) const {
 }
 
 Element Tui::render_prefix_hints(int width, int height, const KeybindingContext& context) const {
-  if (height <= 0 || width < 5) return {};
+  if (height < 3 || width < 7) return {};
+  const int inner_width = width - 2;
   const auto prefix = pending_key_ + ' ';
   std::vector<std::pair<std::string_view, std::string_view>> hints;
   int widest = 0;
@@ -195,16 +196,12 @@ Element Tui::render_prefix_hints(int width, int height, const KeybindingContext&
   }
   if (hints.empty()) return {};
 
-  const int cell_width = std::min(widest + 2, width);
-  const int columns = width / cell_width;
-  const bool show_title = height > 1;
-  const int count = std::min(static_cast<int>(hints.size()), (height - show_title) * columns);
+  const int cell_width = std::min(widest + 2, inner_width);
+  const int columns = inner_width / cell_width;
+  const int count = std::min(static_cast<int>(hints.size()), (height - 2) * columns);
+  auto title = pending_key_ + " bindings";
+  if (count < static_cast<int>(hints.size())) title += std::format(" · {} more", hints.size() - count);
   Elements rows;
-  if (show_title) {
-    auto title = pending_key_ + " bindings";
-    if (count < static_cast<int>(hints.size())) title += std::format(" · {} more", hints.size() - count);
-    rows.push_back(text(fit_head(std::move(title), width)) | style(StyleRole::HintLabel));
-  }
   for (int index = 0; index < count;) {
     Elements row;
     for (int column = 0; column < columns && index < count; ++column, ++index) {
@@ -212,12 +209,11 @@ Element Tui::render_prefix_hints(int width, int height, const KeybindingContext&
       auto label = fit_head(std::string(key), cell_width);
       const auto remaining = cell_width - string_width(label);
       auto name = remaining > 2 ? "  " + fit_head(std::string(action), remaining - 2) : std::string{};
-      row.push_back(hbox({text(std::move(label)) | style(StyleRole::HintLabel), text(std::move(name))}) |
-                    size(WIDTH, EQUAL, cell_width));
+      row.push_back(hbox({text(std::move(label)) | bold, text(std::move(name))}) | size(WIDTH, EQUAL, cell_width));
     }
     rows.push_back(hbox(std::move(row)));
   }
-  return clear_under(vbox(std::move(rows)) | style(StyleRole::PrefixHints));
+  return clear_under(window(text(fit_head(" " + title + " ", inner_width)) | bold, vbox(std::move(rows))));
 }
 
 Element Tui::render() {
@@ -404,14 +400,14 @@ std::string Tui::view_hint(bool palette) {
       auto hint = std::string("Tab scope");
       if (more && !search_key.empty()) hint += " · " + search_key + " more";
       hint += keybindings_.contains("C-g") ? " · Esc/C-g clear" : " · Esc clear";
-      hint += " · ↑/↓ select · Enter open · e edit roots";
+      hint += " · Enter open · Shift-Enter edit roots · ↑/↓ select";
       if (can_delete && !delete_key.empty()) hint += " · " + delete_key + " remove";
       return hint;
     }
-    auto hint = std::string("Tab scope · e edit roots");
+    auto hint = std::string("Tab scope");
     if (!search_key.empty()) hint += " · " + search_key + " search";
     if (more) hint += " · n more";
-    hint += " · ↑/↓ select · Enter open";
+    hint += " · Enter open · Shift-Enter/e edit roots · ↑/↓ select";
     if (can_delete) hint += " · d remove";
     return hint + " · Esc close";
   }

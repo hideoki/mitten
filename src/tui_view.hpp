@@ -13,16 +13,16 @@
 namespace mitten::tui {
 
 struct Row {
-  struct ActionLabel {
-    std::size_t offset = 0;
-    std::size_t length = 0;
+  struct StyledSpan {
+    std::size_t offset;
+    std::size_t length;
+    StyleRole role;
   };
 
   std::string text;
   StyleRole role = StyleRole::Plain;
   bool emphasized = false;
-  ActionLabel action_label{};
-  std::optional<std::size_t> status_offset{};
+  std::vector<StyledSpan> spans{};
   std::size_t source_offset = 0;
   std::size_t copy_prefix = 0;
   bool continuation = false;

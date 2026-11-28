@@ -424,6 +424,11 @@ def test_prefix_hints(executable):
             assert time.monotonic() - started >= 0.5
             plain = re.sub(SGR, b"", frame(shown))
             assert b"z  status" in plain and b"b  switch-session" in plain, plain
+            border = [row for row in frame(shown).split(b"\r\n")
+                      if re.search(rb"C-x bindings|z  status|" + "╰".encode(), re.sub(SGR, b"", row))]
+            assert len(border) == 3 and all(b"\x1b[7m" not in row for row in border), border
+            assert "╭ C-x bindings".encode() in re.sub(SGR, b"", border[0]), border
+            assert "│".encode() in border[1] and "╯".encode() in border[2], border
             assert b"l  links" not in plain and b"d  delete-saved-session" not in plain, plain
             covered = transcript_rows(shown)
             assert covered and covered.items() <= visible.items(), shown
@@ -441,6 +446,7 @@ def test_prefix_hints(executable):
             shown = send(b"\x03", b"C-c bindings")
             plain = re.sub(SGR, b"", frame(shown))
             assert b"h  help" in plain and b"C-c  cancel" not in plain, plain
+            assert "╭ C-c bindings".encode() in plain and "╯".encode() in plain, plain
             completed = send(b"h", b"Local commands (M-x)")
             assert b"C-c bindings" not in frame(completed), completed
             assert "› kept draft".encode() in re.sub(SGR, b"", frame(completed)), completed
@@ -763,6 +769,14 @@ def test_workspace_roots(executable):
         def wait_for_frame(marker):
             return terminal.read_through(b"\0", time.monotonic() + 4, after=marker)
 
+        def show_external(picker):
+            title = b"Saved sessions" if picker == b"\x18b" else b"Sessions"
+            os.write(fd, picker)
+            frame = wait_for_frame(b"external").rsplit(b"\0", 2)[-2]
+            if title not in frame:
+                frame = wait_for_frame(b"external").rsplit(b"\0", 2)[-2]
+            assert title in frame, frame
+
         options = ("--add-dir", "../first", "--add-dir", "../second root", "--add-dir", "../alias", "--add-dir", ".")
         with running_mitten(executable, workspace, agent_args=("--workspace-roots-agent",), options=options) as fd:
             terminal = TerminalOutput(fd)
@@ -804,18 +818,40 @@ def test_workspace_roots(executable):
             assert read("load-external.json")["additionalDirectories"] == []
             wait_for_frame(b"Ready")
 
-        (workspace / "load-external.json").unlink()
+        for picker, select in ((b"\x1bxsessions\r", b""), (b"\x18b", b"\x13external")):
+            (workspace / "load-external.json").unlink()
+            with running_mitten(executable, workspace, agent_args=("--workspace-roots-agent",),
+                                options=("--clear-add-dirs",)) as fd:
+                terminal = TerminalOutput(fd)
+                show_external(picker)
+                os.write(fd, select + b"\r")
+                assert read("load-external.json")["additionalDirectories"] == []
+                output = wait_for_frame(b"Ready")
+                assert b"Review additional workspace roots" not in output, output
+
         (workspace / "reported-roots.json").write_text(json.dumps([str(first)]), encoding="utf-8")
+        (workspace / "load-external.json").unlink()
         with running_mitten(executable, workspace, agent_args=("--workspace-roots-agent",),
                             options=("--clear-add-dirs",)) as fd:
             terminal = TerminalOutput(fd)
-            os.write(fd, b"\x18\x06")
-            wait_for_frame(b"external")
-            os.write(fd, b"e")
-            frame = wait_for_frame(b"Additional workspace roots for reopening")
-            assert str(first).encode() in frame, frame[-2500:]
-            os.write(fd, b"\x1b[3~\x0e\r../second root\r\x0e\x0e\r")
-            assert read("load-external.json")["additionalDirectories"] == [str(second)]
+            show_external(b"\x18\x06")
+            os.write(fd, b"\r")
+            assert read("load-external.json")["additionalDirectories"] == [str(first)]
+
+        for picker, select, edit in ((b"\x18\x06", b"", b"\x1b[13;2u"),
+                                     (b"\x18b", b"\x13external", b"\x1b[27;2;13~"),
+                                     (b"\x18\x06", b"", b"e")):
+            (workspace / "load-external.json").unlink()
+            with running_mitten(executable, workspace, agent_args=("--workspace-roots-agent",),
+                                options=("--clear-add-dirs",)) as fd:
+                terminal = TerminalOutput(fd)
+                show_external(picker)
+                os.write(fd, select + edit)
+                frame = wait_for_frame(b"Additional workspace roots for reopening")
+                assert str(first).encode() in frame, frame[-2500:]
+                assert not (workspace / "load-external.json").exists()
+                os.write(fd, b"\x1b[3~\x0e\r../second root\r\x0e\x0e\r")
+                assert read("load-external.json")["additionalDirectories"] == [str(second)]
 
 
 def test_settings(executable, version):

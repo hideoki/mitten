@@ -69,6 +69,11 @@ struct HeadingStatus {
   ToolOutcome outcome = ToolOutcome::Active;
 };
 
+struct ChangeCount {
+  std::size_t added = 0;
+  std::size_t removed = 0;
+};
+
 HeadingStatus section_status(std::string_view status) {
   if (status == "pending") return {"· pending", StyleRole::Secondary};
   if (status == "in_progress" || status == "running") return {"… running", StyleRole::ActivityRunning};
@@ -178,12 +183,12 @@ ToolHeading tool_heading(const ToolCall& tool, bool paired) {
 }
 
 Row section_heading(std::string_view arrow, std::string_view title, HeadingStatus status, int width,
-                    std::string_view verb = {}) {
+                    std::string_view verb = {}, std::optional<ChangeCount> changes = {}) {
   Row heading{.text = std::string(arrow), .role = status.role, .emphasized = true};
   if (width <= 2) return heading;
   heading.text += ' ';
   const auto append_status = [&](std::string_view label) {
-    if (!verb.empty()) heading.status_offset = heading.text.size();
+    if (!verb.empty()) heading.spans.push_back({heading.text.size(), label.size(), StyleRole::ToolStatus});
     heading.text += label;
   };
   const int available = width - 2;
@@ -194,9 +199,20 @@ Row section_heading(std::string_view arrow, std::string_view title, HeadingStatu
     return heading;
   }
   const auto label = fit_head(std::move(status.text), available - min_title_width - 2);
-  const int title_width = available - 2 - string_width(label) - (verb.empty() ? 0 : verb_width + 1);
+  int title_width = available - 2 - string_width(label) - (verb.empty() ? 0 : verb_width + 1);
+  std::string added;
+  std::string removed;
+  if (changes) {
+    added = "+" + std::to_string(changes->added);
+    removed = "-" + std::to_string(changes->removed);
+    const int count_width = static_cast<int>(added.size() + removed.size()) + 3;
+    if (title_width > count_width)
+      title_width -= count_width - 1;
+    else
+      changes.reset();
+  }
   if (!verb.empty()) {
-    heading.action_label = {heading.text.size(), verb.size()};
+    heading.spans.push_back({heading.text.size(), verb.size(), StyleRole::ToolAction});
     heading.text += verb;
     heading.emphasized = false;
   }
@@ -204,7 +220,15 @@ Row section_heading(std::string_view arrow, std::string_view title, HeadingStatu
     if (!verb.empty()) heading.text += ' ';
     heading.text += fit_head(display_text(title, false), title_width);
   }
-  heading.text += "  ";
+  if (changes) {
+    heading.text += '(';
+    heading.spans.push_back({heading.text.size(), added.size(), StyleRole::DiffAdded});
+    heading.text += added + ' ';
+    heading.spans.push_back({heading.text.size(), removed.size(), StyleRole::DiffRemoved});
+    heading.text += removed + ") ";
+  } else {
+    heading.text += "  ";
+  }
   append_status(label);
   return heading;
 }
@@ -219,9 +243,16 @@ Row thought_heading(const acp_v1::ThoughtGroup& group, std::string_view arrow, i
   return {fit_head(std::move(title), width), StyleRole::Thinking, true};
 }
 
-std::string change_count(std::size_t added, std::size_t removed) {
-  return std::format("+{} -{}", added, removed);
+ChangeCount count_diff(const std::vector<DiffLine>& diff) {
+  ChangeCount count;
+  for (const auto& line : diff) {
+    count.added += line.kind == DiffLine::Kind::Added;
+    count.removed += line.kind == DiffLine::Kind::Removed;
+  }
+  return count;
 }
+
+std::string change_count(ChangeCount count) { return std::format("+{} -{}", count.added, count.removed); }
 
 void wrap_diff_line(std::vector<Row>& rows, std::string_view line, std::string prefix, char marker, int width) {
   const auto role = marker == '+'   ? StyleRole::DiffAdded
@@ -256,10 +287,8 @@ void describe_diff(std::vector<Row>& rows, std::string_view path, std::string_vi
     mark_unterminated(after);
     return;
   }
-  const auto added = std::ranges::count(*diff, DiffLine::Kind::Added, &DiffLine::kind);
-  const auto removed = std::ranges::count(*diff, DiffLine::Kind::Removed, &DiffLine::kind);
-  wrap(rows, (path.empty() ? std::string("Changes") : std::string(path)) + "  " + change_count(added, removed), width,
-       StyleRole::Heading);
+  wrap(rows, (path.empty() ? std::string("Changes") : std::string(path)) + "  " + change_count(count_diff(*diff)),
+       width, StyleRole::Heading);
   for (const auto& [kind, line] : *diff) {
     auto text = line;
     if (text.ends_with('\n')) text.remove_suffix(1);
@@ -273,9 +302,9 @@ struct PatchRange {
   unsigned line;
   unsigned remaining;
 
-  std::string take() {
+  unsigned take() {
     --remaining;
-    return std::to_string(line++);
+    return line++;
   }
 };
 
@@ -295,11 +324,10 @@ std::optional<PatchRange> patch_range(std::string_view text, char sign) {
   return PatchRange{line, count};
 }
 
-void describe_patch(std::vector<Row>& rows, std::string_view patch, int width) {
+template <typename Visitor>
+std::optional<ChangeCount> visit_patch(std::string_view patch, Visitor visit) {
   std::optional<PatchRange> before, after;
-  const auto first_row = rows.size();
-  std::size_t added = 0;
-  std::size_t removed = 0;
+  ChangeCount count;
   std::size_t number_width = 1;
   bool complete = true;
   bool has_hunk = false;
@@ -328,12 +356,11 @@ void describe_patch(std::vector<Row>& rows, std::string_view patch, int width) {
       const bool use_before = marker == ' ' || marker == '-';
       const bool use_after = marker == ' ' || marker == '+';
       if ((use_before || use_after) && (!use_before || before->remaining) && (!use_after || after->remaining)) {
-        const auto old_number = use_before ? before->take() : "";
-        const auto new_number = use_after ? after->take() : "";
-        const auto prefix = std::format("{:>{}} {:>{}} ", old_number, number_width, new_number, number_width);
-        wrap_diff_line(rows, line.substr(1), prefix, marker, width);
-        added += marker == '+';
-        removed += marker == '-';
+        const auto old_number = use_before ? before->take() : 0;
+        const auto new_number = use_after ? after->take() : 0;
+        visit(line, old_number, new_number, number_width);
+        count.added += marker == '+';
+        count.removed += marker == '-';
         continue;
       }
       if (!line.starts_with("\\ No newline")) {
@@ -342,13 +369,52 @@ void describe_patch(std::vector<Row>& rows, std::string_view patch, int width) {
         after.reset();
       }
     }
-    wrap(rows, line, width, StyleRole::Secondary);
+    visit(line, 0, 0, 0);
   }
-  if (has_hunk && complete && !unfinished()) {
+  if (has_hunk && complete && !unfinished()) return count;
+  return {};
+}
+
+void describe_patch(std::vector<Row>& rows, std::string_view patch, int width) {
+  const auto first_row = rows.size();
+  const auto count =
+      visit_patch(patch, [&](std::string_view line, unsigned before, unsigned after, std::size_t digits) {
+        if (before || after) {
+          const auto old_number = before ? std::to_string(before) : "";
+          const auto new_number = after ? std::to_string(after) : "";
+          auto prefix = std::format("{:>{}} {:>{}} ", old_number, digits, new_number, digits);
+          wrap_diff_line(rows, line.substr(1), std::move(prefix), line.front(), width);
+        } else {
+          wrap(rows, line, width, StyleRole::Secondary);
+        }
+      });
+  if (count) {
     std::vector<Row> summary;
-    wrap(summary, "Patch  " + change_count(added, removed), width, StyleRole::Heading);
+    wrap(summary, "Patch  " + change_count(*count), width, StyleRole::Heading);
     rows.insert(rows.begin() + first_row, std::make_move_iterator(summary.begin()), std::make_move_iterator(summary.end()));
   }
+}
+
+std::optional<ChangeCount> edit_change_count(const ToolCall& tool) {
+  if (tool.kind != "edit" || tool.status != "completed" || !tool.content) return {};
+  std::optional<ChangeCount> total;
+  for (const auto& item : *tool.content) {
+    if (item.type != "diff") continue;
+    std::optional<ChangeCount> count;
+    if (item.changes) {
+      if (item.patch && item.patch->format == "git_patch") {
+        count = visit_patch(item.patch->text, [](std::string_view, unsigned, unsigned, std::size_t) {});
+      }
+    } else if (item.new_text) {
+      const std::string_view before = item.old_text ? *item.old_text : std::string_view{};
+      if (const auto diff = line_diff(before, *item.new_text)) count = count_diff(*diff);
+    }
+    if (!count) return {};
+    if (!total) total.emplace();
+    total->added += count->added;
+    total->removed += count->removed;
+  }
+  return total;
 }
 
 void describe_file_changes(std::vector<Row>& rows, const acp_v1::ToolContent& diff, int width) {
@@ -1063,7 +1129,9 @@ void Transcript::render_details(std::size_t index, int width, bool expanded, boo
     const auto counterpart = command_counterpart(tool->source);
     const bool paired = counterpart && content_.tool_index({*counterpart, tool->tool_call_id}).has_value();
     const auto label = tool_heading(*tool, paired);
-    rows_.push_back(section_heading(arrow, label.title, tool_heading_status(*tool), width, label.verb));
+    const auto changes = edit_change_count(*tool);
+    const std::string_view title = changes && label.title.empty() ? "Edited" : std::string_view(label.title);
+    rows_.push_back(section_heading(arrow, title, tool_heading_status(*tool), width, label.verb, changes));
     if (expanded) {
       describe_tool(rows_, *tool, inner_width);
       const auto body = heading + 1;
@@ -1089,8 +1157,7 @@ void Transcript::render_details(std::size_t index, int width, bool expanded, boo
   if (heading_indent > 0) {
     auto& row = rows_[heading];
     row.text.insert(0, heading_indent, ' ');
-    if (row.action_label.length > 0) row.action_label.offset += heading_indent;
-    if (row.status_offset) *row.status_offset += heading_indent;
+    for (auto& span : row.spans) span.offset += heading_indent;
   }
   for (auto row = heading + 1; row < rows_.size(); ++row) rows_[row].text.insert(0, indent + heading_indent, ' ');
 }

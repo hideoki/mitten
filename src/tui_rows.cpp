@@ -119,14 +119,14 @@ Element render_rows(const std::vector<Row>& rows, int top, int height, int highl
   for (int index = top; index < static_cast<int>(rows.size()) && index < top + height; ++index) {
     const auto& row = rows[index];
     const bool highlighted = index >= highlight_start && index < highlight_end;
-    const auto row_text = [&](std::size_t begin, std::size_t end, StyleRole role) {
+    const auto row_text = [&](std::size_t begin, std::size_t end, StyleRole role, bool emphasized = false) {
       const auto segment = [&](std::size_t first, std::size_t last, bool matching = false) {
         auto element = text(row.text.substr(first, last - first));
         if (matching) return element | style(StyleRole::SearchMatch);
         if (highlighted && role != StyleRole::ToolAction) return element | style(StyleRole::Selection);
         return element;
       };
-      const auto appearance = style(role, row.emphasized);
+      const auto appearance = style(role, emphasized);
       if (!match || match->row != index || match->offset >= end || match->offset + match->length <= begin) {
         return segment(begin, end) | appearance;
       }
@@ -141,22 +141,18 @@ Element render_rows(const std::vector<Row>& rows, int top, int height, int highl
       }
       lines.push_back(std::move(element));
     };
-    const auto [offset, length] = row.action_label;
-    if (length == 0 && !row.status_offset) {
-      add_line(row_text(0, row.text.size(), row.role));
+    if (row.spans.empty()) {
+      add_line(row_text(0, row.text.size(), row.role, row.emphasized));
       continue;
     }
     Elements parts;
-    if (length > 0) {
-      parts.push_back(row_text(0, offset, row.role));
-      parts.push_back(row_text(offset, offset + length, StyleRole::ToolAction));
+    std::size_t start = 0;
+    for (const auto& [offset, length, role] : row.spans) {
+      if (start < offset) parts.push_back(row_text(start, offset, row.role, row.emphasized));
+      start = offset + length;
+      parts.push_back(row_text(offset, start, role));
     }
-    const auto title_offset = offset + length;
-    const auto status_offset = row.status_offset.value_or(row.text.size());
-    parts.push_back(row_text(title_offset, status_offset, row.role));
-    if (row.status_offset) {
-      parts.push_back(row_text(status_offset, row.text.size(), StyleRole::ToolStatus));
-    }
+    if (start < row.text.size()) parts.push_back(row_text(start, row.text.size(), row.role, row.emphasized));
     add_line(hbox(std::move(parts)));
   }
   if (top + height >= static_cast<int>(rows.size())) {

@@ -11,7 +11,8 @@ import time
 import tty
 
 sys.dont_write_bytecode = True
-from tui_spinner_test import SYNC_BEGIN, SYNC_END, TerminalOutput, get_output, read_output, set_size, wait_for_file
+from tui_spinner_test import (RESET_CURSOR_COLOR, SYNC_BEGIN, SYNC_END, WHITE_CURSOR,
+                              TerminalOutput, get_output, read_output, set_size, wait_for_file)
 
 ENTER_SCREEN = b"\x1b[?1049h"
 LEAVE_SCREEN = b"\x1b[?1049l"
@@ -207,6 +208,8 @@ def test_editor_handoff(executable, mode):
             frozen = terminal.read_through(SYNC_END, time.monotonic() + 4, after=LEAVE_SCREEN)
             before_screen, entering, screen = frozen.partition(ENTER_SCREEN)
             assert entering and before_screen.index(SYNC_BEGIN) < before_screen.index(LEAVE_SCREEN), frozen
+            assert RESET_CURSOR_COLOR in before_screen.partition(LEAVE_SCREEN)[0], frozen
+            assert WHITE_CURSOR not in screen, frozen
             assert b"draft before editing" in screen, frozen
 
             if mode == "editor-tty":
@@ -225,7 +228,7 @@ def test_editor_handoff(executable, mode):
             marker = ("edited draft 世界".encode() if mode in {"editor-screen", "editor-tty"}
                       else b"Prompt editor cancelled." if mode == "editor-interrupt" else b"Prompt editor failed")
             resumed = terminal.read_through(b"\0", time.monotonic() + 5, after=marker)
-            assert ENTER_SCREEN in resumed and LEAVE_SCREEN in resumed, resumed
+            assert ENTER_SCREEN + WHITE_CURSOR in resumed and LEAVE_SCREEN in resumed, resumed
             if mode in {"editor-failure", "editor-interrupt"}:
                 assert b"draft before editing" in resumed and b"discard this partial edit" not in resumed, resumed
 

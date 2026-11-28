@@ -17,6 +17,8 @@ SYNC_BEGIN = b"\x1b[?2026h"
 SYNC_END = b"\x1b[?2026l"
 HIDE_CURSOR = b"\x1b[?25l"
 SHOW_CURSOR = b"\x1b[?25h"
+WHITE_CURSOR = b"\x1b]12;#ffffff\x1b\\"
+RESET_CURSOR_COLOR = b"\x1b]112\x1b\\"
 SGR = rb"\x1b\[[0-9;]+m"
 PROMPT_STYLE = b"\x1b[1m\x1b[96m\x1b[49m"
 MONOCHROME_PROMPT_STYLE = b"\x1b[1m"
@@ -220,6 +222,7 @@ def test(executable, spinner, palette="color"):
             os.execve(executable, command, env)
         try:
             terminal = TerminalOutput(fd)
+            terminal.read_through(WHITE_CURSOR, time.monotonic() + 4, after=b"\x1b[?1049h")
             rows = check_prompt_frame(terminal, b"[layout-probe]", prompt_style)
             if rows[-1] != "Ready":
                 rows = check_prompt_frame(terminal, b"Ready", prompt_style)
@@ -242,7 +245,7 @@ def test(executable, spinner, palette="color"):
             check_prompt_frame(terminal, b"Running", prompt_style, working=True)
             os.write(fd, b"\x18b")
             picker = check_prompt_frame(terminal, b"Open buffers", prompt_style, working=True, cursor=False)
-            assert any("* prompt-test-1  Running " + glyph in row for row in picker for glyph in glyphs), picker
+            assert any(row.startswith("prompt-test-1  Running " + glyph) for row in picker for glyph in glyphs), picker
             assert picker[-3] == "› Type a prompt", picker[-4:]
             os.write(fd, b"\x1b")
             check_prompt_frame(terminal, SHOW_CURSOR, prompt_style, working=True)
@@ -275,7 +278,8 @@ def test(executable, spinner, palette="color"):
                 check_session_timing(fd, terminal, directory, prompt_style, rows[-1])
 
             os.write(fd, b"\x18\x03")
-            terminal.read_through(b"\0", time.monotonic() + 4, after=b"\x1b[?1049l")
+            shutdown = terminal.read_through(b"\0", time.monotonic() + 4, after=b"\x1b[?1049l")
+            assert RESET_CURSOR_COLOR in shutdown.partition(b"\x1b[?1049l")[0], shutdown
         except BaseException:
             os.kill(child, signal.SIGKILL)
             raise

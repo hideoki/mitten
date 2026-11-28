@@ -1,5 +1,5 @@
 # FTXUI 7.0.3 has no frame output hook. Patch the build's copy of App::Draw
-# to synchronize frame output and use a steady block for the visible cursor.
+# to synchronize frame output and use a steady white block for the visible cursor.
 block()
     set(app_source src/ftxui/component/app.cpp)
     get_target_property(component_sources component SOURCES)
@@ -30,6 +30,23 @@ block()
   TerminalSend("\033[?2026l");
   TerminalFlush();]=] app "${app}")
     string(REPLACE "${cursor_shape}" "std::to_string(int(Screen::Cursor::Block))" app "${app}")
+
+    set(enter_alternate_screen [=[    enable({
+        DECMode::kAlternateScreen,
+    });]=])
+    set(emergency_restore [=[        "\x1b[?1049l"  // Switch to normal screen buffer.]=])
+    string(FIND "${app}" "${enter_alternate_screen}" alternate_screen_index)
+    string(FIND "${app}" "${emergency_restore}" emergency_restore_index)
+    if(alternate_screen_index LESS 0 OR emergency_restore_index LESS 0)
+        message(FATAL_ERROR "FTXUI alternate screen setup changed. Review the cursor color patch.")
+    endif()
+    string(REPLACE "${enter_alternate_screen}" [=[    enable({
+        DECMode::kAlternateScreen,
+    });
+    TerminalSend("\033]12;#ffffff\033\\");
+    on_exit_functions.emplace([this] { TerminalSend("\033]112\033\\"); });]=] app "${app}")
+    string(REPLACE "${emergency_restore}" [=[        "\x1b]112\x1b\\"  // Reset cursor color.
+        "\x1b[?1049l"  // Switch to normal screen buffer.]=] app "${app}")
 
     set(patched_app "${ftxui_BINARY_DIR}/mitten_app.cpp")
     file(CONFIGURE OUTPUT "${patched_app}" CONTENT "${app}" @ONLY)

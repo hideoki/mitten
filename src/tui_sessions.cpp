@@ -206,6 +206,7 @@ Tui::DirectoryEditor::DirectoryEditor(acp_v1::SessionInfo entry, bool edit)
       editor(form) {}
 
 void Tui::open_saved(acp_v1::SessionInfo session, bool all, bool edit_roots) {
+  if (!edit_roots && !session.additional_directories) session.additional_directories.emplace();
   if (session.cwd.empty() && all) {
     std::optional<SessionHandle> attached;
     for (const auto& [handle, buffer] : views_) {
@@ -474,7 +475,7 @@ bool Tui::handle_buffers(const ftxui::Event& event) {
     buffer_picker_->selected_handle = choice.handle;
     buffer_picker_->selected_saved = choice.saved ? std::optional{*choice.saved} : std::nullopt;
   }
-  const bool edit_roots = choice.saved && !filter.search && event == Event::Character('e');
+  const bool edit_roots = choice.saved && (is_shift_enter(event) || (!filter.search && event == Event::Character('e')));
   if (event != Event::Return && !edit_roots) return true;
   if (choice.handle) {
     buffer_picker_.reset();
@@ -525,7 +526,7 @@ ftxui::Element Tui::render_buffers(int width) {
   const auto& filter = *catalog_filter_;
   const auto choices = buffer_choices();
   const int selected_choice = selected_buffer_choice(choices);
-  std::vector<Row> rows{{"Open buffers", StyleRole::Heading}};
+  std::vector<Row> rows{{}, {"Open buffers", StyleRole::Heading}};
   std::vector<RowSuffix> spinners;
   int selected = -1;
   int index = 0;
@@ -535,9 +536,10 @@ ftxui::Element Tui::render_buffers(int width) {
     if (index == selected_choice) selected = static_cast<int>(rows.size());
     const auto& snapshot = *view.snapshot;
     const auto& title = snapshot.session_metadata().title;
-    const auto name = snapshot.awaiting_first_prompt() ? std::string("(new session)")
-                      : title && !title->empty()       ? *title
-                                                       : std::string(snapshot.session_id());
+    const auto name = snapshot.awaiting_first_prompt() ? std::string_view("(new session)")
+                      : title && !title->empty()       ? std::string_view(*title)
+                      : snapshot.session_id().empty()  ? std::string_view("(opening session)")
+                                                       : snapshot.session_id();
     const bool question = snapshot.permission() || snapshot.form() || snapshot.url_elicitation() ||
                           snapshot.state() == State::AuthenticationRequired;
     const bool unseen = snapshot.state() == State::Ready && snapshot.completed_turns() > view.seen_turns;
@@ -550,18 +552,23 @@ ftxui::Element Tui::render_buffers(int width) {
     const bool animate = running && !question && !snapshot.agent_stopped() && !snapshot.cancel_timed_out() &&
                          width > label_width + 4;
     const auto name_width = std::max(0, width - label_width - 2 - (animate ? 2 : 0));
-    auto heading = fit_head(display_text((handle == active_handle_ ? "* " : "  ") + name, false), name_width);
-    if (!heading.empty()) heading += "  ";
-    heading += label;
+    Row heading{.text = fit_head(display_text(name, false), name_width), .emphasized = handle == active_handle_};
+    if (!heading.text.empty()) heading.text += "  ";
+    const auto role = question || unseen                  ? StyleRole::Warning
+                      : running                           ? StyleRole::RunningBuffer
+                      : snapshot.state() == State::Ready  ? StyleRole::ReadyBuffer
+                      : snapshot.state() == State::Failed ? StyleRole::Error
+                                                          : StyleRole::PendingBuffer;
+    heading.spans.push_back({heading.text.size(), label.size(), role});
+    heading.text += label;
     if (animate) {
-      heading += ' ';
+      heading.text += ' ';
       spinners.push_back({static_cast<int>(rows.size()), render_spinner({.selected = index == selected_choice})});
     }
-    const auto role = question || unseen ? StyleRole::Warning : running ? StyleRole::RunningBuffer : StyleRole::Plain;
-    rows.push_back({std::move(heading), role});
-    rows.push_back({fit_head(display_text(snapshot.cwd(), false), width), StyleRole::Secondary});
+    rows.push_back(std::move(heading));
+    rows.push_back(session_directory_row(snapshot.cwd(), width));
   }
-  if (rows.size() == 1)
+  if (index == 0)
     rows.push_back({filter.filtering() ? "No matching open buffers" : "No open sessions", StyleRole::Secondary});
   rows.push_back({});
   rows.push_back({"Saved sessions", StyleRole::Heading});
@@ -585,8 +592,7 @@ ftxui::Element Tui::render_buffers(int width) {
       const auto& entry = *choice.saved;
       const auto& title = entry.title && !entry.title->empty() ? *entry.title : entry.session_id;
       rows.push_back({fit_head(display_text(title, false), width)});
-      rows.push_back({fit_tail(display_text(entry.cwd.empty() ? "Directory required" : entry.cwd, false), width),
-                      StyleRole::Secondary});
+      rows.push_back(session_directory_row(entry.cwd, width));
     } else {
       const auto action =
           session_browser_->interaction.question() ? "Answer question to list sessions" : "Sign in to list sessions";

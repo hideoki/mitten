@@ -301,8 +301,10 @@ private:
   bool query_catalog(const std::optional<std::string>& cursor = {});
   void load_more_sessions();
   void run_catalog_binding(std::string_view action);
+  static bool is_shift_enter(const ftxui::Event& event);
   bool handle_catalog_filter(const ftxui::Event& event);
   ftxui::Elements render_catalog_filter(std::string_view heading, int width, int& height) const;
+  static Row session_directory_row(std::string_view cwd, int width, std::string_view timestamp = {});
   void update_session_browser(SessionManager::Publication& publication);
   InteractionView* interaction_view();
   std::vector<const acp_v1::AuthMethod*> catalog_auth_methods() const;

@@ -126,7 +126,10 @@ ftxui::Element Tui::render_session_intro(int width) const {
 
   if (!active_handle_) rows.push_back({"No open sessions", StyleRole::Secondary});
   if (opening) rows.push_back({fit_head(display_text(snapshot.status(), false), width), StyleRole::Secondary});
-  if (welcome && active_handle_ && !opening) rows.push_back({"New session", StyleRole::Heading});
+  if (welcome && active_handle_ && !opening) {
+    rows.push_back({});
+    rows.push_back({"New session", StyleRole::Heading});
+  }
 
   const auto info = [&](std::string_view label, std::string_view value, bool keep_end = false) {
     const int label_width = std::min(20, std::max(0, (width - 2) / 2));

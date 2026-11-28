@@ -71,6 +71,50 @@ TEST(Transcript, NumbersGitPatchLinesFromExplicitHunkRanges) {
   EXPECT_TRUE(std::ranges::contains(text, "   72 + more"));
 }
 
+TEST(Transcript, ShowsColoredLineCountsWhenAnEditCompletes) {
+  using namespace ftxui;
+  Transcript transcript;
+  ToolCall edit{
+      .tool_call_id = "edit",
+      .title = "Edited",
+      .kind = "edit",
+      .status = "in_progress",
+      .content = {{acp_v1::ToolContent{.type = "diff", .old_text = "old\n", .new_text = "new\n"},
+                   acp_v1::ToolContent{.type = "diff",
+                                       .changes = {{acp_v1::FileChange{.operation = "modify", .path = "b.cc"}}},
+                                       .patch = acp_v1::ToolPatch{"git_patch",
+                                                                  "--- a/b.cc\n+++ b/b.cc\n"
+                                                                  "@@ -1,2 +1,3 @@\n"
+                                                                  "-a\n-b\n+c\n+d\n+e\n"}}}}};
+  transcript.add(edit);
+  EXPECT_EQ(draw(transcript, 36, 1).find("(+"), std::string::npos);
+
+  edit.status = "completed";
+  transcript.add(std::move(edit));
+  const auto previous_palette = Terminal::ColorSupport();
+  Terminal::SetColorSupport(Terminal::Palette16);
+  const auto screen = screen_for(transcript, 36, 1);
+  const auto heading = screen_text(screen);
+  EXPECT_TRUE(heading.starts_with("▸ Edit Edited(+4 -3) ✓ completed")) << heading;
+  EXPECT_EQ(screen.CellAt(14, 0).foreground_color, Color(Color::GreenLight));
+  EXPECT_EQ(screen.CellAt(17, 0).foreground_color, Color(Color::RedLight));
+  Terminal::SetColorSupport(previous_palette);
+  EXPECT_EQ(draw(transcript, 15, 1).find("(+"), std::string::npos);
+}
+
+TEST(Transcript, OmitsLineCountsForIncompletePatches) {
+  Transcript transcript;
+  transcript.add(ToolCall{
+      .tool_call_id = "edit",
+      .title = "Edited",
+      .kind = "edit",
+      .status = "completed",
+      .content = {{acp_v1::ToolContent{.type = "diff",
+                                       .changes = {{acp_v1::FileChange{.path = "a.cc"}}},
+                                       .patch = acp_v1::ToolPatch{"git_patch", "@@ -1,2 +1,3 @@\n-old\n+new\n"}}}}});
+  EXPECT_TRUE(draw(transcript, 50, 1).starts_with("▸ Edit Edited  ✓ completed"));
+}
+
 TEST(Transcript, StreamingReplyMatchesACompleteReplyAcrossWrapBoundaries) {
   for (const int width : {1, 2, 3, 4, 8, 80}) {
     SCOPED_TRACE(width);

@@ -39,6 +39,7 @@ Appearance resolve(StyleRole role, bool extended_palette) {
     case StyleRole::DiffRemoved:
       return {.foreground = Color::RedLight};
     case StyleRole::ActivitySucceeded:
+    case StyleRole::ReadyBuffer:
     case StyleRole::DiffAdded:
       return {.foreground = Color::GreenLight};
     case StyleRole::ActivitySummarySucceeded:
@@ -52,6 +53,7 @@ Appearance resolve(StyleRole role, bool extended_palette) {
     case StyleRole::SettingsAgent:
       return {.foreground = Color::Cyan};
     case StyleRole::SettingsModel:
+    case StyleRole::PendingBuffer:
       return {.foreground = Color::BlueLight};
     case StyleRole::SettingsSpeed:
       return {.foreground = Color::Yellow};
@@ -59,14 +61,10 @@ Appearance resolve(StyleRole role, bool extended_palette) {
       return {.foreground = Color::Magenta};
     case StyleRole::ToolAction:
     case StyleRole::EchoStatus:
-    case StyleRole::HintLabel:
     case StyleRole::PromptActivity:
       return {.bold = true};
     case StyleRole::Selection:
     case StyleRole::SearchMatch:
-      return {.inverted = true};
-    case StyleRole::PrefixHints:
-      if (extended_palette) return {.foreground = Color::Grey11, .background = Color::Grey93};
       return {.inverted = true};
   }
   std::unreachable();
