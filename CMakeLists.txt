@@ -75,6 +75,7 @@ add_library(mitten_core STATIC
     src/acp_v1_updates.cpp
     src/acp_v2.cpp
     src/acp_v2_tools.cpp
+    src/activity_tracker.cpp
     src/agent_config.cpp
     src/agent_connection.cpp
     src/clipboard.cpp

@@ -494,10 +494,15 @@ TEST_F(AcpV2, RebuildsCancellationCandidatesFromReplayAndLiveUpdates) {
   const ActivityId child{ActivityKind::Subagent, "child"};
   update(R"({"sessionUpdate":"tool_call_update","toolCallId":"old","capabilities":{"cancel":{}}})");
   ASSERT_TRUE(snapshot().can_cancel_activity(old));
+  update(R"({"sessionUpdate":"terminal_update","terminalId":"terminal","capabilities":{"cancel":{}}})");
+  ASSERT_TRUE(client.cancel_activity(terminal));
+  EXPECT_TRUE(client.has_pending_work());
   ASSERT_TRUE(client.load_session({"past", "/old", {}, {}}));
   EXPECT_FALSE(snapshot().can_cancel_activity(old));
   error_reply(-32002, "Missing session");
   EXPECT_TRUE(snapshot().can_cancel_activity(old));
+  EXPECT_FALSE(snapshot().can_cancel_activity(terminal));
+  EXPECT_TRUE(client.has_pending_work());
 
   ASSERT_TRUE(client.load_session({"past", "/old", {}, {}}));
   update(R"({"sessionUpdate":"tool_call_update","toolCallId":"tool","status":"completed","capabilities":{"cancel":{}}})",
@@ -510,6 +515,7 @@ TEST_F(AcpV2, RebuildsCancellationCandidatesFromReplayAndLiveUpdates) {
   update(R"({"sessionUpdate":"replay_complete"})", "past");
   update(R"({"sessionUpdate":"state_update","state":"idle"})", "past");
   reply("{}");
+  EXPECT_FALSE(client.has_pending_work());
   EXPECT_FALSE(snapshot().can_cancel_activity(old));
   EXPECT_FALSE(snapshot().can_cancel_activity(tool));
   EXPECT_TRUE(snapshot().can_cancel_activity(live));

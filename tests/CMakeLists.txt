@@ -2,6 +2,7 @@ add_executable(mitten_tests
     acp_v1_test.cpp
     acp_v1_turn_test.cpp
     acp_v2_test.cpp
+    activity_tracker_test.cpp
     agent_config_test.cpp
     event_trace_test.cpp
     json_rpc_test.cpp

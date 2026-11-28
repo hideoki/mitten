@@ -8,6 +8,7 @@
 #include <span>
 #include <vector>
 
+#include "activity_tracker.hpp"
 #include "agent_connection.hpp"
 #include "elicitation.hpp"
 #include "json_rpc.hpp"
@@ -301,22 +302,9 @@ private:
   bool v2_waiting_for_work_ = false;
   bool v2_cancelling_ = false;
   std::string v2_stop_reason_;
-  struct Activity {
-    enum class Escape { Text, Initial, Intermediate, Csi, String, StringEnd };
-    ToolCall tool;
-    bool cancellable = false;
-    Escape escape = Escape::Text;
-
-    std::string terminal_text(std::string_view bytes);
-  };
-  Activity& activity(const ActivityId& id);
-  void update_activity_cancel_candidates(const ActivityId& id, const Activity& item);
   bool activity_cancellation_available() const;
-  std::map<ActivityId, Activity> activities_;
-  // Session state and pending cancel requests also affect which candidates can be stopped.
-  std::set<ActivityId> activity_cancel_candidates_;
+  ActivityTracker activities_;
   std::optional<std::vector<ActivityId>> background_;
-  std::map<rpc::Id, ActivityId> cancelling_activities_;
   std::optional<std::string> deleting_session_;
   std::optional<std::string> deleted_session_;
   State state_ = State::Starting;

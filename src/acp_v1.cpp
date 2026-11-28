@@ -296,7 +296,7 @@ std::string_view Session::attached_id() const {
 
 bool Session::has_pending_work() const {
   if (!permissions_.empty() || !elicitations_.empty() || !v2_prompts_.empty() || v1_prompt_ ||
-      !initial_settings_.empty() || (background_ && !background_->empty()) || !cancelling_activities_.empty())
+      !initial_settings_.empty() || (background_ && !background_->empty()) || activities_.has_pending_cancellations())
     return true;
   return state_ != State::Ready && state_ != State::Closed && state_ != State::Failed &&
          state_ != State::AuthenticationRequired;
@@ -630,9 +630,7 @@ void Session::clear_session_data(bool preserve_turn_timing) {
   v2_prompts_.clear();
   v1_prompt_.reset();
   activities_.clear();
-  activity_cancel_candidates_.clear();
   background_.reset();
-  cancelling_activities_.clear();
 }
 
 bool Session::cancel_open_interactions() {
@@ -1076,7 +1074,7 @@ void Session::disconnected(std::string reason, std::optional<rpc::Id> keep_reque
   for (auto& [id, prompt] : v2_prompts_) mark_uncertain(std::move(prompt.submission));
   v2_prompts_.clear();
   background_.reset();
-  cancelling_activities_.clear();
+  activities_.clear_pending_cancellations();
   state_ = State::Failed;
   status_ = "Disconnected";
   pending_.reset();
