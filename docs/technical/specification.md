@@ -1,6 +1,8 @@
 # Mitten technical specification
 
-This specification describes the current behavior of the Mitten client.
+This specification owns the current externally observable behavior of the
+Mitten client, capability requirements, and numeric limits. It does not
+specify component internals or implementation plans.
 Agent-controlled features depend on the negotiated ACP version and the
 agent's capabilities. See the [architecture](architecture.md) for component
 ownership and concurrency, and the [usage guide](../user/usage.md) for
@@ -105,7 +107,7 @@ the saved settings.
 [Request deadlines](../../src/agent_connection.hpp) ·
 [Replay limits](../../src/acp_v1.cpp) ·
 [Transport](../../src/stdio_transport.hpp) ·
-[Transcript measurements](transcript-benchmark.md)
+[Transcript measurements](../benchmarks/transcript-benchmark.md)
 
 ## Prompts, views, and local data
 
@@ -125,23 +127,8 @@ output beyond the inline preview. The link picker dispatches HTTP(S) URLs,
 directories, and local files to the configured opener or pager. Transcript
 text can be copied through the configured clipboard command.
 
-The prompt header shows the buffer's directory, Git branch, and reported
-context usage. The prompt marker occupies the first visible input row and
-continuation text uses the same indentation. The active buffer's draft stays
-visible below pickers and dialogs when the terminal has room, while those
-views handle input. The settings and echo lines stay at the bottom as the
-draft grows. The settings line uses the selected preset or agent name and
-resolves setting labels from the reported categories and current choices.
-Available width determines which optional fields fit.
-The echo line keeps the duration of the last measured turn for the buffer.
-
-Ordinary reply text and tool action labels use the terminal's default
-foreground. The settings and echo lines use the terminal's default foreground
-and background. User messages and pinned prompt previews use paired foreground
-and background colors with 256 colors or more, and the terminal defaults with
-a smaller palette. Prefix hints appear in a bordered overlay. Selection and
-search matches use reverse video. A nonempty `NO_COLOR` disables palette colors
-while preserving emphasis, selection, and animation.
+See [TUI presentation rules](tui.md#presentation-rules) for prompt layout,
+timing, terminal colors, and view behavior.
 
 The agent manages saved sessions. Local persistent prompt recall stores
 sent prompt text by default. A worker accesses the owner-only archive.
@@ -153,5 +140,5 @@ trace exports carry local IDs, counts, and categories and omit raw ACP content.
 
 [Prompts and attachments](../user/usage.md#write-and-send-prompts) ·
 [Prompt history settings](../user/configuration.md#prompt-history) ·
-[Protocol log schema](architecture.md#protocol-log) ·
+[Protocol log schema](diagnostics.md#protocol-log) ·
 [Using protocol logs](../user/usage.md#check-the-build-and-protocol-log)

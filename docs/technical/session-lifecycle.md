@@ -6,6 +6,19 @@
 
 ## Buffers and connections
 
+This reference owns session identities, lifecycle transitions, routing,
+open transactions, and recovery. The protocol-specific details for v2
+are in [ACP v2 preview](acp-v2.md).
+
+An **agent identity** is the preset name or the original explicit argument
+vector. A **connection generation** identifies one child lifetime within
+the Mitten process. A **remote session ID** identifies an agent conversation.
+A **local handle** identifies the local buffer across connection replacement.
+A command target pairs its handle with the current generation. The manager's
+buffer record owns a Session and shares its connection record; the TUI owns
+the corresponding view. A catalog-only connection need not attach a
+conversation.
+
 A buffer has a stable local handle and a working directory. Attaching or
 reopening it binds the handle to a remote session ID on a specific connection
 generation. A replacement child receives a new generation, even when it
@@ -58,7 +71,7 @@ enumeration.
 | `ReviewingRoots` | The opening buffer is looking up or waiting for confirmation of a saved session's workspace roots. |
 | `CreatingSession` | Starts with `session/new`. A valid reply establishes the remote ID and enters `Ready`. Creation failure follows the open failure rules below. |
 | `LoadingSession` | Starts with `session/load` or `session/resume`. The buffer adopts the session only after a valid reply and the replay required by the negotiated protocol. Load failure follows the open failure rules below. |
-| `Ready` | An attached session can accept prompts and idle commands. A prompt enters `Running`. Close, delete, settings, and sign-out each have their own state. |
+| `Ready` | An attached session is in its ready lifecycle state. This alone does not establish whether an operation is allowed. A prompt can enter `Running`. Close, delete, settings, and sign-out each have their own state. |
 | `Running` | A v1 prompt is outstanding, or v2 work or a submission is outstanding. Follow-up prompts are possible on v2. A turn finishes under the rules below. A cancel request can enter `Cancelling`. |
 | `Cancelling` | Mitten sends `session/cancel` to request an end to foreground work. The session settles when the v1 reply arrives or v2 foreground state and pending submissions settle. The cancellation timer can flag an unresponsive agent while the session is still cancelling. |
 | `AuthenticationRequired` | A supported v1 operation reports that sign-in is required. An affected open retains its target and reservation. Agent sign-in enters `Authenticating`. A successful terminal sign-in starts a replacement child. |
@@ -69,6 +82,32 @@ enumeration.
 | `DeletingSession` | The catalog asked a capable agent to delete saved history. The result returns to the prior idle state and updates the catalog on success or an already-absent session. Deleting the context's own remote session clears its binding. |
 | `Closed` | There is no attached remote session in this context. A catalog-only child uses this state after initialization and can still list sessions when supported. |
 | `Failed` | Setup cannot settle successfully, or the transport or protocol connection failed. Depending on the retained target and available capabilities, the user can reopen the saved session, restart the child, or start a new session. |
+
+### Operation eligibility
+
+Do not use `State::Ready` as a general idle or permission check. A ready
+session can still have pending interactions or reported background work.
+These predicates and connection-level guards have different purposes.
+
+| Concept | Meaning |
+| --- | --- |
+| `Session::State` | Local lifecycle state; not the complete operational state. |
+| V2 foreground state and pending insertions | Agent-reported work and client-tracked submissions determine turn progress. See [v2 prompt delivery](acp-v2.md#deliver-a-prompt-and-follow-foreground-work). |
+| `Session::can_submit()` | Requires no pending initial settings and Ready, or Running/Cancelling in v2. It does not by itself check every UI or connection constraint. |
+| `Session::can_cancel()` | Allows cancellation of a running turn and, in v2, further cancellation when new work or uncancelled submissions remain while cancelling. |
+| `Session::has_pending_work()` | Checks pending permissions, elicitations, submissions, initial settings, reported background work, activity cancellations, and lifecycle state. It is not a complete connection-wide predicate. |
+| Stopped child | Tracked separately from the session state; snapshots suppress operations such as submit and cancel while stopped. |
+| Connection transition and open reservation | Manager-level guards protect terminal sign-in, logout, and open operations. Disruptive operations check affected buffers, not just the invoking session. |
+
+Use the named manager operations and their guards rather than reproducing
+these checks in the TUI. The rendered snapshot is a view of state, not
+authorization to bypass checks on the executor.
+
+[Session predicates](../../src/acp_v1.cpp) ·
+[Turn predicates](../../src/acp_v1_turn.cpp) ·
+[Snapshot](../../src/session_manager.cpp) ·
+[Manager guards](../../src/session_manager.hpp) ·
+[Connection-wide work checks](../../src/session_manager_lifecycle.cpp)
 
 In ACP v1, the prompt RPC reply settles the turn, including a cancellation
 or a prompt error. In ACP v2, the prompt reply acknowledges insertion and
@@ -122,6 +161,76 @@ is still waiting. The two answers retain their own request IDs.
 [Interaction validation](../../src/session_manager_lifecycle.cpp),
 [Catalog view](../../src/tui_catalog.cpp).
 
+## Prompt and interaction flow
+
+```mermaid
+sequenceDiagram
+    participant U as TUI
+    participant M as Manager and Session
+    participant A as Agent over stdio
+
+    U->>M: Submit draft with buffer target
+    M->>A: session/prompt
+    M-->>U: Local acceptance
+    loop Streaming
+        A-->>M: Session updates
+        M-->>U: Publish state and events
+    end
+    opt Agent needs user input
+        A->>M: Permission request or elicitation
+        M-->>U: Publish pending interaction
+        U->>M: Answer with target and sequence
+        M-->>A: Reply on inbound RPC ID
+    end
+    A-->>M: V1 result or V2 foreground update
+    M-->>U: Publish resulting turn state
+```
+
+The diagram shows one ordering. V2 insertion acknowledgements and
+session updates can interleave. The TUI clears a draft after local
+acceptance, and the session retains the submitted content while delivery
+is unsettled. Permissions and elicitations can arrive during setup as
+well as a turn. Request-scoped elicitations can also belong to catalog
+operations. The session validates request scope and form values. The
+TUI obtains consent before launching a browser, and a detached waiter
+reaps the launcher without holding the terminal. The manager routes
+withdrawals by inbound request ID and URL completions by the accepted
+elicitation ID.
+[Prompt and interaction state](../../src/acp_v1_turn.cpp),
+[URL review](../../src/tui_form.cpp), [Catalog interactions](../../src/tui_catalog.cpp).
+
+## Interaction safety
+
+These are requirements for changes to agent-initiated permissions and
+questions. They apply across protocol versions; known implementation gaps
+are tracked separately.
+
+- Preserve inbound request identity and scope through routing, display,
+  selection, response, withdrawal, and disconnect. Validate the local
+  handle, connection generation, and interaction sequence on the executor.
+- Require an explicit choice for approval. Never apply an input intended
+  for a withdrawn or replaced interaction to a new request.
+- A confirmation must correspond to the request and choice presented to
+  the user; preserve enough context for an informed decision. Reject or
+  cancel malformed approval subjects rather than approving stale data.
+- Keep the original interaction pending until its response is accepted
+  by the transport or the connection is consistently failed. Never
+  silently reuse or retry an old approval on another generation.
+
+Currently v2 has a rendered-request and highlighted-choice guard; v1 does
+not enforce the same guard. The requirements above describe the intended
+invariants, not guarantees for all current code paths. See the known gaps
+in [#45](https://github.com/hideoki/mitten/issues/45) (subject validation),
+[#46](https://github.com/hideoki/mitten/issues/46) (send failure),
+[#47](https://github.com/hideoki/mitten/issues/47) (v1 input guard),
+[#48](https://github.com/hideoki/mitten/issues/48) (long options), and
+[#49](https://github.com/hideoki/mitten/issues/49) (display escaping).
+
+For exact v2 permission wire behavior see
+[ACP v2 permissions](acp-v2.md#review-permission-requests).
+[TUI input](../../src/tui_input.cpp) · [TUI permission rendering](../../src/tui_render.cpp) ·
+[Interaction response routing](../../src/session_manager_lifecycle.cpp)
+
 ## Open and restore a buffer
 
 Additional workspace roots belong to the individual session. The manager
@@ -139,13 +248,12 @@ initialization and remains reserved through authentication and replay.
 A duplicate catalog open can select the existing handle. Restart and manual
 reopen check for a competing reservation before they change connections.
 Saved identity checks use the agent identity, remote ID, and directory where
-needed. Agent identity is the preset name or the original explicit argument
-vector.
+needed.
 
 Each connection has one active open handshake. Sessions already attached
 keep receiving their messages while a new open waits. The opening session
-stages early updates, with limits of 65,536 updates and 64 MiB of session IDs
-and payloads. A load accepts staged updates only for the requested ID.
+stages early updates within the [replay limits](specification.md#timeouts-and-resource-limits).
+A load accepts staged updates only for the requested ID.
 For a new session, the successful reply establishes which staged updates
 belong to it.
 
@@ -194,8 +302,11 @@ current.
 The saved catalog prefers the invoking connection. It can reuse another
 live connection for the same agent or start a temporary catalog-only child.
 The picker tracks the current query, directory filter, and opaque cursor.
-Dismissing it cancels its query and reaps a temporary child. A pending list
-operation has its own state, so a conversation can continue independently.
+Dismissing it abandons its pending query locally, forgets the outbound RPC,
+and cancels associated elicitations. A late list response is ignored; this
+is not a remote cancellation of the list operation. A temporary catalog-only
+child is reaped. A pending list operation has its own state, so a conversation
+can continue independently.
 
 Closing requires the buffer to have no pending work. The TUI confirms
 discarding a draft or attachments and locks edits during a remote close.
@@ -231,16 +342,13 @@ background work. Independent children can keep working.
 
 ### Recover from an unresponsive connection
 
-Initialization and other control requests have a 30-second deadline.
-Session creation, load, resume, and agent authentication have a two-minute
-deadline. An expired `session/list` fails that query and keeps the
-connection. Other control timeouts disconnect the affected connection
-because the remote state is uncertain. The executor checks for queued
-responses before expiring requests.
+See the [timeout table](specification.md#timeouts-and-resource-limits) for
+deadline values. Catalog list expiry is query-local; other control timeouts
+disconnect the affected connection because the remote state is uncertain.
+The executor checks for queued responses before expiring requests.
 
-A normal prompt has no deadline. If cancellation has not settled after
-10 seconds, Mitten shows a recovery hint and continues accepting a late
-completion. A stopped child is reported separately from a disconnect.
+Cancellation timeout is a recovery hint, not a terminal outcome; a late
+completion remains valid. A stopped child is reported separately from a disconnect.
 Mitten pauses its control deadlines until the child continues and clears
 any active cancellation timer. On continue, it starts a new timer if the
 session is still cancelling and Mitten has yet to report a stall.

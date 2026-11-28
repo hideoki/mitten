@@ -303,8 +303,8 @@ follow-ups sent during a turn share its timer.
 `M-x status` shows session details such as the title, last activity, token
 counts, and cumulative cost when the agent supplies them.
 
-Your messages and the blank lines immediately above and below them have a
-dark gray background. If the latest prompt scrolls out of view during a turn,
+Your messages and the blank lines immediately above and below them use a
+contrasting background when the terminal supports the extended palette. If the latest prompt scrolls out of view during a turn,
 the conversation shows up to two lines of it until the prompt returns to view
 or the turn ends.
 Agent checklists show completed steps and the current step. Use `M-x plan`
@@ -354,7 +354,8 @@ In collapsed view, thinking, tool calls, terminals, and context compaction
 appear as headings. Adjacent thinking messages share a heading that previews
 the latest one. Expanded view opens every heading, including new entries.
 Tool and terminal headings show an action label such as `Read`, `Edit`, `Call`,
-or `Run` in bold white text, followed by the command or title and its state.
+or `Run` in bold text using the terminal's default foreground, followed by
+the command or title and its state.
 Commands reported as a tool call and a terminal with the same ID show `Call`
 on both rows. The exit code appears when available.
 The command or title is yellow while running, green on success, and red on
@@ -556,7 +557,8 @@ Mitten appends one JSON object per complete frame. Each record has a UTC
 `timestamp` with six fractional digits, a numeric connection `generation`,
 a `direction` of `send` (to the agent) or `recv` (from the agent), and the
 `message` as a nested JSON value. Malformed frames appear as escaped strings.
-The file can include multiple agent processes and restarts.
+The file can include multiple agent processes and restarts. Generation
+numbers are unique only within one Mitten launch.
 
 ```sh
 jq -c 'select(.direction == "send" and .generation == 1 and .message.method? == "initialize")' acp.jsonl
@@ -573,4 +575,5 @@ connection from starting.
 
 Raw frames can contain prompts, file contents, and credentials. Log files
 grow with traffic. Use a fresh filename per run, or archive and remove the
-log after Mitten exits.
+log after Mitten exits. See [protocol log format](../technical/diagnostics.md#protocol-log)
+for the precise schema.

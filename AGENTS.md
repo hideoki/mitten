@@ -9,20 +9,13 @@
 
 ## Documentation
 
-Start with the [documentation index](docs/README.md). Read the specification
-and architecture before changing application code. Consult the remaining
-technical references as needed.
+Use the [documentation index](docs/README.md) to find the references for the task.
 
-- [Technical specification](docs/technical/specification.md) covers current behavior, capabilities, and limits.
-- [Architecture](docs/technical/architecture.md) covers component ownership, concurrency, and invariants.
-- [Session lifecycle](docs/technical/session-lifecycle.md) details routing, replay, state transitions, and recovery.
-- [ACP v2 preview](docs/technical/acp-v2.md) details negotiation, replay, prompt delivery, and activity updates.
-- [Transcript benchmark](docs/technical/transcript-benchmark.md) records workload, measurements, and their scope.
-
-Keep the user guides and technical references aligned with the implementation.
-Update this list and the index when technical documents change location or
-scope. Treat the archive as historical context. Track outstanding work and
-proposals in [GitHub Issues](https://github.com/hideoki/mitten/issues).
+- Read the [architectural invariants](docs/technical/architecture.md#architectural-invariants) before changing application code.
+- Read relevant sections of the technical references before changing behavior or component boundaries.
+- Keep documentation aligned with implementation. Maintain detailed definitions in the designated reference; link to them elsewhere.
+- Keep current behavior, design requirements, and proposals distinct. Treat benchmarks and archived material as historical evidence.
+- Update the index when document scope or location changes. Track outstanding work in [GitHub Issues](https://github.com/hideoki/mitten/issues).
 
 ## Repository layout
 
@@ -35,8 +28,9 @@ proposals in [GitHub Issues](https://github.com/hideoki/mitten/issues).
     `tui_render.cpp` and `tui_transcript.*` handle terminal views and conversation history.
   - `agent_config.*` reads and validates agent presets.
   - `stdio_transport.*` manages the agent subprocess, message framing, and I/O on a worker thread.
-  - `json_rpc.*` handles JSON-RPC envelopes. `acp_v1.*` manages ACP v1 sessions,
-    `acp_v1_turn.cpp` handles prompts and questions, and `acp_v1_updates.cpp` applies session updates.
+  - `agent_connection.*` manages negotiation and outbound RPC tracking; `json_rpc.*` handles envelopes.
+    `acp_v1.*` implements the shared Session class. `acp_v1_turn.cpp` handles turns and interactions;
+    `acp_v1_updates.cpp`, `acp_v2.cpp`, and `acp_v2_tools.cpp` implement version-specific behavior.
   - `prompt_attachment.*` prepares prompt content blocks. `prompt_snippet.*` finds and expands saved prompts.
     `elicitation.*` parses forms and validates answers.
   - `line_diff.*` compares tool edits for the permission and tool detail views.

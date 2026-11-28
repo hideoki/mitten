@@ -54,10 +54,10 @@ a method type.
 All prompted runs showed the adapter's model and mode categories in the
 session setup reply. Codex also returned reasoning effort, speed, and
 collaboration mode. Claude returned reasoning effort, speed, and model
-configuration. Changing settings remains untested. The matrix also leaves
-images, audio, embedded content, MCP servers, extra directories, permissions,
-elicitation, cancellation, background work, close, delete, and fork
-untested with these real adapters.
+configuration. Changing settings remains untested. The November 26 runs also left images, audio, embedded content, MCP servers,
+extra directories, permissions, elicitation, cancellation, background work,
+close, delete, and fork untested. See the separate permission observations
+below for subsequent checks.
 
 Claude v1 additionally advertises the adapter-specific
 `_meta.claudeCode.promptQueueing` extension. Treat it as adapter metadata.
@@ -76,9 +76,12 @@ opened a session. Its prompt ended with authentication required before it
 sent a permission request. Codex ACP 2.12.1 stopped during initialization
 because its app-server state directory was read-only.
 
-On macOS 15.7.3, Codex ACP 2.9.0 in read-only mode sent a v2
+In a later macOS 15.7.3 check, Codex ACP 2.9.0 in read-only mode sent a v2
 `session/request_permission` with a `tool_call` subject for a write to a
 temporary file. Escape returned `cancelled`, and the file was not created.
+These observations do not establish real-adapter approval or rejection
+coverage. The client revision for these additional checks is not recorded
+in this document; do not attribute them to the November 26 baseline.
 
 ## Repeat the checks
 

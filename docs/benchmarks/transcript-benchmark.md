@@ -5,7 +5,7 @@ views from 432.50 MiB to 285.31 MiB at 512 turns per session across four
 sessions. The views retained the same 92.04 MiB of transcript payload.
 Tracking cancellable activities as updates arrive also kept median snapshot
 construction time near 0.25 µs across the completed-tool history sweep.
-See the [technical specification](specification.md#timeouts-and-resource-limits)
+See the [technical specification](../technical/specification.md#timeouts-and-resource-limits)
 for current client limits.
 
 ## Reproduce the workload

@@ -1,0 +1,125 @@
+# TUI architecture
+
+This reference owns UI responsibilities, view state, input dispatch,
+transcript rendering, terminal behavior, and presentation rules.
+See [architecture](architecture.md#architectural-invariants) for threading
+and ownership constraints, [session lifecycle](session-lifecycle.md#interaction-safety)
+for interaction safety, and the [usage guide](../user/usage.md) and
+[keybindings](../user/keybindings.md) for user-facing operations.
+
+## Components and data flow
+
+- **Commands.** The TUI calls named `SessionManager` operations with a
+  buffer target. The executor checks the target and any in-progress
+  connection transition before invoking the session. It then updates
+  routes and publishes the updated buffer state. Callers receive
+  a single result for dispatch and the requested operation.
+  [Manager API](../../src/session_manager.hpp),
+  [Command completion](../../src/session_manager.cpp).
+- **Publication.** The executor publishes immutable, revisioned
+  `SessionSnapshot` values alongside ordered transcript events and
+  one-shot results. Publications are per buffer. Repaint notifications
+  can coalesce, while unread events accumulate until the UI consumes
+  them. A transcript reset supersedes earlier unread events for that
+  buffer. Catalog and other result slots hold the latest unread value.
+  [Snapshot and publication types](../../src/session_manager.hpp),
+  [Publication store](../../src/session_manager.cpp).
+- **Input.** The event handler applies pending publications before
+  processing a key. It discards a key meant for an interaction that was
+  replaced in the meantime. Context routes keys to the buffer switcher,
+  dialogs, command palette, transcript controls, or text entry.
+  Configurable bindings map keys and chords to actions. The default
+  `C-x` prefix groups buffer, session lifecycle, and view shortcuts.
+  `C-c` groups agent settings and turn cancellation. The delayed prefix
+  overlay uses the same availability checks as dispatch. `C-g` or Escape
+  clears a pending prefix.
+  Activity and timer ticks redraw only the changed rows or cells outside
+  the overlay, with the input cursor preserved.
+  [Dispatch](../../src/tui_input.cpp), [Keybinding loader](../../src/keybindings.cpp),
+  [Default bindings](../user/keybindings.md).
+- **Drafts.** The TUI prompt input holds the active draft and cursor.
+  Buffer switches save them in the outgoing view and restore them from
+  the incoming view. Closing a buffer or applying an editor result
+  resolves the draft by its owning handle.
+  [Buffer selection](../../src/tui_sessions.cpp) ·
+  [Editor results](../../src/tui_commands.cpp)
+- **Rendering and transcript.** The renderer combines the active snapshot
+  with local view state. The session publishes ordered events and the TUI
+  keeps the transcript for each buffer. `TranscriptContent` merges message
+  chunks and updates activities by identity. The TUI transcript owns cached
+  rows, detail expansion, scroll position, search, and link discovery.
+  The agent reply layout reuses stable rows and reflows the tail as Markdown
+  arrives.
+  Inactive views keep consuming their own events. Each session records its
+  monotonic start and end timestamps at prompt dispatch and settlement.
+  The renderer reads those timestamps from the active snapshot and
+  samples elapsed time independently of session publications.
+  [Rendering](../../src/tui_render.cpp), [Prompt area](../../src/tui_prompt.cpp),
+  [Transcript model](../../src/transcript_content.cpp),
+  [Transcript view](../../src/tui_transcript.cpp),
+  [Markdown layout](../../src/tui_markdown.cpp).
+- **Terminal styles.** Transcript rows cache semantic roles alongside text
+  and layout metadata. Row rendering applies those roles and overlays for
+  selection and search matches. The style mapping resolves terminal colors
+  and attributes at draw time, so the same cached rows serve each color
+  depth. The prompt marker, separator activity, session status, prefix hints,
+  and menus also use the shared mapping.
+  [Row rendering](../../src/tui_rows.cpp), [Style mapping](../../src/tui_style.cpp).
+- **External commands.** The TUI unsubscribes and restores terminal I/O
+  before invoking an editor, pager, foreground opener, or reviewed terminal
+  sign-in command in the foreground process group. Prompt editing captures a TUI
+  frame before the handoff and paints it in the alternate screen with
+  ordinary input modes. It batches the screen switch and frame with
+  synchronized output when the terminal supports it. Terminal editors
+  can redraw and change modes. Mitten restores the saved terminal settings
+  when the editor exits and restores the screen on handled job-control and
+  termination signals. It resubscribes and reads accumulated
+  publications when the command returns. The editor and pager use the
+  invoking buffer's directory. An editor result applies only to the
+  originating buffer and edit operation if its draft still matches.
+  [Terminal handoff](../../src/tui.cpp),
+  [Interactive process](../../src/interactive_command.cpp),
+  [Editor](../../src/tui_commands.cpp) and [pager](../../src/tui_links.cpp),
+  [External command settings](../user/configuration.md#external-commands).
+
+## Presentation rules
+
+The prompt header shows the buffer's directory, Git branch, and reported
+context usage. The prompt marker occupies the first visible input row and
+continuation text uses the same indentation. The active buffer's draft stays
+visible below pickers and dialogs when the terminal has room, while those
+views handle input. The settings and echo lines stay at the bottom as the
+draft grows. The settings line uses the selected preset or agent name and
+resolves setting labels from the reported categories and current choices.
+Available width determines which optional fields fit.
+The echo line keeps the duration of the last measured turn for the buffer.
+
+Ordinary reply text and tool action labels use the terminal's default
+foreground. The settings and echo lines use the terminal's default foreground
+and background. User messages and pinned prompt previews use paired foreground
+and background colors with 256 colors or more, and the terminal defaults with
+a smaller palette. Prefix hints appear in a bordered overlay. Selection and
+search matches use reverse video. A nonempty `NO_COLOR` disables palette colors
+while preserving emphasis, selection, and animation.
+
+## Terminal constraints
+
+CMake substitutes patched FTXUI source for synchronized frame output, a
+steady block cursor, and distinct CR and LF input. Upstream source changes
+can break configuration or alter terminal behavior. Keep the workaround
+review in [#43](https://github.com/hideoki/mitten/issues/43) separate from
+the current behavior.
+
+[Frame output patch](../../cmake/FtxuiSynchronizedOutput.cmake) ·
+[Input parser patch](../../cmake/FtxuiDistinctReturn.cmake)
+
+## Verification
+
+Use component tests for semantic roles, layout, transcript behavior, and
+search. Use PTY tests for key dispatch, asynchronous interaction replacement,
+focus, terminal bytes, and handoff behavior. See
+[test strategy](test-strategy.md#test-responsibilities).
+
+[Keybinding PTY tests](../../tests/tui_keybindings_test.py) ·
+[Transcript tests](../../tests/tui_transcript_test.cpp) ·
+[External-terminal PTY tests](../../tests/tui_external_terminal_test.py)

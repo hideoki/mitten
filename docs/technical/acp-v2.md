@@ -8,7 +8,9 @@ Both versions use the same stdio transport, session manager, and terminal
 interface. Each connection selects its protocol before opening a session.
 
 The initial v2 implementation used `schema-v2.0.0-beta.3` as its wire
-reference. The sections below describe Mitten's implementation.
+reference. This reference owns version-specific negotiation and wire behavior. Shared
+session routing, operation eligibility, and interaction invariants are in
+[session lifecycle](session-lifecycle.md).
 [Draft schema release](https://github.com/agentclientprotocol/agent-client-protocol/releases/tag/schema-v2.0.0-beta.3),
 [ACP v2 migration guide](https://agentclientprotocol.com/protocol/v2/migration).
 
@@ -163,9 +165,11 @@ its highlighted rows have appeared in the viewport. If the pane is too
 small, enlarge the terminal to review the request and confirm a choice.
 Choosing any option returns `selected`
 with that option's ID, including for rejection. Dismissing the view and
-declining an unknown subject return `cancelled`. Malformed requests,
+declining an unknown subject return `cancelled`. Malformed request envelopes or validated required fields,
 duplicate option IDs, and requests that cannot be mapped to an attached
-buffer or a known resume target receive an error. Child sessions are
+buffer or a known resume target receive an error. Some malformed known
+tool subject patch fields are currently ignored rather than rejected;
+see [#45](https://github.com/hideoki/mitten/issues/45). Child sessions are
 displayed as subagent activities and do not have their own approval view.
 
 Each buffer queues its own permission requests. A request can arrive while
@@ -175,7 +179,8 @@ resume cancels pending requests for that open. `session/cancel` asks the
 agent to stop foreground work. Mitten withdraws the matching permission
 when the agent sends `$/cancel_request`, leaving other foreground and
 background requests pending. A disconnect clears the old requests, and
-the agent can reestablish them on resume.
+the agent can reestablish them on resume. See [interaction safety](session-lifecycle.md#interaction-safety)
+for cross-version requirements and known implementation gaps.
 
 [Pinned beta.3 schema](https://github.com/agentclientprotocol/agent-client-protocol/blob/schema-v2.0.0-beta.3/schema/v2/schema.json) ·
 [Beta.4 schema](https://github.com/agentclientprotocol/agent-client-protocol/blob/schema-v2.0.0-beta.4/schema/v2/schema.json) ·
