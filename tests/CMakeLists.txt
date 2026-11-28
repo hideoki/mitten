@@ -25,6 +25,7 @@ add_executable(mitten_tui_tests
     ../src/tui_markdown.cpp
     ../src/tui_rows.cpp
     ../src/tui_style.cpp
+    ../src/tui_tool_details.cpp
     ../src/tui_transcript.cpp
 )
 target_link_libraries(mitten_tui_tests PRIVATE mitten_core ftxui::dom GTest::gtest_main)

@@ -10,6 +10,7 @@
 
 #include "file_uri.hpp"
 #include "tui_app.hpp"
+#include "tui_tool_details.hpp"
 
 namespace mitten::tui {
 

@@ -120,6 +120,7 @@ add_executable(${PROJECT_NAME}
     src/tui_rows.cpp
     src/tui_sessions.cpp
     src/tui_style.cpp
+    src/tui_tool_details.cpp
     src/tui_transcript.cpp
     src/tui_welcome.cpp
 )

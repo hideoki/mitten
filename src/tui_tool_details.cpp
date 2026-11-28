@@ -1,0 +1,454 @@
+#include "tui_tool_details.hpp"
+
+#include <algorithm>
+#include <charconv>
+#include <format>
+#include <ftxui/screen/string.hpp>
+#include <iterator>
+#include <limits>
+#include <ranges>
+#include <utility>
+
+#include "line_diff.hpp"
+
+namespace mitten::tui::tool_detail {
+
+struct Input {
+  std::optional<std::string> command;
+  std::optional<std::string> cmd;
+};
+
+struct Output {
+  std::optional<int> exit_code;
+  std::optional<int> snake_case_exit_code;
+};
+
+}  // namespace mitten::tui::tool_detail
+
+template <>
+struct glz::meta<mitten::tui::tool_detail::Output> {
+  using T = mitten::tui::tool_detail::Output;
+  static constexpr auto value = object("exitCode", &T::exit_code, "exit_code", &T::snake_case_exit_code);
+};
+
+namespace mitten::tui {
+
+using acp_v1::ActivityKind;
+using acp_v1::ToolCall;
+using ftxui::string_width;
+
+namespace {
+
+struct ChangeCount {
+  std::size_t added = 0;
+  std::size_t removed = 0;
+};
+
+HeadingStatus section_status(std::string_view status) {
+  if (status == "pending") return {"· pending", StyleRole::Secondary};
+  if (status == "in_progress" || status == "running") return {"… running", StyleRole::ActivityRunning};
+  if (status == "completed") return {"✓ completed", StyleRole::ActivitySucceeded, ToolOutcome::Succeeded};
+  if (status == "failed") return {"✗ failed", StyleRole::Error, ToolOutcome::Failed};
+  if (status == "cancelled") return {"× cancelled", StyleRole::Secondary, ToolOutcome::Cancelled};
+  return {display_text(status, false), StyleRole::Secondary};
+}
+
+HeadingStatus exit_status(int code, bool failed = false) {
+  if (failed && code == 0) return {"✗ failed (exit 0)", StyleRole::Error, ToolOutcome::Failed};
+  const bool success = code == 0;
+  return {(success ? "✓ exit " : "✗ exit ") + std::to_string(code),
+          success ? StyleRole::ActivitySucceeded : StyleRole::Error,
+          success ? ToolOutcome::Succeeded : ToolOutcome::Failed};
+}
+
+struct ToolHeading {
+  std::string_view verb;
+  std::string title;
+};
+
+ToolHeading tool_heading(const ToolCall& tool, bool paired) {
+  const std::string_view title = tool.title ? *tool.title : std::string_view{};
+  const auto verb = tool_verb(tool, paired);
+  if (tool.source == ActivityKind::Tool && tool.kind == "execute" && tool.raw_input) {
+    if (const auto input = rpc::read<tool_detail::Input>(tool.raw_input->str)) {
+      if (input->command && !input->command->empty()) return {verb, *input->command};
+      if (input->cmd && !input->cmd->empty()) return {verb, *input->cmd};
+    }
+  }
+  if (title.empty()) {
+    return {verb,
+            verb.empty() ? std::string(activity_label(tool.source)) + " " + tool.tool_call_id : tool.tool_call_id};
+  }
+  if (tool.source != ActivityKind::Tool) return {verb, std::string(title)};
+  constexpr std::string_view READ_FILE_PREFIX = "Read file ";
+  if (verb == "Read" && title.starts_with(READ_FILE_PREFIX)) {
+    return {verb, std::string(title.substr(READ_FILE_PREFIX.size()))};
+  }
+  if (title == verb) return {verb, {}};
+  if (!verb.empty() && title.starts_with(verb) && title[verb.size()] == ' ') {
+    return {verb, std::string(title.substr(verb.size() + 1))};
+  }
+  return {verb, std::string(title)};
+}
+
+Row section_heading(std::string_view arrow, std::string_view title, HeadingStatus status, int width,
+                    std::string_view verb = {}, std::optional<ChangeCount> changes = {}) {
+  Row heading{.text = std::string(arrow), .role = status.role, .emphasized = true};
+  if (width <= 2) return heading;
+  heading.text += ' ';
+  const auto append_status = [&](std::string_view label) {
+    if (!verb.empty()) heading.spans.push_back({heading.text.size(), label.size(), StyleRole::ToolStatus});
+    heading.text += label;
+  };
+  const int available = width - 2;
+  const int verb_width = string_width(verb);
+  const int min_title_width = std::max(2, verb_width);
+  if (available < min_title_width + 3) {
+    append_status(fit_head(std::move(status.text), available));
+    return heading;
+  }
+  const auto label = fit_head(std::move(status.text), available - min_title_width - 2);
+  int title_width = available - 2 - string_width(label) - (verb.empty() ? 0 : verb_width + 1);
+  std::string added;
+  std::string removed;
+  if (changes) {
+    added = "+" + std::to_string(changes->added);
+    removed = "-" + std::to_string(changes->removed);
+    const int count_width = static_cast<int>(added.size() + removed.size()) + 3;
+    if (title_width > count_width)
+      title_width -= count_width - 1;
+    else
+      changes.reset();
+  }
+  if (!verb.empty()) {
+    heading.spans.push_back({heading.text.size(), verb.size(), StyleRole::ToolAction});
+    heading.text += verb;
+    heading.emphasized = false;
+  }
+  if (title_width > 0 && !title.empty()) {
+    if (!verb.empty()) heading.text += ' ';
+    heading.text += fit_head(display_text(title, false), title_width);
+  }
+  if (changes) {
+    heading.text += '(';
+    heading.spans.push_back({heading.text.size(), added.size(), StyleRole::DiffAdded});
+    heading.text += added + ' ';
+    heading.spans.push_back({heading.text.size(), removed.size(), StyleRole::DiffRemoved});
+    heading.text += removed + ") ";
+  } else {
+    heading.text += "  ";
+  }
+  append_status(label);
+  return heading;
+}
+
+ChangeCount count_diff(const std::vector<DiffLine>& diff) {
+  ChangeCount count;
+  for (const auto& line : diff) {
+    count.added += line.kind == DiffLine::Kind::Added;
+    count.removed += line.kind == DiffLine::Kind::Removed;
+  }
+  return count;
+}
+
+std::string change_count(ChangeCount count) { return std::format("+{} -{}", count.added, count.removed); }
+
+void wrap_diff_line(std::vector<Row>& rows, std::string_view line, std::string prefix, char marker, int width) {
+  const auto role = marker == '+'   ? StyleRole::DiffAdded
+                    : marker == '-' ? StyleRole::DiffRemoved
+                                    : StyleRole::Secondary;
+  if (string_width(prefix) + 4 > width) prefix.clear();
+  prefix += marker;
+  if (width > 1) prefix += ' ';
+  if (width == 1) {
+    wrap(rows, prefix, width, role);
+    wrap(rows, line, width, role);
+  } else {
+    wrap(rows, line, width, role, prefix);
+  }
+}
+
+void describe_diff(std::vector<Row>& rows, std::string_view path, std::string_view before, std::string_view after,
+                   int width) {
+  const auto diff = line_diff(before, after);
+  const auto mark_unterminated = [&](std::string_view text) {
+    if (!text.empty() && !text.ends_with('\n')) {
+      wrap(rows, "\\ No newline at end of file", width, StyleRole::Secondary);
+    }
+  };
+  if (!diff) {
+    if (!path.empty()) wrap(rows, path, width, StyleRole::Heading);
+    wrap(rows, "Before", width, StyleRole::Warning, {}, true);
+    wrap(rows, before, width);
+    mark_unterminated(before);
+    wrap(rows, "After", width, StyleRole::Heading);
+    wrap(rows, after, width);
+    mark_unterminated(after);
+    return;
+  }
+  wrap(rows, (path.empty() ? std::string("Changes") : std::string(path)) + "  " + change_count(count_diff(*diff)),
+       width, StyleRole::Heading);
+  for (const auto& [kind, line] : *diff) {
+    auto text = line;
+    if (text.ends_with('\n')) text.remove_suffix(1);
+    const char marker = kind == DiffLine::Kind::Added ? '+' : kind == DiffLine::Kind::Removed ? '-' : ' ';
+    wrap_diff_line(rows, text, {}, marker, width);
+    mark_unterminated(line);
+  }
+}
+
+struct PatchRange {
+  unsigned line;
+  unsigned remaining;
+
+  unsigned take() {
+    --remaining;
+    return line++;
+  }
+};
+
+std::optional<PatchRange> patch_range(std::string_view text, char sign) {
+  if (!text.starts_with(sign)) return {};
+  const auto end = text.data() + text.size();
+  unsigned line = 0;
+  unsigned count = 1;
+  auto [next, error] = std::from_chars(text.data() + 1, end, line);
+  if (error != std::errc{}) return {};
+  if (next != end && *next == ',') {
+    const auto [count_end, count_error] = std::from_chars(next + 1, end, count);
+    if (count_error != std::errc{}) return {};
+    next = count_end;
+  }
+  if (next != end || (line == 0 && count != 0) || count > std::numeric_limits<unsigned>::max() - line) return {};
+  return PatchRange{line, count};
+}
+
+template <typename Visitor>
+std::optional<ChangeCount> visit_patch(std::string_view patch, Visitor visit) {
+  std::optional<PatchRange> before, after;
+  ChangeCount count;
+  std::size_t number_width = 1;
+  bool complete = true;
+  bool has_hunk = false;
+  const auto unfinished = [&] { return (before && before->remaining) || (after && after->remaining); };
+  for (const auto part : patch | std::views::split('\n')) {
+    const std::string_view line(part);
+    if (line.starts_with("@@")) {
+      complete = complete && !unfinished();
+      before.reset();
+      after.reset();
+      if (line.starts_with("@@ -")) {
+        const auto split = line.find(' ', 3);
+        const auto end = line.find(" @@", split);
+        if (split != line.npos && end != line.npos) {
+          before = patch_range(line.substr(3, split - 3), '-');
+          after = patch_range(line.substr(split + 1, end - split - 1), '+');
+        }
+      }
+      has_hunk = true;
+      complete = complete && before.has_value() && after.has_value();
+      if (before && after) {
+        number_width =
+            std::to_string(std::max(before->line + before->remaining, after->line + after->remaining)).size();
+      }
+    } else if (before && after && !line.empty()) {
+      const auto marker = line.front();
+      const bool use_before = marker == ' ' || marker == '-';
+      const bool use_after = marker == ' ' || marker == '+';
+      if ((use_before || use_after) && (!use_before || before->remaining) && (!use_after || after->remaining)) {
+        const auto old_number = use_before ? before->take() : 0;
+        const auto new_number = use_after ? after->take() : 0;
+        visit(line, old_number, new_number, number_width);
+        count.added += marker == '+';
+        count.removed += marker == '-';
+        continue;
+      }
+      if (!line.starts_with("\\ No newline")) {
+        complete = complete && !unfinished();
+        before.reset();
+        after.reset();
+      }
+    }
+    visit(line, 0, 0, 0);
+  }
+  if (has_hunk && complete && !unfinished()) return count;
+  return {};
+}
+
+void describe_patch(std::vector<Row>& rows, std::string_view patch, int width) {
+  const auto first_row = rows.size();
+  const auto count =
+      visit_patch(patch, [&](std::string_view line, unsigned before, unsigned after, std::size_t digits) {
+        if (before || after) {
+          const auto old_number = before ? std::to_string(before) : "";
+          const auto new_number = after ? std::to_string(after) : "";
+          auto prefix = std::format("{:>{}} {:>{}} ", old_number, digits, new_number, digits);
+          wrap_diff_line(rows, line.substr(1), std::move(prefix), line.front(), width);
+        } else {
+          wrap(rows, line, width, StyleRole::Secondary);
+        }
+      });
+  if (count) {
+    std::vector<Row> summary;
+    wrap(summary, "Patch  " + change_count(*count), width, StyleRole::Heading);
+    rows.insert(rows.begin() + first_row, std::make_move_iterator(summary.begin()),
+                std::make_move_iterator(summary.end()));
+  }
+}
+
+std::optional<ChangeCount> edit_change_count(const ToolCall& tool) {
+  if (tool.kind != "edit" || tool.status != "completed" || !tool.content) return {};
+  std::optional<ChangeCount> total;
+  for (const auto& item : *tool.content) {
+    if (item.type != "diff") continue;
+    std::optional<ChangeCount> count;
+    if (item.changes) {
+      if (item.patch && item.patch->format == "git_patch") {
+        count = visit_patch(item.patch->text, [](std::string_view, unsigned, unsigned, std::size_t) {});
+      }
+    } else if (item.new_text) {
+      const std::string_view before = item.old_text ? *item.old_text : std::string_view{};
+      if (const auto diff = line_diff(before, *item.new_text)) count = count_diff(*diff);
+    }
+    if (!count) return {};
+    if (!total) total.emplace();
+    total->added += count->added;
+    total->removed += count->removed;
+  }
+  return total;
+}
+
+void describe_file_changes(std::vector<Row>& rows, const acp_v1::ToolContent& diff, int width) {
+  for (const auto& change : *diff.changes) {
+    auto label = change.operation;
+    if (change.file_type) label += " (" + *change.file_type + ")";
+    if (change.old_path) label += "  " + *change.old_path + " →";
+    wrap(rows, label + "  " + change.path, width, StyleRole::Warning);
+  }
+  if (diff.patch && diff.patch->format == "git_patch") describe_patch(rows, diff.patch->text, width);
+}
+
+}  // namespace
+
+std::string_view activity_label(ActivityKind kind) {
+  switch (kind) {
+    case ActivityKind::Tool:
+      return "Tool";
+    case ActivityKind::Terminal:
+      return "Terminal";
+    case ActivityKind::Subagent:
+      return "Subagent";
+    case ActivityKind::Unknown:
+      return "Activity";
+  }
+  return "Activity";
+}
+
+std::string activity_status(const ToolCall& tool) {
+  if (tool.status) return *tool.status;
+  if (tool.source == ActivityKind::Tool) return "pending";
+  return tool.source == ActivityKind::Terminal ? "running" : "unknown";
+}
+
+std::string_view tool_verb(const ToolCall& tool, bool paired) {
+  const std::string_view title = tool.title ? *tool.title : std::string_view{};
+  if (tool.source == ActivityKind::Terminal) return paired ? "Call" : "Run";
+  if (tool.source != ActivityKind::Tool) return {};
+  if (tool.kind == "execute") return paired ? "Call" : "Run";
+  if (tool.kind == "read") return title == "List" || title.starts_with("List ") ? "List" : "Read";
+  if (tool.kind == "write") return "Write";
+  if (tool.kind == "edit") return "Edit";
+  if (tool.kind == "delete") return "Delete";
+  if (tool.kind == "move") return "Move";
+  if (tool.kind == "search") return "Search";
+  if (tool.kind == "fetch") return "Fetch";
+  if (tool.kind == "think") return "Think";
+  if (tool.kind == "switch_mode") return "Switch";
+  return "Call";
+}
+
+HeadingStatus tool_heading_status(const ToolCall& tool) {
+  const auto status = activity_status(tool);
+  if (tool.source == ActivityKind::Terminal) {
+    // The client represents terminal exit status as "exited (code) signal", with either field optional.
+    const std::string_view value(status);
+    if (const auto close = value.find(')', 8); value.starts_with("exited (") && close != value.npos) {
+      const auto number = value.substr(8, close - 8);
+      int code = 0;
+      const auto [end, error] = std::from_chars(number.data(), number.data() + number.size(), code);
+      if (error == std::errc{} && end == number.data() + number.size()) {
+        const auto suffix = value.substr(close + 1);
+        if (suffix.empty()) return exit_status(code);
+        return {"✗ exit " + std::to_string(code) + display_text(suffix, false), StyleRole::Error, ToolOutcome::Failed};
+      }
+    } else if (value.starts_with("exited ") && !value.starts_with("exited (")) {
+      return {"✗ " + display_text(value.substr(7), false), StyleRole::Error, ToolOutcome::Failed};
+    }
+    if (value == "exited") return {"exited", StyleRole::Secondary, ToolOutcome::Finished};
+  }
+  if (tool.kind == "execute" && tool.raw_output && (status == "completed" || status == "failed")) {
+    if (const auto result = rpc::read<tool_detail::Output>(tool.raw_output->str)) {
+      const auto code = result->exit_code ? result->exit_code : result->snake_case_exit_code;
+      if (code) return exit_status(*code, status == "failed");
+    }
+  }
+  return section_status(status);
+}
+
+Row describe_section_heading(std::string_view arrow, std::string_view title, std::string_view status, int width) {
+  return section_heading(arrow, title, section_status(status), width);
+}
+
+Row describe_tool_heading(const ToolCall& tool, std::string_view arrow, HeadingStatus status, int width, bool paired) {
+  const auto label = tool_heading(tool, paired);
+  const auto changes = edit_change_count(tool);
+  const std::string_view title = changes && label.title.empty() ? "Edited" : std::string_view(label.title);
+  return section_heading(arrow, title, std::move(status), width, label.verb, changes);
+}
+
+void describe_tool(std::vector<Row>& rows, const ToolCall& tool, int width) {
+  if (tool.kind) {
+    wrap(rows, "Kind  " + *tool.kind, width, StyleRole::Secondary);
+  }
+  if (tool.locations) {
+    for (const auto& location : *tool.locations) {
+      const auto suffix = location.line ? ":" + std::to_string(*location.line) : "";
+      wrap(rows, location.path + suffix, width);
+    }
+  }
+  if (tool.raw_input) {
+    wrap(rows, tool.raw_input->str, width);
+  }
+  if (tool.raw_output) {
+    wrap(rows, "Output", width, StyleRole::Secondary, {}, true);
+    const auto text = rpc::read<std::string>(tool.raw_output->str);
+    wrap(rows, text ? *text : tool.raw_output->str, width);
+  }
+  if (tool.terminal_output && !tool.terminal_output->empty()) wrap(rows, *tool.terminal_output, width);
+  if (tool.content) {
+    for (auto next = tool.content->begin(); next != tool.content->end();) {
+      const auto& item = *next++;
+      if (item.path && !(item.type == "diff" && item.new_text && !item.changes)) {
+        wrap(rows, *item.path, width);
+      }
+      if (item.type == "terminal" && item.terminal_id)
+        wrap(rows, "Terminal  " + *item.terminal_id, width, StyleRole::Secondary);
+      if (item.content && item.content->text) {
+        auto text = *item.content->text;
+        while (tool.join_content_text && next != tool.content->end() && next->type == "content" && next->content &&
+               next->content->type == "text" && next->content->text) {
+          text += *next++->content->text;
+        }
+        wrap(rows, text, width);
+      }
+      if (item.type == "diff" && item.changes) {
+        describe_file_changes(rows, item, width);
+      } else if (item.type == "diff" && item.new_text) {
+        const std::string_view before = item.old_text ? *item.old_text : std::string_view{};
+        describe_diff(rows, item.path ? *item.path : std::string_view{}, before, *item.new_text, width);
+      }
+    }
+  }
+}
+
+}  // namespace mitten::tui

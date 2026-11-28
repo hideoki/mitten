@@ -3,6 +3,7 @@ add_executable(mitten_transcript_bench
     ../src/tui_markdown.cpp
     ../src/tui_rows.cpp
     ../src/tui_style.cpp
+    ../src/tui_tool_details.cpp
     ../src/tui_transcript.cpp
 )
 target_link_libraries(mitten_transcript_bench PRIVATE mitten_core ftxui::dom)

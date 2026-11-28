@@ -11,10 +11,6 @@
 
 namespace mitten::tui {
 
-void describe_tool(std::vector<Row>& rows, const acp_v1::ToolCall& tool, int width);
-std::string_view activity_label(acp_v1::ActivityKind kind);
-std::string activity_status(const acp_v1::ToolCall& tool);
-
 struct TranscriptLinks {
   std::vector<MarkdownLink> entries;
   std::size_t reply_start = 0;

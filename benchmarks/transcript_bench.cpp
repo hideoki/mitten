@@ -15,6 +15,7 @@
 #include <stdexcept>
 
 #include "session_manager.hpp"
+#include "tui_tool_details.hpp"
 #include "tui_transcript.hpp"
 
 namespace {

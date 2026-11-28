@@ -8,6 +8,8 @@
 #include <ftxui/screen/string.hpp>
 #include <ftxui/screen/terminal.hpp>
 
+#include "tui_tool_details.hpp"
+
 namespace mitten::tui {
 namespace {
 
