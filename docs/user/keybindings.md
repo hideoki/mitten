@@ -37,9 +37,7 @@ Up and Down or C-p and C-n select suggestions.
 | Search sessions or fetch the next search page | C-s in the switcher or catalog |
 | Remove a highlighted saved session | d, or C-x d while searching |
 | Close a buffer and keep its saved history | C-x k |
-| Open session settings | C-x c |
 | Cycle transcript detail levels in the current buffer | Shift-Tab |
-| Open the agent's model picker | M-p |
 | Browse Markdown links | C-x l |
 | Select a conversation heading | C-x t, then Up or Down |
 | Toggle the selected heading | Enter or Space |
@@ -51,12 +49,28 @@ Up and Down or C-p and C-n select suggestions.
 | Copy the selected transcript text | M-w after dragging in the transcript |
 | Clear the transcript selection | C-g or Escape |
 | Follow new output | M-> or scroll to the end |
-| Cancel the current turn | C-c C-c |
 | Exit and stop the agent processes | C-x C-c or `M-x quit` |
+
+## Agent settings and execution
+
+| Action | Default keys |
+| --- | --- |
+| Open session settings | C-c c |
+| Cycle the agent's session modes | C-c m or `M-x cycle-mode` |
+| Open the agent's model picker | C-c p or M-p |
+| Cancel the current turn | C-c C-c |
+
+`C-x` groups buffer, session lifecycle, and view shortcuts. `C-c` groups
+agent settings and turn cancellation. `M-p` remains a model picker alias.
+
+`C-c m` and `C-c p` use the first setting with the ACP `mode` or
+`model` category, respectively, when the agent is ready. In the model picker,
+Enter applies the choice and opens the settings list. Escape closes the picker.
 
 Pause for half a second after `C-x` or `C-c` to see the available
 second keys and their action names. Complete the sequence or press
-`C-g` or Escape to dismiss the hints. The list uses your configured bindings.
+`C-g` or Escape to clear the prefix. The list reflects your configured
+bindings and the current view.
 
 ## Commands and views
 
@@ -85,10 +99,6 @@ conversation heading. Tab still completes commands. If your terminal sends
 plain Tab for Shift-Tab, bind `cycle-all-details` to another key or run it
 from the command palette.
 
-`M-p` and `M-x cycle-mode` use the first setting with the ACP `model` or
-`mode` category, respectively, when the agent is ready. In the model picker,
-Enter applies the choice and opens the settings list. Escape closes the picker.
-
 ## Custom keybindings
 
 Add a `bindings` map to `keybindings.yml` in the
@@ -103,7 +113,8 @@ bindings:
 ```
 
 Entries add or replace shortcuts. An empty string removes a default
-shortcut. Existing bindings to `config` load as `session-settings`.
+shortcut. Existing bindings to `config` load as `session-settings`. Add
+`"C-x c": session-settings` to keep the previous settings shortcut.
 
 Use a Control or Meta letter such as `C-t` or `M-s`, a function key from
 `F1` to `F12`, or `Shift-Tab`. Separate the two keys of a sequence with one

@@ -174,14 +174,14 @@ retain.
 
 ### Session settings
 
-When the agent is ready, press `C-x c` or run `M-x session-settings` to view
+When the agent is ready, press `C-c c` or run `M-x session-settings` to view
 options such as model, reasoning effort, and mode. Press Enter to open a
 setting, then choose a value and press Enter to apply it. The list stays
 open with the agent's updated choices. Escape goes back one level.
 
-From the prompt, `M-p` opens the model picker and `M-x cycle-mode` cycles
-modes when the agent provides the corresponding settings. You can assign
-`cycle-mode` a shortcut in [Custom keybindings](keybindings.md#custom-keybindings).
+From the prompt, `C-c m` cycles modes and `C-c p` opens the model picker
+when the agent provides the corresponding settings. `M-x cycle-mode` and
+`M-p` are also available. [Agent settings shortcuts](keybindings.md#agent-settings-and-execution)
 
 ## Write and send prompts
 

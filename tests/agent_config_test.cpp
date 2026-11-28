@@ -208,10 +208,13 @@ TEST_F(AgentConfig, UsesDefaultKeybindingsWithoutAFile) {
   EXPECT_EQ(bindings->at("C-x k"), "close-session");
   EXPECT_EQ(bindings->at("C-x l"), "links");
   EXPECT_EQ(bindings->at("C-x t"), "toggle-details");
-  EXPECT_EQ(bindings->at("C-x c"), "session-settings");
+  EXPECT_FALSE(bindings->contains("C-x c"));
   EXPECT_EQ(bindings->at("C-x C-e"), "edit-prompt");
   EXPECT_EQ(bindings->at("C-x C-c"), "quit");
   EXPECT_EQ(bindings->at("C-c C-c"), "cancel");
+  EXPECT_EQ(bindings->at("C-c c"), tui::SESSION_SETTINGS_COMMAND);
+  EXPECT_EQ(bindings->at("C-c m"), tui::CYCLE_MODE_COMMAND);
+  EXPECT_EQ(bindings->at("C-c p"), tui::SELECT_MODEL_BINDING);
   EXPECT_EQ(bindings->at("C-r"), tui::HISTORY_SEARCH_BINDING);
   EXPECT_EQ(bindings->at("Shift-Tab"), tui::CYCLE_DETAILS_COMMAND);
   EXPECT_EQ(bindings->at("M-p"), tui::SELECT_MODEL_BINDING);
@@ -223,7 +226,7 @@ bindings:
   "F2": session-settings
   "M-s a": attach
   "C-x b": status
-  "C-x c": ""
+  "C-c c": ""
 )",
         "keybindings.yml");
   const auto bindings = tui::load_keybindings(directory);
@@ -232,7 +235,7 @@ bindings:
   EXPECT_EQ(bindings->at("M-s a"), "attach");
   EXPECT_EQ(bindings->at("C-x b"), "status");
   EXPECT_EQ(bindings->at("C-x C-b"), "sessions");
-  EXPECT_FALSE(bindings->contains("C-x c"));
+  EXPECT_FALSE(bindings->contains("C-c c"));
 }
 
 TEST_F(AgentConfig, AcceptsLegacySessionSettingsKeybindings) {
@@ -290,6 +293,7 @@ TEST_F(AgentConfig, CustomizesSessionSettingShortcuts) {
   write(R"(
 bindings:
   "Shift-Tab": ""
+  "C-x c": session-settings
   "F2 Shift-Tab": cycle-mode
   "M-p p": select-model
 )",
@@ -298,6 +302,7 @@ bindings:
   ASSERT_TRUE(bindings) << bindings.error();
   EXPECT_FALSE(bindings->contains("Shift-Tab"));
   EXPECT_FALSE(bindings->contains("M-p"));
+  EXPECT_EQ(bindings->at("C-x c"), tui::SESSION_SETTINGS_COMMAND);
   EXPECT_EQ(bindings->at("F2 Shift-Tab"), tui::CYCLE_MODE_COMMAND);
   EXPECT_EQ(bindings->at("M-p p"), tui::SELECT_MODEL_BINDING);
 }
@@ -327,6 +332,7 @@ TEST_F(AgentConfig, CustomizesControlCPrefixBindings) {
   write(R"(
 bindings:
   "C-c C-c": ""
+  "C-c p": help
   "C-c s": status
   "F4": cancel
 )",
@@ -334,6 +340,7 @@ bindings:
   const auto bindings = tui::load_keybindings(directory);
   ASSERT_TRUE(bindings) << bindings.error();
   EXPECT_FALSE(bindings->contains("C-c C-c"));
+  EXPECT_EQ(bindings->at("C-c p"), "help");
   EXPECT_EQ(bindings->at("C-c s"), "status");
   EXPECT_EQ(bindings->at("F4"), "cancel");
 }

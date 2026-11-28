@@ -312,9 +312,11 @@ elicitation ID.
   processing a key. It discards a key meant for an interaction that was
   replaced in the meantime. Context routes keys to the buffer switcher,
   dialogs, command palette, transcript controls, or text entry.
-  Configurable bindings map strokes or chords to actions. Local modal
-  cancellation and agent turn cancellation are separate actions. The
-  delayed prefix overlay uses the same availability checks as dispatch.
+  Configurable bindings map keys and chords to actions. The default
+  `C-x` prefix groups buffer, session lifecycle, and view shortcuts.
+  `C-c` groups agent settings and turn cancellation. The delayed prefix
+  overlay uses the same availability checks as dispatch. `C-g` or Escape
+  clears a pending prefix.
   Activity and timer ticks redraw only the changed rows or cells outside
   the overlay, with the input cursor preserved.
   [Dispatch](../../src/tui_input.cpp), [Keybinding loader](../../src/keybindings.cpp),

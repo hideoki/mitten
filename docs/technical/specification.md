@@ -137,12 +137,11 @@ The echo line keeps the duration of the last measured turn for the buffer.
 
 Ordinary reply text and tool action labels use the terminal's default
 foreground. The settings and echo lines use the terminal's default foreground
-and background. With 256 colors or more, user messages, pinned prompt previews,
-and prefix hints use paired foreground and background colors. When the terminal
-has a smaller palette, user messages and pinned previews use the terminal
-defaults, and prefix hints use reverse video. Selection and search matches also
-use reverse video. A nonempty `NO_COLOR` disables colors while preserving
-emphasis, selection, and animation.
+and background. User messages and pinned prompt previews use paired foreground
+and background colors with 256 colors or more, and the terminal defaults with
+a smaller palette. Prefix hints appear in a bordered overlay. Selection and
+search matches use reverse video. A nonempty `NO_COLOR` disables palette colors
+while preserving emphasis, selection, and animation.
 
 The agent manages saved sessions. Local persistent prompt recall stores
 sent prompt text by default. A worker accesses the owner-only archive.

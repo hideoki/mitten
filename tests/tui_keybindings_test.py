@@ -430,6 +430,7 @@ def test_prefix_hints(executable):
             assert "╭ C-x bindings".encode() in re.sub(SGR, b"", border[0]), border
             assert "│".encode() in border[1] and "╯".encode() in border[2], border
             assert b"l  links" not in plain and b"d  delete-saved-session" not in plain, plain
+            assert b"c  session-settings" not in plain, plain
             covered = transcript_rows(shown)
             assert covered and covered.items() <= visible.items(), shown
             assert caret_column(shown, 108) == caret_column(before, 108)
@@ -446,7 +447,12 @@ def test_prefix_hints(executable):
             shown = send(b"\x03", b"C-c bindings")
             plain = re.sub(SGR, b"", frame(shown))
             assert b"h  help" in plain and b"C-c  cancel" not in plain, plain
+            assert all(entry in plain for entry in (b"c  session-settings", b"m  cycle-mode", b"p  select-model")), plain
             assert "╭ C-c bindings".encode() in plain and "╯".encode() in plain, plain
+            dismissed = send(b"\x07m", b"kept draftm")
+            assert b"C-c bindings" not in frame(dismissed), dismissed
+            send(b"\x7f", b"kept draft")
+            send(b"\x03", b"C-c bindings")
             completed = send(b"h", b"Local commands (M-x)")
             assert b"C-c bindings" not in frame(completed), completed
             assert "› kept draft".encode() in re.sub(SGR, b"", frame(completed)), completed
@@ -867,25 +873,28 @@ def test_settings(executable, version):
             if version == 1:
                 send(b"hold request\r", b"Running")
                 busy = b"Wait until the agent is ready to change settings"
-                send(b"\x1b[Z", busy)
-                send(b"\x1bp", busy)
+                for key in (b"c", b"m", b"p"):
+                    send(b"\x03" + key, busy)
                 assert not Path(directory, "changes.json").exists()
                 send(b"\x07", b"Running")
                 send(b"\x03\x03", b"Ready")
 
                 send(b"hold permission\r", b"Permission request")
                 send(b"\x1b[B\x07\r", b"Permission request")
-                send(b"\x03", b"C-c bindings")
+                output = send(b"\x03", b"C-c bindings")
+                hint = re.sub(SGR, b"", output.rsplit(b"\0", 2)[-2])
+                assert b"C-c  cancel" in hint, hint
+                assert all(entry not in hint for entry in (b"session-settings", b"cycle-mode", b"select-model")), hint
                 send(b"\x1b", b"Permission request")
                 send(b"\x03\x03", b"Ready")
 
             send(b"saved draft", b"saved draft")
-            send(b"\x1b[Z", b"Assist")
+            send(b"\x03m", b"Assist")
             send(b"\x1b[9;2u", b"Observe")
-            send(b"\x1bp", b"Quartz (current)")
+            send(b"\x03p", b"Quartz (current)")
             send(b"\x1b[Z", b"Quartz (current)")
             send(b"\x07", b"saved draft")
-            send(b"\x18c", b"Session settings")
+            send(b"\x03c", b"Session settings")
             send(b"\x1b[B\x1b[B\r", b"Quartz (current)")
             send(b"\x1b[B\r", b"Reasoning effort  Standard")
             send(b"\x1b[B\r", b"Standard (current)")

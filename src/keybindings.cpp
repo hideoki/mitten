@@ -49,9 +49,11 @@ NamedValues local_keybindings() {
           {"C-x k", "close-session"},
           {"C-x l", "links"},
           {"C-x t", "toggle-details"},
-          {"C-x c", std::string(SESSION_SETTINGS_COMMAND)},
           {"C-x C-e", "edit-prompt"},
           {"C-x C-c", "quit"},
+          {"C-c c", std::string(SESSION_SETTINGS_COMMAND)},
+          {"C-c m", std::string(CYCLE_MODE_COMMAND)},
+          {"C-c p", std::string(SELECT_MODEL_BINDING)},
           {std::string(TURN_CANCEL_SEQUENCE), "cancel"}};
 }
 
