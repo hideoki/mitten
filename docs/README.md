@@ -23,6 +23,7 @@ implementation works. The archive records earlier decisions and reviews.
 | [Session lifecycle](technical/session-lifecycle.md) | Session states, routing, staged replay, catalog operations, and connection replacement. |
 | [ACP v2 preview](technical/acp-v2.md) | Mitten's v2 negotiation, wire behavior, and preview-specific constraints. |
 | [Transcript benchmark](technical/transcript-benchmark.md) | Reproducible workloads and measurements for the listed revisions and environment. |
+| [Test strategy and CI policy](technical/test-strategy.md) | Test responsibilities, audit findings, verification commands, and the proposed CI matrix. |
 
 ## Archive
 

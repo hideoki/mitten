@@ -61,6 +61,7 @@ Define dependencies and application targets in the root `CMakeLists.txt`.
 - Add or update tests for changed behavior and meaningful edge cases.
 - Build and run relevant tests before completing implementation work. Verify actual application behavior when practical.
 - Report checks actually performed, failures and remaining limitations. Do not claim unverified behavior works.
+- See the [test strategy and CI policy](docs/technical/test-strategy.md) for test layer selection, verification commands, and the proposed CI matrix.
 
 GitHub Actions runs the [Tests workflow](.github/workflows/tests.yml) on pushes to `main`,
 pull requests, and manual dispatches.
