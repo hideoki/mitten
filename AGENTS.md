@@ -19,26 +19,9 @@ Use the [documentation index](docs/README.md) to find the references for the tas
 
 ## Repository layout
 
-- `src/` contains the application and its private headers. Keep each component's header beside its implementation.
-  - `main.cpp` parses the command line and selects the agent command.
-    `tui.cpp` runs the terminal UI and calls `SessionManager` for session operations.
-  - `session_manager.*` and `session_manager_lifecycle.cpp` coordinate connections,
-    session commands, message routing, and publications for the TUI.
-  - `tui_input.cpp`, `tui_commands.cpp`, and `tui_form.cpp` handle input.
-    `tui_render.cpp` and `tui_transcript.*` handle terminal views and conversation history.
-  - `agent_config.*` reads and validates agent presets.
-  - `stdio_transport.*` manages the agent subprocess, message framing, and I/O on a worker thread.
-  - `agent_connection.*` manages negotiation and outbound RPC tracking; `json_rpc.*` handles envelopes.
-    `acp_v1.*` implements the shared Session class. `acp_v1_turn.cpp` handles turns and interactions;
-    `acp_v1_updates.cpp`, `acp_v2.cpp`, and `acp_v2_tools.cpp` implement version-specific behavior.
-  - `prompt_attachment.*` prepares prompt content blocks. `prompt_snippet.*` finds and expands saved prompts.
-    `elicitation.*` parses forms and validates answers.
-  - `line_diff.*` compares tool edits for the permission and tool detail views.
-- `tests/` contains GoogleTest sources. Register new test source files in `tests/CMakeLists.txt`.
-
-Define dependencies and application targets in the root `CMakeLists.txt`.
-`mitten_core` contains the configuration, transport, JSON-RPC, and ACP code shared by
-`mitten` and `mitten_tests`. Keep the FTXUI and CLI20 dependencies on the `mitten` executable.
+- `src/` contains application code and private headers. Keep each component's header beside its implementation. Use the documentation index for component and source navigation.
+- `tests/` contains tests; register new test sources in `tests/CMakeLists.txt`.
+- Define dependencies and application targets in the root `CMakeLists.txt`. Keep FTXUI and CLI20 on the executable side of the `mitten_core` boundary. The shared `acp_v1::Session` serves both ACP versions.
 
 ## Coding style
 

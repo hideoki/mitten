@@ -94,11 +94,11 @@ resolves setting labels from the reported categories and current choices.
 Available width determines which optional fields fit.
 The echo line keeps the duration of the last measured turn for the buffer.
 
-Ordinary reply text and tool action labels use the terminal's default
-foreground. The settings and echo lines use the terminal's default foreground
-and background. User messages and pinned prompt previews use paired foreground
-and background colors with 256 colors or more, and the terminal defaults with
-a smaller palette. Prefix hints appear in a bordered overlay. Selection and
+Ordinary reply text and bold tool action labels use the terminal's default
+foreground. Settings and echo lines use the default background; the agent
+name and certain setting values use semantic foreground colors. User messages
+and pinned prompt previews use paired foreground and background colors with
+256 colors or more, and terminal defaults with a smaller palette. Prefix hints appear in a bordered overlay. Selection and
 search matches use reverse video. A nonempty `NO_COLOR` disables palette colors
 while preserving emphasis, selection, and animation.
 

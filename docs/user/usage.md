@@ -359,7 +359,8 @@ the command or title and its state.
 Commands reported as a tool call and a terminal with the same ID show `Call`
 on both rows. The exit code appears when available.
 The command or title is yellow while running, green on success, and red on
-failure. The status text at the end is cyan.
+failure. The status text at the end is cyan when colors are enabled. A
+monochrome terminal or `NO_COLOR` uses terminal defaults instead.
 
 In collapsed or expanded view, click a heading marked `▸` or `▾` to toggle it.
 To use the keyboard, press `C-x t` or run `M-x toggle-details`. Select a

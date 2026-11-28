@@ -124,7 +124,7 @@ reads when the receive queue fills. After a write failure it stops accepting
 sends and allows remaining output to arrive for a limited period. The
 disconnect diagnostic can include the child's exit status and up to 4 KiB
 of its final stderr. Optional protocol logging records completed sends and
-receives as JSON Lines.
+receives as JSON Lines (see [format](diagnostics.md#protocol-log)).
 [Stdio transport](../../src/stdio_transport.cpp).
 
 The worker spawns the agent with its argument vector and environment

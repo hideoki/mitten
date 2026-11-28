@@ -14,23 +14,9 @@ reason to silently change the contract.
 | [Keybindings](user/keybindings.md) | Look up shortcuts and define custom bindings. |
 | [Agent compatibility](user/agent-compatibility.md) | Review versioned observations with real adapters and reproduce the checks. |
 
-## Technical references
+## Technical references and task index
 
-Each reference owns the detailed definitions within its scope. Other
-documents should summarize them only when needed for context and link to
-the authoritative section.
-
-| Reference | Owns |
-| --- | --- |
-| [Architecture](technical/architecture.md) | Component boundaries, ownership, threads, synchronization, transport, and architectural invariants. |
-| [Specification](technical/specification.md) | Externally observable behavior, supported capabilities, deadlines, and resource limits. |
-| [Session lifecycle](technical/session-lifecycle.md) | Identities, states and operation eligibility, routing, interactions, open transactions, and recovery. |
-| [ACP v2 preview](technical/acp-v2.md) | V2-specific negotiation, replay, prompt delivery, activities, and wire semantics. |
-| [TUI](technical/tui.md) | Input dispatch, view state, publication consumption, transcript layout, styling, and terminal handoff. |
-| [Diagnostics](technical/diagnostics.md) | Debug snapshot, event trace, and protocol log formats and boundaries. |
-| [Test strategy](technical/test-strategy.md) | Test layer selection and verification; also includes the pending #44 CI proposal, explicitly marked as proposed. |
-
-## Find references by task
+Each row identifies the authoritative reference(s) for that topic.
 
 Read [architectural invariants](technical/architecture.md#architectural-invariants)
 before modifying application code. Then use the relevant sections below;

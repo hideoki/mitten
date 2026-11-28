@@ -55,35 +55,22 @@ the saved settings.
 
 ## Sessions and recovery
 
-- Each buffer has a primary working directory, optional additional workspace
-  roots, a draft, queued attachments, and view state. Relative paths, editor
-  commands, pagers, and link openers use the owning buffer's primary directory.
-  Switching buffers leaves other sessions running. Mitten keeps its startup
-  directory.
-- Shared mode can run several sessions on one initialized child. The
-  agent schedules their work. Per-session mode launches and initializes
-  a separate child for each conversation. Opening saved history on a fresh
-  child requires agent support for that session.
-- The saved-session catalog requires listing support. It can filter by
-  directory and search the pages already loaded by title, directory, or
-  session ID. Opening an already attached session selects its existing
-  buffer. A failed reopen preserves the prior transcript and saved target.
-- Closing an idle buffer keeps saved history. Mitten uses remote close when
-  available for an attached, ready session and keeps the buffer open if the
-  agent rejects the request. A local detach removes the buffer. Closing a
-  dedicated buffer stops its child. Deleting saved history is a separate,
-  capability-gated operation and requires closing an attached buffer first.
-- Restart and terminal sign-in can replace a connection. Other buffers
-  on the old shared connection remain readable and disconnected.
-  Disruptive operations check for pending work across that connection.
-  A confirmed forced restart or a restart of a stopped child can interrupt
-  that work. A manual reopen keeps the local buffer and draft.
-- A disconnect can leave prompt delivery uncertain. Mitten retains
-  unsettled submissions in memory for explicit retry in their original
-  session. A v2 retry resends the original idempotency key. The agent may
-  execute the prompt again if it no longer remembers the key.
+- Each buffer retains its own working directory, workspace roots, draft,
+  attachments, transcript and view state. Switching buffers does not stop
+  other sessions. Shared mode uses one initialized child for several
+  sessions; per-session mode uses a dedicated child.
+- Saved-session browsing requires listing support and searches the loaded
+  pages. Reopening an attached session selects its existing buffer.
+  Failed reopens preserve readable history.
+- Closing a buffer keeps saved history; deleting history is a separate
+  capability-gated operation. A rejected remote close preserves the buffer.
+- Restart and terminal sign-in can disconnect other buffers sharing the
+  replaced child. Disruptive actions check connection-wide work; forced
+  restart or restart of a stopped child can interrupt that work.
+- Uncertain prompt delivery requires explicit retry in the original
+  session. A retry can repeat agent work even with v2 idempotency keys.
 
-[Session lifecycle](session-lifecycle.md) ·
+See [Session lifecycle](session-lifecycle.md) ·
 [Recovery commands](../user/usage.md#sign-in-and-recover-connections)
 
 ## Timeouts and resource limits

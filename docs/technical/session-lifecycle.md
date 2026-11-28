@@ -71,7 +71,7 @@ enumeration.
 | `ReviewingRoots` | The opening buffer is looking up or waiting for confirmation of a saved session's workspace roots. |
 | `CreatingSession` | Starts with `session/new`. A valid reply establishes the remote ID and enters `Ready`. Creation failure follows the open failure rules below. |
 | `LoadingSession` | Starts with `session/load` or `session/resume`. The buffer adopts the session only after a valid reply and the replay required by the negotiated protocol. Load failure follows the open failure rules below. |
-| `Ready` | An attached session is in its ready lifecycle state. This alone does not establish whether an operation is allowed. A prompt can enter `Running`. Close, delete, settings, and sign-out each have their own state. |
+| `Ready` | An attached session is in the lifecycle state for accepting a new turn, subject to operation guards. This alone does not establish whether an operation is allowed. A prompt can enter `Running`. Close, delete, settings, and sign-out each have their own state. |
 | `Running` | A v1 prompt is outstanding, or v2 work or a submission is outstanding. Follow-up prompts are possible on v2. A turn finishes under the rules below. A cancel request can enter `Cancelling`. |
 | `Cancelling` | Mitten sends `session/cancel` to request an end to foreground work. The session settles when the v1 reply arrives or v2 foreground state and pending submissions settle. The cancellation timer can flag an unresponsive agent while the session is still cancelling. |
 | `AuthenticationRequired` | A supported v1 operation reports that sign-in is required. An affected open retains its target and reservation. Agent sign-in enters `Authenticating`. A successful terminal sign-in starts a replacement child. |
@@ -93,7 +93,7 @@ These predicates and connection-level guards have different purposes.
 | --- | --- |
 | `Session::State` | Local lifecycle state; not the complete operational state. |
 | V2 foreground state and pending insertions | Agent-reported work and client-tracked submissions determine turn progress. See [v2 prompt delivery](acp-v2.md#deliver-a-prompt-and-follow-foreground-work). |
-| `Session::can_submit()` | Requires no pending initial settings and Ready, or Running/Cancelling in v2. It does not by itself check every UI or connection constraint. |
+| `Session::can_submit()` | Requires no pending initial settings and either Ready or (in v2) Running/Cancelling. It does not by itself check every UI or connection constraint. |
 | `Session::can_cancel()` | Allows cancellation of a running turn and, in v2, further cancellation when new work or uncancelled submissions remain while cancelling. |
 | `Session::has_pending_work()` | Checks pending permissions, elicitations, submissions, initial settings, reported background work, activity cancellations, and lifecycle state. It is not a complete connection-wide predicate. |
 | Stopped child | Tracked separately from the session state; snapshots suppress operations such as submit and cancel while stopped. |
