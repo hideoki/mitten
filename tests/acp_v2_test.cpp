@@ -558,6 +558,28 @@ TEST_F(AcpV2, DecodesTerminalSnapshotsAndFiltersEscapeSequencesAcrossChunks) {
   EXPECT_EQ(std::get<acp_v1::TerminalOutputChunk>(events[4]).text, "after\n");
 }
 
+TEST_F(AcpV2, ResetsTerminalEscapeStateForOutputClearsButNotMissingOrInvalidSnapshots) {
+  ready_v2();
+  update(R"({"sessionUpdate":"terminal_update","terminalId":"term","output":{"data":"aW5pdBtdNTI7Yzs="}})");
+  update(R"({"sessionUpdate":"terminal_update","terminalId":"term","command":"updated"})");
+  update(R"({"sessionUpdate":"terminal_update","terminalId":"term","output":{"data":"@@@@"}})");
+  update(R"({"sessionUpdate":"terminal_output_chunk","terminalId":"term","data":"UFJJVkFURQ=="})");
+  update(R"({"sessionUpdate":"terminal_update","terminalId":"term","output":{"data":""}})");
+  update(R"({"sessionUpdate":"terminal_output_chunk","terminalId":"term","data":"aW5pdBtdNTI7Yzs="})");
+  update(R"({"sessionUpdate":"terminal_update","terminalId":"term","output":null})");
+  update(R"({"sessionUpdate":"terminal_output_chunk","terminalId":"term","data":"YWZ0ZXIK"})");
+
+  const auto events = client.take_events();
+  ASSERT_EQ(events.size(), 8);
+  EXPECT_FALSE(std::get<acp_v1::ToolCall>(events[1]).terminal_output);
+  EXPECT_FALSE(std::get<acp_v1::ToolCall>(events[2]).terminal_output);
+  EXPECT_TRUE(std::get<acp_v1::TerminalOutputChunk>(events[3]).text.empty());
+  EXPECT_EQ(std::get<acp_v1::ToolCall>(events[4]).terminal_output, "");
+  EXPECT_EQ(std::get<acp_v1::TerminalOutputChunk>(events[5]).text, "init");
+  EXPECT_EQ(std::get<acp_v1::ToolCall>(events[6]).terminal_output, "");
+  EXPECT_EQ(std::get<acp_v1::TerminalOutputChunk>(events[7]).text, "after\n");
+}
+
 TEST_F(AcpV2, PreservesTerminalReferencesAcrossToolCompletionAndContentUpdates) {
   ready_v2();
   update(R"({"sessionUpdate":"terminal_update","terminalId":"display","command":"printf hello"})");

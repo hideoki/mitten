@@ -4,6 +4,7 @@
 #include <set>
 
 #include "acp_types.hpp"
+#include "terminal_text_filter.hpp"
 
 namespace mitten::acp_v1 {
 
@@ -41,12 +42,9 @@ public:
 
 private:
   struct Activity {
-    enum class Escape { Text, Initial, Intermediate, Csi, String, StringEnd };
     ToolCall tool;
     bool cancellable = false;
-    Escape escape = Escape::Text;
-
-    std::string terminal_text(std::string_view bytes);
+    TerminalTextFilter terminal_filter;
   };
 
   Activity& get_or_create(const ActivityId& id);

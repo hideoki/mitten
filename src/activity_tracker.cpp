@@ -54,53 +54,8 @@ void ActivityTracker::append_tool_content(std::string_view id, const ToolContent
   tool.content->push_back(content);
 }
 
-// Keep the escape parser across output chunks. A replacement snapshot starts over.
-std::string ActivityTracker::Activity::terminal_text(std::string_view bytes) {
-  std::string text;
-  for (const unsigned char byte : bytes) {
-    switch (escape) {
-      case Escape::Text:
-        if (byte == 0x1b)
-          escape = Escape::Initial;
-        else if (byte == '\n' || byte == '\t' || (byte >= 32 && byte != 127))
-          text += static_cast<char>(byte);
-        break;
-      case Escape::Initial:
-        if (byte == '[')
-          escape = Escape::Csi;
-        else if (byte == ']' || byte == 'P' || byte == '^' || byte == '_' || byte == 'X')
-          escape = Escape::String;
-        else if (byte >= 0x20 && byte <= 0x2f)
-          escape = Escape::Intermediate;
-        else if (byte != 0x1b)
-          escape = Escape::Text;
-        break;
-      case Escape::Intermediate:
-      case Escape::Csi:
-        if (byte == 0x1b)
-          escape = Escape::Initial;
-        else if (byte >= (escape == Escape::Csi ? 0x40 : 0x30) && byte <= 0x7e)
-          escape = Escape::Text;
-        break;
-      case Escape::String:
-        if (byte == 0x07)
-          escape = Escape::Text;
-        else if (byte == 0x1b)
-          escape = Escape::StringEnd;
-        break;
-      case Escape::StringEnd:
-        if (byte == '\\' || byte == 0x07)
-          escape = Escape::Text;
-        else if (byte != 0x1b)
-          escape = Escape::String;
-        break;
-    }
-  }
-  return text;
-}
-
 std::string ActivityTracker::append_terminal_output(std::string_view id, std::string_view bytes) {
-  return get_or_create({ActivityKind::Terminal, std::string(id)}).terminal_text(bytes);
+  return get_or_create({ActivityKind::Terminal, std::string(id)}).terminal_filter.consume(bytes);
 }
 
 ToolCall ActivityTracker::merge_terminal(std::string_view id, ActivityUpdate update,
@@ -109,8 +64,8 @@ ToolCall ActivityTracker::merge_terminal(std::string_view id, ActivityUpdate upd
   // Snapshot output belongs to this event. Retain only the escape state.
   auto event = terminal.tool;
   if (output) {
-    terminal.escape = Activity::Escape::Text;
-    event.terminal_output = terminal.terminal_text(*output);
+    terminal.terminal_filter.reset();
+    event.terminal_output = terminal.terminal_filter.consume(*output);
   }
   return event;
 }

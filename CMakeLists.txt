@@ -97,6 +97,7 @@ add_library(mitten_core STATIC
     src/session_manager_lifecycle.cpp
     src/session_publication_store.cpp
     src/stdio_transport.cpp
+    src/terminal_text_filter.cpp
     src/transcript_content.cpp
     src/working_directory.cpp
     src/workspace_file_search.cpp
