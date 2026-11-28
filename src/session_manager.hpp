@@ -16,6 +16,11 @@ struct SessionTarget {
   auto operator<=>(const SessionTarget&) const = default;
 };
 
+struct SessionOpenOptions {
+  std::optional<std::vector<std::string>> roots{};
+  SystemPromptSelection system_prompt{};
+};
+
 class SessionSnapshot {
 public:
   explicit SessionSnapshot(std::string cwd);
@@ -34,7 +39,11 @@ public:
   bool needs_root_review() const { return needs_root_review_; }
   std::string_view agent() const { return agent_; }
   std::string_view agent_label() const { return agent_label_; }
+  PromptSnippetContext snippet_context() const {
+    return prompt_snippet_context(agent_name_, preset_name_, cwd_, config_options_);
+  }
   std::string_view session_id() const { return session_id_; }
+  bool has_saved_session() const { return has_saved_session_; }
   int protocol_version() const { return protocol_version_; }
   bool catalog_only() const { return catalog_only_; }
   bool agent_stopped() const { return agent_stopped_; }
@@ -88,7 +97,10 @@ private:
   bool needs_root_review_ = false;
   std::string agent_;
   std::string agent_label_;
+  std::string agent_name_;
+  std::string preset_name_;
   std::string session_id_;
+  bool has_saved_session_ = false;
   int protocol_version_ = 1;
   bool catalog_only_ = false;
   bool agent_stopped_ = false;
@@ -176,7 +188,7 @@ public:
   EventTrace& event_trace() { return event_trace_; }
   std::expected<SessionHandle, std::string> open(SessionTarget invoking, std::string cwd,
                                                  std::optional<acp_v1::SessionInfo> saved = {},
-                                                 std::optional<std::vector<std::string>> roots = {});
+                                                 SessionOpenOptions options = {});
   std::expected<void, std::string> complete_root_review(SessionTarget target,
                                                         std::optional<std::vector<std::string>> roots);
   std::expected<bool, std::string> submit_prompt(SessionTarget target, std::string prompt,
@@ -202,7 +214,7 @@ public:
   std::expected<AgentCommand, std::string> connection_command(SessionTarget target);
   std::expected<bool, std::string> delete_history(SessionTarget target, std::string id);
   std::expected<void, std::string> reopen(SessionTarget target, bool terminal_auth = false,
-                                          std::optional<std::vector<std::string>> roots = {});
+                                          SessionOpenOptions options = {});
   std::expected<void, std::string> begin_terminal_auth(SessionTarget target);
   std::expected<void, std::string> finish_terminal_auth(SessionTarget target, bool success);
   std::expected<void, std::string> logout(SessionTarget target);
@@ -231,6 +243,7 @@ private:
     SessionHandle handle;
     std::optional<acp_v1::SessionInfo> saved;
     bool retaining_buffer = false;
+    SystemPromptSelection system_prompt{};
   };
 
   struct Connection {
@@ -333,10 +346,10 @@ private:
   void start_next_open(Connection& connection);
   SessionHandle open_on_new_connection(const AgentCommand& command, std::string cwd,
                                        const std::optional<acp_v1::SessionInfo>& saved = {},
-                                       std::optional<std::vector<std::string>> roots = {});
+                                       SessionOpenOptions options = {});
   std::expected<SessionHandle, std::string> reserve_open(const AgentCommand& command, std::string cwd,
                                                          std::optional<acp_v1::SessionInfo> saved,
-                                                         std::optional<std::vector<std::string>> roots);
+                                                         SessionOpenOptions options);
   std::optional<SessionHandle> find_saved_buffer(const AgentIdentity& agent, const acp_v1::SessionInfo& saved,
                                                 const Connection* shared, SessionHandle except = 0) const;
   void disconnect(Connection& connection, std::string reason,

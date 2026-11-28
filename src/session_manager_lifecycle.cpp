@@ -180,7 +180,7 @@ std::expected<SessionHandle, std::string> SessionManager::restart(SessionTarget 
         } else {
           auto connection = make_connection(command_);
           bind_buffer(buffer, connection);
-          buffer.session.prepare_reopen(connection->protocol, *saved, connection->command.session);
+          buffer.session.prepare_reopen(connection->protocol, *saved, connection->command, {}, true);
           start_open(buffer, terminal_auth);
         }
         publish_changed();
@@ -190,40 +190,42 @@ std::expected<SessionHandle, std::string> SessionManager::restart(SessionTarget 
 }
 
 std::expected<void, std::string> SessionManager::reopen(SessionTarget target, bool terminal_auth,
-                                                        std::optional<std::vector<std::string>> roots) {
-  return execute(target, [this, terminal_auth, roots = std::move(roots)](Buffer& buffer) mutable
-                           -> std::expected<void, std::string> {
-    if (buffer.session.state() != State::Failed ||
-        (buffer.session.session_id().empty() && !buffer.session.load_target())) {
-      return std::unexpected("This buffer has no disconnected saved session to reopen.");
-    }
-    const auto previous = buffer.connection;
-    if (previous->active && (previous->opening == buffer.target.handle ||
-                             std::ranges::any_of(previous->pending_opens, [&](const Open& open) {
-                               return open.handle == buffer.target.handle;
-                             })))
-      return std::unexpected("This buffer is already reopening.");
-    const auto& command = buffer.identity == identity(command_) ? command_ : previous->command;
-    auto saved = buffer.session.load_target().value_or(saved_info(buffer.session));
-    if (roots) saved.additional_directories = std::move(roots);
-    auto connection =
-        command.connection_mode == ConnectionMode::Shared ? find_shared_connection(buffer.identity) : nullptr;
-    if (find_saved_buffer(buffer.identity, saved, connection.get(), buffer.target.handle)) {
-      return std::unexpected("This saved session is already open or opening in another buffer.");
-    }
-    if (connection) {
-      if (connection->transition) return std::unexpected("The agent connection is changing.");
-      bind_buffer(buffer, connection);
-      connection->pending_opens.push_back({buffer.target.handle, std::move(saved), true});
-      start_next_open(*connection);
-    } else {
-      connection = make_connection(command);
-      bind_buffer(buffer, connection);
-      buffer.session.prepare_reopen(connection->protocol, saved, connection->command.session);
-      start_open(buffer, terminal_auth);
-    }
-    return {};
-  });
+                                                        SessionOpenOptions options) {
+  return execute(
+      target,
+      [this, terminal_auth, options = std::move(options)](Buffer& buffer) mutable -> std::expected<void, std::string> {
+        if (buffer.session.state() != State::Failed ||
+            (buffer.session.session_id().empty() && !buffer.session.load_target())) {
+          return std::unexpected("This buffer has no disconnected saved session to reopen.");
+        }
+        const auto previous = buffer.connection;
+        if (previous->active && (previous->opening == buffer.target.handle ||
+                                 std::ranges::any_of(previous->pending_opens, [&](const Open& open) {
+                                   return open.handle == buffer.target.handle;
+                                 })))
+          return std::unexpected("This buffer is already reopening.");
+        const auto& command = buffer.identity == identity(command_) ? command_ : previous->command;
+        auto saved = buffer.session.load_target().value_or(saved_info(buffer.session));
+        if (options.roots) saved.additional_directories = std::move(options.roots);
+        auto connection =
+            command.connection_mode == ConnectionMode::Shared ? find_shared_connection(buffer.identity) : nullptr;
+        if (find_saved_buffer(buffer.identity, saved, connection.get(), buffer.target.handle)) {
+          return std::unexpected("This saved session is already open or opening in another buffer.");
+        }
+        if (connection) {
+          if (connection->transition) return std::unexpected("The agent connection is changing.");
+          bind_buffer(buffer, connection);
+          connection->pending_opens.push_back(
+              {buffer.target.handle, std::move(saved), true, std::move(options.system_prompt)});
+          start_next_open(*connection);
+        } else {
+          connection = make_connection(command);
+          bind_buffer(buffer, connection);
+          buffer.session.prepare_reopen(connection->protocol, saved, command, std::move(options.system_prompt));
+          start_open(buffer, terminal_auth);
+        }
+        return {};
+      });
 }
 
 std::expected<AgentCommand, std::string> SessionManager::connection_command(SessionTarget target) {

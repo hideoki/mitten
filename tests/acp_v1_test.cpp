@@ -157,6 +157,22 @@ TEST_F(AcpV1SystemPrompt, RefusesAConfiguredPromptWithoutAgentSupport) {
   EXPECT_TRUE(std::get<Message>(events.front()).text.contains("sessionCapabilities.systemPrompt"));
 }
 
+TEST_F(AcpV1, SendsAnExplicitSystemPromptUsingTheWorkingDirectoryOfTheLoadedSession) {
+  initialize(R"({"protocolVersion":1,"agentInfo":{"name":"fixture","version":"1"},"agentCapabilities":)"
+             R"({"loadSession":true,"sessionCapabilities":{"systemPrompt":{}}}})");
+  reply(R"({"sessionId":"session"})");
+  const acp_v1::SessionInfo saved{"old", "/old", {}, {}};
+  client.prepare_reopen(connection, saved, {.argv = {"agent"}, .env = {}, .preset_name = "demo"},
+                        FilledPromptSnippet{{"{{_agent_name}}/{{_preset_name}} at {{_cwd}}", {"review", {}}}, {}});
+  client.begin_open(saved);
+  const auto loaded = rpc::parse(sent.back());
+  ASSERT_TRUE(loaded);
+  EXPECT_EQ(loaded->method, "session/load");
+  EXPECT_EQ(loaded->params.str,
+            R"({"sessionId":"old","cwd":"/old","mcpServers":[],)"
+            R"("systemPrompt":{"mode":"append","content":[{"type":"text","text":"fixture/demo at /old"}]}})");
+}
+
 TEST_F(AcpV1AdditionalDirectories, SendsAllConfiguredRootsWhenCreatingOrLoading) {
   initialize(R"({"protocolVersion":1,"agentCapabilities":{"loadSession":true,"sessionCapabilities":)"
              R"({"additionalDirectories":{}}}})");

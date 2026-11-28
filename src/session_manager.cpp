@@ -66,17 +66,22 @@ SessionSnapshot::SessionSnapshot(SessionTarget target, std::uint64_t revision, c
       completed_turns_(session.completed_turns()),
       turn_timing_(session.turn_timing()),
       awaiting_first_prompt_(session.awaiting_first_prompt()),
-      status_(agent_stopped ? "Agent stopped" : cancel_timed_out ? "Cancel timed out" : session.status()),
+      status_(agent_stopped      ? "Agent stopped"
+              : cancel_timed_out ? "Cancel timed out"
+                                 : session.status()),
       cwd_(session.cwd()),
       additional_directories_(session.load_target()
-          ? session.load_target()->additional_directories.value_or(std::vector<std::string>{})
-          : session.additional_directories()),
+                                  ? session.load_target()->additional_directories.value_or(std::vector<std::string>{})
+                                  : session.additional_directories()),
       needs_root_review_(!agent_stopped && session.needs_root_review()),
       agent_(session.agent()),
       agent_label_(command.preset_name.value_or(agent_.empty() && !command.argv.empty()
                                                     ? std::filesystem::path(command.argv.front()).filename().string()
                                                     : agent_)),
+      agent_name_(session.agent_name()),
+      preset_name_(command.preset_name.value_or("")),
       session_id_(session.session_id()),
+      has_saved_session_(!session_id_.empty() || session.load_target().has_value()),
       protocol_version_(session.protocol_version()),
       catalog_only_(catalog_only),
       agent_stopped_(agent_stopped),
@@ -121,7 +126,9 @@ SessionManager::Buffer::Buffer(SessionHandle handle, std::shared_ptr<Connection>
       connection(std::move(connection)),
       session(this->connection->protocol, std::move(cwd), std::move(resume_id), this->connection->command.session, {},
               handle),
-      identity(this->connection->identity) {}
+      identity(this->connection->identity) {
+  session.configure_system_prompt(this->connection->command);
+}
 
 SessionManager::SessionManager(AgentCommand command, std::string cwd, std::string resume_id,
                                std::string protocol_log_path, bool prefer_v2, AgentDeadlines deadlines,
@@ -580,23 +587,23 @@ std::expected<void, std::string> SessionManager::authenticate(SessionTarget targ
 
 std::expected<SessionHandle, std::string> SessionManager::open(SessionTarget invoking, std::string cwd,
                                                                std::optional<acp_v1::SessionInfo> saved,
-                                                               std::optional<std::vector<std::string>> roots) {
-  if (saved && roots) saved->additional_directories = std::exchange(roots, std::nullopt);
+                                                               SessionOpenOptions options) {
+  if (saved && options.roots) saved->additional_directories = std::exchange(options.roots, std::nullopt);
   if (!invoking.handle) {
-    return dispatch([this, cwd = std::move(cwd), saved = std::move(saved), roots = std::move(roots)]() mutable {
-      return reserve_open(command_, std::move(cwd), std::move(saved), std::move(roots));
+    return dispatch([this, cwd = std::move(cwd), saved = std::move(saved), options = std::move(options)]() mutable {
+      return reserve_open(command_, std::move(cwd), std::move(saved), std::move(options));
     });
   }
   return execute(invoking, [this, cwd = std::move(cwd), saved = std::move(saved),
-                            roots = std::move(roots)](Buffer& buffer) mutable {
+                            options = std::move(options)](Buffer& buffer) mutable {
     const auto& command = identity(command_) == buffer.identity ? command_ : buffer.connection->command;
-    return reserve_open(command, std::move(cwd), std::move(saved), std::move(roots));
+    return reserve_open(command, std::move(cwd), std::move(saved), std::move(options));
   });
 }
 
 std::expected<SessionHandle, std::string> SessionManager::reserve_open(const AgentCommand& command, std::string cwd,
                                                                        std::optional<acp_v1::SessionInfo> saved,
-                                                                       std::optional<std::vector<std::string>> roots) {
+                                                                       SessionOpenOptions options) {
   if (saved && saved->session_id.empty()) return std::unexpected("A saved session ID is required.");
   const auto agent = identity(command);
   auto connection = command.connection_mode == ConnectionMode::Shared ? find_shared_connection(agent) : nullptr;
@@ -604,11 +611,14 @@ std::expected<SessionHandle, std::string> SessionManager::reserve_open(const Age
     if (const auto existing = find_saved_buffer(agent, *saved, connection.get())) return *existing;
   }
   if (connection && connection->transition) return std::unexpected("The agent connection is changing.");
-  if (!connection) return open_on_new_connection(command, std::move(cwd), saved, std::move(roots));
+  if (!connection) return open_on_new_connection(command, std::move(cwd), saved, std::move(options));
   const auto handle = next_handle();
   auto& buffer = buffers_.try_emplace(handle, handle, connection, std::move(cwd), std::string{}).first->second;
-  if (saved) buffer.session.prepare_reopen(connection->protocol, *saved, connection->command.session);
-  if (roots) buffer.session.configure_workspace_roots(std::move(*roots));
+  if (saved)
+    buffer.session.prepare_reopen(connection->protocol, *saved, command, std::move(options.system_prompt));
+  else
+    buffer.session.configure_system_prompt(command, std::move(options.system_prompt));
+  if (options.roots) buffer.session.configure_workspace_roots(std::move(*options.roots));
   connection->pending_opens.push_back({handle, std::move(saved)});
   publish(buffer);
   start_next_open(*connection);
@@ -624,12 +634,15 @@ void SessionManager::start_open(Buffer& buffer, bool terminal_auth) {
 
 SessionHandle SessionManager::open_on_new_connection(const AgentCommand& command, std::string cwd,
                                                      const std::optional<acp_v1::SessionInfo>& saved,
-                                                     std::optional<std::vector<std::string>> roots) {
+                                                     SessionOpenOptions options) {
   auto connection = make_connection(command);
   const auto handle = next_handle();
   auto& buffer = buffers_.try_emplace(handle, handle, connection, std::move(cwd), std::string{}).first->second;
-  if (saved) buffer.session.prepare_reopen(connection->protocol, *saved, connection->command.session);
-  if (roots) buffer.session.configure_workspace_roots(std::move(*roots));
+  if (saved)
+    buffer.session.prepare_reopen(connection->protocol, *saved, command, std::move(options.system_prompt));
+  else
+    buffer.session.configure_system_prompt(command, std::move(options.system_prompt));
+  if (options.roots) buffer.session.configure_workspace_roots(std::move(*options.roots));
   start_open(buffer, terminal_auth_);
   publish(buffer);
   return handle;
@@ -693,7 +706,8 @@ void SessionManager::start_next_open(Connection& connection) {
       buffer.reopening_detached_id = open.saved->session_id;
     }
     if (open.retaining_buffer)
-      buffer.session.prepare_reopen(connection.protocol, *open.saved, connection.command.session);
+      buffer.session.prepare_reopen(connection.protocol, *open.saved, connection.command,
+                                    std::move(open.system_prompt));
     buffer.session.begin_open(std::move(open.saved));
     if (buffer.session.opening()) {
       connection.opening = open.handle;

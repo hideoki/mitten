@@ -39,7 +39,7 @@ An RPC error or invalid v2 initialize result fails setup.
 | Send prompts | One outstanding prompt per session. The transcript shows the submitted text locally and the RPC reply settles the turn. | Follow-ups can be submitted during a turn. The RPC reply acknowledges insertion, the agent's `user_message` supplies the transcript entry, and foreground state determines turn progress. |
 | Agent questions | Tool permissions and supported form or URL elicitation. | Session permissions with tool or command context and session-scoped or request-scoped form or URL elicitation. |
 | Authentication | Mitten can use the agent's advertised sign-in and sign-out methods. Terminal sign-in requires an eligible command. | Sign in with the agent directly. |
-| Session options | Preset MCP servers, system prompts, and additional workspace roots depend on the applicable capability or transport. | Additional workspace roots require `session.additionalDirectories`. System prompts and preset MCP servers require v1. |
+| Session options | System prompts require `sessionCapabilities.systemPrompt`. Additional roots and preset MCP servers depend on the applicable capability or transport. | System prompts and additional roots require `session.systemPrompt` and `session.additionalDirectories`, respectively. |
 | Activity | Session updates include messages, thoughts, and tool calls. | Updates also describe terminals, subagents, and background work. Stopping an activity requires its advertised cancellation capability. |
 
 Both versions support agent-reported plans, usage, session metadata, notices,
@@ -66,6 +66,11 @@ the saved settings.
   directory and search the pages already loaded by title, directory, or
   session ID. Opening an already attached session selects its existing
   buffer. A failed reopen preserves the prior transcript and saved target.
+- Session creation and explicit reopening use the preset's literal or
+  snippet-based system prompt unless the user selects a snippet or chooses
+  to omit the prompt for that operation. Mitten checks the negotiated
+  capability before sending instructions in append mode. It keeps the
+  effective prompt for connection recovery in memory.
 - Closing an idle buffer keeps saved history. Mitten uses remote close when
   available for an attached, ready session and keeps the buffer open if the
   agent rejects the request. A local detach removes the buffer. Closing a

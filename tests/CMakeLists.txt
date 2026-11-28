@@ -78,6 +78,11 @@ if(Python3_Interpreter_FOUND)
     endif()
 
     foreach(version IN ITEMS 1 2)
+        add_test(NAME Mitten.SessionSystemPrompts.v${version}
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_keybindings_test.py"
+                "$<TARGET_FILE:mitten>" --system-prompts "${version}")
+        set_tests_properties(Mitten.SessionSystemPrompts.v${version} PROPERTIES TIMEOUT 30)
+
         add_test(NAME Mitten.PromptAttachmentShortcut.v${version}
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_keybindings_test.py"
                 "$<TARGET_FILE:mitten>" "--attachment" "${version}"

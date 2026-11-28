@@ -129,9 +129,23 @@ retains them when it replaces a buffer's connection and passes the full
 list on reopen. A new session can use the agent preset's defaults or an
 explicit list, including an empty one. For an unknown saved session, a
 compatible connection checks up to three `session/list` pages for metadata.
-If the roots are still unknown, the opening buffer waits for a local form
-response before sending `session/load` or `session/resume`. No roots are
-stored by Mitten outside the running process.
+If the roots are still unknown on startup with `--resume`, the opening
+buffer waits for a local form response before sending `session/load` or
+`session/resume`. The TUI switcher and catalog use an empty list when an
+ordinary Enter selection has no reported roots.
+
+For a session open, the manager carries the preset prompt, omission, or
+explicitly selected snippet to the session along with the roots. After ACP
+negotiation and before the open request, the session expands the snippet
+against the target directory, agent and preset names, and settings already
+known for that session. Automatic preset expansion requires no user fields.
+Expansion errors fail the open before it sends `session/new`, `session/load`,
+or `session/resume`. A successful open records the effective prompt for
+connection restart and terminal sign-in. An explicit reopen resolves the
+preset again unless the operation supplies an override. Mitten keeps roots
+and the effective prompt in memory for the lifetime of the relevant buffer.
+[ACP v1 system prompt](https://agentclientprotocol.com/protocol/v1/session-setup#system-prompt) ·
+[ACP v2 system prompt](https://agentclientprotocol.com/protocol/v2/session-setup#system-prompt).
 
 Startup, new conversations, and saved-session opens use the same manager
 reservation and setup mechanism. A saved session is reserved before child

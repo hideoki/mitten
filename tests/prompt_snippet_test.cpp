@@ -5,6 +5,8 @@
 #include <cstdlib>
 #include <fstream>
 
+#include "acp_types.hpp"
+
 namespace mitten {
 namespace {
 
@@ -38,6 +40,10 @@ TEST_F(PromptSnippets, FindsRegularMarkdownAndTextFilesByStem) {
                         {"code review", directory / "code review.md"},
                         {"fix.test", directory / "fix.test.txt"},
                     }));
+  const auto named = load_named_prompt_snippet(directory, "code review");
+  ASSERT_TRUE(named) << named.error();
+  EXPECT_EQ(named->text, "Markdown");
+  EXPECT_FALSE(load_named_prompt_snippet(directory, "nested"));
 }
 
 TEST_F(PromptSnippets, TreatsAMissingDirectoryAsEmptyAndReportsInvalidPaths) {
@@ -53,7 +59,7 @@ TEST_F(PromptSnippets, TreatsAMissingDirectoryAsEmptyAndReportsInvalidPaths) {
 
 TEST_F(PromptSnippets, AsksOncePerNameInFirstOccurrenceOrder) {
   const auto path = directory / "review.md";
-  std::ofstream(path) << "Review {{file}} for {{ concern }}.\nStart with {{file}} using {{_model}}.\n";
+  std::ofstream(path) << "Review {{file}} for {{ concern }}.\nStart with {{file}} using {{_model_name}}.\n";
   const auto snippet = load_prompt_snippet(path);
   ASSERT_TRUE(snippet) << snippet.error();
   ASSERT_EQ(snippet->form.fields.size(), 2u);
@@ -62,31 +68,68 @@ TEST_F(PromptSnippets, AsksOncePerNameInFirstOccurrenceOrder) {
   EXPECT_TRUE(snippet->form.fields[0].required);
   EXPECT_EQ(snippet->form.fields[1].type, acp_v1::FormField::Type::Text);
 
-  const auto expanded =
-      expand_prompt_snippet(*snippet, {{"file", std::string("src/main.cpp")}, {"concern", std::string("{{file}}")}});
+  const PromptSnippetContext context{.model_name = "Garnet"};
+  const auto expanded = expand_prompt_snippet(
+      *snippet, context, {{"file", std::string("src/main.cpp")}, {"concern", std::string("{{file}}")}});
   ASSERT_TRUE(expanded) << expanded.error();
-  EXPECT_EQ(*expanded, "Review src/main.cpp for {{file}}.\nStart with src/main.cpp using {{_model}}.\n");
-  EXPECT_FALSE(expand_prompt_snippet(*snippet, {{"file", std::string("src/main.cpp")}}));
-  EXPECT_FALSE(expand_prompt_snippet(*snippet, {{"file", std::string("src/main.cpp")}, {"concern", true}}));
+  EXPECT_EQ(*expanded, "Review src/main.cpp for {{file}}.\nStart with src/main.cpp using Garnet.\n");
+  EXPECT_FALSE(expand_prompt_snippet(*snippet, context));
+  EXPECT_FALSE(expand_prompt_snippet(*snippet, context, {{"file", std::string("src/main.cpp")}}));
+  EXPECT_FALSE(expand_prompt_snippet(*snippet, context, {{"file", std::string("src/main.cpp")}, {"concern", true}}));
 }
 
-TEST_F(PromptSnippets, PreservesReservedAndLiteralTextAndAcceptsAnExplicitEmptyValue) {
+TEST_F(PromptSnippets, PreservesLiteralTextAndAcceptsAnExplicitEmptyValue) {
   const auto path = directory / "literal.txt";
-  std::ofstream(path) << "{{_model}} {{ }} {{two words}} {{unterminated\n{{名前}}";
+  std::ofstream(path) << "{{ }} {{two words}} {{unterminated\n{{名前}}";
   const auto snippet = load_prompt_snippet(path);
   ASSERT_TRUE(snippet) << snippet.error();
   ASSERT_EQ(snippet->form.fields.size(), 1u);
   EXPECT_EQ(snippet->form.fields.front().name, "名前");
 
-  const auto expanded = expand_prompt_snippet(*snippet, {{"名前", std::string{}}});
+  const auto expanded = expand_prompt_snippet(*snippet, {}, {{"名前", std::string{}}});
   ASSERT_TRUE(expanded) << expanded.error();
-  EXPECT_EQ(*expanded, "{{_model}} {{ }} {{two words}} {{unterminated\n");
+  EXPECT_EQ(*expanded, "{{ }} {{two words}} {{unterminated\n");
+}
 
+TEST_F(PromptSnippets, ExpandsBuiltInsWithoutEditableFieldsOrOverrides) {
+  const auto path = directory / "context.md";
+  std::ofstream(path) << "{{_agent_name}}/{{_preset_name}} uses {{_model_name}} at {{_thought_level}} in {{ _cwd }}";
+  const auto snippet = load_prompt_snippet(path);
+  ASSERT_TRUE(snippet) << snippet.error();
+  EXPECT_TRUE(snippet->form.fields.empty());
+  const std::vector<acp_v1::ConfigOption> settings{
+      {.id = "engine",
+       .name = "Model",
+       .category = "model",
+       .current = std::string("m1"),
+       .choices = {{std::string("m1"), "Quartz", {}}}},
+      {.id = "reasoning",
+       .name = "Reasoning",
+       .category = "thought_level",
+       .current = std::string("deep"),
+       .choices = {}},
+  };
+  const auto context = prompt_snippet_context("agent", "preset", "/test", settings);
+  EXPECT_EQ(expand_prompt_snippet(*snippet, context), "agent/preset uses Quartz at deep in /test");
+  EXPECT_FALSE(expand_prompt_snippet(*snippet, context, {{"_cwd", std::string("spoofed")}}));
+}
+
+TEST_F(PromptSnippets, ReportsUnknownAndUnavailableBuiltIns) {
+  const auto path = directory / "reserved.txt";
   std::ofstream(path) << "Use {{_model}}.";
-  const auto reserved_only = load_prompt_snippet(path);
-  ASSERT_TRUE(reserved_only) << reserved_only.error();
-  EXPECT_TRUE(reserved_only->form.fields.empty());
-  EXPECT_EQ(expand_prompt_snippet(*reserved_only, {}).value(), "Use {{_model}}.");
+  const auto unknown = load_prompt_snippet(path);
+  ASSERT_TRUE(unknown) << unknown.error();
+  EXPECT_TRUE(unknown->form.fields.empty());
+  const auto unknown_result = expand_prompt_snippet(*unknown, {});
+  ASSERT_FALSE(unknown_result);
+  EXPECT_EQ(unknown_result.error(), "Unknown built-in placeholder _model");
+
+  std::ofstream(path) << "Use {{_model_name}}.";
+  const auto unavailable = load_prompt_snippet(path);
+  ASSERT_TRUE(unavailable) << unavailable.error();
+  const auto unavailable_result = expand_prompt_snippet(*unavailable, {});
+  ASSERT_FALSE(unavailable_result);
+  EXPECT_EQ(unavailable_result.error(), "Built-in placeholder _model_name is unavailable");
 }
 
 TEST_F(PromptSnippets, RejectsBinaryFilesAndOversizedExpansions) {
@@ -97,7 +140,7 @@ TEST_F(PromptSnippets, RejectsBinaryFilesAndOversizedExpansions) {
   std::ofstream(path) << "{{name}}{{name}}";
   const auto snippet = load_prompt_snippet(path);
   ASSERT_TRUE(snippet) << snippet.error();
-  EXPECT_FALSE(expand_prompt_snippet(*snippet, {{"name", std::string(4 * 1024 * 1024 + 1, 'x')}}));
+  EXPECT_FALSE(expand_prompt_snippet(*snippet, {}, {{"name", std::string(4 * 1024 * 1024 + 1, 'x')}}));
 }
 
 }  // namespace

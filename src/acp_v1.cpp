@@ -31,11 +31,6 @@ struct McpServerParams {
   std::optional<std::vector<McpVariable>> headers{};
 };
 
-struct SystemPrompt {
-  std::string_view mode = "append";
-  std::vector<Content> content;
-};
-
 struct NewSessionParams {
   std::string_view cwd;
   std::vector<McpServerParams> mcp_servers;
@@ -186,7 +181,7 @@ bool Session::finish_negotiation(const rpc::Incoming& response) {
     status_ = "Reconnecting with ACP v1";
     return false;
   }
-  return validate_open();
+  return session_closed_ || validate_open();
 }
 
 bool Session::validate_open() {
@@ -197,12 +192,17 @@ bool Session::validate_open() {
     report("This agent does not support reopening sessions (loadSession or sessionCapabilities.resume).");
     return false;
   }
-  if (use_v2() && (!options_.mcp_servers.empty() || !options_.system_prompt.empty())) {
-    disconnected("Use ACP v1 for preset MCP servers or system prompts.");
+  if (use_v2() && !options_.mcp_servers.empty()) {
+    disconnected("Use ACP v1 for preset MCP servers.");
+    return false;
+  }
+  if (auto prompt = resolve_system_prompt(); !prompt) {
+    session_setup_failed(std::move(prompt.error()));
     return false;
   }
   if (!options_.system_prompt.empty() && !caps.system_prompt) {
-    session_setup_failed("This agent does not support preset system prompts (sessionCapabilities.systemPrompt).");
+    session_setup_failed(use_v2() ? "This agent does not support system prompts (session.systemPrompt)."
+                                  : "This agent does not support system prompts (sessionCapabilities.systemPrompt).");
     return false;
   }
   const auto* roots = load_target_ ? (load_target_->additional_directories ? &*load_target_->additional_directories
@@ -236,10 +236,52 @@ void Session::configure_workspace_roots(std::vector<std::string> roots) {
   else options_.additional_directories = std::move(roots);
 }
 
-void Session::prepare_reopen(AgentConnection& connection, const SessionInfo& saved, SessionOptions options) {
+void Session::configure_system_prompt(const AgentCommand& command, SystemPromptSelection selection) {
+  preset_name_ = command.preset_name;
+  executable_name_ = command.argv.empty() ? "" : std::filesystem::path(command.argv.front()).filename().string();
+  system_prompt_selection_ = std::move(selection);
+}
+
+std::expected<void, std::string> Session::resolve_system_prompt() {
+  const auto* filled = std::get_if<FilledPromptSnippet>(&system_prompt_selection_);
+  if (std::holds_alternative<OmitSystemPrompt>(system_prompt_selection_)) {
+    options_.system_prompt.clear();
+  } else if (filled || options_.system_prompt_snippet) {
+    std::expected<PromptSnippet, std::string> preset;
+    if (!filled) {
+      const auto& ref = *options_.system_prompt_snippet;
+      preset = load_named_prompt_snippet(ref.directory, ref.name);
+      if (!preset) return std::unexpected("System prompt: " + preset.error());
+    }
+    const auto& snippet = filled ? filled->snippet : *preset;
+    const auto target_cwd = load_target_ ? std::string_view(load_target_->cwd) : cwd();
+    const bool known_session = load_target_ && load_target_->session_id == session_id_;
+    const auto settings =
+        known_session ? std::span<const ConfigOption>{config_options_} : std::span<const ConfigOption>{};
+    const std::string_view preset_name = preset_name_ ? std::string_view(*preset_name_) : std::string_view{};
+    const auto context = prompt_snippet_context(agent_name(), preset_name, target_cwd, settings);
+    auto expanded =
+        filled ? expand_prompt_snippet(snippet, context, filled->values) : expand_prompt_snippet(snippet, context);
+    const auto prefix = "System prompt snippet '" + snippet.form.message + "': ";
+    if (!expanded) return std::unexpected(prefix + expanded.error());
+    if (expanded->empty()) return std::unexpected(prefix + "the expanded prompt is empty.");
+    options_.system_prompt = std::move(*expanded);
+  }
+  options_.system_prompt_snippet.reset();
+  system_prompt_selection_ = UsePresetSystemPrompt{};
+  return {};
+}
+
+void Session::prepare_reopen(AgentConnection& connection, const SessionInfo& saved, const AgentCommand& command,
+                             SystemPromptSelection selection, bool reconnect) {
   connection_ = &connection;
   load_target_ = saved;
-  options_ = std::move(options);
+  options_ = command.session;
+  configure_system_prompt(command, std::move(selection));
+  if (reconnect && effective_system_prompt_) {
+    options_.system_prompt = *effective_system_prompt_;
+    options_.system_prompt_snippet.reset();
+  }
   restoring_ = true;
   session_closed_ = false;
   retry_session_setup_ = false;
@@ -309,6 +351,7 @@ std::optional<std::string> Session::reconnect_after_terminal_authentication(Agen
   if (!retry_session_setup_ && !session_id_.empty() && can_reopen_sessions()) {
     load_target_ =
         SessionInfo{session_id_, cwd_, session_metadata_.title, session_metadata_.updated_at, additional_directories()};
+    if (effective_system_prompt_) options_.system_prompt = *effective_system_prompt_;
   }
   if (retry_session_setup_) session_closed_ = false;
   retry_session_setup_ = false;
@@ -345,10 +388,7 @@ void Session::open_session() {
     return;
   }
   auto servers = wire_servers(options_.mcp_servers);
-  std::optional<SystemPrompt> system_prompt;
-  if (!options_.system_prompt.empty()) {
-    system_prompt = SystemPrompt{.content = {Content{"text", options_.system_prompt, {}}}};
-  }
+  auto system_prompt = wire::system_prompt(options_.system_prompt);
   auto directories = wire_workspace_roots();
   if (!load_target_) {
     state_ = State::CreatingSession;
@@ -636,6 +676,7 @@ void Session::session_ready(std::string session_id) {
   session_closed_ = false;
   restoring_ = false;
   session_id_ = std::move(session_id);
+  effective_system_prompt_ = options_.system_prompt;
   for (const auto& entry : std::exchange(early_updates_, {}).updates) {
     on_session_update(entry.update, replaying);
   }

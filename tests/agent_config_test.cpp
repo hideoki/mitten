@@ -503,6 +503,20 @@ agents:
   EXPECT_EQ(preset->session.system_prompt, "Use short answers.\nShow examples.");
 }
 
+TEST_F(AgentConfig, ReadsSystemPromptSnippetNamesWithoutOpeningTheFile) {
+  write(R"({"agents":{"demo":{"command":"example","system_prompt_snippet":"code review"}}})");
+  const auto preset = load_agent_preset(directory, "demo");
+  ASSERT_TRUE(preset) << preset.error();
+  ASSERT_TRUE(preset->session.system_prompt_snippet);
+  EXPECT_EQ(preset->session.system_prompt_snippet->directory, directory / "prompts");
+  EXPECT_EQ(preset->session.system_prompt_snippet->name, "code review");
+
+  write(R"({"agents":{"demo":{"command":"example","system_prompt":"Literal","system_prompt_snippet":"review"}}})");
+  const auto conflicting = load_agent_preset(directory, "demo");
+  ASSERT_FALSE(conflicting);
+  EXPECT_TRUE(conflicting.error().contains("cannot set both"));
+}
+
 TEST_F(AgentConfig, RejectsInvalidMcpPresetsWithoutPrintingValues) {
   for (
       const auto servers : {

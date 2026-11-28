@@ -212,14 +212,15 @@ void Tui::run_local_command(std::string_view command, std::string_view argument)
     retry_prompt(argument);
   } else if (command == "new-session") {
     open_buffer(argument);
-  } else if (command == "new-session-with-roots") {
+  } else if (command == "new-session-with-options" || command == "new-session-with-roots") {
     edit_new_workspace(argument);
   } else if (command == "close-session") {
     close_buffer(highlighted_buffer());
-  } else if (command == "switch-session") {
-    show_buffers();
-  } else if (command == "reopen-session" || command == "reopen-session-with-roots") {
-    reopen_buffer(command == "reopen-session-with-roots");
+  } else if (command == "switch-session" || command == "switch-session-with-options") {
+    show_buffers(command == "switch-session-with-options");
+  } else if (command == "reopen-session" || command == "reopen-session-with-options" ||
+             command == "reopen-session-with-roots") {
+    reopen_buffer(command != "reopen-session");
   } else if (command == "sessions") {
     show_catalog();
   } else if (command == CYCLE_MODE_COMMAND) {
@@ -299,10 +300,20 @@ void Tui::open_snippet(const std::filesystem::path& path) {
   if (!snippet) {
     say(snippet.error());
   } else if (snippet->form.fields.empty()) {
-    insert_draft(snippet->text);
+    auto expanded = expand_prompt_snippet(*snippet, snippet_context());
+    if (expanded)
+      insert_draft(*expanded);
+    else
+      say(std::move(expanded.error()));
   } else {
     active_view().snippet_editor.emplace(std::move(*snippet));
   }
+}
+
+PromptSnippetContext Tui::snippet_context() const {
+  auto context = active_session().snippet_context();
+  if (!active_handle_ && command_.preset_name) context.preset_name = *command_.preset_name;
+  return context;
 }
 
 void Tui::edit_prompt() {

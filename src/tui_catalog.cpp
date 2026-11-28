@@ -282,12 +282,12 @@ void Tui::handle_sessions(const Event& event) {
   const auto matches = browser.matches(filter, active_session().session_id(), active_session().session_metadata());
   if (matches.empty()) return;
   const auto selected = browser.selected_index(matches);
-  const bool edit_roots = is_shift_enter(event) || (!filter.search && event == Event::Character('e'));
-  if (event == Event::Return || edit_roots) {
+  const bool edit_options = is_shift_enter(event) || (!filter.search && event == Event::Character('e'));
+  if (event == Event::Return || edit_options) {
     const auto all = filter.all;
     auto saved = *matches[selected];
     dismiss_catalog();
-    open_saved(std::move(saved), all, edit_roots);
+    open_saved(std::move(saved), all, edit_options);
   } else if (remove) {
     browser.confirm_delete = *matches[selected];
   } else {

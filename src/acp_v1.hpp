@@ -11,6 +11,7 @@
 #include "agent_connection.hpp"
 #include "elicitation.hpp"
 #include "json_rpc.hpp"
+#include "prompt_snippet.hpp"
 
 namespace mitten::acp_v1 {
 
@@ -37,7 +38,9 @@ public:
   Session(AgentConnection& connection, std::string cwd, std::string resume_id = {}, SessionOptions options = {},
           std::vector<UnansweredPrompt> unanswered = {}, SessionHandle handle = 0);
   void begin_open(std::optional<SessionInfo> target);
-  void prepare_reopen(AgentConnection& connection, const SessionInfo& saved, SessionOptions options);
+  void configure_system_prompt(const AgentCommand& command, SystemPromptSelection selection = {});
+  void prepare_reopen(AgentConnection& connection, const SessionInfo& saved, const AgentCommand& command,
+                      SystemPromptSelection selection = {}, bool reconnect = false);
   std::string_view attached_id() const;
   bool has_pending_work() const;
   bool can_close_remotely() const { return connection_->capabilities().close; }
@@ -125,6 +128,9 @@ public:
   bool awaiting_first_prompt() const { return awaiting_first_prompt_; }
   std::string_view status() const { return status_; }
   std::string_view agent() const { return connection_->agent(); }
+  std::string_view agent_name() const {
+    return connection_->agent_name().empty() ? std::string_view(executable_name_) : connection_->agent_name();
+  }
   std::string_view cwd() const { return cwd_; }
   std::string_view session_id() const { return session_id_; }
   const SessionMetadata& session_metadata() const { return session_metadata_; }
@@ -196,6 +202,7 @@ private:
   void on_session_end_response(const rpc::Incoming& message);
   void on_config_response(const rpc::Incoming& message);
   void open_v2_session();
+  std::expected<void, std::string> resolve_system_prompt();
   bool on_workspace_roots_response(const rpc::Incoming& message);
   void find_workspace_roots(const std::optional<std::string>& cursor = {});
   std::optional<std::vector<std::string>> wire_workspace_roots() const;
@@ -269,6 +276,10 @@ private:
   SessionHandle handle_;
   std::string cwd_;
   SessionOptions options_;
+  std::optional<std::string> preset_name_;
+  std::string executable_name_;
+  SystemPromptSelection system_prompt_selection_;
+  std::optional<std::string> effective_system_prompt_;
   std::optional<SessionInfo> load_target_;
   int workspace_lookup_pages_ = 0;
   std::optional<CatalogReply> catalog_reply_;

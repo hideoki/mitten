@@ -420,18 +420,21 @@ std::string Tui::view_hint(bool palette) {
     const auto delete_key = shortcut(CATALOG_DELETE_BINDING);
     const bool more = browser && browser->next_cursor;
     const bool can_delete = !picker && !browser->entries.empty() && browser->can_delete();
+    const bool edit_options = picker && buffer_picker_->edit_options;
     if (catalog_filter_->search) {
       auto hint = std::string("Tab scope");
       if (more && !search_key.empty()) hint += " · " + search_key + " more";
       hint += keybindings_.contains("C-g") ? " · Esc/C-g clear" : " · Esc clear";
-      hint += " · Enter open · Shift-Enter edit roots · ↑/↓ select";
+      hint +=
+          edit_options ? " · Enter review options · ↑/↓ select" : " · Enter open · Shift-Enter options · ↑/↓ select";
       if (can_delete && !delete_key.empty()) hint += " · " + delete_key + " remove";
       return hint;
     }
     auto hint = std::string("Tab scope");
     if (!search_key.empty()) hint += " · " + search_key + " search";
     if (more) hint += " · n more";
-    hint += " · Enter open · Shift-Enter/e edit roots · ↑/↓ select";
+    hint +=
+        edit_options ? " · Enter review options · ↑/↓ select" : " · Enter open · Shift-Enter/e options · ↑/↓ select";
     if (can_delete) hint += " · d remove";
     return hint + " · Esc close";
   }

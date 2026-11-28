@@ -14,6 +14,7 @@ struct Empty {};
 struct NewSessionParams {
   std::string_view cwd;
   std::optional<std::vector<std::string>> additional_directories;
+  std::optional<acp_v1::wire::SystemPrompt> system_prompt;
 };
 
 struct ResumeSessionParams {
@@ -23,6 +24,7 @@ struct ResumeSessionParams {
     std::string_view type = "start";
   } replay_from{};
   std::optional<std::vector<std::string>> additional_directories;
+  std::optional<acp_v1::wire::SystemPrompt> system_prompt;
 };
 
 struct SessionSetupResult {
@@ -141,17 +143,22 @@ std::optional<std::size_t> Session::EarlyUpdates::replay_boundary(std::string_vi
 }
 
 void Session::open_v2_session() {
+  auto system_prompt = wire::system_prompt(options_.system_prompt);
   if (load_target_) {
     state_ = State::LoadingSession;
     status_ = "Resuming session";
-    if (!request("session/resume", v2::ResumeSessionParams{load_target_->session_id, load_target_->cwd, {},
-                                                           wire_workspace_roots()})) {
+    if (!request(
+            "session/resume",
+            v2::ResumeSessionParams{
+                load_target_->session_id, load_target_->cwd, {}, wire_workspace_roots(), std::move(system_prompt)})) {
       transport_error();
     }
   } else {
     state_ = State::CreatingSession;
     status_ = "Creating session";
-    if (!request("session/new", v2::NewSessionParams{cwd_, wire_workspace_roots()})) transport_error();
+    if (!request("session/new", v2::NewSessionParams{cwd_, wire_workspace_roots(), std::move(system_prompt)})) {
+      transport_error();
+    }
   }
 }
 
@@ -276,6 +283,7 @@ void Session::on_v2_session_setup(const rpc::Incoming& message) {
     session_metadata_ = {std::move(target->title), std::move(target->updated_at)};
   }
   session_id_ = std::move(session_id);
+  effective_system_prompt_ = options_.system_prompt;
   session_closed_ = false;
   restoring_ = false;
   restore_idle_state();

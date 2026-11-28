@@ -44,11 +44,16 @@ void Tui::store_form_value(FormEditor& editor, const FormField& field, FormValue
     editor.error = "Check the value for " + field.title;
     return;
   }
+  editor.error.clear();
+  auto& workspace = active_view().workspace_editor;
+  const bool session_options = workspace && &editor == &workspace->editor;
+  if (session_options && field.name == WorkspaceEditor::SYSTEM_PROMPT_FIELD) {
+    if (workspace->select_system_prompt(std::get<std::string>(value))) editor.mode = FormEditor::Mode::Review;
+    return;
+  }
   editor.values.insert_or_assign(field.name, std::move(value));
   editor.mode = FormEditor::Mode::Review;
-  editor.error.clear();
-  if (auto& workspace = active_view().workspace_editor;
-      workspace && &editor == &workspace->editor && &field == &workspace->form.fields.back() &&
+  if (session_options && &field == &workspace->form.fields.back() &&
       !std::get<std::string>(editor.values.at(field.name)).empty()) {
     workspace->add_directory_field();
   }
@@ -115,7 +120,8 @@ void Tui::finish_form(FormEditor& editor, FormAction action) {
     return;
   }
   if (action == FormAction::Accept) {
-    const auto expanded = expand_prompt_snippet(active_view().snippet_editor->snippet, editor.values);
+    const auto expanded =
+        expand_prompt_snippet(active_view().snippet_editor->snippet, snippet_context(), editor.values);
     if (!expanded) {
       editor.error = expanded.error();
       return;
@@ -151,8 +157,13 @@ void Tui::handle_form(const Event& event, FormEditor& editor) {
   }
   const auto& field = fields[editor.selected];
   if (event == Event::Backspace || event == Event::Delete) {
-    editor.values.erase(field.name);
     editor.error.clear();
+    if (auto& workspace = active_view().workspace_editor;
+        workspace && &editor == &workspace->editor && field.name == WorkspaceEditor::SYSTEM_PROMPT_FIELD) {
+      workspace->select_system_prompt("preset");
+    } else {
+      editor.values.erase(field.name);
+    }
     return;
   }
   if (event != Event::Return) {

@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <format>
+#include <iterator>
 #include <ranges>
 #include <utility>
 
@@ -7,6 +8,13 @@
 #include "tui_view.hpp"
 
 namespace mitten::tui {
+namespace {
+
+constexpr std::string_view SNIPPET_FIELD_PREFIX = "snippet:";
+constexpr std::string_view DIRECTORY_FIELD_PREFIX = "directory:";
+
+}  // namespace
+
 void Tui::select_buffer(SessionHandle handle) {
   if (active_handle_ == handle) return;
   auto& next = views_.at(handle);
@@ -140,9 +148,18 @@ void Tui::update() {
     } else {
       const auto& snapshot = found->second.snapshot;
       if (snapshot->state() == State::Failed) {
-        const auto& transcript = views_.at(navigation_->target).transcript;
+        const auto& entries = views_.at(navigation_->target).transcript.content().entries();
         navigation_.reset();
-        if (!transcript.empty()) say("Could not open the session. See its buffer for the agent's diagnostic.");
+        if (!entries.empty()) {
+          const auto diagnostics = entries | std::views::reverse;
+          const auto latest = std::ranges::find_if(diagnostics, [](const auto& entry) {
+            const auto* message = std::get_if<Message>(&entry);
+            return message && message->role == Message::Role::System;
+          });
+          std::string error = "Could not open the session.";
+          if (latest != diagnostics.end()) error += "\n" + std::get<Message>(*latest).text;
+          say(std::move(error));
+        }
       } else if (snapshot->needs_root_review() ||
                  (!snapshot->session_id().empty() && snapshot->state() != State::LoadingSession &&
                   snapshot->state() != State::Starting && snapshot->state() != State::ReviewingRoots)) {
@@ -184,11 +201,11 @@ void Tui::update() {
 }
 
 std::expected<void, std::string> Tui::request_open(std::string_view path, std::optional<acp_v1::SessionInfo> saved,
-                                                  std::optional<std::vector<std::string>> roots) {
+                                                   SessionOpenOptions options) {
   auto directory = resolve_directory(active_session().cwd(), path);
   if (!directory) return std::unexpected(std::move(directory.error()));
   if (saved) saved->cwd = *directory;
-  auto opened = manager_.open(active_session().target(), std::move(*directory), std::move(saved), std::move(roots));
+  auto opened = manager_.open(active_session().target(), std::move(*directory), std::move(saved), std::move(options));
   if (!opened) return std::unexpected(std::move(opened.error()));
   navigation_ = Navigation{*opened, ++navigation_sequence_};
   return {};
@@ -200,13 +217,13 @@ void Tui::open_buffer(std::string_view path, std::optional<acp_v1::SessionInfo> 
 
 Tui::DirectoryEditor::DirectoryEditor(acp_v1::SessionInfo entry, bool edit)
     : saved(std::move(entry)),
-      edit_roots(edit),
+      edit_options(edit),
       form{"Enter the directory for saved session " + saved.session_id,
            {FormField{"path", "Directory", {}, FormField::Type::Text, true, {}}}},
       editor(form) {}
 
-void Tui::open_saved(acp_v1::SessionInfo session, bool all, bool edit_roots) {
-  if (!edit_roots && !session.additional_directories) session.additional_directories.emplace();
+void Tui::open_saved(acp_v1::SessionInfo session, bool all, bool edit_options) {
+  if (!edit_options && !session.additional_directories) session.additional_directories.emplace();
   if (session.cwd.empty() && all) {
     std::optional<SessionHandle> attached;
     for (const auto& [handle, buffer] : views_) {
@@ -222,12 +239,12 @@ void Tui::open_saved(acp_v1::SessionInfo session, bool all, bool edit_roots) {
     if (attached) {
       select_buffer(*attached);
     } else {
-      active_view().directory_editor.emplace(std::move(session), edit_roots);
+      active_view().directory_editor.emplace(std::move(session), edit_options);
     }
     return;
   }
   if (session.cwd.empty()) session.cwd = active_session().cwd();
-  if (edit_roots) {
+  if (edit_options) {
     edit_saved_workspace(std::move(session));
   } else {
     const auto directory = session.cwd;
@@ -242,7 +259,7 @@ void Tui::finish_directory(FormEditor& editor, FormAction action) {
       editor.error = "Enter a directory.";
       return;
     }
-    if (active_view().directory_editor->edit_roots) {
+    if (active_view().directory_editor->edit_options) {
       auto directory = resolve_directory(active_session().cwd(), std::get<std::string>(path->second));
       if (!directory) {
         editor.error = std::move(directory.error());
@@ -282,12 +299,25 @@ Tui::WorkspaceEditor::WorkspaceEditor(Mode mode, std::string cwd, std::span<cons
       cwd(std::move(cwd)),
       saved(std::move(saved)),
       form{std::format("{} · {}",
-                       mode == Mode::New       ? "Additional workspace roots for new session"
+                       mode == Mode::New       ? "Session options for new session"
                        : mode == Mode::Pending ? "Review additional workspace roots"
-                                               : "Additional workspace roots for reopening",
+                                               : "Session options for reopening",
                        this->cwd),
            {}},
       editor(form) {
+  if (mode != Mode::Pending) {
+    auto files = agent_config_directory().and_then(
+        [](const auto& directory) { return list_prompt_snippets(directory / "prompts"); });
+    if (files)
+      snippets = std::move(*files);
+    else
+      editor.error = std::move(files.error());
+    std::vector<acp_v1::FormChoice> choices{{"preset", "Use preset default"}, {"omit", "Send no system prompt"}};
+    for (const auto& [name, path] : snippets) choices.push_back({std::string(SNIPPET_FIELD_PREFIX) + name, name});
+    form.fields.push_back(
+        {std::string(SYSTEM_PROMPT_FIELD), "System prompt", {}, FormField::Type::Select, false, std::move(choices)});
+    editor.values.emplace(SYSTEM_PROMPT_FIELD, std::string("preset"));
+  }
   for (const auto& path : roots) {
     add_directory_field();
     editor.values.emplace(form.fields.back().name, path);
@@ -296,8 +326,36 @@ Tui::WorkspaceEditor::WorkspaceEditor(Mode mode, std::string cwd, std::span<cons
 }
 
 void Tui::WorkspaceEditor::add_directory_field() {
-  const auto number = std::to_string(form.fields.size() + 1);
-  form.fields.push_back({number, "Directory " + number, {}, FormField::Type::Text, false, {}});
+  const auto number = std::to_string(++directories);
+  form.fields.push_back(
+      {std::string(DIRECTORY_FIELD_PREFIX) + number, "Directory " + number, {}, FormField::Type::Text, false, {}});
+}
+
+bool Tui::WorkspaceEditor::select_system_prompt(const std::string& choice) {
+  const auto current = editor.values.find(SYSTEM_PROMPT_FIELD);
+  if (current != editor.values.end() && std::get<std::string>(current->second) == choice) return true;
+  std::optional<PromptSnippet> next;
+  if (choice.starts_with(SNIPPET_FIELD_PREFIX)) {
+    const auto name = std::string_view(choice).substr(SNIPPET_FIELD_PREFIX.size());
+    auto loaded = load_prompt_snippet(snippets.find(name)->second);
+    if (!loaded) {
+      editor.error = std::move(loaded.error());
+      return false;
+    }
+    next = std::move(*loaded);
+  }
+  auto begin = form.fields.begin() + 1;
+  const auto end = begin + (snippet ? snippet->form.fields.size() : 0);
+  for (auto field = begin; field != end; ++field) editor.values.erase(field->name);
+  begin = form.fields.erase(begin, end);
+  if (next) {
+    auto fields = next->form.fields;
+    for (auto& field : fields) field.name.insert(0, SNIPPET_FIELD_PREFIX);
+    form.fields.insert(begin, std::make_move_iterator(fields.begin()), std::make_move_iterator(fields.end()));
+  }
+  snippet = std::move(next);
+  editor.values.insert_or_assign(std::string(SYSTEM_PROMPT_FIELD), choice);
+  return true;
 }
 
 void Tui::edit_new_workspace(std::string_view path) {
@@ -322,6 +380,7 @@ void Tui::finish_workspace(FormEditor& editor, FormAction action) {
   if (action == FormAction::Accept) {
     std::vector<std::string> paths;
     for (const auto& field : workspace.form.fields) {
+      if (!field.name.starts_with(DIRECTORY_FIELD_PREFIX)) continue;
       const auto found = editor.values.find(field.name);
       if (found == editor.values.end()) continue;
       const auto& path = std::get<std::string>(found->second);
@@ -332,16 +391,32 @@ void Tui::finish_workspace(FormEditor& editor, FormAction action) {
       editor.error = std::move(roots.error());
       return;
     }
+    SessionOpenOptions options{.roots = std::move(*roots)};
+    if (workspace.snippet) {
+      acp_v1::FormValues values;
+      for (const auto& field : workspace.snippet->form.fields) {
+        const auto found = editor.values.find(std::string(SNIPPET_FIELD_PREFIX) + field.name);
+        if (found != editor.values.end()) values.emplace(field.name, found->second);
+      }
+      if (const auto valid = acp_v1::validate_form(workspace.snippet->form, values); !valid) {
+        editor.error = valid.error();
+        return;
+      }
+      options.system_prompt = FilledPromptSnippet{*workspace.snippet, std::move(values)};
+    } else if (const auto selected = editor.values.find(WorkspaceEditor::SYSTEM_PROMPT_FIELD);
+               selected != editor.values.end() && std::get<std::string>(selected->second) == "omit") {
+      options.system_prompt = OmitSystemPrompt{};
+    }
     switch (workspace.mode) {
       case WorkspaceEditor::Mode::Pending:
-        result = manager_.complete_root_review(active_session().target(), std::move(*roots));
+        result = manager_.complete_root_review(active_session().target(), std::move(options.roots));
         break;
       case WorkspaceEditor::Mode::Disconnected:
-        result = manager_.reopen(active_session().target(), terminal_auth_available(command_), std::move(*roots));
+        result = manager_.reopen(active_session().target(), terminal_auth_available(command_), std::move(options));
         break;
       case WorkspaceEditor::Mode::New:
       case WorkspaceEditor::Mode::Saved:
-        result = request_open(workspace.cwd, workspace.saved, std::move(*roots));
+        result = request_open(workspace.cwd, workspace.saved, std::move(options));
         break;
     }
   } else if (workspace.mode == WorkspaceEditor::Mode::Pending) {
@@ -354,8 +429,8 @@ void Tui::finish_workspace(FormEditor& editor, FormAction action) {
   active_view().workspace_editor.reset();
 }
 
-void Tui::reopen_buffer(bool edit_roots) {
-  if (edit_roots && active_session().state() == State::Failed) {
+void Tui::reopen_buffer(bool edit_options) {
+  if (edit_options && active_session().state() == State::Failed && active_session().has_saved_session()) {
     active_view().workspace_editor.emplace(WorkspaceEditor::Mode::Disconnected, std::string(active_session().cwd()),
                                            active_session().additional_directories());
     return;
@@ -372,11 +447,11 @@ Tui::InteractionView* Tui::interaction_view() {
   return browser.snapshot() ? &browser.interaction : nullptr;
 }
 
-void Tui::show_buffers() {
+void Tui::show_buffers(bool edit_options) {
   ++navigation_sequence_;
   dismiss_catalog();
   close_palette();
-  buffer_picker_.emplace(BufferPicker{.selected_handle = active_handle_});
+  buffer_picker_.emplace(BufferPicker{.selected_handle = active_handle_, .edit_options = edit_options});
   start_catalog(true);
 }
 
@@ -475,19 +550,23 @@ bool Tui::handle_buffers(const ftxui::Event& event) {
     buffer_picker_->selected_handle = choice.handle;
     buffer_picker_->selected_saved = choice.saved ? std::optional{*choice.saved} : std::nullopt;
   }
-  const bool edit_roots = choice.saved && (is_shift_enter(event) || (!filter.search && event == Event::Character('e')));
-  if (event != Event::Return && !edit_roots) return true;
+  const bool edit_requested = is_shift_enter(event) || (!filter.search && event == Event::Character('e'));
+  const bool edit_options = edit_requested || buffer_picker_->edit_options;
+  if (event != Event::Return && !edit_requested) return true;
   if (choice.handle) {
     buffer_picker_.reset();
     dismiss_catalog();
     select_buffer(choice.handle);
+    if (edit_options && active_session().state() == State::Failed && active_session().has_saved_session()) {
+      reopen_buffer(true);
+    }
   } else if (choice.saved) {
     const bool all = filter.all;
     auto entry = *choice.saved;
     buffer_picker_.reset();
     dismiss_catalog();
-    open_saved(std::move(entry), all, edit_roots);
-  } else {
+    open_saved(std::move(entry), all, edit_options);
+  } else if (event == Event::Return) {
     buffer_picker_->catalog_interaction = true;
   }
   return true;

@@ -23,6 +23,7 @@ struct Preset {
   NamedValues env;
   std::vector<McpServer> mcp_servers;
   std::string system_prompt;
+  std::optional<std::string> system_prompt_snippet;
   std::vector<std::string> additional_directories;
   AgentSettings agent_settings;
   std::optional<std::string> connection_mode;
@@ -59,10 +60,10 @@ struct File {
 template <>
 struct glz::meta<mitten::config::Preset> {
   using T = mitten::config::Preset;
-  static constexpr auto value =
-      glz::object("command", &T::command, "args", &T::args, "env", &T::env, "mcp_servers", &T::mcp_servers,
-                  "system_prompt", &T::system_prompt, "additional_directories", &T::additional_directories,
-                  "agent-settings", &T::agent_settings, "connection-mode", &T::connection_mode);
+  static constexpr auto value = glz::object(
+      "command", &T::command, "args", &T::args, "env", &T::env, "mcp_servers", &T::mcp_servers, "system_prompt",
+      &T::system_prompt, "system_prompt_snippet", &T::system_prompt_snippet, "additional_directories",
+      &T::additional_directories, "agent-settings", &T::agent_settings, "connection-mode", &T::connection_mode);
 };
 
 template <>
@@ -195,12 +196,25 @@ std::expected<config::File, std::string> read_config_file(const std::filesystem:
   return config;
 }
 
-std::expected<AgentCommand, std::string> make_agent_command(config::Preset preset, std::string_view name) {
+std::expected<AgentCommand, std::string> make_agent_command(config::Preset preset, std::string_view name,
+                                                            const std::filesystem::path& directory) {
   if (preset.command.empty() || has_nul(preset.command) || std::ranges::any_of(preset.args, has_nul)) {
     return std::unexpected("Agent preset '" + std::string(name) + "' has an invalid command or argument");
   }
   if (!valid_environment(preset.env)) {
     return std::unexpected("Agent preset '" + std::string(name) + "' has an invalid environment entry");
+  }
+  std::optional<PromptSnippetReference> system_prompt_snippet;
+  if (preset.system_prompt_snippet) {
+    const auto& snippet = *preset.system_prompt_snippet;
+    if (snippet.empty() || has_nul(snippet) || snippet.contains('/') || snippet.contains('\\')) {
+      return std::unexpected("Agent preset '" + std::string(name) + "' requires a valid system_prompt_snippet name");
+    }
+    if (!preset.system_prompt.empty()) {
+      return std::unexpected("Agent preset '" + std::string(name) +
+                             "' cannot set both system_prompt and system_prompt_snippet");
+    }
+    system_prompt_snippet.emplace(directory / "prompts", std::move(*preset.system_prompt_snippet));
   }
   if (std::ranges::any_of(preset.additional_directories, [](const auto& path) {
         return has_nul(path) || !std::filesystem::path(path).is_absolute();
@@ -223,12 +237,13 @@ std::expected<AgentCommand, std::string> make_agent_command(config::Preset prese
 
   auto argv = std::move(preset.args);
   argv.insert(argv.begin(), std::move(preset.command));
-  return AgentCommand{std::move(argv),
-                      std::move(preset.env),
-                      {std::move(preset.mcp_servers), std::move(preset.system_prompt),
-                       std::move(preset.additional_directories), std::move(preset.agent_settings)},
-                      std::string(name),
-                      connection_mode};
+  return AgentCommand{
+      std::move(argv),
+      std::move(preset.env),
+      {std::move(preset.mcp_servers), std::move(preset.system_prompt), std::move(preset.additional_directories),
+       std::move(preset.agent_settings), std::move(system_prompt_snippet)},
+      std::string(name),
+      connection_mode};
 }
 
 }  // namespace
@@ -349,7 +364,7 @@ std::expected<AgentCommand, std::string> load_agent_preset(const std::filesystem
     }
     if (config->agents) {
       const auto found = config->agents->find(name);
-      if (found != config->agents->end()) return make_agent_command(std::move(found->second), name);
+      if (found != config->agents->end()) return make_agent_command(std::move(found->second), name, directory);
     }
     return std::unexpected("Unknown agent preset '" + std::string(name) + "' in " + path.string());
   }

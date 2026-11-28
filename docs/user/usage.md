@@ -58,9 +58,9 @@ negotiates v1, Mitten restarts it with v1 initialization.
 The v2 preview supports streaming replies, session browsing and reopening,
 attachments, session settings, plans, usage, tool details, permission requests,
 and form and URL questions. It also supports follow-up prompts during a turn,
-inspection of reported background work, and additional workspace roots on
-compatible agents.
-Use v1 for Mitten-managed sign-in, preset MCP servers, and system prompts.
+inspection of reported background work, and additional workspace roots and
+system prompts on compatible agents.
+Use v1 for Mitten-managed sign-in and preset MCP servers.
 See the [agent compatibility matrix](agent-compatibility.md) for tested
 adapter versions and features.
 
@@ -89,7 +89,30 @@ spinner appears beside the status of each visible buffer processing a turn.
 `Ready · unseen` means a turn finished while another buffer was selected.
 Visiting the buffer clears the marker.
 
-### Set a session's additional workspace roots
+### Set session options
+
+Run `M-x new-session-with-options`, optionally followed by the primary
+directory, to review the system prompt and additional workspace roots before
+starting a session. In the buffer switcher or saved-session catalog, press
+Shift-Enter on a saved session to review its options before opening it. Use
+`e` outside the search field, or run `M-x switch-session-with-options` and
+select the saved session with Enter. For the current disconnected buffer,
+use `M-x reopen-session-with-options`.
+
+Select **System prompt** to use the preset default, send no system prompt,
+or choose a named snippet. Choosing a snippet adds fields for its editable
+placeholders. Select **Submit** to open the session. A choice applies to that
+operation. When Mitten restarts the connection for an open buffer, it reuses
+the effective prompt held in memory. When explicitly reopening a saved
+session, it uses the current preset unless you choose an override. The agent
+may keep previously stored instructions when you send no prompt.
+
+`M-x new-session` and Enter on a saved session use the preset system prompt
+without opening the options form. If the preset names an unavailable snippet
+or the snippet requires an unavailable value, Mitten reports the error before
+sending the session request.
+
+#### Additional workspace roots
 
 Repeat `--add-dir PATH` to open a session with several directories, for example
 `mitten --add-dir ../shared --add-dir "../design files" codex`. Relative CLI
@@ -100,17 +123,17 @@ used with `--resume ID`. Use `--clear-add-dirs` to supply an empty list.
 New sessions use the preset's [default roots](configuration.md#session-setup-options)
 when you omit an explicit list.
 
-In the TUI, run `M-x new-session-with-roots`, optionally followed by the
-primary directory. Select a row and press Enter to edit it. Filling the last
-row adds another. Delete clears a row. Select Submit to start the session.
-Paths in the form are relative to that session's primary working directory.
+In the session options form, select a directory row and press Enter to edit
+it. Filling the last directory row adds another. Delete clears a row. Paths
+in the form are relative to the session's primary working directory. The
+previous `new-session-with-roots` and `reopen-session-with-roots` commands
+also open this form.
 
-An open buffer remembers its roots for reconnects. Use
-`M-x reopen-session-with-roots` to change them before reconnecting a
-disconnected buffer. Press `e` on a saved session in the catalog or buffer
-switcher to review or change its roots before opening it. After a restart,
-Mitten uses roots reported by the agent. When a compatible agent omits the
-list, Mitten asks you to enter roots or confirm an empty list.
+An open buffer remembers its roots for reconnects. After restarting Mitten,
+saved sessions use roots reported by the agent. If the list is unavailable,
+opening from the switcher or catalog uses an empty list unless you review
+the options. Startup with `--resume` can ask you to confirm the roots when
+a compatible agent omits the list.
 Mitten sends the complete list on resume. The agent still applies its own
 access and permission rules.
 
@@ -264,9 +287,25 @@ is the snippet name, and Markdown takes precedence for matching names.
 
 For a snippet such as `Review {{file}} for {{concern}}.`, fill in the fields
 and select **Insert into prompt**. Repeated placeholders use the same value.
-Names beginning with `_`, such as `{{_model}}`, stay literal. Mitten inserts
-the result at the cursor. Snippets without editable placeholders go straight
-into the draft. The source and expanded text each have an 8 MiB limit.
+Mitten inserts the result at the cursor. Snippets without editable placeholders
+go straight into the draft. The source and expanded text each have an 8 MiB
+limit.
+
+Names beginning with `_` are reserved for values Mitten supplies. Unknown or
+unavailable built-ins stop expansion and identify the placeholder in the error.
+
+| Placeholder | Value |
+| --- | --- |
+| `{{_agent_name}}` | Agent's reported name, with the command's executable name as a fallback |
+| `{{_model_name}}` | Selected option in the ACP `model` category, when known |
+| `{{_thought_level}}` | Selected option in the ACP `thought_level` category, when known |
+| `{{_preset_name}}` | Active agent preset name, when using a preset |
+| `{{_cwd}}` | Session's primary working directory |
+
+Model and thought-level values use the selected choice's name when supplied
+by the agent, and use its value otherwise. A new session has no reported
+model or thought level before setup. Opening saved history has those values
+only when reconnecting an existing buffer that already knows them.
 
 ### Follow up or stop a turn
 

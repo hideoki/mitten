@@ -150,13 +150,20 @@ agents:
         url: https://example.test/mcp
 ```
 
-- `system_prompt` appends instructions to the agent's system prompt. The agent
-  must advertise `sessionCapabilities.systemPrompt`.
+- `system_prompt` appends literal instructions to the agent's system prompt.
+  To use a snippet instead, set `system_prompt_snippet: review` and put
+  `review.md` or `review.txt` in the configuration directory's `prompts/`
+  subdirectory. Configure one of these keys per preset. The snippet expands
+  automatically on session creation and explicit reopening. It must resolve
+  every placeholder using the context available before the session opens.
+  These options require `sessionCapabilities.systemPrompt` in ACP v1 or
+  `session.systemPrompt` in the ACP v2 preview.
+  [Session options](usage.md#set-session-options) · [Snippet placeholders](usage.md#insert-prompt-snippets).
 - `additional_directories` supplies default absolute paths for new sessions.
   An explicit session list replaces these defaults. To use a nonempty list,
   the agent must advertise `sessionCapabilities.additionalDirectories` in
   ACP v1 or `session.additionalDirectories` in the ACP v2 preview.
-  [Set workspace roots for a session](usage.md#set-a-sessions-additional-workspace-roots).
+  [Set workspace roots for a session](usage.md#additional-workspace-roots).
 - `mcp_servers` passes MCP connection details to the agent. The default
   transport, `stdio`, requires an absolute command path and accepts `args`
   and an `env` map. For `http` or `sse`, use an HTTP(S) URL and an optional

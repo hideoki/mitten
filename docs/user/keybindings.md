@@ -34,6 +34,7 @@ Up and Down or C-p and C-n select suggestions.
 | --- | --- |
 | Switch buffers or open a saved session | C-x b |
 | Browse saved sessions | C-x C-f or C-x C-b |
+| Review a saved session's options before opening | Shift-Enter, or e outside search |
 | Search sessions or fetch the next search page | C-s in the switcher or catalog |
 | Remove a highlighted saved session | d, or C-x d while searching |
 | Close a buffer and keep its saved history | C-x k |
@@ -93,6 +94,10 @@ Shift-Enter inserts a newline if the terminal sends a distinct CSI u or
 xterm modified-key sequence, or a line feed like C-j. Use C-j or C-o if
 Shift-Enter sends the same carriage return as Enter. Configure Enter to
 send a carriage return if it currently sends a line feed.
+
+In the session switcher and catalog, Shift-Enter reviews the options for a
+saved session when the terminal sends a distinct modified-key sequence. Use
+`M-x switch-session-with-options` and Enter as a fallback.
 
 Shift-Tab cycles transcript detail while you edit the prompt or select a
 conversation heading. Tab still completes commands. If your terminal sends

@@ -17,7 +17,7 @@ reference. The sections below describe Mitten's implementation.
 The v2 `initialize` sends `info` and `capabilities`. A v2 result needs
 implementation info and the session capability. The session capability
 enables list, resume, and close. Mitten checks deletion, image input, and
-`session.additionalDirectories` separately.
+`session.additionalDirectories` and `session.systemPrompt` separately.
 
 | Initialize result | Mitten action |
 | --- | --- |
@@ -45,6 +45,13 @@ When the agent advertises `session.additionalDirectories`, `session/new` and
 `session/resume` carry the full effective list of absolute paths, including
 an empty list. `cwd` remains the primary directory. See the
 [current v2 session setup schema](https://agentclientprotocol.com/protocol/v2/session-setup#additional-workspace-roots).
+
+When the agent advertises `session.systemPrompt`, `session/new` and
+`session/resume` can also carry `systemPrompt` with mode `append` and one
+text content block. Mitten rejects an open that requests a system prompt
+without this capability. Omitting the field on resume lets the agent decide
+whether to keep a previously stored prompt.
+[ACP v2 system prompt](https://agentclientprotocol.com/protocol/v2/session-setup#system-prompt).
 
 ```mermaid
 sequenceDiagram
@@ -190,9 +197,9 @@ choice or boolean values for configuration requests, and advertises
 slash commands as typed entries. It supports session-scoped and
 request-scoped form and URL elicitations.
 
-Use ACP v1 for Mitten-managed sign-in and sign-out, preset MCP servers, and
-system prompts. V2 session setup reports when direct agent sign-in is
-required and rejects presets with MCP servers or system prompts.
+Use ACP v1 for Mitten-managed sign-in and sign-out and preset MCP servers.
+V2 session setup reports when direct agent sign-in is required and rejects
+presets with MCP servers.
 [Session setup](../../src/acp_v1.cpp), [Configuration requests](../../src/acp_v1_turn.cpp),
 [Elicitation dispatch](../../src/acp_v1_turn.cpp).
 

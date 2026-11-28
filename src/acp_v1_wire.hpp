@@ -4,9 +4,20 @@
 #include <string>
 #include <vector>
 
+#include "acp_types.hpp"
 #include "json_rpc.hpp"
 
 namespace mitten::acp_v1::wire {
+
+struct SystemPrompt {
+  std::string_view mode = "append";
+  std::vector<Content> content;
+};
+
+inline std::optional<SystemPrompt> system_prompt(const std::string& text) {
+  if (text.empty()) return {};
+  return SystemPrompt{.content = {Content{"text", text, {}}}};
+}
 
 struct SessionConfig {
   std::optional<std::vector<rpc::Raw>> config_options;

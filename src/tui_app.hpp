@@ -121,21 +121,26 @@ private:
   };
 
   struct DirectoryEditor {
-    DirectoryEditor(acp_v1::SessionInfo saved, bool edit_roots);
+    DirectoryEditor(acp_v1::SessionInfo saved, bool edit_options);
     acp_v1::SessionInfo saved;
-    bool edit_roots;
+    bool edit_options;
     ElicitationForm form;
     FormEditor editor;
   };
 
   struct WorkspaceEditor {
+    static constexpr std::string_view SYSTEM_PROMPT_FIELD = "system_prompt";
     enum class Mode { New, Saved, Disconnected, Pending };
     WorkspaceEditor(Mode mode, std::string cwd, std::span<const std::string> roots,
                     std::optional<acp_v1::SessionInfo> saved = {});
     void add_directory_field();
+    bool select_system_prompt(const std::string& choice);
     Mode mode;
     std::string cwd;
     std::optional<acp_v1::SessionInfo> saved;
+    PromptSnippetFiles snippets;
+    std::optional<PromptSnippet> snippet;
+    std::size_t directories = 0;
     ElicitationForm form;
     FormEditor editor;
   };
@@ -280,24 +285,25 @@ private:
     std::optional<acp_v1::SessionInfo> selected_saved{};
     bool catalog_interaction = false;
     std::string error{};
+    bool edit_options = false;
   };
 
   void select_buffer(SessionHandle handle);
   void apply_publication(BufferView& view, SessionManager::Publication& publication);
   std::expected<void, std::string> request_open(std::string_view path, std::optional<acp_v1::SessionInfo> saved,
-                                               std::optional<std::vector<std::string>> roots = {});
+                                                SessionOpenOptions options = {});
   void open_buffer(std::string_view path, std::optional<acp_v1::SessionInfo> saved = {});
   void close_buffer(SessionHandle handle, bool discard = false);
-  void reopen_buffer(bool edit_roots = false);
+  void reopen_buffer(bool edit_options = false);
   void edit_new_workspace(std::string_view path);
   void edit_saved_workspace(acp_v1::SessionInfo session);
-  void show_buffers();
+  void show_buffers(bool edit_options = false);
   bool handle_buffers(const ftxui::Event& event);
   ftxui::Element render_buffers(int width);
   std::vector<BufferChoice> buffer_choices() const;
   int selected_buffer_choice(std::span<const BufferChoice> choices) const;
   SessionHandle highlighted_buffer() const;
-  void open_saved(acp_v1::SessionInfo session, bool all, bool edit_roots = false);
+  void open_saved(acp_v1::SessionInfo session, bool all, bool edit_options = false);
   void finish_directory(FormEditor& editor, FormAction action);
   void finish_workspace(FormEditor& editor, FormAction action);
   void show_catalog();
@@ -344,6 +350,7 @@ private:
   void retry_prompt(std::string_view argument);
   void run_local_command(std::string_view command, std::string_view argument);
   void open_snippet(const std::filesystem::path& path);
+  PromptSnippetContext snippet_context() const;
   enum class PaletteMode { Commands, FileMention, Recovery };
   void open_palette(std::string query = {}, PaletteMode mode = PaletteMode::Commands);
   void close_palette();

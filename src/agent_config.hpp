@@ -25,11 +25,17 @@ struct McpServer {
   NamedValues headers;
 };
 
+struct PromptSnippetReference {
+  std::filesystem::path directory;
+  std::string name;
+};
+
 struct SessionOptions {
   std::vector<McpServer> mcp_servers;
   std::string system_prompt{};
   std::vector<std::string> additional_directories{};
   AgentSettings agent_settings{};
+  std::optional<PromptSnippetReference> system_prompt_snippet{};
 };
 
 enum class ConnectionMode { Shared, PerSession };

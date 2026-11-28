@@ -65,8 +65,15 @@ def agent(version):
         print(json.dumps({"jsonrpc": "2.0", "id": request["id"], "result": result}), flush=True)
 
 
-def workspace_roots_agent():
+def workspace_roots_agent(version=1):
     session_count = 0
+    id_key = "id" if version == 1 else "configId"
+    config_options = [{id_key: category, "type": "select", "category": category, "name": category,
+                       "currentValue": "initial", "options": [{"value": "initial", "name": label}]}
+                      for category, label in (("model", "Quartz"), ("thought_level", "Standard"))]
+
+    def send(**fields):
+        print(json.dumps({"jsonrpc": "2.0", **fields}), flush=True)
 
     def record(filename, value):
         pending = Path(filename + ".tmp")
@@ -77,28 +84,41 @@ def workspace_roots_agent():
         request = json.loads(line)
         method = request["method"]
         if method == "initialize":
-            result = {"protocolVersion": 1, "agentCapabilities": {
-                "loadSession": True, "sessionCapabilities": {"additionalDirectories": {}, "list": {}}}}
+            info = {"name": "workspace-fixture", "version": "1"}
+            capabilities = {"additionalDirectories": {}, "list": {}, "close": {}, "systemPrompt": {}}
+            result = {"protocolVersion": version}
+            if version == 1:
+                result.update(agentInfo=info, agentCapabilities={"loadSession": True,
+                                                                 "sessionCapabilities": capabilities})
+            else:
+                result.update(info=info, capabilities={"session": capabilities})
         elif method == "session/new":
             session_count += 1
             ident = f"roots-{session_count}"
             record(f"{ident}.json", request["params"])
-            result = {"sessionId": ident}
+            result = {"sessionId": ident, "configOptions": config_options}
         elif method == "session/list":
             saved = {"sessionId": "external", "cwd": os.getcwd()}
             reported = Path("reported-roots.json")
             if reported.exists():
                 saved["additionalDirectories"] = json.loads(reported.read_text(encoding="utf-8"))
             result = {"sessions": [saved]}
-        elif method == "session/load":
-            record(f'load-{request["params"]["sessionId"]}.json', request["params"])
+        elif method in ("session/load", "session/resume"):
+            ident = request["params"]["sessionId"]
+            record(f"load-{ident}.json", request["params"])
+            result = {"configOptions": config_options}
+            if version == 2:
+                for update in ({"sessionUpdate": "replay_complete"}, {"sessionUpdate": "state_update", "state": "idle"}):
+                    send(method="session/update", params={"sessionId": ident, "update": update})
+                result["sessionId"] = ident
+        elif method == "session/close":
             result = {}
         elif method == "session/prompt":
             record("roots-prompt.json", request["params"])
             result = {"stopReason": "end_turn"}
         else:
             raise AssertionError(method)
-        print(json.dumps({"jsonrpc": "2.0", "id": request["id"], "result": result}), flush=True)
+        send(id=request["id"], result=result)
 
 
 FORM_VALUE = "界 tail " + "z" * 60
@@ -300,12 +320,13 @@ def settings_agent(version):
 
 @contextmanager
 def running_mitten(executable, directory, version=1, agent_args=("--agent",), options=(), path=None,
-                   first_screen=b"Ready"):
+                   first_screen=b"Ready", preset=None):
     child, fd = pty.fork()
     if child == 0:
         os.chdir(directory)
         set_size(0, 25, 108)
-        command = [executable, "--acp-version", str(version), *options, "--", sys.executable, __file__, *agent_args]
+        agent_command = [preset] if preset else ["--", sys.executable, __file__, *agent_args]
+        command = [executable, "--acp-version", str(version), *options, *agent_command]
         env = dict(os.environ, TERM="xterm-256color", XDG_CONFIG_HOME=directory,
                    XDG_STATE_HOME=str(Path(directory, "state")))
         if path is not None:
@@ -798,8 +819,8 @@ def test_workspace_roots(executable):
                 {"type": "resource_link", "uri": second_file.as_uri(), "name": second_file.name}]
 
             os.write(fd, b"\x1bxnew-session-with-roots\r")
-            wait_for_frame(b"Additional workspace roots for new session")
-            os.write(fd, b"\r../first\r\x0e\r../second root\r\x0e\x0e\r")
+            wait_for_frame(b"Session options for new session")
+            os.write(fd, b"\x0e\r../first\r\x0e\r../second root\r\x0e\x0e\r")
             assert read("roots-2.json")["additionalDirectories"] == [str(first), str(second)]
             wait_for_frame(b"New session")
             os.write(fd, b"\x1bxnew-session\r")
@@ -853,11 +874,115 @@ def test_workspace_roots(executable):
                 terminal = TerminalOutput(fd)
                 show_external(picker)
                 os.write(fd, select + edit)
-                frame = wait_for_frame(b"Additional workspace roots for reopening")
+                frame = wait_for_frame(b"Session options for reopening")
                 assert str(first).encode() in frame, frame[-2500:]
                 assert not (workspace / "load-external.json").exists()
-                os.write(fd, b"\x1b[3~\x0e\r../second root\r\x0e\x0e\r")
+                os.write(fd, b"\x0e\x1b[3~\x0e\r../second root\r\x0e\x0e\r")
                 assert read("load-external.json")["additionalDirectories"] == [str(second)]
+
+
+def test_system_prompts(executable, version):
+    with TemporaryDirectory(prefix="mitten-system-", dir="/tmp") as directory:
+        root = Path(directory).resolve()
+        config = root / "mitten"
+        snippets = config / "prompts"
+        snippets.mkdir(parents=True)
+        (config / "config.json").write_text(json.dumps({"agents": {"demo": {
+            "command": sys.executable, "args": [__file__, "--workspace-roots-agent", str(version)],
+            "system_prompt_snippet": "default"}}}), encoding="utf-8")
+        default = snippets / "default.md"
+        default_text = "Use {{_agent_name}} via {{_preset_name}} in {{_cwd}}."
+        default.write_text(default_text, encoding="utf-8")
+        (snippets / "custom.md").write_text("Review {{topic}} in {{_cwd}}.", encoding="utf-8")
+        (snippets / "settings.md").write_text("Settings {{_model_name}} at {{_thought_level}}", encoding="utf-8")
+        (root / "reported-roots.json").write_text("[]", encoding="utf-8")
+
+        def expect_prompt(path, expected):
+            terminal.wait_for_file(root / path)
+            params = json.loads((root / path).read_text(encoding="utf-8"))
+            if expected is None:
+                assert "systemPrompt" not in params, params
+            else:
+                assert params["systemPrompt"] == {"mode": "append", "content": [{"type": "text", "text": expected}]}, params
+            if version == 2 and path.startswith("load-"):
+                assert params["replayFrom"] == {"type": "start"}, params
+
+        log = root / "protocol.jsonl"
+        options = ("--protocol-log", str(log))
+
+        def open_requests():
+            return [entry["message"] for entry in map(json.loads, log.read_text(encoding="utf-8").splitlines())
+                    if entry["direction"] == "send" and entry["message"].get("method") in
+                    ("session/new", "session/load", "session/resume")]
+
+        def send(keys, marker):
+            os.write(terminal.fd, keys)
+            return terminal.read_through(b"\0", time.monotonic() + 4, after=marker).rsplit(b"\0", 2)[-2]
+
+        with running_mitten(executable, str(root), version, options=options, preset="demo") as fd:
+            terminal = TerminalOutput(fd)
+
+            automatic = f"Use workspace-fixture via demo in {root}."
+            expect_prompt("roots-1.json", automatic)
+            send(b"\x1bxsnippet settings\r", b"Settings Quartz at Standard")
+            send(b"\x07\x1bxnew-session\r", b"New session")
+            expect_prompt("roots-2.json", automatic)
+
+            send(b"\x1bxnew-session-with-options\r", b"Session options for new session")
+            assert not (root / "roots-3.json").exists()
+            send(b"\r\x0e\r", b"Send no system prompt")
+            send(b"\x0e\x0e\r", b"New session")
+            expect_prompt("roots-3.json", None)
+            send(b"\x1bxrestart-agent\r", b"Ready")
+            expect_prompt("load-roots-3.json", None)
+            send(b"return-to-roots-3", b"return-to-roots-3")
+
+            send(b"\x18b", b"external")
+            frame = send(b"\x13external\r", b"Ready")
+            assert b"Session options for reopening" not in frame, frame
+            expect_prompt("load-external.json", automatic)
+            send(b"\x1bxclose-session\r", b"return-to-roots-3")
+            (root / "load-external.json").unlink()
+
+            send(b"\x18b", b"external")
+            send(b"\x13external\x1b[13;2u", b"Session options for reopening")
+            assert not (root / "load-external.json").exists()
+            send(b"\r\x0e\x0e\r", b"topic (required)")
+            send(b"\x0e\x0e\x0e\r", b"Complete the required field topic")
+            assert not (root / "load-external.json").exists()
+            send(b"\x10\x10\r", b"Enter a value")
+            send(b"changes\r", b"topic (required)")
+            send(b"\x0e\x0e\r", b"Ready")
+            expect_prompt("load-external.json", f"Review changes in {root}.")
+            send(b"\x1bxclose-session\r", b"return-to-roots-3")
+            (root / "load-external.json").unlink()
+
+            send(b"\x1bxswitch-session-with-options\r", b"external")
+            send(b"\x13external\r", b"Session options for reopening")
+            send(b"\x0e\x0e\r", b"Ready")
+            expect_prompt("load-external.json", automatic)
+
+            before_failures = open_requests()
+            for text, error in (("{{_model_name}}", b"Built-in placeholder _model_name is unavailable"),
+                                ("{{topic}}", b"Complete the required field topic"),
+                                (None, b"Prompt snippet 'default' was not found")):
+                if text is None:
+                    default.unlink()
+                else:
+                    default.write_text(text, encoding="utf-8")
+                frame = send(b"\x1bxnew-session\r", error)
+                assert b"Session options for new session" not in frame, frame
+                assert open_requests() == before_failures
+
+        (root / "load-external.json").unlink()
+        with running_mitten(executable, str(root), version, options=options, preset="demo",
+                            first_screen=b"Prompt snippet 'default' was not found") as fd:
+            terminal = TerminalOutput(fd)
+            send(b"\x1bxswitch-session-with-options\r", b"external")
+            send(b"\x13external\r", b"Session options for reopening")
+            send(b"\r\x0e\r", b"Send no system prompt")
+            send(b"\x0e\x0e\r", b"Ready")
+            expect_prompt("load-external.json", None)
 
 
 def test_settings(executable, version):
@@ -926,7 +1051,7 @@ if __name__ == "__main__":
     elif sys.argv[1] == "--text-input-agent":
         text_input_agent()
     elif sys.argv[1] == "--workspace-roots-agent":
-        workspace_roots_agent()
+        workspace_roots_agent(int(sys.argv[2]) if len(sys.argv) > 2 else 1)
     elif len(sys.argv) > 2 and sys.argv[2] == "--text-inputs":
         test_text_inputs(sys.argv[1])
     elif len(sys.argv) > 2 and sys.argv[2] == "--debug-snapshot":
@@ -943,6 +1068,8 @@ if __name__ == "__main__":
         test_workspace_file_search(sys.argv[1])
     elif len(sys.argv) > 2 and sys.argv[2] == "--workspace-roots":
         test_workspace_roots(sys.argv[1])
+    elif len(sys.argv) > 2 and sys.argv[2] == "--system-prompts":
+        test_system_prompts(sys.argv[1], int(sys.argv[3]))
     elif len(sys.argv) > 2 and sys.argv[2] == "--prompt-history":
         test_persistent_prompt_history(sys.argv[1])
     elif len(sys.argv) > 2:

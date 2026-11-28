@@ -169,6 +169,48 @@ TEST_F(AcpV2, ReportsUnsupportedRootsBeforeCreatingASession) {
   EXPECT_TRUE(std::get<Message>(events.front()).text.contains("session.additionalDirectories"));
 }
 
+TEST_F(AcpV2, SendsAppendModeOnNewAndResumeWhenSystemPromptsAreAdvertised) {
+  client.configure_system_prompt({}, FilledPromptSnippet{{"Use {{_agent_name}}.", {"review", {}}}, {}});
+  initialize(R"({"protocolVersion":2,"info":{"name":"fixture","version":"2"},)"
+             R"("capabilities":{"session":{"systemPrompt":{"mode":{"override":{}}}}}})");
+  const std::string prompt = R"("systemPrompt":{"mode":"append","content":[{"type":"text","text":"Use fixture."}]})";
+  const auto create = rpc::parse(sent.back());
+  ASSERT_TRUE(create);
+  EXPECT_EQ(create->method, "session/new");
+  EXPECT_EQ(create->params.str, R"({"cwd":"/workspace",)" + prompt + "}");
+  reply(R"({"sessionId":"session"})");
+
+  const acp_v1::SessionInfo saved{"session", "/workspace", {}, {}};
+  client.prepare_reopen(connection, saved, {}, {}, true);
+  client.begin_open(saved);
+  const auto resume = rpc::parse(sent.back());
+  ASSERT_TRUE(resume);
+  EXPECT_EQ(resume->method, "session/resume");
+  EXPECT_EQ(resume->params.str,
+            R"({"sessionId":"session","cwd":"/workspace","replayFrom":{"type":"start"},)" + prompt + "}");
+}
+
+TEST_F(AcpV2, ReportsAnExplicitSystemPromptWithoutCapabilityBeforeOpening) {
+  client.configure_system_prompt({}, FilledPromptSnippet{{"Review carefully.", {"review", {}}}, {}});
+  initialize(V2_INITIALIZE);
+  EXPECT_EQ(sent.size(), 1);
+  EXPECT_EQ(client.state(), State::Failed);
+  const auto events = client.take_events();
+  ASSERT_EQ(events.size(), 1);
+  EXPECT_TRUE(std::get<Message>(events.front()).text.contains("session.systemPrompt"));
+}
+
+TEST_F(AcpV2, ExplicitOmissionAllowsReopenWithoutSystemPromptSupport) {
+  const acp_v1::SessionInfo saved{"old", "/old", {}, {}};
+  const AgentCommand command{.argv = {}, .env = {}, .session = {.mcp_servers = {}, .system_prompt = "Default"}};
+  client.prepare_reopen(connection, saved, command, OmitSystemPrompt{});
+  initialize(V2_INITIALIZE);
+  const auto resume = rpc::parse(sent.back());
+  ASSERT_TRUE(resume);
+  EXPECT_EQ(resume->method, "session/resume");
+  EXPECT_EQ(resume->params.str, R"({"sessionId":"old","cwd":"/old","replayFrom":{"type":"start"}})");
+}
+
 TEST_F(AcpV2, RetainsExplicitWorkspaceRootsWhenFallingBackToV1) {
   client.configure_workspace_roots({"/shared"});
   initialize(R"({"protocolVersion":1})");
