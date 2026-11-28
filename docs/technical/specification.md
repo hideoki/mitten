@@ -1,6 +1,7 @@
 # Mitten technical specification
 
-This specification describes the current behavior of the Mitten client.
+This specification describes the Mitten client's observable behavior,
+capability requirements, and limits.
 Agent-controlled features depend on the negotiated ACP version and the
 agent's capabilities. See the [architecture](architecture.md) for component
 ownership and concurrency, and the [usage guide](../user/usage.md) for
@@ -39,7 +40,7 @@ An RPC error or invalid v2 initialize result fails setup.
 | Send prompts | One outstanding prompt per session. The transcript shows the submitted text locally and the RPC reply settles the turn. | Follow-ups can be submitted during a turn. The RPC reply acknowledges insertion, the agent's `user_message` supplies the transcript entry, and foreground state determines turn progress. |
 | Agent questions | Tool permissions and supported form or URL elicitation. | Session permissions with tool or command context and session-scoped or request-scoped form or URL elicitation. |
 | Authentication | Mitten can use the agent's advertised sign-in and sign-out methods. Terminal sign-in requires an eligible command. | Sign in with the agent directly. |
-| Session options | System prompts require `sessionCapabilities.systemPrompt`. Additional roots and preset MCP servers depend on the applicable capability or transport. | System prompts and additional roots require `session.systemPrompt` and `session.additionalDirectories`, respectively. |
+| Session options | Nonempty system prompts and workspace roots require `sessionCapabilities.systemPrompt` and `sessionCapabilities.additionalDirectories`, respectively. Preset MCP servers over HTTP or SSE require support for that transport. | Nonempty system prompts and workspace roots require `session.systemPrompt` and `session.additionalDirectories`, respectively. A preset with MCP servers fails setup. |
 | Activity | Session updates include messages, thoughts, and tool calls. | Updates also describe terminals, subagents, and background work. Stopping an activity requires its advertised cancellation capability. |
 
 Both versions support agent-reported plans, usage, session metadata, notices,
@@ -53,40 +54,31 @@ the saved settings.
 
 ## Sessions and recovery
 
-- Each buffer has a primary working directory, optional additional workspace
-  roots, a draft, queued attachments, and view state. Relative paths, editor
-  commands, pagers, and link openers use the owning buffer's primary directory.
-  Switching buffers leaves other sessions running. Mitten keeps its startup
-  directory.
-- Shared mode can run several sessions on one initialized child. The
-  agent schedules their work. Per-session mode launches and initializes
-  a separate child for each conversation. Opening saved history on a fresh
-  child requires agent support for that session.
+- Each buffer keeps its working directory, workspace roots, draft,
+  attachments, transcript, and view state. Sessions continue when the user
+  switches buffers. Shared mode uses one initialized child for several
+  sessions. Per-session mode uses a dedicated child for each conversation.
 - The saved-session catalog requires listing support. It can filter by
-  directory and search the pages already loaded by title, directory, or
-  session ID. Opening an already attached session selects its existing
-  buffer. A failed reopen preserves the prior transcript and saved target.
+  directory and search loaded pages by title, directory, or session ID.
+  Opening an attached session selects its buffer. A failed reopen preserves
+  its transcript and saved target.
 - Session creation and explicit reopening use the preset's literal or
-  snippet-based system prompt unless the user selects a snippet or chooses
-  to omit the prompt for that operation. Mitten checks the negotiated
-  capability before sending instructions in append mode. It keeps the
-  effective prompt for connection recovery in memory.
-- Closing an idle buffer keeps saved history. Mitten uses remote close when
-  available for an attached, ready session and keeps the buffer open if the
-  agent rejects the request. A local detach removes the buffer. Closing a
-  dedicated buffer stops its child. Deleting saved history is a separate,
-  capability-gated operation and requires closing an attached buffer first.
-- Restart and terminal sign-in can replace a connection. Other buffers
-  on the old shared connection remain readable and disconnected.
-  Disruptive operations check for pending work across that connection.
-  A confirmed forced restart or a restart of a stopped child can interrupt
-  that work. A manual reopen keeps the local buffer and draft.
-- A disconnect can leave prompt delivery uncertain. Mitten retains
-  unsettled submissions in memory for explicit retry in their original
-  session. A v2 retry resends the original idempotency key. The agent may
-  execute the prompt again if it no longer remembers the key.
+  snippet-based system prompt unless the user selects another snippet or
+  omits the prompt for that open. Mitten sends instructions in append mode.
+  See [open and restore a buffer](session-lifecycle.md#open-and-restore-a-buffer)
+  for validation and reuse during connection recovery.
+- Closing a buffer keeps saved history. A rejected remote close leaves the
+  buffer open. Deleting saved history requires agent support and a session
+  with no open buffer or pending open.
+- Restart and terminal sign-in can replace a shared child, leaving its other
+  buffers readable and disconnected. A forced restart or a restart of a
+  stopped child can interrupt active work. A manual reopen keeps the local
+  buffer and draft.
+- Mitten keeps prompts with uncertain delivery in memory for explicit retry
+  in the original session. A retry can repeat agent work even when it reuses
+  the original v2 idempotency key.
 
-[Session lifecycle](session-lifecycle.md) ·
+See [Session lifecycle](session-lifecycle.md) ·
 [Recovery commands](../user/usage.md#sign-in-and-recover-connections)
 
 ## Timeouts and resource limits
@@ -94,7 +86,7 @@ the saved settings.
 | Operation or data | Limit and behavior |
 | --- | --- |
 | Session creation, load, resume, and ACP agent sign-in | 120 seconds. A timeout retires the affected connection. |
-| Other control requests | 30 seconds. A timed-out session list fails only that query. Other expired control requests retire the connection. |
+| Other control requests, including `initialize` | 30 seconds. A timed-out session list fails only that query. Other expired control requests retire the connection. |
 | Prompt and foreground cancellation | Prompts have no request deadline. Mitten reports stalled cancellation after 10 seconds and still accepts a late completion. A stopped child pauses its control deadlines. |
 | Stdio frame | 8 MiB per JSON-RPC message. |
 | Early session updates | At most 65,536 updates and 64 MiB of session IDs and update payloads per open. Overflow fails the open and discards staged updates. |
@@ -110,7 +102,7 @@ the saved settings.
 [Request deadlines](../../src/agent_connection.hpp) ·
 [Replay limits](../../src/acp_v1.cpp) ·
 [Transport](../../src/stdio_transport.hpp) ·
-[Transcript measurements](transcript-benchmark.md)
+[Transcript measurements](../benchmarks/transcript-benchmark.md)
 
 ## Prompts, views, and local data
 
@@ -130,33 +122,15 @@ output beyond the inline preview. The link picker dispatches HTTP(S) URLs,
 directories, and local files to the configured opener or pager. Transcript
 text can be copied through the configured clipboard command.
 
-The prompt header shows the buffer's directory, Git branch, and reported
-context usage. The prompt marker occupies the first visible input row and
-continuation text uses the same indentation. The active buffer's draft stays
-visible below pickers and dialogs when the terminal has room, while those
-views handle input. The settings and echo lines stay at the bottom as the
-draft grows. The settings line uses the selected preset or agent name and
-resolves setting labels from the reported categories and current choices.
-Available width determines which optional fields fit.
-The echo line keeps the duration of the last measured turn for the buffer.
-
-Ordinary reply text and tool action labels use the terminal's default
-foreground. The settings and echo lines use the terminal's default foreground
-and background. User messages and pinned prompt previews use paired foreground
-and background colors with 256 colors or more, and the terminal defaults with
-a smaller palette. Prefix hints appear in a bordered overlay. Selection and
-search matches use reverse video. A nonempty `NO_COLOR` disables palette colors
-while preserving emphasis, selection, and animation.
+See [TUI presentation rules](tui.md#presentation-rules) for prompt layout,
+timing, terminal colors, and view behavior.
 
 The agent manages saved sessions. Local persistent prompt recall stores
 sent prompt text by default. A worker accesses the owner-only archive.
-The optional protocol log appends one JSON Lines record per complete frame.
-Each record includes a UTC timestamp, connection generation, direction, and
-the original message content. Mitten rejects unsafe log files, including
-files with extended ACLs on macOS. Internal diagnostic snapshots and event
-trace exports carry local IDs, counts, and categories and omit raw ACP content.
+Optional protocol logs contain raw ACP content. Internal diagnostic snapshots
+and event trace exports carry local IDs, counts, and categories.
 
 [Prompts and attachments](../user/usage.md#write-and-send-prompts) ·
 [Prompt history settings](../user/configuration.md#prompt-history) ·
-[Protocol log schema](architecture.md#protocol-log) ·
+[Protocol log schema](diagnostics.md#protocol-log) ·
 [Using protocol logs](../user/usage.md#check-the-build-and-protocol-log)

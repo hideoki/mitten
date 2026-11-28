@@ -1,38 +1,58 @@
 # Mitten documentation
 
-The user guides describe how to use Mitten. For development, use the
-[technical specification](technical/specification.md) for current behavior
-and limits, and the [architecture](technical/architecture.md) for how the
-implementation works. The archive records earlier decisions and reviews.
+Use the task index to find the relevant contracts, source files, and tests.
+If the code and documentation disagree, check which claims describe current
+behavior and which describe design requirements before changing either.
 
 ## User guides
 
 | Document | Use it to |
 | --- | --- |
-| [Usage](user/usage.md) | Launch Mitten, work with sessions, send prompts, and recover after a disconnect. |
-| [Configuration](user/configuration.md) | Set up agent presets, application settings, prompt history, and external commands. |
-| [Keybindings](user/keybindings.md) | Look up default shortcuts and define custom bindings. |
-| [Agent compatibility](user/agent-compatibility.md) | See what was observed with specific adapter versions and reproduce those checks. |
+| [Usage](user/usage.md) | Launch Mitten, manage sessions and prompts, inspect work, and recover after a disconnect. |
+| [Configuration](user/configuration.md) | Configure agent presets, application settings, and external commands. |
+| [Keybindings](user/keybindings.md) | Look up shortcuts and define custom bindings. |
+| [Agent compatibility](user/agent-compatibility.md) | Review versioned observations with real adapters and reproduce the checks. |
 
-## Technical references
+## Technical references and task index
 
-| Document | Scope |
-| --- | --- |
-| [Technical specification](technical/specification.md) | Supported behavior, capability requirements, error handling, and limits. |
-| [Architecture](technical/architecture.md) | Component responsibilities, ownership, threading, publication, and invariants. |
-| [Session lifecycle](technical/session-lifecycle.md) | Session states, routing, staged replay, catalog operations, and connection replacement. |
-| [ACP v2 preview](technical/acp-v2.md) | Mitten's v2 negotiation, wire behavior, and preview-specific constraints. |
-| [Transcript benchmark](technical/transcript-benchmark.md) | Reproducible workloads and measurements for the listed revisions and environment. |
-| [Test strategy and CI policy](technical/test-strategy.md) | Test responsibilities, audit findings, verification commands, and the proposed CI matrix. |
+Read [architectural invariants](technical/architecture.md#architectural-invariants)
+before modifying application code. Use the rows that match your change to
+find more detail.
+
+| Task | Start here | Source and verification |
+| --- | --- | --- |
+| Component ownership, threads, transport, framing, backpressure, shutdown | [Components](technical/architecture.md#components-and-ownership), [threads](technical/architecture.md#threads-and-synchronization), [transport](technical/architecture.md#protocol-and-transport) | [Transport](../src/stdio_transport.cpp), [transport tests](../tests/stdio_transport_test.cpp), [job-control PTY tests](../tests/tui_job_control_test.py) |
+| Session state, opens, routing, deadlines, connection replacement | [Lifecycle](technical/session-lifecycle.md), [limits](technical/specification.md#timeouts-and-resource-limits) | [Manager](../src/session_manager.cpp), [lifecycle operations](../src/session_manager_lifecycle.cpp), [manager tests](../tests/session_manager_test.cpp) |
+| ACP negotiation, DTOs, prompt and activity semantics | [ACP support](technical/specification.md#acp-support), [v2 wire behavior](technical/acp-v2.md) | [Agent connection](../src/agent_connection.cpp), [v1 tests](../tests/acp_v1_test.cpp), [v1 turn tests](../tests/acp_v1_turn_test.cpp), [v2 tests](../tests/acp_v2_test.cpp) |
+| Session setup options, system prompts, workspace roots | [Open and restore a buffer](technical/session-lifecycle.md#open-and-restore-a-buffer), [session options](user/usage.md#set-session-options) | [Session setup](../src/acp_v1.cpp), [options form](../src/tui_sessions.cpp), [v1 setup tests](../tests/acp_v1_test.cpp), [v2 setup tests](../tests/acp_v2_test.cpp), [options PTY tests](../tests/tui_keybindings_test.py) |
+| Permission and elicitation | [Interaction safety](technical/session-lifecycle.md#interaction-safety), [v2 permissions](technical/acp-v2.md#review-permission-requests) | [Turn handlers](../src/acp_v1_turn.cpp), [v2 tools](../src/acp_v2_tools.cpp), [input dispatch](../src/tui_input.cpp), [multi-session PTY tests](../tests/tui_multi_session_test.py) |
+| Prompt editing, file mentions, attachments, history, snippets | [Prompt behavior](technical/specification.md#prompts-views-and-local-data), [usage](user/usage.md#write-and-send-prompts) | [Prompt preparation](../src/prompt_attachment.cpp), [prompt helpers](../src/prompt_snippet.cpp), [attachment tests](../tests/prompt_attachment_test.cpp), [snippet tests](../tests/prompt_snippet_test.cpp), [prompt PTY tests](../tests/tui_keybindings_test.py) |
+| Keybindings, rendering, style, terminal handoff | [TUI](technical/tui.md), [keybindings](user/keybindings.md) | [Input](../src/tui_input.cpp), [style tests](../tests/tui_style_test.cpp), [transcript tests](../tests/tui_transcript_test.cpp), [keybinding PTY tests](../tests/tui_keybindings_test.py), [external-terminal PTY tests](../tests/tui_external_terminal_test.py) |
+| Startup, configuration, preset changes | [Startup](technical/specification.md#startup-and-configuration), [configuration](user/configuration.md) | [CLI](../src/main.cpp), [preset loader](../src/agent_config.cpp), [configuration tests](../tests/agent_config_test.cpp) |
+| Protocol logging | [Protocol log](technical/diagnostics.md#protocol-log) | [Transport](../src/stdio_transport.cpp), [protocol log tests](../tests/stdio_transport_test.cpp) |
+| Debug snapshots and event traces | [Diagnostic snapshots and events](technical/diagnostics.md#diagnostic-snapshots-and-events) | [Debug views](../src/tui_debug.cpp), [event trace](../src/event_trace.cpp), [trace tests](../tests/event_trace_test.cpp), [diagnostics PTY tests](../tests/tui_keybindings_test.py) |
+| Tests, CMake test discovery, CI | [Test strategy](technical/test-strategy.md) | [Test registration](../tests/CMakeLists.txt), [current workflow](../.github/workflows/tests.yml) |
+| Performance and resource retention | [Transcript resource usage](technical/architecture.md#transcript-resource-usage), [limits](technical/specification.md#timeouts-and-resource-limits), [benchmark records](#benchmark-records) | [Benchmark driver](../benchmarks/transcript_bench.cpp) |
+
+## Benchmark records
+
+These measurements apply to the revisions, workloads, and environments
+described in each record.
+
+- The [long-running session benchmark](benchmarks/transcript-benchmark.md)
+  records a reproducible workload and historical memory, rendering, and
+  snapshot measurements.
+
+The [test strategy](technical/test-strategy.md) records CI measurements and
+the consolidation proposals from [#44](https://github.com/hideoki/mitten/issues/44).
 
 ## Archive
 
-Archived material is historical and non-authoritative. For current behavior,
-consult the technical references above.
+Archived material is historical and non-authoritative.
 
-- [Multi-session review history](archive/multi-session-implementation-issues.md) records review findings, fixes, and verification at earlier revisions.
-- [Component boundary review](archive/component-boundary-review.md) records the review that led to named session commands and the alternatives discussed at the time.
+- [Multi-session review history](archive/multi-session-implementation-issues.md)
+- [Component boundary review](archive/component-boundary-review.md)
 
-Use [GitHub Issues](https://github.com/hideoki/mitten/issues) to find or track
-outstanding work. See [AGENTS.md](../AGENTS.md#documentation) for documentation
-maintenance and the [project README](../README.md) for build and test commands.
+Use [GitHub Issues](https://github.com/hideoki/mitten/issues) for outstanding
+work, [AGENTS.md](../AGENTS.md) for development rules, and
+[the project README](../README.md#run-the-tests) for build and test commands.

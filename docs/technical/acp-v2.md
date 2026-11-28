@@ -7,8 +7,10 @@ Mitten uses ACP v1 by default and can opt in to the draft ACP v2 protocol.
 Both versions use the same stdio transport, session manager, and terminal
 interface. Each connection selects its protocol before opening a session.
 
-The initial v2 implementation used `schema-v2.0.0-beta.3` as its wire
-reference. The sections below describe Mitten's implementation.
+This reference describes v2 negotiation and wire behavior. The initial
+implementation used `schema-v2.0.0-beta.3` as its wire reference. See
+[session lifecycle](session-lifecycle.md) for routing, operation eligibility,
+and interaction requirements shared across versions.
 [Draft schema release](https://github.com/agentclientprotocol/agent-client-protocol/releases/tag/schema-v2.0.0-beta.3),
 [ACP v2 migration guide](https://agentclientprotocol.com/protocol/v2/migration).
 
@@ -165,15 +167,19 @@ activity IDs. The adapter runs an approved operation.
 
 The view starts with no option selected. It shows the offered names and
 kinds, including custom kinds. Mitten accepts navigation and dismissal keys
-for the request shown in the active buffer. Enter confirms a choice after
-its highlighted rows have appeared in the viewport. If the pane is too
-small, enlarge the terminal to review the request and confirm a choice.
-Choosing any option returns `selected`
-with that option's ID, including for rejection. Dismissing the view and
-declining an unknown subject return `cancelled`. Malformed requests,
-duplicate option IDs, and requests that cannot be mapped to an attached
-buffer or a known resume target receive an error. Child sessions are
-displayed as subagent activities and do not have their own approval view.
+once the current request is rendered in the active buffer at the current
+terminal size. Enter confirms a choice when all its highlighted rows are
+visible. Enlarge the terminal if the option does not fit.
+
+Choosing any option returns `selected` with that option's ID, including
+for rejection. Dismissal and an unknown subject type return `cancelled`.
+Mitten returns an error for malformed envelopes, invalid required fields
+that the decoder checks, duplicate option IDs, and requests without an
+attached buffer or known resume target. Tool subject patches can silently
+ignore malformed fields. See the
+[known gaps](session-lifecycle.md#current-implementation-and-known-gaps)
+for the resulting limitations. Mitten displays child sessions as subagent
+activities without a separate approval view.
 
 Each buffer queues its own permission requests. A request can arrive while
 foreground work is idle. During resume, the client stages the tool subject
@@ -182,7 +188,8 @@ resume cancels pending requests for that open. `session/cancel` asks the
 agent to stop foreground work. Mitten withdraws the matching permission
 when the agent sends `$/cancel_request`, leaving other foreground and
 background requests pending. A disconnect clears the old requests, and
-the agent can reestablish them on resume.
+the agent can reestablish them on resume. See [interaction safety](session-lifecycle.md#interaction-safety)
+for cross-version requirements and known implementation gaps.
 
 [Pinned beta.3 schema](https://github.com/agentclientprotocol/agent-client-protocol/blob/schema-v2.0.0-beta.3/schema/v2/schema.json) ·
 [Beta.4 schema](https://github.com/agentclientprotocol/agent-client-protocol/blob/schema-v2.0.0-beta.4/schema/v2/schema.json) ·
