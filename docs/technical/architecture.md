@@ -56,8 +56,9 @@ flowchart TB
 | --- | --- |
 | Startup and configuration | CLI parsing, foreground-terminal checks, application settings, and resolution of an agent preset or explicit argument vector. See [main.cpp](../../src/main.cpp) and [agent_config.cpp](../../src/agent_config.cpp). |
 | `Tui` and `BufferView` | Active buffer, drafts, attachments, prompt history, form input, transcript layout, and terminal handoff. See [tui_app.hpp](../../src/tui_app.hpp) and [tui.cpp](../../src/tui.cpp). |
-| `SessionManager` | Local handles, connection generations, saved-session reservations, message routing, deadlines, and publications for the TUI. See [session_manager.hpp](../../src/session_manager.hpp) and [session_manager.cpp](../../src/session_manager.cpp). |
-| `acp_v1::Session` | Session state for both ACP versions, including effective settings, turns, replay, interactions, and uncertain submissions. See [acp_v1.hpp](../../src/acp_v1.hpp) and [acp_v2.cpp](../../src/acp_v2.cpp). |
+| `SessionManager` | Local handles, connection generations, saved-session reservations, message routing, deadlines, and snapshot construction. See [manager API](../../src/session_manager.hpp) and [private executor and routing state](../../src/session_manager_impl.hpp). |
+| `SessionPublicationStore` | Retains the latest immutable snapshot and unread updates for each buffer, stores diagnostic results, and coalesces subscriber notifications. See [publication types](../../src/session_publication.hpp) and [publication storage](../../src/session_publication_store.cpp). |
+| `acp_v1::Session` | Session state for both ACP versions, including effective settings, turns, replay, interactions, and uncertain submissions. Its `ActivityTracker` merges ACP v2 activity updates and maintains cancellation candidates. See [session](../../src/acp_v1.hpp) and [activity tracker](../../src/activity_tracker.hpp). |
 | `AgentConnection` and `rpc` | Connection-level negotiation and capabilities, JSON-RPC envelopes, and pending outbound calls with their owners, methods, and deadlines. See [agent_connection.hpp](../../src/agent_connection.hpp) and [json_rpc.hpp](../../src/json_rpc.hpp). |
 | `StdioTransport` | Child process, pipe I/O, frame assembly, queue limits, and diagnostics. Its interface carries strings and status. See [stdio_transport.hpp](../../src/stdio_transport.hpp) and [stdio_transport.cpp](../../src/stdio_transport.cpp). |
 
@@ -87,10 +88,14 @@ manager releases its queue mutex before draining a transport or running
 a command. The executor drains up to 64 frames from one generation per
 normal iteration and then runs a waiting command. Before expiring a
 deadline, it drains frames already queued for that generation. The
-publication mutex protects snapshots, unread events, and the subscriber.
-The subscriber runs under that lock and only posts a UI event. Protocol
-log writes use a separate mutex across transport workers.
-[Executor and publications](../../src/session_manager.cpp),
+publication store uses one mutex for snapshots, unread events, diagnostic
+results, and the subscriber. The callback runs under that lock and only
+posts a UI event. Detaching the subscriber waits for an in-flight callback.
+`read()` and `read_all()` rearm notifications, while taking a diagnostic
+result uses a try-lock and leaves the notification state alone. Protocol log
+writes use a separate mutex across transport workers.
+[Executor](../../src/session_manager.cpp),
+[Publication synchronization](../../src/session_publication_store.cpp),
 [Transport queues](../../src/stdio_transport.cpp),
 [Status helpers](../../src/tui.cpp) and [working_directory.cpp](../../src/working_directory.cpp).
 
@@ -108,7 +113,7 @@ or switching buffers cancels its index scan. Archive operations, clipboard
 writes, and trace exports run on workers. Editor, pager, terminal sign-in,
 and foreground opener commands pause the UI event loop. The executor and
 stdio workers continue processing eligible work during those handoffs.
-[Command dispatch](../../src/session_manager.hpp),
+[Command dispatch](../../src/session_manager_impl.hpp),
 [Prompt preparation](../../src/acp_v1_turn.cpp),
 [File operations](../../src/prompt_attachment.cpp),
 [Workspace file search](../../src/workspace_file_search.cpp),
@@ -155,11 +160,16 @@ incoming messages using the semantics of the negotiated protocol.
 
 ## Implementation constraints
 
-- **The TUI depends on ACP data types.** Snapshots and events expose
-  types from the `acp_v1` namespace for both protocol versions. Changes
-  to session state used by the TUI can still affect session handlers,
-  snapshot construction, and rendering. [Snapshot types](../../src/session_manager.hpp),
-  [Session](../../src/acp_v1.hpp), [Rendering](../../src/tui_render.cpp).
+- **Session data and implementation headers.** The TUI uses the manager API,
+  published session types, and normalized `acp_v1` data for both protocol
+  versions. The manager keeps its executor, connection records, and dispatch
+  templates in its private implementation. The normalized data headers carry
+  raw JSON as owned text. Wire metadata and Glaze serialization live with the
+  protocol implementation. Targets that use Glaze declare it as a private
+  dependency. [Session types](../../src/session_types.hpp),
+  [Published data](../../src/session_publication.hpp),
+  [ACP wire metadata](../../src/acp_v1_wire.hpp),
+  [Header dependency benchmark](../benchmarks/header-dependencies.md).
 - **Executor stalls cross connection boundaries.** Dedicated children isolate
   process failures. All connections still share the executor. See
   [blocking operations](#blocking-operations).
@@ -177,12 +187,13 @@ incoming messages using the semantics of the negotiated protocol.
   [resource limits](specification.md#timeouts-and-resource-limits) for current caps.
   [Benchmark](../benchmarks/transcript-benchmark.md#effect-of-removing-the-session-transcript),
   [Transcript storage](../../src/transcript_content.hpp),
-  [Publication storage](../../src/session_manager.cpp).
-- **ACP v2 activity cancellation in snapshots.** The session tracks
-  candidate IDs as activity updates arrive. Snapshots copy currently
-  eligible IDs and omit pending cancellations. Do not scan completed history
-  to construct a snapshot.
+  [Publication storage](../../src/session_publication_store.cpp).
+- **ACP v2 activity cancellation in snapshots.** The activity tracker indexes
+  candidate IDs as updates arrive. The session applies its lifecycle guards,
+  then the snapshot copies eligible IDs and omits pending cancellations. The
+  work scales with candidates and pending cancellations.
   [Benchmark](../benchmarks/transcript-benchmark.md#effect-of-tracking-cancellable-activities),
+  [Activity tracker](../../src/activity_tracker.cpp),
   [Snapshot constructor](../../src/session_manager.cpp).
 - **Executor latency under sustained output.** The normal drain limit gives
   commands a chance between batches. Deadline handling drains everything

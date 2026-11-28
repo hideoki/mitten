@@ -29,7 +29,7 @@ An explicit export copies the latest trace and sends it to a file worker.
 The worker creates a new owner-only file and rejects an existing destination.
 The `mitten-event-trace-v1` TSV uses a monotonic sequence and elapsed
 microseconds. Its `value` column carries a local RPC ID for outbound RPCs,
-a revision for snapshot events, a `Session::State` ordinal for buffer-state
+a revision for snapshot events, an `acp_v1::SessionState` ordinal for buffer-state
 events, a failure category for connection-end events (0 orderly, 1 transport,
 2 protocol, 3 timeout, 4 setup), or the stop signal for agent-stop events.
 Zero in the buffer or connection column means the event has no identifier

@@ -22,22 +22,35 @@ for interaction safety, and the [usage guide](../user/usage.md) and
   can coalesce, while unread events accumulate until the UI consumes
   them. A transcript reset supersedes earlier unread events for that
   buffer. Catalog and other result slots hold the latest unread value.
-  [Snapshot and publication types](../../src/session_manager.hpp),
-  [Publication store](../../src/session_manager.cpp).
+  [Snapshot and publication types](../../src/session_publication.hpp),
+  [Publication store](../../src/session_publication_store.cpp).
+- **Local commands.** Each descriptor gives one typed command ID its
+  external name, help text, argument type, and binding policy. The
+  same table drives help, completion order, recovery palette filtering,
+  and binding validation. Dispatch resolves the external name before
+  executing by ID. The agent's advertised slash commands and local
+  editing actions have their own dispatch paths.
+  [Local command descriptors](../../src/tui_commands.hpp),
+  [Command execution](../../src/tui_commands.cpp),
+  [Keybinding loader](../../src/keybindings.cpp).
 - **Input.** The event handler applies pending publications before
   processing a key. It discards input when the update changes the active
   buffer or replaces the pending interaction. See
   [interaction safety](session-lifecycle.md#interaction-safety) for
-  permission-specific guards. Context routes keys to the buffer switcher,
-  dialogs, command palette, transcript controls, or text entry.
+  permission-specific guards. Input and rendering derive a short-lived
+  view context from the active buffer, current interaction, and overlays.
+  Its pane and input target have separate precedence. For example, a
+  permission pane can remain visible while the recovery palette takes
+  input. Prefix hints use the same binding availability as key dispatch.
+  Input and rendering derive the context again after replaying deferred
+  file-picker input.
   Configurable bindings map keys and chords to actions. The default
   `C-x` prefix groups buffer, session lifecycle, and view shortcuts.
-  `C-c` groups agent settings and turn cancellation. The delayed prefix
-  overlay uses the same availability checks as dispatch. `C-g` or Escape
-  clears a pending prefix.
+  `C-c` groups agent settings and turn cancellation. `C-g` or Escape clears
+  a pending prefix.
   Activity and timer ticks redraw only the changed rows or cells outside
   the overlay, with the input cursor preserved.
-  [Dispatch](../../src/tui_input.cpp), [Keybinding loader](../../src/keybindings.cpp),
+  [View context rules](../../src/tui_view_context.hpp), [Dispatch](../../src/tui_input.cpp),
   [Default bindings](../user/keybindings.md).
 - **Drafts.** The TUI prompt input holds the active draft and cursor.
   Buffer switches save them in the outgoing view and restore them from
@@ -50,6 +63,8 @@ for interaction safety, and the [usage guide](../user/usage.md) and
   keeps the transcript for each buffer. `TranscriptContent` merges message
   chunks and updates activities by identity. The TUI transcript owns cached
   rows, detail expansion, scroll position, search, and link discovery.
+  The transcript, permission pane, and tool browser share the activity
+  presentation helpers for headings, tool and terminal output, and diffs.
   The agent reply layout reuses stable rows and reflows the tail as Markdown
   arrives.
   Inactive views keep consuming their own events. Each session records its
@@ -59,6 +74,7 @@ for interaction safety, and the [usage guide](../user/usage.md) and
   [Rendering](../../src/tui_render.cpp), [Prompt area](../../src/tui_prompt.cpp),
   [Transcript model](../../src/transcript_content.cpp),
   [Transcript view](../../src/tui_transcript.cpp),
+  [Activity presentation](../../src/tui_tool_details.cpp),
   [Markdown layout](../../src/tui_markdown.cpp).
 - **Terminal styles.** Transcript rows cache semantic roles alongside text
   and layout metadata. Row rendering applies those roles and overlays for
@@ -83,6 +99,13 @@ for interaction safety, and the [usage guide](../user/usage.md) and
   [Interactive process](../../src/interactive_command.cpp),
   [Editor](../../src/tui_commands.cpp) and [pager](../../src/tui_links.cpp),
   [External command settings](../user/configuration.md#external-commands).
+- **Clipboard and trace export.** Each operation has its own
+  `SingleFlightTask`. The worker publishes one result and wakes the UI.
+  The UI releases the slot when it consumes the result. On teardown,
+  clipboard copying observes a stop request, and trace export runs to
+  completion. The helper joins the worker before releasing its storage.
+  [Worker](../../src/tui_single_flight.hpp), [Clipboard](../../src/tui_input.cpp),
+  [Trace export](../../src/tui_debug.cpp).
 
 ## Presentation rules
 

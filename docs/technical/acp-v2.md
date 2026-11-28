@@ -144,12 +144,21 @@ Tool and terminal patch fields keep their prior value when omitted and
 clear on explicit `null` where supported. Background work can remain
 visible while the foreground is idle.
 
+Each session owns an `ActivityTracker` keyed by activity kind and ID. It
+merges normalized patches, carries terminal escape state across chunks, and
+tracks cancellation candidates and pending replies. Terminal output is
+emitted to the transcript as events. The session decodes wire updates,
+controls replay and reset, and sends cancellation requests. A successful
+open clears tracking state before applying committed replay. A disconnect
+releases pending cancellations while retaining the activity records.
+
 Stopping a particular activity requires its advertised cancel capability.
 Mitten tracks `tool_call/cancel` and `terminal/cancel` as requests until
 their replies arrive. Subagents receive a `session/cancel` notification
 addressed to the child session ID. Subsequent updates report the activity's
 result.
 [Activity handlers](../../src/acp_v2_tools.cpp),
+[Activity tracker](../../src/activity_tracker.hpp),
 [Transcript model and output limit](../../src/transcript_content.cpp).
 
 ## Review permission requests

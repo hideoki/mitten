@@ -90,7 +90,7 @@ work. Check eligibility for the specific operation.
 
 | Concept | Meaning |
 | --- | --- |
-| `Session::State` | Local lifecycle state. Use it with the operation's other guards. |
+| `acp_v1::SessionState` | Local lifecycle state shared by the session and its published snapshots. Use it with the operation's other guards. |
 | V2 foreground state and pending insertions | Agent-reported work and client-tracked submissions determine turn progress. See [v2 prompt delivery](acp-v2.md#deliver-a-prompt-and-follow-foreground-work). |
 | `Session::can_submit()` | Requires no pending initial settings. It accepts `Ready` in both versions and also accepts `Running` or `Cancelling` in v2. |
 | `Session::can_cancel()` | Allows cancellation of a running turn and, in v2, further cancellation when new work or uncancelled submissions remain while cancelling. |
@@ -104,7 +104,7 @@ operations to apply the guards on the executor.
 [Session predicates](../../src/acp_v1.cpp) ·
 [Turn predicates](../../src/acp_v1_turn.cpp) ·
 [Snapshot](../../src/session_manager.cpp) ·
-[Manager guards](../../src/session_manager.hpp) ·
+[Manager guards](../../src/session_manager_impl.hpp) ·
 [Connection-wide work checks](../../src/session_manager_lifecycle.cpp)
 
 In ACP v1, the prompt RPC reply settles the turn, including a cancellation
