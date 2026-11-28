@@ -770,13 +770,12 @@ def dedicated_tui(executable):
             eventually(lambda: exited(final_child["pid"]))
 
             generation_by_directory = {}
-            for record_line in (root / "protocol.log").read_text().splitlines():
-                match = re.fullmatch(r"\[(\d+)\] (->|<-) (.+)", record_line)
-                assert match, record_line
-                generation, direction, payload = match.groups()
-                message = json.loads(payload)
-                if direction == "->" and message.get("method") == "session/new":
-                    generation_by_directory[message["params"]["cwd"]] = generation
+            with (root / "protocol.log").open(encoding="utf-8") as protocol_log:
+                for record_line in protocol_log:
+                    record = json.loads(record_line)
+                    message = record["message"]
+                    if record["direction"] == "send" and message.get("method") == "session/new":
+                        generation_by_directory[message["params"]["cwd"]] = record["generation"]
             assert generation_by_directory[str(root / FIRST)] != generation_by_directory[str(root / SECOND)]
             assert len(generation_by_directory) == 3
             assert all(exited(event["pid"]) for event in records(root) if event.get("method") == "initialize")

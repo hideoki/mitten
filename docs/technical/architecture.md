@@ -203,8 +203,8 @@ stdout and diagnostic stderr, bounds pending writes, and pauses stdout
 reads when the receive queue fills. After a write failure it stops accepting
 sends and allows remaining output to arrive for a limited period. The
 disconnect diagnostic can include the child's exit status and up to 4 KiB
-of its final stderr. Optional protocol logging writes complete raw frames
-with their direction and connection generation.
+of its final stderr. Optional protocol logging records completed sends and
+receives as JSON Lines.
 [Stdio transport](../../src/stdio_transport.cpp).
 
 The worker spawns the agent with its argument vector and environment
@@ -230,6 +230,28 @@ incoming messages using the semantics of the negotiated protocol.
 [Envelope validation](../../src/agent_connection.cpp) ·
 [Routing table](session-lifecycle.md#route-wire-messages) ·
 [Protocol support](specification.md#acp-support)
+
+### Protocol log
+
+`--protocol-log=FILE` appends a JSON object for each newline-terminated
+frame. The worker samples the wall clock when it finishes writing a send
+or assembling a receive. It serializes complete records before acquiring
+the shared write mutex, so file order can differ from timestamp order
+across connections.
+
+| Field | Value |
+| --- | --- |
+| `timestamp` | UTC ISO 8601 string with six fractional digits, for example `2026-11-28T01:00:00.123456Z`. |
+| `generation` | Numeric connection generation assigned by the manager. |
+| `direction` | `send` for client-to-agent and `recv` for agent-to-client. |
+| `message` | The frame as a nested JSON value, with whitespace outside strings removed and all fields kept. Invalid JSON, including an empty frame, is saved as an escaped string. If the frame contains invalid UTF-8, each non-ASCII byte is encoded as `\u00xx`. |
+
+```sh
+jq -c 'select(.direction == "recv" and .generation == 1 and .message.method? == "session/update") | .message' acp.jsonl
+```
+
+[User guidance on log files](../user/usage.md#check-the-build-and-protocol-log) ·
+[Transport implementation](../../src/stdio_transport.cpp)
 
 ### Prompt and interaction flow
 

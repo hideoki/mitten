@@ -545,17 +545,27 @@ it was enabled.
 For ACP traffic, pass `--protocol-log=FILE` before the preset name or `--`.
 
 ```sh
-mitten --protocol-log=acp.log -- codex-acp
+mitten --protocol-log=acp.jsonl -- codex-acp
 ```
 
-Mitten appends one line per complete frame, with the connection generation
-and a `->` (to agent) or `<-` (from agent) marker. The file can include
-multiple agent processes and restarts. Mitten creates new log files with
-owner-only permissions. To append to an existing log, use a file you own
-with owner-only permissions (`chmod 600 FILE`). On macOS, the file must also
-have no extended access control list. Use `chmod -N FILE` to remove the list
-from a dedicated log file. An unsafe log path prevents the agent connection
-from starting.
+Mitten appends one JSON object per complete frame. Each record has a UTC
+`timestamp` with six fractional digits, a numeric connection `generation`,
+a `direction` of `send` (to the agent) or `recv` (from the agent), and the
+`message` as a nested JSON value. Malformed frames appear as escaped strings.
+The file can include multiple agent processes and restarts.
+
+```sh
+jq -c 'select(.direction == "send" and .generation == 1 and .message.method? == "initialize")' acp.jsonl
+jq -c '.message' acp.jsonl
+```
+
+Move or remove any legacy text-format log before reusing its path so both
+formats stay in separate files. Mitten creates new logs with owner-only
+permissions. To append to an existing JSON Lines log, use a file you own
+with owner-only permissions (`chmod 600 FILE`). On macOS, the file must
+also have no extended access control list. Use `chmod -N FILE` to remove
+the list from a dedicated log file. An unsafe log path prevents the agent
+connection from starting.
 
 Raw frames can contain prompts, file contents, and credentials. Log files
 grow with traffic. Use a fresh filename per run, or archive and remove the

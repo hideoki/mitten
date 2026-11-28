@@ -16,6 +16,8 @@
 #include <cerrno>
 #include <chrono>
 #include <cstring>
+#include <format>
+#include <glaze/glaze.hpp>
 #include <system_error>
 #include <utility>
 
@@ -50,12 +52,39 @@ void check_protocol_log_acl(int fd, const std::string& path) {
 }
 #endif
 
-void log_frame(int fd, std::string_view prefix, std::string_view direction, std::string_view frame) {
-  if (fd == -1 || frame.empty()) return;
+void append_malformed_frame(std::string& record, std::string_view frame) {
+  constexpr std::string_view HEX = "0123456789abcdef";
+  const bool escape_non_ascii = !glz::validate_utf8(frame.data(), frame.size());
+  record.push_back('"');
+  for (const unsigned char byte : frame) {
+    if (byte < 0x20 || (escape_non_ascii && byte >= 0x80)) {
+      record.append("\\u00").push_back(HEX[byte >> 4]);
+      record.push_back(HEX[byte & 0xf]);
+    } else {
+      if (byte == '"' || byte == '\\') record.push_back('\\');
+      record.push_back(static_cast<char>(byte));
+    }
+  }
+  record.push_back('"');
+}
 
-  std::string record;
-  record.reserve(prefix.size() + direction.size() + frame.size() + 1);
-  record.append(prefix).append(direction).append(frame).push_back('\n');
+void log_frame(int fd, std::uint64_t generation, std::string_view direction, std::string_view frame) {
+  if (fd == -1) return;
+
+  const auto timestamp = std::chrono::floor<std::chrono::microseconds>(std::chrono::system_clock::now());
+  auto record = std::format(R"({{"timestamp":"{:%FT%T}Z","generation":{},"direction":"{}","message":)", timestamp,
+                            generation, direction);
+  record.reserve(record.size() + frame.size() + 2);
+  constexpr glz::opts_validate VALIDATE_FRAME{{.null_terminated = false}};
+  glz::skip value;
+  if (!glz::read<VALIDATE_FRAME>(value, frame)) {
+    auto json = std::string(frame);
+    record += glz::minify_json(json);
+  } else {
+    append_malformed_frame(record, frame);
+  }
+  record += "}\n";
+
   static std::mutex log_mutex;
   std::lock_guard lock(log_mutex);
   std::string_view remaining = record;
@@ -164,7 +193,7 @@ struct Child {
 StdioTransport::StdioTransport(AgentCommand command, std::function<void()> wake_ui, std::string protocol_log_path,
                                std::uint64_t generation)
     : wake_ui_(std::move(wake_ui)),
-      log_prefix_(generation ? "[" + std::to_string(generation) + "] " : std::string{}),
+      generation_(generation),
       worker_([this, command = std::move(command), path = std::move(protocol_log_path)](std::stop_token stop) mutable {
         try {
           run(stop, std::move(command), path);
@@ -226,7 +255,7 @@ bool StdioTransport::receive(std::string_view bytes, std::string& partial, int p
     if (newline == std::string_view::npos) {
       break;
     }
-    log_frame(protocol_log, log_prefix_, "<- ", partial);
+    log_frame(protocol_log, generation_, "recv", partial);
     bytes.remove_prefix(newline + 1);
 
     std::lock_guard lock(mutex_);
@@ -416,7 +445,7 @@ void StdioTransport::run(std::stop_token stop, AgentCommand command, const std::
       if (count > 0) {
         written += static_cast<std::size_t>(count);
         if (written == frame.size()) {
-          log_frame(protocol_log.get(), log_prefix_, "-> ", std::string_view(frame).substr(0, frame.size() - 1));
+          log_frame(protocol_log.get(), generation_, "send", std::string_view(frame).substr(0, frame.size() - 1));
           frame.clear();
         }
       } else if (count < 0 && errno != EINTR && errno != EAGAIN) {

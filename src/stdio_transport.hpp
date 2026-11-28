@@ -54,7 +54,7 @@ private:
   void report_job_control(JobControl event);
 
   std::function<void()> wake_ui_;
-  const std::string log_prefix_;
+  const std::uint64_t generation_;
   std::mutex mutex_;
   Batch incoming_;
   bool accepting_writes_ = true;

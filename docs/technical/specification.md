@@ -146,11 +146,13 @@ emphasis, selection, and animation.
 
 The agent manages saved sessions. Local persistent prompt recall stores
 sent prompt text by default. A worker accesses the owner-only archive.
-The optional protocol log appends raw frames with their directions and
-connection generations. Mitten rejects unsafe log files, including files
-with extended ACLs on macOS. Internal diagnostic snapshots and event trace
-exports carry local IDs, counts, and categories and omit raw ACP content.
+The optional protocol log appends one JSON Lines record per complete frame.
+Each record includes a UTC timestamp, connection generation, direction, and
+the original message content. Mitten rejects unsafe log files, including
+files with extended ACLs on macOS. Internal diagnostic snapshots and event
+trace exports carry local IDs, counts, and categories and omit raw ACP content.
 
 [Prompts and attachments](../user/usage.md#write-and-send-prompts) ·
 [Prompt history settings](../user/configuration.md#prompt-history) ·
-[Protocol logging](../user/usage.md#check-the-build-and-protocol-log)
+[Protocol log schema](architecture.md#protocol-log) ·
+[Using protocol logs](../user/usage.md#check-the-build-and-protocol-log)

@@ -31,7 +31,7 @@ struct Args {
   cli::ListOption<std::string, "add-dir", '\0', cli::nargs::one> add_dir{
       {.help = "Set an additional workspace root (repeat to supply multiple directories)"}};
   cli::Flag<"clear-add-dirs"> clear_add_dirs{{.help = "Explicitly use no additional workspace roots"}};
-  cli::StringOption<"protocol-log"> protocol_log{{.help = "Append raw ACP messages to a debug log file"}};
+  cli::StringOption<"protocol-log"> protocol_log{{.help = "Append ACP traffic to a JSON Lines debug log"}};
   cli::StringOption<"resume"> resume{{.help = "Reopen an existing ACP session by ID"}};
   cli::Positional<std::string, cli::nargs::one_or_more> agent{
       {.help = "Agent preset or command and arguments", .presence = cli::required}};
