@@ -572,8 +572,9 @@ bool Session::delete_session(std::string_view session_id) {
 
 std::optional<std::string> Session::take_deleted_session() { return std::exchange(deleted_session_, {}); }
 
-void Session::clear_session_data() {
+void Session::clear_session_data(bool preserve_turn_timing) {
   awaiting_first_prompt_ = true;
+  if (!preserve_turn_timing) turn_timing_.reset();
   session_metadata_ = {};
   commands_.clear();
   turn_tools_.clear();
@@ -891,7 +892,7 @@ void Session::on_load_success(const rpc::Incoming& message) {
   if ((!session_id_.empty() || session_closed_) && (!restoring_ || connection_->capabilities().load)) {
     clear_transcript();
   }
-  clear_session_data();
+  clear_session_data(restoring_);
   awaiting_first_prompt_ = false;
   session_metadata_ = {std::move(target->title), std::move(target->updated_at)};
   session_ready(std::move(target->session_id));
@@ -915,7 +916,10 @@ void Session::on_response(const rpc::Incoming& message) {
     return;
   }
   const bool in_turn = state_ == State::Running || state_ == State::Cancelling;
-  if (in_turn) v1_prompt_.reset();
+  if (in_turn) {
+    finish_turn_timing();
+    v1_prompt_.reset();
+  }
   if (!cancel_elicitations(message.id, in_turn)) {
     return;
   }
@@ -1029,6 +1033,7 @@ void Session::transport_error() {
 }
 
 void Session::disconnected(std::string reason, std::optional<rpc::Id> keep_request) {
+  finish_turn_timing();
   if (v1_prompt_) mark_uncertain(std::move(*std::exchange(v1_prompt_, {})));
   for (auto& [id, prompt] : v2_prompts_) mark_uncertain(std::move(prompt.submission));
   v2_prompts_.clear();

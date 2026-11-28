@@ -29,7 +29,7 @@ protected:
   }
 
   SessionSnapshot snapshot(bool stopped = false) const {
-    return SessionSnapshot({1, 1}, 0, client, false, stopped, false);
+    return SessionSnapshot({1, 1}, 0, client, {}, false, stopped, false);
   }
 
   void error_reply(int code, std::string_view text, std::optional<rpc::Raw> data = {}) {
@@ -44,6 +44,33 @@ protected:
     client.receive(*response);
   }
 };
+
+TEST_F(AcpV2, TimesForegroundWorkAcrossFollowUpAcknowledgements) {
+  ready_v2();
+  state_update("running");
+  EXPECT_FALSE(snapshot().turn_timing());
+  state_update("idle");
+  ASSERT_TRUE(client.submit("First prompt"));
+  ASSERT_TRUE(snapshot().turn_timing());
+  const auto start = snapshot().turn_timing()->started_at;
+  reply(R"({"messageId":"first"})");
+  EXPECT_FALSE(snapshot().turn_timing()->finished_at);
+  state_update("running");
+  ASSERT_TRUE(client.submit("Follow-up"));
+  EXPECT_EQ(snapshot().turn_timing()->started_at, start);
+  state_update("requires_action");
+  reply(R"({"messageId":"second"})");
+  EXPECT_FALSE(snapshot().turn_timing()->finished_at);
+  state_update("idle");
+  const auto finished = snapshot().turn_timing()->finished_at;
+  ASSERT_TRUE(finished);
+  EXPECT_GE(*finished, start);
+
+  ASSERT_TRUE(client.submit("Rejected"));
+  EXPECT_GE(snapshot().turn_timing()->started_at, *finished);
+  error_reply(-32603, "Prompt failed");
+  EXPECT_TRUE(snapshot().turn_timing()->finished_at);
+}
 
 TEST_F(AcpV2, PublishesInterleavedMessageEventsAndSettlesTurn) {
   ready_v2();

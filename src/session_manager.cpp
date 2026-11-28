@@ -1,6 +1,7 @@
 #include "session_manager.hpp"
 
 #include <atomic>
+#include <filesystem>
 #include <iterator>
 #include <signal.h>
 #include <utility>
@@ -57,11 +58,13 @@ bool SessionSnapshot::changed_interaction_or_state(const SessionSnapshot* previo
 }
 
 SessionSnapshot::SessionSnapshot(SessionTarget target, std::uint64_t revision, const Session& session,
-                                 bool catalog_only, bool agent_stopped, bool cancel_timed_out)
+                                 const AgentCommand& command, bool catalog_only, bool agent_stopped,
+                                 bool cancel_timed_out)
     : target_(target),
       revision_(revision),
       state_(session.state()),
       completed_turns_(session.completed_turns()),
+      turn_timing_(session.turn_timing()),
       awaiting_first_prompt_(session.awaiting_first_prompt()),
       status_(agent_stopped ? "Agent stopped" : cancel_timed_out ? "Cancel timed out" : session.status()),
       cwd_(session.cwd()),
@@ -70,6 +73,9 @@ SessionSnapshot::SessionSnapshot(SessionTarget target, std::uint64_t revision, c
           : session.additional_directories()),
       needs_root_review_(!agent_stopped && session.needs_root_review()),
       agent_(session.agent()),
+      agent_label_(command.preset_name.value_or(agent_.empty() && !command.argv.empty()
+                                                    ? std::filesystem::path(command.argv.front()).filename().string()
+                                                    : agent_)),
       session_id_(session.session_id()),
       protocol_version_(session.protocol_version()),
       catalog_only_(catalog_only),
@@ -805,10 +811,9 @@ void SessionManager::publish(Buffer& buffer) {
   } else if (!buffer.cancel_deadline && !buffer.cancel_timed_out) {
     buffer.cancel_deadline = Clock::now() + deadlines_.cancellation;
   }
-  Publication next{.snapshot = std::make_shared<SessionSnapshot>(buffer.target, ++revision_, buffer.session,
-                                                                 buffer.connection->catalog_only,
-                                                                 buffer.connection->agent_stopped,
-                                                                 buffer.cancel_timed_out),
+  Publication next{.snapshot = std::make_shared<SessionSnapshot>(
+                       buffer.target, ++revision_, buffer.session, buffer.connection->command,
+                       buffer.connection->catalog_only, buffer.connection->agent_stopped, buffer.cancel_timed_out),
                    .events = buffer.session.take_events(),
                    .reset_transcript = std::exchange(buffer.transcript_epoch, buffer.session.transcript_epoch()) !=
                                        buffer.session.transcript_epoch(),

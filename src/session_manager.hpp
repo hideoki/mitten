@@ -19,19 +19,21 @@ struct SessionTarget {
 class SessionSnapshot {
 public:
   explicit SessionSnapshot(std::string cwd);
-  SessionSnapshot(SessionTarget target, std::uint64_t revision, const acp_v1::Session& session, bool catalog_only,
-                  bool agent_stopped, bool cancel_timed_out);
+  SessionSnapshot(SessionTarget target, std::uint64_t revision, const acp_v1::Session& session,
+                  const AgentCommand& command, bool catalog_only, bool agent_stopped, bool cancel_timed_out);
 
   SessionTarget target() const { return target_; }
   std::uint64_t revision() const { return revision_; }
   acp_v1::Session::State state() const { return state_; }
   std::uint64_t completed_turns() const { return completed_turns_; }
+  const auto& turn_timing() const { return turn_timing_; }
   bool awaiting_first_prompt() const { return awaiting_first_prompt_; }
   std::string_view status() const { return status_; }
   std::string_view cwd() const { return cwd_; }
   const auto& additional_directories() const { return additional_directories_; }
   bool needs_root_review() const { return needs_root_review_; }
   std::string_view agent() const { return agent_; }
+  std::string_view agent_label() const { return agent_label_; }
   std::string_view session_id() const { return session_id_; }
   int protocol_version() const { return protocol_version_; }
   bool catalog_only() const { return catalog_only_; }
@@ -78,12 +80,14 @@ private:
   std::uint64_t revision_ = 0;
   acp_v1::Session::State state_ = acp_v1::Session::State::Closed;
   std::uint64_t completed_turns_ = 0;
+  std::optional<acp_v1::Session::TurnTiming> turn_timing_;
   bool awaiting_first_prompt_ = false;
   std::string status_;
   std::string cwd_;
   std::vector<std::string> additional_directories_;
   bool needs_root_review_ = false;
   std::string agent_;
+  std::string agent_label_;
   std::string session_id_;
   int protocol_version_ = 1;
   bool catalog_only_ = false;

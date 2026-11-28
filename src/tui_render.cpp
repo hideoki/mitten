@@ -1,13 +1,11 @@
 #include <algorithm>
-#include <array>
 #include <chrono>
-#include <cstdlib>
 #include <format>
+#include <ftxui/dom/node_decorator.hpp>
 #include <ftxui/screen/string.hpp>
 #include <ftxui/screen/terminal.hpp>
-#include <iostream>
+#include <memory>
 #include <ranges>
-#include <span>
 #include <utility>
 
 #include "file_uri.hpp"
@@ -16,6 +14,20 @@
 namespace mitten::tui {
 
 using namespace ftxui;
+
+namespace {
+
+class UnfocusedElement : public NodeDecorator {
+ public:
+  using NodeDecorator::NodeDecorator;
+
+  void ComputeRequirement() override {
+    NodeDecorator::ComputeRequirement();
+    requirement_.focused = {};
+  }
+};
+
+}  // namespace
 
 std::string Tui::plan_summary() const {
   if (active_session().state() != State::Running && active_session().state() != State::Cancelling) {
@@ -39,137 +51,6 @@ std::string Tui::plan_summary() const {
   }
   if (total == 0) return has_markdown ? "Plan available" : "";
   return std::format("Plan {}/{}{}", done, total, current ? "  " + display_text(current->content, false) : "");
-}
-
-namespace {
-
-std::string config_label(const std::vector<acp_v1::ConfigOption>& options, std::string_view category,
-                         std::string_view alternate_id = {}) {
-  auto option = std::ranges::find_if(options, [&](const auto& entry) { return entry.category == category; });
-  if (option == options.end()) {
-    option = std::ranges::find_if(options, [&](const auto& entry) {
-      return !entry.category && (entry.id == category || entry.id == alternate_id);
-    });
-  }
-  if (option == options.end()) return {};
-  const auto choice = std::ranges::find(option->choices, option->current, &acp_v1::ConfigChoice::value);
-  if (choice != option->choices.end() && !choice->name.empty()) return display_text(choice->name, false);
-  if (const auto* value = std::get_if<std::string>(&option->current)) return display_text(*value, false);
-  return {};
-}
-
-std::string fit_directory(std::string directory, const std::string& branch, int width) {
-  std::string suffix;
-  if (!branch.empty() && width >= 8) {
-    const int directory_space = std::min(string_width(directory), width / 2);
-    suffix = " [" + fit_head(branch, width - directory_space - 3) + "]";
-    width -= string_width(suffix);
-  }
-  if (directory.starts_with("~/") && width >= 5 && string_width(directory) > width) {
-    return "~/" + fit_tail(directory.substr(2), width - 2) + suffix;
-  }
-  return fit_tail(std::move(directory), width) + suffix;
-}
-
-std::span<const std::string_view> spinner_frames(SpinnerType type) {
-  static constexpr std::array<std::string_view, 10> BRAILLE{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"};
-  static constexpr std::array<std::string_view, 4> LINE{"|", "/", "-", "\\"};
-  static constexpr std::array<std::string_view, 4> CIRCLE{"◐", "◓", "◑", "◒"};
-  switch (type) {
-    case SpinnerType::Braille:
-      return BRAILLE;
-    case SpinnerType::Line:
-      return LINE;
-    case SpinnerType::Circle:
-      return CIRCLE;
-  }
-  return BRAILLE;
-}
-
-std::string_view spinner_frame(SpinnerType type) {
-  const auto frames = spinner_frames(type);
-  const auto tick = std::chrono::steady_clock::now().time_since_epoch() / SPINNER_INTERVAL;
-  return frames[tick % frames.size()];
-}
-
-}  // namespace
-
-Element Tui::Spinner::render(std::string_view frame) const {
-  auto marker = text(std::string(frame)) | style(role);
-  if (selected) marker |= style(StyleRole::Selection);
-  return marker;
-}
-
-Element Tui::render_spinner(Spinner spinner) {
-  auto& target = spinners_.emplace_back(std::move(spinner));
-  return target.render(drawn_spinner_) | reflect(target.box);
-}
-
-void Tui::draw_spinners() {
-  if (!animate_spinner_) return;
-  const auto frame = spinner_frame(settings_.spinner_type);
-  if (frame == drawn_spinner_) return;
-  const auto [columns, lines] = Terminal::Size();
-  if (columns != screen_.dimx() || lines != screen_.dimy() || !screen_.GetSelection().empty()) return;
-
-  // Batch the cell updates and leave the cursor at the input position.
-  std::string output;
-  for (const auto& spinner : spinners_) {
-    if (spinner.box.IsEmpty() || !Box::Intersection(spinner.box, prefix_hint_box_).IsEmpty()) continue;
-    Screen glyph(string_width(frame), 1);
-    Render(glyph, spinner.render(frame));
-    output += std::format("\033[{};{}H{}", spinner.box.y_min + 1, spinner.box.x_min + 1, glyph.ToString());
-  }
-  if (!output.empty()) std::cout << "\033[?2026h\0337" << output << "\0338\033[?2026l" << std::flush;
-  drawn_spinner_ = frame;
-}
-
-Element Tui::render_status_line(int width, bool attention) {
-  const bool waiting_for_user = active_session().permission() || active_session().url_elicitation() || active_session().form();
-  const bool stopped = active_session().agent_stopped();
-  const bool timed_out = active_session().cancel_timed_out();
-  auto status = waiting_for_user && !stopped && !timed_out ? "Action required"
-                                                           : display_text(active_session().status(), false);
-
-  const auto context = context_label();
-  const int context_width = string_width(context) + 2;
-  const bool show_context = width >= context_width + std::min(8, string_width(status));
-  const int available = width - (show_context ? context_width : 0);
-  status = fit_head(std::move(status), std::min(28, available));
-
-  Elements bar;
-  if (const int details_space = available - string_width(status) - 2; details_space >= 4) {
-    const auto& options = active_session().config_options();
-    auto model = config_label(options, "model");
-    const auto effort = config_label(options, "thought_level", "reasoning_effort");
-    if (model.empty()) model = display_text(agent_name(), false);
-
-    const auto* home = std::getenv("HOME");
-    auto cwd = display_text(abbreviate_home(active_session().cwd(), home ? home : ""), false);
-    const auto branch = display_text(git_branch_status_.branch(), false);
-    const int directory_width = string_width(cwd) + (branch.empty() ? 0 : string_width(branch) + 3);
-    const int directory_reserve = details_space >= 9 ? std::min(directory_width, (details_space - 3) / 2) : 0;
-    const int settings_space = details_space - directory_reserve - (directory_reserve > 0 ? 3 : 0);
-    const int effort_space = settings_space >= 8 ? std::min(string_width(effort), settings_space / 3) : 0;
-    auto settings = fit_head(std::move(model), settings_space - (effort_space > 0 ? effort_space + 3 : 0));
-    if (effort_space > 0) settings += " · " + fit_head(effort, effort_space);
-    const int separator_width = settings.empty() ? 0 : 3;
-    const auto directory =
-        fit_directory(std::move(cwd), branch, details_space - string_width(settings) - separator_width);
-    if (!settings.empty()) {
-      bar.push_back(text(settings) | style(StyleRole::StatusSettings));
-    }
-    if (!directory.empty()) {
-      if (separator_width > 0) bar.push_back(text(" · "));
-      bar.push_back(text(directory) | style(StyleRole::StatusDirectory));
-    }
-  }
-
-  bar.push_back(filler());
-  bar.push_back(text(status) | style(attention ? StyleRole::StatusAttention : StyleRole::StatusLabel));
-  if (show_context) bar.push_back(text("  " + context));
-
-  return hbox(std::move(bar)) | xflex | style(StyleRole::StatusBar);
 }
 
 Element Tui::render_permission(const acp_v1::PermissionRequest& request, int width) {
@@ -365,94 +246,102 @@ Element Tui::render() {
                                                  : std::vector<CommandSuggestion>{};
   const int draft_height =
       std::clamp(static_cast<int>(std::ranges::count(draft_, '\n')) + 1, 1, std::clamp(lines / 4, 1, 5));
-  const auto hint = view_hint(palette);
-  const int input_height = lines < 3 ? 0 : palette ? 1 : modal ? 0 : draft_height;
-  const int hint_height = !hint.empty() && lines > input_height + 2 ? 1 : 0;
-  const int divider_height = input_height > 0 && lines > input_height + hint_height + 2 ? 1 : 0;
+  const int footer_height = lines >= 3 ? 2 : 1;
+  const bool debug_view = help_view_ && help_view_->debug;
+  const int header_height = !debug_view && lines >= (modal ? 8 : 4) ? 1 : 0;
+  const int header_gap = header_height && lines >= (modal ? 9 : 6) ? 1 : 0;
+  const int body_height = std::max(0, lines - footer_height - header_height - header_gap);
+  const bool reserve_pane_row = body_height > 1 || (modal && !palette);
+  const int input_limit = std::max(0, body_height - reserve_pane_row);
+  const int input_height = lines < 3 || debug_view ? 0 : std::min(palette ? 1 : draft_height, input_limit);
   const int match_count = mention                      ? static_cast<int>(mention_matches_.size())
                           : palette && matches.empty() ? 1
                                                        : static_cast<int>(matches.size());
-  const int matches_height = std::min(
-      match_count, std::clamp(lines - input_height - hint_height - divider_height - 2, 0, std::min(lines / 6, 5)));
-  pane_height_ = std::max(1, lines - 1 - input_height - matches_height - hint_height - divider_height);
+  const int matches_height =
+      std::min(match_count, std::clamp(body_height - input_height - 1, 0, std::min(lines / 6, 5)));
+  const int pane_rows = body_height - input_height - matches_height;
+  pane_height_ = std::max(1, pane_rows);
   const bool working = !active_session().agent_stopped() &&
                        (active_session().state() == State::Running || active_session().state() == State::Cancelling);
-  const bool animate_prompt = input_height > 0 && !palette && working && !active_session().cancel_timed_out();
+  const bool animate_separator = working && !active_session().cancel_timed_out() && !active_session().permission() &&
+                                 !active_session().elicitation();
   spinners_.clear();
   prefix_hint_box_ = {.x_max = -1};
-  drawn_spinner_ = spinner_frame(settings_.spinner_type);
+  activity_box_ = {.x_max = -1};
+  echo_box_ = {.x_max = -1};
+  const auto now = std::chrono::steady_clock::now();
 
   Elements layout;
-  if (lines > 1) {
-    layout.push_back(help_view_ && help_view_->debug ? render_help(width)
-                     : choosing_buffer       ? render_buffers(width)
-                     : permission            ? render_permission(*permission, width)
-                     : url                   ? render_url(width, *url)
-                     : editor                ? render_form(width, *editor)
-                     : auth_review           ? render_auth_review(width)
-                     : session_browser_      ? render_sessions(width)
-                     : closing               ? active_view().transcript.render(width, pane_height_, false)
-                     : active_view().config_browser ? render_config()
-                     : active_view().tool_browser   ? render_tools(width)
-                     : active_view().link_browser   ? render_links(width)
+  if (pane_rows > 0) {
+    layout.push_back(debug_view                           ? render_help(width)
+                     : choosing_buffer                    ? render_buffers(width)
+                     : permission                         ? render_permission(*permission, width)
+                     : url                                ? render_url(width, *url)
+                     : editor                             ? render_form(width, *editor)
+                     : auth_review                        ? render_auth_review(width)
+                     : session_browser_                   ? render_sessions(width)
+                     : closing                            ? active_view().transcript.render(width, pane_height_, false)
+                     : active_view().config_browser       ? render_config()
+                     : active_view().tool_browser         ? render_tools(width)
+                     : active_view().link_browser         ? render_links(width)
                      : active_view().attachment_selection ? render_attachments(width)
-                     : help_view_            ? render_help(width)
-                     : showing_session_intro()     ? render_session_intro(width)
-                                             : active_view().transcript.render(width, pane_height_, working));
+                     : help_view_                         ? render_help(width)
+                     : showing_session_intro()            ? render_session_intro(width)
+                                               : active_view().transcript.render(width, pane_height_, working));
   }
-  if (divider_height) layout.push_back(separator());
-  if (hint_height) {
-    layout.push_back(text(fit_head(active_view().transcript.searching() && !modal ? view_hint(palette) : hint, width)) |
-                     style(StyleRole::Secondary));
-  }
-  if (mention && input_height) {
-    if (matches_height > 0) {
+  if (matches_height > 0) {
+    if (mention) {
       std::vector<Row> rows;
       for (const auto& match : mention_matches_) {
         rows.push_back({fit_tail(display_text(match, false), width), StyleRole::Secondary});
       }
       layout.push_back(render_menu(rows, matches_height, palette_selected_));
-    }
-    layout.push_back(hbox({text("@ File path ") | style(StyleRole::Heading), palette_input_->Render() | flex}));
-  } else if (palette && input_height) {
-    std::vector<Row> rows;
-    for (const auto& match : matches) {
-      auto label = std::string(match.name);
-      if (!match.description.empty()) label += "  " + std::string(match.description);
-      rows.push_back({display_text(label, false), StyleRole::Secondary});
-    }
-    if (rows.empty()) {
-      if (snippet_prefix()) {
-        const auto message = *snippet_files_ ? "No matching prompt snippets" : snippet_files_->error();
-        rows.push_back({display_text(message, false), StyleRole::Secondary});
-      } else {
-        rows.push_back({"No matching local commands", StyleRole::Secondary});
+    } else if (palette) {
+      std::vector<Row> rows;
+      for (const auto& match : matches) {
+        auto label = std::string(match.name);
+        if (!match.description.empty()) label += "  " + std::string(match.description);
+        rows.push_back({display_text(label, false), StyleRole::Secondary});
+      }
+      if (rows.empty()) {
+        if (snippet_prefix()) {
+          const auto message = *snippet_files_ ? "No matching prompt snippets" : snippet_files_->error();
+          rows.push_back({display_text(message, false), StyleRole::Secondary});
+        } else {
+          rows.push_back({"No matching local commands", StyleRole::Secondary});
+        }
+      }
+      layout.push_back(render_menu(rows, matches_height, matches.empty() ? -1 : palette_selected_));
+    } else {
+      for (int index = 0; index < matches_height; ++index) {
+        const auto& match = matches[index];
+        const std::string name = "/" + std::string(match.name);
+        layout.push_back(
+            hbox({text(display_text(name, false)) | style(StyleRole::Heading),
+                  text("  " + display_text(match.description, false)) | style(StyleRole::Secondary) | flex}));
       }
     }
-    if (matches_height > 0) {
-      layout.push_back(render_menu(rows, matches_height, matches.empty() ? -1 : palette_selected_));
-    }
-    layout.push_back(hbox({text("M-x ") | style(StyleRole::Heading), palette_input_->Render() | flex}));
-  } else if (input_height) {
-    for (int index = 0; index < matches_height; ++index) {
-      const auto& match = matches[index];
-      const std::string name = "/" + std::string(match.name);
-      layout.push_back(
-          hbox({text(display_text(name, false)) | style(StyleRole::Heading),
-                text("  " + display_text(match.description, false)) | style(StyleRole::Secondary) | flex}));
-    }
-    auto marker =
-        animate_prompt ? render_spinner({.role = StyleRole::PromptMarker}) : text("›") | style(StyleRole::PromptMarker);
-    layout.push_back(hbox({std::move(marker), text(" "), input_->Render() | flex}) | size(HEIGHT, EQUAL, input_height));
   }
-
-  const bool attention = permission || url || editor || auth_review || active_session().state() == State::Failed;
-  auto status = help_view_ && help_view_->debug ? text("") : render_status_line(width, attention);
-  if (layout.empty()) return status;
-  auto frame = vbox({vbox(std::move(layout)), std::move(status)});
+  if (header_gap) layout.push_back(text(""));
+  if (header_height) layout.push_back(render_prompt_header(width, animate_separator, now));
+  if (input_height) {
+    if (palette) {
+      layout.push_back(
+          hbox({text(mention ? "@ File path " : "M-x ") | style(StyleRole::Heading), palette_input_->Render() | flex}));
+    } else {
+      auto draft = input_->Render();
+      // Keep the draft scrolled to its caret while the pane owns terminal focus.
+      if (modal) draft = std::make_shared<UnfocusedElement>(std::move(draft));
+      layout.push_back(hbox({text("› ") | style(StyleRole::PromptMarker), std::move(draft) | flex}) |
+                       size(HEIGHT, EQUAL, input_height));
+    }
+  }
+  if (footer_height == 2) layout.push_back(render_settings_line(width));
+  layout.push_back(render_echo(width, palette, now));
+  auto frame = vbox(std::move(layout));
   const auto hint_at = prefix_hint_at_.load();
   if (hint_at != std::chrono::steady_clock::time_point{} && std::chrono::steady_clock::now() >= hint_at) {
-    const int bottom = input_height + 1;
+    const int bottom = input_height + footer_height + header_height + header_gap;
     const int height = std::min(lines - bottom, std::max(2, lines / 2));
     const auto context = keybinding_context(modal || buffer_picker_, editor, permission || url);
     if (auto hints = render_prefix_hints(width, height, context)) {
@@ -628,7 +517,6 @@ std::string Tui::view_hint(bool palette) {
   if (links > 0) append(std::format("{} linked", links));
   if (const auto images = std::ssize(files) - links; images > 0) append(std::format("{} attached", images));
   if (!files.empty()) append("M-x attachments");
-  if (const auto mode = config_label(active_session().config_options(), "mode"); !mode.empty()) append("Mode " + mode);
   if (!active_view().transcript.following()) append("M-> follow new output");
   return hint;
 }

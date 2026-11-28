@@ -15,7 +15,7 @@ application settings before applying command-line overrides.
 
 | Setting | Values |
 | --- | --- |
-| `spinner-type` | `braille` (default), `line` (ASCII), or `circle` (rotating half-filled circles). |
+| `spinner-type` | Spinner in the buffer switcher. Use `braille` (default), `line` (ASCII), or `circle` (rotating half-filled circles). |
 | `acp-version` | `1` (default) or `2` (preview). `--acp-version 1`, `--acp-version 2`, or `--acp-v2` overrides the file for a single launch. |
 | `transcript-detail-level` | Initial display for each buffer. Use `collapsed` (default), `compact`, or `expanded`. See [Change transcript detail](usage.md#change-transcript-detail). |
 | `prompt-history` | `true` (default) saves sent prompt text across launches. `false` keeps prompt recall in memory. |

@@ -111,16 +111,16 @@ def test(executable):
         child, fd = pty.fork()
         if child == 0:
             os.chdir(directory)
-            set_size(0, 24, columns)
+            set_size(0, 25, columns)
             command = [executable, "--acp-version", "1", "--", sys.executable, __file__, "--agent"]
             os.execve(executable, command, dict(os.environ, TERM="xterm-256color", XDG_CONFIG_HOME=directory,
                                                 XDG_STATE_HOME=str(Path(directory, "state"))))
         try:
             terminal = TerminalOutput(fd)
             frame = frame_with(terminal, "Ready")
-            lines = frame.splitlines()
-            assert "─" * columns in lines, frame
-            assert lines[-1].endswith("Ctx —"), frame
+            lines = frame.strip("\r\n").split("\n")
+            assert "─" in lines[-4] and "Context" not in lines[-4], frame
+            assert lines[-1].strip() == "Ready", frame
             os.write(fd, b"probe\r")
             frame = frame_with(terminal, "▾ Run ctest")
             assert "• Check the build" in frame, frame
@@ -145,6 +145,7 @@ def test(executable):
             frame = frame_with(terminal, "✓ exit 0")
             assert "▾ Run ctest  ✓ exit 0" in frame and "0 tests failed" in frame, frame
             assert "First output line" not in frame, frame
+            assert not frame.strip("\r\n").split("\n")[-5].strip(), frame
             click_heading(fd, frame, "▾ Run ctest")
             frame = frame_with(terminal, "▸ Run ctest")
             assert "▾ Thinking(2)" in frame and "0 tests failed" not in frame, frame

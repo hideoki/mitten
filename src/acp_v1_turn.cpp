@@ -156,8 +156,15 @@ void Session::on_prompt_response(std::string_view payload) {
 }
 
 void Session::set_turn_ready() {
+  finish_turn_timing();
   if (state_ == State::Running || state_ == State::Cancelling) ++completed_turns_;
   state_ = State::Ready;
+}
+
+void Session::finish_turn_timing() {
+  if (turn_timing_ && !turn_timing_->finished_at) {
+    turn_timing_->finished_at = std::chrono::steady_clock::now();
+  }
 }
 
 const PermissionRequest* Session::permission() const {

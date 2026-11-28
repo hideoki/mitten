@@ -53,7 +53,7 @@ Tests use GoogleTest and Python PTY fixtures. [Build targets](../../CMakeLists.t
 | Main thread | Runs the FTXUI event loop. Owns terminal input, event dispatch, all buffer views, layout, and rendering. |
 | Manager executor | Owns sessions, connection records, routing tables, open reservations, and protocol deadlines. A condition variable wakes it for a queued command, transport wake, deadline, or shutdown. |
 | One stdio worker per live connection | Owns the child and its pipe descriptors. It polls stdin, stdout, and stderr, assembles frames, and offers completed frames to the executor. |
-| UI timer | Posts spinner ticks and wakes the UI when a prefix hint becomes due. The UI decides what to draw. |
+| UI timer | Posts ticks for visible activity and elapsed time, and wakes the UI when a prefix hint becomes due. The UI decides what to draw. |
 | File search and Git status workers | Read workspace paths and Git metadata. Results carry revisions so the UI receives only results for its current request. |
 | Prompt archive worker | Runs archive reads, writes, and clears in queue order. The UI owns each buffer's in-memory history and applies archive replies by operation ID. |
 | External command and export workers | Write selected text to the clipboard command, reap background openers, and export a copy of the event trace. The UI applies completion results and shows failures. |
@@ -293,7 +293,8 @@ elicitation ID.
   Configurable bindings map strokes or chords to actions. Local modal
   cancellation and agent turn cancellation are separate actions. The
   delayed prefix overlay uses the same availability checks as dispatch.
-  Spinner ticks redraw only visible cells outside the overlay.
+  Activity and timer ticks redraw only the changed rows or cells outside
+  the overlay, with the input cursor preserved.
   [Dispatch](../../src/tui_input.cpp), [Keybinding loader](../../src/keybindings.cpp),
   [Default bindings](../user/keybindings.md).
 - **Drafts.** The TUI prompt input holds the active draft and cursor.
@@ -309,7 +310,11 @@ elicitation ID.
   rows, detail expansion, scroll position, search, and link discovery.
   The agent reply layout reuses stable rows and reflows the tail as Markdown
   arrives.
-  Inactive views keep consuming their own events. [Rendering](../../src/tui_render.cpp),
+  Inactive views keep consuming their own events. Each session records its
+  monotonic start and end timestamps at prompt dispatch and settlement.
+  The renderer reads those timestamps from the active snapshot and
+  samples elapsed time independently of session publications.
+  [Rendering](../../src/tui_render.cpp), [Prompt area](../../src/tui_prompt.cpp),
   [Transcript model](../../src/transcript_content.cpp),
   [Transcript view](../../src/tui_transcript.cpp),
   [Markdown layout](../../src/tui_markdown.cpp).
@@ -317,8 +322,8 @@ elicitation ID.
   and layout metadata. Row rendering applies those roles and overlays for
   selection and search matches. The style mapping resolves terminal colors
   and attributes at draw time, so the same cached rows serve each color
-  depth. The prompt marker and its animated replacement use the same role.
-  The status bar, prefix hints, and menus also use the shared mapping.
+  depth. The prompt marker, separator activity, session status, prefix hints,
+  and menus also use the shared mapping.
   [Row rendering](../../src/tui_rows.cpp), [Style mapping](../../src/tui_style.cpp).
 - **External commands.** The TUI unsubscribes and restores terminal I/O
   before invoking an editor, pager, foreground opener, or reviewed terminal

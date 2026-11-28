@@ -126,15 +126,15 @@ int Tui::run() {
   {
     Loop loop(&screen_, CatchEvent(component, [this](Event event) { return handle(std::move(event)); }));
     manager_.start(terminal_auth_available(command_));
-    std::atomic_bool spinner_tick_pending = false;
-    std::jthread timer([this, &spinner_tick_pending](std::stop_token stop) {
+    std::atomic_bool display_tick_pending = false;
+    std::jthread timer([this, &display_tick_pending](std::stop_token stop) {
       using Clock = std::chrono::steady_clock;
-      auto spinner_at = Clock::now() + SPINNER_INTERVAL;
+      auto display_at = Clock::now() + SEPARATOR_INTERVAL;
       Clock::time_point last_prefix_hint;
       const auto hint_pending = [&](Clock::time_point at) { return at != Clock::time_point{} && at != last_prefix_hint; };
       while (!stop.stop_requested()) {
         const auto hint_at = prefix_hint_at_.load();
-        std::this_thread::sleep_until(hint_pending(hint_at) ? std::min(hint_at, spinner_at) : spinner_at);
+        std::this_thread::sleep_until(hint_pending(hint_at) ? std::min(hint_at, display_at) : display_at);
         if (stop.stop_requested()) break;
         const auto now = Clock::now();
         const auto pending_hint = prefix_hint_at_.load();
@@ -142,9 +142,9 @@ int Tui::run() {
           last_prefix_hint = pending_hint;
           wake_ui();
         }
-        if (spinner_at <= now) {
-          spinner_at = now + SPINNER_INTERVAL;
-          if (animate_spinner_ && !spinner_tick_pending.exchange(true)) {
+        if (display_at <= now) {
+          display_at = now + SEPARATOR_INTERVAL;
+          if (tick_display_ && !display_tick_pending.exchange(true)) {
             // Wake the loop without invalidating FTXUI's frame.
             screen_.Post([] {});
           }
@@ -154,8 +154,10 @@ int Tui::run() {
     while (!loop.HasQuitted()) {
       loop.RunOnceBlocking();
       if (loop.HasQuitted()) break;
-      animate_spinner_ = std::ranges::any_of(spinners_, [](const auto& spinner) { return !spinner.box.IsEmpty(); });
-      if (spinner_tick_pending.exchange(false)) draw_spinners();
+      const auto& timing = active_session().turn_timing();
+      tick_display_ = !activity_box_.IsEmpty() || (!echo_box_.IsEmpty() && timing && !timing->finished_at) ||
+                      std::ranges::any_of(spinners_, [](const auto& spinner) { return !spinner.box.IsEmpty(); });
+      if (display_tick_pending.exchange(false)) draw_prompt_updates();
     }
   }
   close_palette();
@@ -182,7 +184,7 @@ void Tui::with_external_terminal(const Closure& command, ExternalScreen mode) {
     Render(preview, render());
     frame = preview.ToString();
   }
-  animate_spinner_ = false;
+  tick_display_ = false;
   external_terminal_ = true;
   manager_.subscribe({});
   if (mode == ExternalScreen::KeepVisible) {

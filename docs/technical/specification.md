@@ -125,14 +125,24 @@ output beyond the inline preview. The link picker dispatches HTTP(S) URLs,
 directories, and local files to the configured opener or pager. Transcript
 text can be copied through the configured clipboard command.
 
-Ordinary reply text and tool action labels use the terminal's default foreground.
-With 256 colors or more, user messages, pinned prompt previews, the status
-bar, and prefix hints use paired foreground and background colors. When
-the terminal has a smaller palette, user messages and pinned previews use
-the terminal defaults, and the status bar and prefix hints use reverse
-video. Selection and search matches also use reverse video. A nonempty
-`NO_COLOR` disables colors while preserving emphasis, selection, and
-spinner animation.
+The prompt header shows the buffer's directory, Git branch, and reported
+context usage. The prompt marker occupies the first visible input row and
+continuation text uses the same indentation. The active buffer's draft stays
+visible below pickers and dialogs when the terminal has room, while those
+views handle input. The settings and echo lines stay at the bottom as the
+draft grows. The settings line uses the selected preset or agent name and
+resolves setting labels from the reported categories and current choices.
+Available width determines which optional fields fit.
+The echo line keeps the duration of the last measured turn for the buffer.
+
+Ordinary reply text and tool action labels use the terminal's default
+foreground. The settings and echo lines use the terminal's default foreground
+and background. With 256 colors or more, user messages, pinned prompt previews,
+and prefix hints use paired foreground and background colors. When the terminal
+has a smaller palette, user messages and pinned previews use the terminal
+defaults, and prefix hints use reverse video. Selection and search matches also
+use reverse video. A nonempty `NO_COLOR` disables colors while preserving
+emphasis, selection, and animation.
 
 The agent manages saved sessions. Local persistent prompt recall stores
 sent prompt text by default. A worker accesses the owner-only archive.

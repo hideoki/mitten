@@ -8,6 +8,44 @@ using acp_v1::ToolCall;
 using test::AcpV1;
 using test::State;
 
+TEST_F(AcpV1, TimesDispatchedTurnsUntilTheySettle) {
+  ready();
+  EXPECT_FALSE(client.turn_timing());
+  accepting_sends = false;
+  EXPECT_FALSE(client.submit("Rejected before dispatch"));
+  EXPECT_FALSE(client.turn_timing());
+  accepting_sends = true;
+
+  ASSERT_TRUE(client.submit("Permission wait"));
+  const auto prompt = rpc::parse(sent.back());
+  ASSERT_TRUE(prompt && prompt->id);
+  ASSERT_TRUE(client.turn_timing());
+  const auto start = client.turn_timing()->started_at;
+  permission(R"("wait")");
+  ASSERT_TRUE(client.permission());
+  EXPECT_EQ(client.turn_timing()->started_at, start);
+  EXPECT_FALSE(client.turn_timing()->finished_at);
+  client.choose_permission(0);
+  EXPECT_FALSE(client.turn_timing()->finished_at);
+  reply_to(*prompt->id, R"({"stopReason":"end_turn"})");
+  const auto finished = client.turn_timing()->finished_at;
+  ASSERT_TRUE(finished);
+  EXPECT_GE(*finished, start);
+
+  ASSERT_TRUE(client.submit("Cancel"));
+  EXPECT_GE(client.turn_timing()->started_at, *finished);
+  const auto cancelled = rpc::parse(sent.back());
+  ASSERT_TRUE(cancelled && cancelled->id);
+  client.cancel();
+  EXPECT_FALSE(client.turn_timing()->finished_at);
+  reply_to(*cancelled->id, R"({"stopReason":"cancelled"})");
+  EXPECT_TRUE(client.turn_timing()->finished_at);
+
+  ASSERT_TRUE(client.submit("Disconnect"));
+  client.disconnected("Agent quit");
+  EXPECT_TRUE(client.turn_timing()->finished_at);
+}
+
 TEST_F(AcpV1, RejectsOversizedEncodedPromptsBeforeSending) {
   ready();
   client.take_events();

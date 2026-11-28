@@ -80,7 +80,8 @@ directory, or session ID. Press `C-s` again while searching, or `n` outside
 search, to fetch the next page of saved sessions. Escape or `C-g` clears the
 search. Use Up and Down to select an entry and Enter to switch or open it.
 Each open buffer keeps its draft, attachments, scroll position, and unfinished
-answers.
+answers. The current draft stays visible below the switcher while the switcher
+handles input.
 
 The switcher shows which buffers are working or waiting for an answer. A
 spinner appears beside the status of each visible buffer processing a turn.
@@ -271,7 +272,7 @@ into the draft. The source and expanded text each have an 8 MiB limit.
 
 With ACP v2, you can press Enter to send a follow-up while the agent is
 working. The agent can insert it immediately or queue it in arrival order.
-The prompt indicator counts submissions awaiting an acceptance response.
+The echo line counts submissions awaiting an acceptance response.
 A prompt appears in the conversation when the agent reports its insertion.
 
 Press `C-c C-c` to stop the current turn from the prompt or a tool permission
@@ -284,12 +285,21 @@ that it has yet to insert.
 
 ### Progress and context
 
-During a turn, a spinner replaces `›` at the left of the prompt. The status
-line shows the reported model and reasoning effort, working directory, Git
-branch when available, agent state, and last reported context-window percentage
-(`Ctx`). A dash means the agent has yet to report usage. The status line
-uses separate colors for model settings and the directory on terminals
-with at least 256 colors, and reverse video on other terminals.
+The header above the prompt shows the working directory, Git branch, and
+last reported context-window percentage when available. A bright segment
+moves along the separator while the agent works. The `›` marks the first
+line of the draft, and continuation lines align with its text.
+
+The settings line shows the preset or agent name and the model, reasoning
+effort, speed, permission, and mode reported by the agent. Narrow terminals
+shorten the directory and make room by dropping optional details.
+
+The echo line shows session status, key hints, and temporary messages. Once
+you send a prompt, elapsed time appears on the right. It includes tool
+execution and permission waits, and keeps advancing when you switch buffers.
+The final duration stays visible until you start the next turn. ACP v2
+follow-ups sent during a turn share its timer.
+
 `M-x status` shows session details such as the title, last activity, token
 counts, and cumulative cost when the agent supplies them.
 

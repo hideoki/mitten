@@ -267,7 +267,7 @@ void Session::on_v2_session_setup(const rpc::Incoming& message) {
   }
 
   if (!session_id_.empty() || session_closed_) clear_transcript();
-  clear_session_data();
+  clear_session_data(!creating && restoring_);
   if (auto target = std::exchange(load_target_, {})) {
     awaiting_first_prompt_ = false;
     cwd_ = std::move(target->cwd);

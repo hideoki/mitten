@@ -1,0 +1,267 @@
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cstdlib>
+#include <format>
+#include <ftxui/screen/string.hpp>
+#include <ftxui/screen/terminal.hpp>
+#include <iostream>
+#include <ranges>
+#include <span>
+#include <utility>
+
+#include "tui_app.hpp"
+
+namespace mitten::tui {
+namespace {
+
+using namespace ftxui;
+using Clock = std::chrono::steady_clock;
+
+const acp_v1::ConfigOption* config_option(const std::vector<acp_v1::ConfigOption>& options, std::string_view category) {
+  const auto categorized =
+      std::ranges::find_if(options, [category](const auto& option) { return option.category == category; });
+  if (categorized != options.end()) return &*categorized;
+  if (category != "model" && category != "mode") return nullptr;
+  const auto legacy = std::ranges::find_if(
+      options, [category](const auto& option) { return !option.category && option.id == category; });
+  return legacy == options.end() ? nullptr : &*legacy;
+}
+
+std::string config_label(const acp_v1::ConfigOption* option) {
+  if (!option) return {};
+  const auto choice = std::ranges::find(option->choices, option->current, &acp_v1::ConfigChoice::value);
+  if (choice != option->choices.end() && !choice->name.empty()) return display_text(choice->name, false);
+  if (const auto* value = std::get_if<std::string>(&option->current)) return display_text(*value, false);
+  return {};
+}
+
+std::string fit_directory(std::string directory, const std::string& branch, int width) {
+  std::string suffix;
+  if (!branch.empty() && width >= 8) {
+    const int branch_width = width - string_width(directory) - 3;
+    suffix = " [" + fit_head(branch, std::max(branch_width, width / 2 - 3)) + "]";
+    width -= string_width(suffix);
+  }
+  if (directory.starts_with("~/") && width >= 5 && string_width(directory) > width) {
+    return "~/" + fit_tail(directory.substr(2), width - 2) + suffix;
+  }
+  return fit_tail(std::move(directory), width) + suffix;
+}
+
+std::span<const std::string_view> spinner_frames(SpinnerType type) {
+  static constexpr std::array<std::string_view, 10> BRAILLE{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"};
+  static constexpr std::array<std::string_view, 4> LINE{"|", "/", "-", "\\"};
+  static constexpr std::array<std::string_view, 4> CIRCLE{"◐", "◓", "◑", "◒"};
+  switch (type) {
+    case SpinnerType::Braille:
+      return BRAILLE;
+    case SpinnerType::Line:
+      return LINE;
+    case SpinnerType::Circle:
+      return CIRCLE;
+  }
+  return BRAILLE;
+}
+
+std::string_view spinner_frame(SpinnerType type, Clock::time_point now) {
+  const auto frames = spinner_frames(type);
+  return frames[(now.time_since_epoch() / SPINNER_INTERVAL) % frames.size()];
+}
+
+constexpr int ACTIVITY_LENGTH = 4;
+
+int activity_position(int width, Clock::time_point now) {
+  const int travel = width - ACTIVITY_LENGTH;
+  if (travel <= 0) return -1;
+  const auto step = now.time_since_epoch() / SEPARATOR_INTERVAL % (2 * travel);
+  return static_cast<int>(std::min(step, 2 * travel - step));
+}
+
+Element rule(int width, StyleRole role) {
+  std::string line;
+  line.reserve(3 * width);
+  for (int column = 0; column < width; ++column) line += "─";
+  return text(std::move(line)) | style(role);
+}
+
+Element activity_rule(int width, int position) {
+  if (position < 0) return rule(width, StyleRole::Secondary);
+  return hbox({rule(position, StyleRole::Secondary), rule(ACTIVITY_LENGTH, StyleRole::PromptActivity),
+               rule(width - position - ACTIVITY_LENGTH, StyleRole::Secondary)});
+}
+
+std::string elapsed_label(const std::optional<acp_v1::Session::TurnTiming>& timing, Clock::time_point now) {
+  if (!timing) return {};
+  using namespace std::chrono;
+  const auto seconds_elapsed = duration_cast<seconds>(timing->finished_at.value_or(now) - timing->started_at).count();
+  const auto hours = seconds_elapsed / 3600;
+  const auto minutes = seconds_elapsed / 60 % 60;
+  const auto seconds = seconds_elapsed % 60;
+  if (hours > 0) return std::format("{}h {}m {}s", hours, minutes, seconds);
+  if (minutes > 0) return std::format("{}m {}s", minutes, seconds);
+  return std::format("{}s", seconds);
+}
+
+}  // namespace
+
+Element Tui::Spinner::render(std::string_view frame) const {
+  auto marker = text(std::string(frame)) | style(StyleRole::Spinner);
+  if (selected) marker |= style(StyleRole::Selection);
+  return marker;
+}
+
+Element Tui::render_spinner(Spinner spinner) {
+  if (spinners_.empty()) drawn_spinner_ = spinner_frame(settings_.spinner_type, Clock::now());
+  auto& target = spinners_.emplace_back(std::move(spinner));
+  return target.render(drawn_spinner_) | reflect(target.box);
+}
+
+void Tui::draw_prompt_updates() {
+  if (!tick_display_) return;
+  const auto [columns, lines] = Terminal::Size();
+  if (columns != screen_.dimx() || lines != screen_.dimy() || !screen_.GetSelection().empty()) return;
+
+  // Batch the visible cell updates without moving the input cursor or invalidating the transcript.
+  std::string output;
+  const auto visible = [&](const Box& box) {
+    return !box.IsEmpty() && Box::Intersection(box, prefix_hint_box_).IsEmpty();
+  };
+  const auto box_width = [](const Box& box) { return box.x_max - box.x_min + 1; };
+  const auto draw = [&](const Box& box, const Element& element) {
+    Screen cells(box_width(box), 1);
+    Render(cells, element);
+    output += std::format("\033[{};{}H{}", box.y_min + 1, box.x_min + 1, cells.ToString());
+  };
+
+  const auto now = Clock::now();
+  if (visible(activity_box_)) {
+    const int width = box_width(activity_box_);
+    const int position = activity_position(width, now);
+    if (position != drawn_activity_) draw(activity_box_, activity_rule(width, position));
+    drawn_activity_ = position;
+  }
+  if (visible(echo_box_)) {
+    const auto elapsed = elapsed_label(active_session().turn_timing(), now);
+    if (elapsed != drawn_elapsed_) draw(echo_box_, render_echo_line(box_width(echo_box_), elapsed));
+    drawn_elapsed_ = elapsed;
+  }
+  if (const auto frame = spinner_frame(settings_.spinner_type, now); frame != drawn_spinner_) {
+    for (const auto& spinner : spinners_) {
+      if (visible(spinner.box)) draw(spinner.box, spinner.render(frame));
+    }
+    drawn_spinner_ = frame;
+  }
+  if (!output.empty()) std::cout << "\033[?2026h\0337" << output << "\0338\033[?2026l" << std::flush;
+}
+
+Element Tui::render_prompt_header(int width, bool working, Clock::time_point now) {
+  const auto* home = std::getenv("HOME");
+  auto directory = display_text(abbreviate_home(active_session().cwd(), home ? home : ""), false);
+  const auto branch = display_text(git_branch_status_.branch(), false);
+  const auto context = context_label();
+  const int context_width = string_width(context);
+  const bool show_context = context_width > 0 && width >= context_width + 12;
+  const int available = width - (show_context ? context_width + 1 : 0);
+  const bool show_rule = available >= 8;
+  const int reserved = show_rule ? std::max(ACTIVITY_LENGTH + 2, available / 5) : 0;
+  directory = fit_directory(std::move(directory), branch, available - reserved);
+
+  Elements row;
+  const int directory_width = string_width(directory);
+  if (directory_width > 0) row.push_back(text(std::move(directory)) | style(StyleRole::Heading));
+  if (show_rule) {
+    if (directory_width > 0) row.push_back(text(" "));
+    const int rule_width = available - directory_width - (directory_width > 0 ? 1 : 0);
+    drawn_activity_ = working ? activity_position(rule_width, now) : -1;
+    auto track = activity_rule(rule_width, drawn_activity_);
+    if (working) track |= reflect(activity_box_);
+    row.push_back(std::move(track));
+  }
+  if (show_context) row.push_back(text(" " + context));
+  return hbox(std::move(row));
+}
+
+Element Tui::render_settings_line(int width) const {
+  static constexpr std::array MODE_FIELDS{
+      std::pair{"permission", StyleRole::SettingsReview},
+      std::pair{"mode", StyleRole::SettingsReview},
+      std::pair{"collaboration_mode", StyleRole::Plain},
+  };
+  static constexpr std::array MODEL_FIELDS{
+      std::pair{"model", StyleRole::SettingsModel},
+      std::pair{"thought_level", StyleRole::SettingsModel},
+      std::pair{"speed", StyleRole::SettingsSpeed},
+  };
+  const auto& options = active_session().config_options();
+  const auto agent = active_session().agent_label();
+  auto name = display_text(agent.empty() ? command_.preset_name.value_or(agent_name()) : std::string(agent), false);
+  const int left_reserve = std::min(12, string_width(name));
+  const int right_limit = std::max(0, width - left_reserve - 2);
+  Elements right;
+  int right_width = 0;
+  for (const auto& [category, role] : MODE_FIELDS) {
+    auto label = config_label(config_option(options, category));
+    if (right.empty()) label = fit_head(std::move(label), right_limit);
+    if (label.empty()) continue;
+    const int label_width = string_width(label);
+    if (!right.empty()) {
+      if (right_width + 2 + label_width > right_limit) continue;
+      right.push_back(text("  "));
+      right_width += 2;
+    }
+    right_width += label_width;
+    right.push_back(text(std::move(label)) | style(role));
+  }
+  const int left_limit = width - (right.empty() ? 0 : right_width + 2);
+  name = fit_head(std::move(name), left_limit);
+  int left_width = string_width(name);
+  Elements row{text(std::move(name)) | style(StyleRole::SettingsAgent)};
+  bool have_setting = false;
+  for (const auto& [category, role] : MODEL_FIELDS) {
+    const auto* option = config_option(options, category);
+    auto label = config_label(option);
+    if (label.empty()) continue;
+    if (role == StyleRole::SettingsSpeed) label = display_text(option->name, false) + " " + label;
+    const std::string_view separator = have_setting ? " " : " : ";
+    const int field_width = static_cast<int>(separator.size()) + string_width(label);
+    if (left_width + field_width > left_limit) continue;
+    left_width += field_width;
+    row.push_back(text(std::string(separator)));
+    row.push_back(text(std::move(label)) | style(role));
+    have_setting = true;
+  }
+  row.push_back(filler());
+  if (!right.empty()) row.push_back(hbox(std::move(right)));
+  return hbox(std::move(row));
+}
+
+Element Tui::render_echo(int width, bool palette, Clock::time_point now) {
+  const auto& session = active_session();
+  const bool stopped = session.agent_stopped() || session.cancel_timed_out();
+  const bool action_required = session.permission() || session.elicitation();
+  echo_hint_ = view_hint(palette);
+  echo_status_ = action_required && !stopped ? "Action required" : display_text(session.status(), false);
+  echo_status_priority_ = stopped || session.state() == State::Cancelling || session.state() == State::Failed ||
+                          session.status().starts_with("Ready · ");
+  drawn_elapsed_ = elapsed_label(session.turn_timing(), now);
+  auto echo = render_echo_line(width, drawn_elapsed_);
+  if (!drawn_elapsed_.empty()) echo |= reflect(echo_box_);
+  return echo;
+}
+
+Element Tui::render_echo_line(int width, std::string_view elapsed) const {
+  const int elapsed_width = string_width(std::string(elapsed));
+  const bool show_elapsed = elapsed_width > 0 && width >= elapsed_width + 3;
+  const int available = width - (show_elapsed ? elapsed_width + 2 : 0);
+  const bool show_status = echo_hint_.empty() || echo_status_priority_ ||
+                           string_width(echo_status_) + 3 + string_width(echo_hint_) <= available;
+  auto status = show_status ? fit_head(echo_status_, available) : std::string{};
+  const int hint_width = available - string_width(status) - (status.empty() ? 0 : 3);
+  auto hint = fit_head(echo_hint_, hint_width);
+  if (!hint.empty() && !status.empty()) hint = " · " + hint;
+  return hbox({text(std::move(status)) | style(StyleRole::EchoStatus), text(std::move(hint)), filler(),
+               text(show_elapsed ? std::string(elapsed) : "") | style(StyleRole::Secondary)});
+}
+
+}  // namespace mitten::tui

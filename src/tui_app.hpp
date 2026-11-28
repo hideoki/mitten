@@ -38,6 +38,7 @@ using acp_v1::Message;
 using State = acp_v1::Session::State;
 
 inline constexpr auto SPINNER_INTERVAL = std::chrono::milliseconds(120);
+inline constexpr auto SEPARATOR_INTERVAL = std::chrono::milliseconds(80);
 inline constexpr auto PREFIX_HINT_DELAY = std::chrono::milliseconds(500);
 
 class Tui {
@@ -403,15 +404,17 @@ private:
   ftxui::Element render();
   ftxui::Element render_session_intro(int width) const;
   ftxui::Element render_prefix_hints(int width, int height, const KeybindingContext& context) const;
-  ftxui::Element render_status_line(int width, bool attention);
+  ftxui::Element render_prompt_header(int width, bool working, std::chrono::steady_clock::time_point now);
+  ftxui::Element render_settings_line(int width) const;
+  ftxui::Element render_echo(int width, bool palette, std::chrono::steady_clock::time_point now);
+  ftxui::Element render_echo_line(int width, std::string_view elapsed) const;
   struct Spinner {
     ftxui::Box box{.x_max = -1};
-    StyleRole role = StyleRole::Spinner;
     bool selected = false;
     ftxui::Element render(std::string_view frame) const;
   };
   ftxui::Element render_spinner(Spinner spinner);
-  void draw_spinners();
+  void draw_prompt_updates();
   void wake_ui();
   void copy_transcript_text(std::string_view text);
   void poll_clipboard();
@@ -484,11 +487,18 @@ private:
   std::string pending_key_;
   std::atomic<std::chrono::steady_clock::time_point> prefix_hint_at_{};
   ftxui::Box prefix_hint_box_{.x_max = -1};
+  ftxui::Box activity_box_{.x_max = -1};
+  ftxui::Box echo_box_{.x_max = -1};
+  int drawn_activity_ = -1;
+  std::string drawn_elapsed_;
+  std::string echo_status_;
+  std::string echo_hint_;
+  bool echo_status_priority_ = false;
   std::string binding_notice_;
   // Reflected boxes must keep their addresses while the frame is assembled.
   std::deque<Spinner> spinners_;
   std::string_view drawn_spinner_;
-  std::atomic_bool animate_spinner_ = false;
+  std::atomic_bool tick_display_ = false;
   std::mutex clipboard_mutex_;
   std::optional<std::string> clipboard_result_;
   bool clipboard_busy_ = false;

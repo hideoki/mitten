@@ -233,7 +233,8 @@ def settings_agent(version):
     engine = selector("engine", "Choose an engine", "model", [("m1", "Quartz"), ("m2", "Garnet")])
     effort = selector("reasoning_effort", "Reasoning effort", "thought_level",
                       [("standard", "Standard"), ("deep", "Deep"), ("max", "Maximum")])
-    speed = {id_key: "fast-mode", "type": "boolean", "name": "Fast mode", "currentValue": False}
+    speed = {id_key: "fixture-speed", "type": "boolean", "name": "Fast mode", "category": "speed",
+             "currentValue": False}
     options = [*policies, engine]
     changes = []
     pending_prompt = None
@@ -442,6 +443,7 @@ def test_prefix_hints(executable):
             assert b"h  help" in plain and b"C-c  cancel" not in plain, plain
             completed = send(b"h", b"Local commands (M-x)")
             assert b"C-c bindings" not in frame(completed), completed
+            assert "› kept draft".encode() in re.sub(SGR, b"", frame(completed)), completed
             send(b"\x07", b"kept draft")
 
             set_size(fd, 8, 32)
@@ -449,6 +451,10 @@ def test_prefix_hints(executable):
             narrow = frame(send(b"\x18", b"C-x bindings"))
             assert b"more" in narrow and b"kept draft" in narrow, narrow
             assert b"C-x bindings" not in frame(send(b"\x1b", b"kept draft"))
+            picker = re.sub(SGR, b"", frame(send(b"\x18b", b"Switch session")))
+            assert b"keybindings-test" in picker and "› kept draft".encode() in picker, picker
+            restored = send(b"\x07", b"\x1b[?25h")
+            assert b"kept draft" in frame(restored) and caret_column(restored, 32) == 12, restored
 
 
 def test(executable):
@@ -838,8 +844,8 @@ def test_settings(executable, version):
                 send(b"\x03\x03", b"Ready")
 
             send(b"saved draft", b"saved draft")
-            send(b"\x1b[Z", b"Mode Assist")
-            send(b"\x1b[9;2u", b"Mode Observe")
+            send(b"\x1b[Z", b"Assist")
+            send(b"\x1b[9;2u", b"Observe")
             send(b"\x1bp", b"Quartz (current)")
             send(b"\x1b[Z", b"Quartz (current)")
             send(b"\x07", b"saved draft")
@@ -865,7 +871,7 @@ def test_settings(executable, version):
             send(b"\x07", b"saved draft")
             assert json.loads(Path(directory, "changes.json").read_text(encoding="utf-8")) == [
                 ["policy", "b"], ["policy", "a"], ["engine", "m2"], ["reasoning_effort", "max"],
-                ["reasoning_effort", "deep"], ["fast-mode", True], ["engine", "m1"],
+                ["reasoning_effort", "deep"], ["fixture-speed", True], ["engine", "m1"],
             ]
 
 

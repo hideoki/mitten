@@ -508,13 +508,13 @@ std::string Tui::agent_name(const SessionSnapshot& snapshot) const {
 std::string Tui::context_label(bool detailed) const {
   const auto& usage = active_session().context_usage();
   if (!usage) {
-    return detailed ? "Context usage unavailable" : "Ctx —";
+    return detailed ? "Context usage unavailable" : "";
   }
   const auto rate = 100.0 * static_cast<double>(usage->used) / static_cast<double>(usage->size);
   if (detailed) {
     return std::format("Context {:.0f}% ({}/{} tokens)", rate, usage->used, usage->size);
   }
-  return std::format("Ctx {:.0f}%", rate);
+  return std::format("Context {:.0f}%", rate);
 }
 
 }  // namespace mitten::tui

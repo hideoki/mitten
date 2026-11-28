@@ -1,5 +1,6 @@
 #pragma once
 
+#include <chrono>
 #include <deque>
 #include <functional>
 #include <map>
@@ -116,6 +117,11 @@ public:
 
   State state() const { return state_; }
   std::uint64_t completed_turns() const { return completed_turns_; }
+  struct TurnTiming {
+    std::chrono::steady_clock::time_point started_at;
+    std::optional<std::chrono::steady_clock::time_point> finished_at;
+  };
+  const std::optional<TurnTiming>& turn_timing() const { return turn_timing_; }
   bool awaiting_first_prompt() const { return awaiting_first_prompt_; }
   std::string_view status() const { return status_; }
   std::string_view agent() const { return connection_->agent(); }
@@ -156,6 +162,9 @@ private:
     auto result = connection_->request_checked("session/prompt", params, handle_);
     if (result) {
       awaiting_first_prompt_ = false;
+      if (!turn_timing_ || turn_timing_->finished_at) {
+        turn_timing_ = TurnTiming{std::chrono::steady_clock::now(), std::nullopt};
+      }
       return *result;
     }
     report("Could not send prompt. " + std::string(result.error()));
@@ -168,7 +177,7 @@ private:
   void open_session();
   std::string_view reopen_method() const;
   void session_ready(std::string session_id);
-  void clear_session_data();
+  void clear_session_data(bool preserve_turn_timing = false);
   bool cancel_open_interactions();
   void session_setup_failed(std::string error);
   void restore_idle_state();
@@ -211,6 +220,7 @@ private:
   void refresh_v2_turn_state();
   void on_prompt_response(std::string_view payload);
   void set_turn_ready();
+  void finish_turn_timing();
   void on_request(const rpc::Id& id, std::string_view method, std::string_view params);
   void on_elicitation_request(const rpc::Id& id, std::string_view params);
   void on_elicitation_complete(std::string_view params);
@@ -294,6 +304,7 @@ private:
   std::optional<std::string> deleted_session_;
   State state_ = State::Starting;
   std::uint64_t completed_turns_ = 0;
+  std::optional<TurnTiming> turn_timing_;
   bool awaiting_first_prompt_ = true;
   std::string status_ = "Initializing ACP v1";
   std::string session_id_;

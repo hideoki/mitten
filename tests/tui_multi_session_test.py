@@ -12,7 +12,7 @@ import threading
 import time
 
 sys.dont_write_bytecode = True
-from tui_spinner_test import SGR, SYNC_BEGIN, SYNC_END, set_size
+from tui_spinner_test import SGR, SYNC_END, set_size
 
 
 FIRST = "first"
@@ -392,7 +392,7 @@ class Terminal:
         glyphs = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
         glyph = b"(" + b"|".join(char.encode() for char in glyphs) + b")"
         colors = b"" if os.environ.get("NO_COLOR") else b"\x1b[96m\x1b[49m"
-        update = re.escape(SYNC_BEGIN + b"\x1b7")
+        update = b""
         for index, (row, column, highlighted) in enumerate(cells):
             inverse = b"\x1b[7m" if highlighted else b""
             update += re.escape(f"\x1b[{row};{column}H".encode() + inverse + colors)
@@ -918,16 +918,20 @@ def combined_switcher(executable, version):
             frame = tty.wait("Saved sessions").split(b"\0")[-2]
             assert frame.count(b"(new session)  Ready") == 2, frame
             tty.send(b"\x1b")
-            tty.wait("Type a prompt")
+            tty.wait("\x1b[?25h")
             tty.send(b"Background work\r")
             tty.wait("Job B started")
             running = watch(root, "session/prompt", lambda e: e["params"]["sessionId"] == "B")
             tty.switch(b"\x1b[A")
             tty.wait("/first")
+            tty.send(b"kept draft\nsecond draft")
+            tty.wait("second draft")
 
             (root / "switch-paged").touch()
             tty.send(b"\x18b")
-            tty.wait("n more")
+            frame = tty.wait("n more").rsplit(b"\0", 2)[-2]
+            prompt_rows = ["› kept draft".encode(), b"  second draft"]
+            assert [re.sub(SGR, b"", row).rstrip() for row in frame.split(b"\r\n")[-4:-2]] == prompt_rows, frame
             tty.send(b"\x13XSECOND FOLDER")
             tty.wait("No matching open buffers")
             tty.send(b"\x01\x04")
@@ -935,6 +939,8 @@ def combined_switcher(executable, version):
             tty.send(b"\t")
             frame = tty.wait("No matching open buffers").rsplit(b"\0", 2)[-2]
             assert "Switch session · current directory".encode() in frame and b"SECOND FOLDER" in frame, frame
+            assert [re.sub(SGR, b"", row).rstrip() for row in frame.split(b"\r\n")[-4:-2]] == prompt_rows, frame
+            assert b"\x1b[?25h" in frame, frame
             tty.send(b"\t")
             tty.wait("Second workspace  Running")
             tty.send(b"\x07")
@@ -1322,16 +1328,18 @@ def matrix(executable, version, mode):
             set_size(tty.fd, 7, 108)
             frame = tty.wait("Second workspace  Running")
             assert b"First workspace" not in frame, frame
-            tty.check_spinner_updates((4, second_spinner[1], True))
+            assert b"Type a prompt" in frame, frame
+            narrow_spinner = (3, second_spinner[1], True)
+            tty.check_spinner_updates(narrow_spinner)
             set_size(tty.fd, 7, 70)
             tty.wait("Second workspace  Running")
             tty.send(b"\x18")
             tty.wait("C-x bindings")
             time.sleep(0.4)
             with tty.changed:
-                assert b"\x1b7\x1b[4;" not in tty.output, tty.output[-1500:]
+                assert not re.search(rb"\x1b7(?:(?!\x1b8).)*\x1b\[3;", tty.output, re.DOTALL), tty.output[-1500:]
             tty.send(b"\x07")
-            tty.check_spinner_updates((4, second_spinner[1], True))
+            tty.check_spinner_updates(narrow_spinner)
             set_size(tty.fd, 27, 108)
             tty.wait("Saved workspace")
 

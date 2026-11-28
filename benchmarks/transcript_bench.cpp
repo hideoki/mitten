@@ -146,7 +146,7 @@ public:
   void update(std::string_view data) { session.apply_update({id, rpc::Raw{data}}); }
 
   std::shared_ptr<const SessionSnapshot> snapshot(std::uint64_t revision) const {
-    return std::make_shared<SessionSnapshot>(target, revision, session, false, false, false);
+    return std::make_shared<SessionSnapshot>(target, revision, session, AgentCommand{}, false, false, false);
   }
 
   void drain_events() {

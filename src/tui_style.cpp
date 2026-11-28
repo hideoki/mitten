@@ -49,26 +49,25 @@ Appearance resolve(StyleRole role, bool extended_palette) {
     case StyleRole::PromptPreview:
       if (extended_palette) return {.foreground = Color::Cyan2, .background = Color::Grey15};
       return {};
+    case StyleRole::SettingsAgent:
+      return {.foreground = Color::Cyan};
+    case StyleRole::SettingsModel:
+      return {.foreground = Color::BlueLight};
+    case StyleRole::SettingsSpeed:
+      return {.foreground = Color::Yellow};
+    case StyleRole::SettingsReview:
+      return {.foreground = Color::Magenta};
     case StyleRole::ToolAction:
-    case StyleRole::StatusLabel:
+    case StyleRole::EchoStatus:
     case StyleRole::HintLabel:
+    case StyleRole::PromptActivity:
       return {.bold = true};
     case StyleRole::Selection:
     case StyleRole::SearchMatch:
       return {.inverted = true};
-    case StyleRole::StatusBar:
     case StyleRole::PrefixHints:
       if (extended_palette) return {.foreground = Color::Grey11, .background = Color::Grey93};
       return {.inverted = true};
-    case StyleRole::StatusSettings:
-      if (extended_palette) return {.foreground = Color::DeepSkyBlue4};
-      return {};
-    case StyleRole::StatusDirectory:
-      if (extended_palette) return {.foreground = Color::DarkGreen};
-      return {};
-    case StyleRole::StatusAttention:
-      if (extended_palette) return {.foreground = Color::DarkRedBis, .bold = true};
-      return {.bold = true};
   }
   std::unreachable();
 }
