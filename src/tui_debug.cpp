@@ -168,31 +168,21 @@ void Tui::dump_event_trace(std::string_view path) {
     binding_notice_ = "Enter a trace file path, for example M-x dump-event-trace trace.tsv";
     return;
   }
-  if (event_trace_export_pending_) {
+  if (event_trace_export_.busy()) {
     binding_notice_ = "An event trace export is already running";
     return;
   }
-  const auto destination = std::filesystem::path(active_session().cwd()) / std::filesystem::path(path);
+  auto destination = std::filesystem::path(active_session().cwd()) / std::filesystem::path(path);
   auto snapshot = manager_.event_trace().snapshot();
-  event_trace_export_pending_ = true;
   binding_notice_ = "Exporting event trace";
-  event_trace_export_worker_ = std::jthread([this, destination, snapshot = std::move(snapshot)] {
+  event_trace_export_.try_start([destination = std::move(destination), snapshot = std::move(snapshot)] {
     auto result = export_event_trace(destination, snapshot);
-    {
-      const std::lock_guard lock(event_trace_export_mutex_);
-      event_trace_export_result_ = result ? std::string("Event trace exported") : std::move(result.error());
-    }
-    wake_ui();
+    return result ? std::string("Event trace exported") : std::move(result.error());
   });
 }
 
 void Tui::poll_event_trace_export() {
-  if (!event_trace_export_pending_) return;
-  const std::lock_guard lock(event_trace_export_mutex_);
-  if (!event_trace_export_result_) return;
-  binding_notice_ = std::move(*event_trace_export_result_);
-  event_trace_export_result_.reset();
-  event_trace_export_pending_ = false;
+  if (auto result = event_trace_export_.take_result()) binding_notice_ = std::move(*result);
 }
 
 }  // namespace mitten::tui

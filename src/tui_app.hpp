@@ -10,10 +10,8 @@
 #include <ftxui/component/event.hpp>
 #include <ftxui/dom/elements.hpp>
 #include <ftxui/screen/box.hpp>
-#include <mutex>
 #include <span>
 #include <string_view>
-#include <thread>
 #include <utility>
 
 #include "keybindings.hpp"
@@ -23,6 +21,7 @@
 #include "session_manager.hpp"
 #include "tui.hpp"
 #include "tui_commands.hpp"
+#include "tui_single_flight.hpp"
 #include "tui_transcript.hpp"
 #include "prompt_archive.hpp"
 #include "working_directory.hpp"
@@ -517,14 +516,8 @@ private:
   std::deque<Spinner> spinners_;
   std::string_view drawn_spinner_;
   std::atomic_bool tick_display_ = false;
-  std::mutex clipboard_mutex_;
-  std::optional<std::string> clipboard_result_;
-  bool clipboard_busy_ = false;
-  std::jthread clipboard_worker_;
-  std::mutex event_trace_export_mutex_;
-  std::optional<std::string> event_trace_export_result_;
-  bool event_trace_export_pending_ = false;
-  std::jthread event_trace_export_worker_;
+  SingleFlightTask<std::string> clipboard_{[this] { wake_ui(); }};
+  SingleFlightTask<std::string> event_trace_export_{[this] { wake_ui(); }};
 };
 
 }  // namespace mitten::tui

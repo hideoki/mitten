@@ -19,6 +19,7 @@ target_link_libraries(mitten_tests PRIVATE mitten_core GTest::gtest_main)
 gtest_discover_tests(mitten_tests)
 
 add_executable(mitten_tui_tests
+    tui_single_flight_test.cpp
     tui_style_test.cpp
     tui_transcript_test.cpp
     ../src/tui_markdown.cpp

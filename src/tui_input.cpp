@@ -578,27 +578,19 @@ bool Tui::handle_keybinding(Event& event, const KeybindingContext& context) {
 }
 
 void Tui::copy_transcript_text(std::string_view text) {
-  if (clipboard_busy_) {
+  if (clipboard_.busy()) {
     binding_notice_ = "Clipboard command is still running";
     return;
   }
-  clipboard_busy_ = true;
-  clipboard_worker_ = std::jthread([this, text = std::string(text)](std::stop_token stop) {
-    auto copied = copy_to_clipboard(settings_.clipboard_command, text, stop);
-    {
-      const std::lock_guard lock(clipboard_mutex_);
-      clipboard_result_ = copied ? std::string("Copied transcript text") : std::move(copied.error());
-    }
-    wake_ui();
-  });
+  clipboard_.try_start(
+      [command = settings_.clipboard_command, text = std::string(text)](std::stop_token stop) mutable {
+        auto copied = copy_to_clipboard(std::move(command), text, stop);
+        return copied ? std::string("Copied transcript text") : std::move(copied.error());
+      });
 }
 
 void Tui::poll_clipboard() {
-  const std::lock_guard lock(clipboard_mutex_);
-  if (!clipboard_result_) return;
-  binding_notice_ = std::move(*clipboard_result_);
-  clipboard_result_.reset();
-  clipboard_busy_ = false;
+  if (auto result = clipboard_.take_result()) binding_notice_ = std::move(*result);
 }
 
 bool Tui::is_shift_enter(const Event& event) {
