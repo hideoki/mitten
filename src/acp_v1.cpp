@@ -279,10 +279,10 @@ const SessionInfo* Session::reserved_session() const {
   }
 }
 
-bool Session::stage_open_update(SessionUpdate update) {
+bool Session::stage_open_update(SessionUpdate update, std::optional<std::uint64_t> permission_tool) {
   if (state_ != State::CreatingSession && state_ != State::LoadingSession) return false;
   if (state_ == State::LoadingSession && update.session_id != opening_id()) return false;
-  early_updates_.add(std::move(update));
+  early_updates_.add(std::move(update), permission_tool);
   if (early_updates_.overflow) {
     reject_open("Session updates exceeded the buffer limit before the agent confirmed the session.");
     return false;
@@ -518,7 +518,7 @@ bool Session::load_session(const SessionInfo& session) {
     report("This agent does not support reopening sessions (loadSession or sessionCapabilities.resume).");
     return false;
   }
-  if (state_ != State::Ready && state_ != State::Closed) {
+  if ((state_ != State::Ready && state_ != State::Closed) || !permissions_.empty()) {
     report("Wait until the agent is ready to switch sessions.");
     return false;
   }
@@ -529,7 +529,7 @@ bool Session::load_session(const SessionInfo& session) {
 }
 
 bool Session::new_session() {
-  if (state_ != State::Ready && state_ != State::Closed) {
+  if ((state_ != State::Ready && state_ != State::Closed) || !permissions_.empty()) {
     report("Wait until the agent is idle to create a session.");
     return false;
   }
@@ -542,7 +542,7 @@ bool Session::close_session() {
     report("This agent does not support closing sessions.");
     return false;
   }
-  if (state_ != State::Ready) {
+  if (state_ != State::Ready || !permissions_.empty()) {
     report(state_ == State::Closed ? "There is no open session."
                                    : "Wait until the agent is idle to close the session.");
     return false;
@@ -617,7 +617,7 @@ void Session::session_setup_failed(std::string error) {
   report(std::move(error));
 }
 
-void Session::EarlyUpdates::add(SessionUpdate update) {
+void Session::EarlyUpdates::add(SessionUpdate update, std::optional<std::uint64_t> permission_tool) {
   constexpr std::size_t MAX_UPDATES = 65536;
   constexpr std::size_t MAX_BYTES = 64 * 1024 * 1024;
   if (overflow) return;
@@ -628,7 +628,7 @@ void Session::EarlyUpdates::add(SessionUpdate update) {
     return;
   }
   bytes += size;
-  updates.push_back(std::move(update));
+  updates.push_back({std::move(update), permission_tool});
 }
 
 void Session::session_ready(std::string session_id) {
@@ -636,8 +636,8 @@ void Session::session_ready(std::string session_id) {
   session_closed_ = false;
   restoring_ = false;
   session_id_ = std::move(session_id);
-  for (const auto& update : std::exchange(early_updates_, {}).updates) {
-    on_session_update(update, replaying);
+  for (const auto& entry : std::exchange(early_updates_, {}).updates) {
+    on_session_update(entry.update, replaying);
   }
   state_ = State::Ready;
   status_ = "Ready";
@@ -721,10 +721,7 @@ void Session::apply(const rpc::Incoming& message) {
     else
       on_response(message);
   } else if (message.id) {
-    if (use_v2() && *message.method != "elicitation/create")
-      respond_error(*message.id, -32601, "Method not available in the ACP v2 preview");
-    else
-      on_request(*message.id, *message.method, message.params.str);
+    on_request(*message.id, *message.method, message.params.str);
   } else if (use_v2()) {
     on_v2_notification(*message.method, message.params.str);
   } else {
@@ -835,7 +832,7 @@ void Session::on_session_end_response(const rpc::Incoming& message) {
     report("Invalid " + std::string(method) + " response");
   } else {
     if (closing || target == session_id_) {
-      if (!cancel_elicitations({}, true)) return;
+      if (!cancel_permissions() || !cancel_elicitations({}, true)) return;
       session_id_.clear();
       session_closed_ = true;
       clear_transcript();

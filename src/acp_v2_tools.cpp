@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <set>
 
 #include "acp_v1.hpp"
 #include "acp_v1_wire.hpp"
@@ -15,6 +16,29 @@ struct ToolUpdate {
   rpc::Raw raw_input;
   rpc::Raw raw_output;
   rpc::Raw capabilities;
+};
+
+struct PermissionParams {
+  std::string session_id;
+  std::string title;
+  std::optional<std::string> description;
+  std::optional<rpc::Raw> subject;
+  std::vector<acp_v1::PermissionOption> options;
+};
+
+struct PermissionSubject {
+  std::string type;
+};
+
+struct ToolPermissionSubject {
+  rpc::Raw tool_call;
+};
+
+struct CommandPermissionSubject {
+  std::string command;
+  std::string cwd;
+  std::optional<std::string> tool_call_id;
+  std::optional<std::string> terminal_id;
 };
 
 struct Capability {};
@@ -79,6 +103,12 @@ struct CancelTerminal {
 template <>
 struct glz::meta<mitten::acp_v2::wire::ToolUpdate> : glz::camel_case {};
 template <>
+struct glz::meta<mitten::acp_v2::wire::PermissionParams> : glz::camel_case {};
+template <>
+struct glz::meta<mitten::acp_v2::wire::ToolPermissionSubject> : glz::camel_case {};
+template <>
+struct glz::meta<mitten::acp_v2::wire::CommandPermissionSubject> : glz::camel_case {};
+template <>
 struct glz::meta<mitten::acp_v2::wire::BackgroundItem> : glz::camel_case {};
 template <>
 struct glz::meta<mitten::acp_v2::wire::TerminalUpdate> : glz::camel_case {};
@@ -123,6 +153,13 @@ std::optional<std::string> terminal_bytes(std::string_view encoded) {
   return glz::read_base64(digits);
 }
 
+bool valid_permission_options(const std::vector<PermissionOption>& options) {
+  std::set<std::string_view> ids;
+  return !options.empty() && std::ranges::all_of(options, [&](const PermissionOption& option) {
+    return !option.option_id.empty() && !option.name.empty() && !option.kind.empty() && ids.insert(option.option_id).second;
+  });
+}
+
 }  // namespace
 
 Session::Activity& Session::activity(const ActivityId& id) {
@@ -134,19 +171,19 @@ Session::Activity& Session::activity(const ActivityId& id) {
   return entry->second;
 }
 
-void Session::on_v2_tool_update(std::string_view kind, std::string_view payload) {
+const ToolCall* Session::on_v2_tool_update(std::string_view kind, std::string_view payload) {
   auto update = rpc::read<v2::ToolUpdate>(payload);
-  if (!update || update->tool_call_id.empty()) return;
+  if (!update || update->tool_call_id.empty()) return nullptr;
 
   if (kind == "tool_call_content_chunk") {
     auto content = rpc::read<ToolContent>(update->content.str);
-    if (!content || content->type.empty()) return;
+    if (!content || content->type.empty()) return nullptr;
     auto& tool = activity({ActivityKind::Tool, update->tool_call_id}).tool;
     tool.join_content_text = true;
     if (!tool.content) tool.content.emplace();
     tool.content->push_back(*content);
     emit(ToolContentChunk{std::move(update->tool_call_id), std::move(*content)});
-    return;
+    return nullptr;
   }
 
   const ActivityId id{ActivityKind::Tool, std::move(update->tool_call_id)};
@@ -163,6 +200,69 @@ void Session::on_v2_tool_update(std::string_view kind, std::string_view payload)
   patch_cancel(item.cancellable, update->capabilities);
   update_activity_cancel_candidates(id, item);
   emit(tool);
+  return &tool;
+}
+
+void Session::on_v2_permission_request(const rpc::Id& id, std::string_view params) {
+  if (std::ranges::contains(permissions_, id, &PendingPermission::id)) return;
+  auto permission = rpc::read<v2::PermissionParams>(params);
+  if (!permission || permission->session_id.empty() || permission->title.empty() ||
+      !valid_permission_options(permission->options)) {
+    respond_error(id, -32602, "Invalid permission request");
+    return;
+  }
+  const bool resuming = permission->session_id == opening_id();
+  if (!resuming && (opening() || permission->session_id != attached_id())) {
+    respond_error(id, -32602, "Invalid permission session");
+    return;
+  }
+  if (state_ == State::ClosingSession) {
+    if (!answer_permission(id, {})) transport_error();
+    return;
+  }
+
+  PermissionRequest request{std::move(permission->title), std::move(permission->description), {},
+                            std::move(permission->options)};
+  rpc::Raw resume_tool;
+  if (permission->subject) {
+    const auto subject = rpc::read<v2::PermissionSubject>(permission->subject->str);
+    if (!subject || subject->type.empty()) {
+      respond_error(id, -32602, "Invalid permission subject");
+      return;
+    }
+    if (subject->type == "tool_call") {
+      auto details = rpc::read<v2::ToolPermissionSubject>(permission->subject->str);
+      const auto payload = details ? std::string_view(details->tool_call.str) : std::string_view{};
+      const auto update = rpc::read<v2::ToolUpdate>(payload);
+      if (!details || !update || update->tool_call_id.empty()) {
+        respond_error(id, -32602, "Invalid permission tool call");
+        return;
+      }
+      if (resuming) {
+        resume_tool = std::move(details->tool_call);
+      } else if (const auto* tool = on_v2_tool_update("tool_call_update", payload)) {
+        request.subject = *tool;
+      }
+    } else if (subject->type == "command") {
+      auto command = rpc::read<v2::CommandPermissionSubject>(permission->subject->str);
+      if (!command || command->command.empty() || command->command.contains('\0') ||
+          !command->cwd.starts_with('/') || command->cwd.contains('\0')) {
+        respond_error(id, -32602, "Invalid permission command or working directory");
+        return;
+      }
+      request.subject = PermissionCommand{std::move(command->command), std::move(command->cwd),
+                                          std::move(command->tool_call_id), std::move(command->terminal_id)};
+    } else {
+      if (!answer_permission(id, {})) transport_error();
+      return;
+    }
+  }
+
+  permissions_.push_back({id, ++permission_sequence_, std::move(request)});
+  if (!resume_tool.str.empty()) {
+    // Apply the subject alongside staged notifications in wire order, after the resume succeeds.
+    stage_open_update({std::move(permission->session_id), std::move(resume_tool)}, permission_sequence_);
+  }
 }
 
 // Keep the escape parser across output chunks. A replacement snapshot starts over.

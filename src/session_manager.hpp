@@ -206,7 +206,8 @@ public:
   std::expected<void, std::string> begin_terminal_auth(SessionTarget target);
   std::expected<void, std::string> finish_terminal_auth(SessionTarget target, bool success);
   std::expected<void, std::string> logout(SessionTarget target);
-  std::expected<void, std::string> choose_permission(SessionTarget target, std::uint64_t sequence, std::size_t option);
+  std::expected<void, std::string> choose_permission(SessionTarget target, std::uint64_t sequence,
+                                                     std::optional<std::size_t> option);
   std::expected<void, std::string> answer_elicitation(SessionTarget target, std::uint64_t sequence,
                                                       acp_v1::FormAction action,
                                                       std::optional<acp_v1::FormValues> values);

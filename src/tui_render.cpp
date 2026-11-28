@@ -54,10 +54,25 @@ std::string Tui::plan_summary() const {
 }
 
 Element Tui::render_permission(const acp_v1::PermissionRequest& request, int width) {
+  constexpr std::string_view heading = "Permission request";
+  const bool v2 = active_session().protocol_version() == 2;
+  if (v2 && (pane_height_ < 2 || width < string_width(heading))) {
+    return text(fit_head("Permission request · enlarge terminal", width)) | style(StyleRole::Warning, true);
+  }
   std::vector<Row> rows;
-  wrap(rows, "Permission request", width, StyleRole::Warning, {}, true);
-  wrap(rows, request.tool_call.title.value_or(request.tool_call.tool_call_id), width);
-  describe_tool(rows, request.tool_call, width);
+  wrap(rows, heading, width, StyleRole::Warning, {}, true);
+  wrap(rows, request.title, width);
+  if (request.description) wrap(rows, *request.description, width);
+  if (const auto* tool = request.tool()) {
+    const auto title = tool->title.value_or(tool->tool_call_id);
+    if (title != request.title) wrap(rows, "Tool  " + title, width, StyleRole::Secondary);
+    describe_tool(rows, *tool, width);
+  } else if (const auto* command = std::get_if<acp_v1::PermissionCommand>(&request.subject)) {
+    wrap(rows, "Command  " + command->command, width);
+    wrap(rows, "Directory  " + command->cwd, width);
+    if (command->tool_call_id) wrap(rows, "Tool call  " + *command->tool_call_id, width, StyleRole::Secondary);
+    if (command->terminal_id) wrap(rows, "Terminal  " + *command->terminal_id, width, StyleRole::Secondary);
+  }
   rows.push_back({});
 
   int start = -1;
@@ -80,8 +95,14 @@ Element Tui::render_permission(const acp_v1::PermissionRequest& request, int wid
       active_view().permission_top = end - pane_height_;
     }
   }
-  active_view().permission_top = std::clamp(active_view().permission_top, 0, active_view().permission_bottom);
-  return render_rows(rows, active_view().permission_top, pane_height_, start, end);
+  auto& top = active_view().permission_top;
+  top = std::clamp(top, 0, active_view().permission_bottom);
+  if (const auto sequence = active_session().permission_sequence(); v2 && sequence) {
+    const auto choice = start >= top && end <= top + pane_height_ ? active_view().permission_choice : std::nullopt;
+    rendered_permission_ = RenderedPermission{
+        .target = active_session().target(), .sequence = *sequence, .width = width, .choice = choice};
+  }
+  return render_rows(rows, top, pane_height_, start, end);
 }
 
 Element Tui::render_config() const {
@@ -218,6 +239,7 @@ Element Tui::render_prefix_hints(int width, int height, const KeybindingContext&
 
 Element Tui::render() {
   update();
+  rendered_permission_.reset();
   const auto [columns, lines] = Terminal::Size();
   const int width = std::max(1, columns);
   const auto* interaction = interaction_view();
@@ -341,12 +363,14 @@ Element Tui::render() {
     const int height = std::min(lines - bottom, std::max(2, lines / 2));
     const auto context = keybinding_context(modal || buffer_picker_, editor, permission || url);
     if (auto hints = render_prefix_hints(width, height, context)) {
+      rendered_permission_.reset();
       // Keep the transcript and input in the original layout under the overlay.
       auto overlay = vbox({filler(), std::move(hints) | reflect(prefix_hint_box_),
                            filler() | size(HEIGHT, EQUAL, bottom)});
       frame = dbox({std::move(frame), std::move(overlay)});
     }
   }
+  if (rendered_permission_) rendered_permission_->height = lines;
   return frame;
 }
 
@@ -412,6 +436,11 @@ std::string Tui::view_hint(bool palette) {
     return hint + " · Esc close";
   }
   if (permission) {
+    if (active_session().protocol_version() == 2) {
+      return default_turn_cancel && active_session().can_cancel()
+                 ? "↑/↓ select · Enter confirm · Esc dismiss · C-c C-c stop turn"
+                 : "↑/↓ select · Enter confirm · Esc dismiss · PgUp/PgDn scroll";
+    }
     return default_turn_cancel ? "↑/↓ select · Enter confirm · C-c C-c stop turn"
                                : "↑/↓ select · Enter confirm · PgUp/PgDn scroll";
   }

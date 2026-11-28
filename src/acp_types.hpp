@@ -110,10 +110,20 @@ struct PermissionOption {
   std::string kind;
 };
 
+struct PermissionCommand {
+  std::string command;
+  std::string cwd;
+  std::optional<std::string> tool_call_id;
+  std::optional<std::string> terminal_id;
+};
+
 struct PermissionRequest {
-  std::string session_id;
-  ToolCall tool_call;
+  std::string title;
+  std::optional<std::string> description;
+  std::variant<std::monostate, ToolCall, PermissionCommand> subject;
   std::vector<PermissionOption> options;
+
+  const ToolCall* tool() const { return std::get_if<ToolCall>(&subject); }
 };
 
 struct Message {
@@ -237,7 +247,5 @@ template <>
 struct glz::meta<mitten::acp_v1::ToolCall> : glz::camel_case {};
 template <>
 struct glz::meta<mitten::acp_v1::PermissionOption> : glz::camel_case {};
-template <>
-struct glz::meta<mitten::acp_v1::PermissionRequest> : glz::camel_case {};
 template <>
 struct glz::meta<mitten::acp_v1::SessionUpdate> : glz::camel_case {};

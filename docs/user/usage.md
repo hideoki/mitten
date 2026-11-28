@@ -56,11 +56,11 @@ mitten --acp-v2 -- codex-acp
 negotiates v1, Mitten restarts it with v1 initialization.
 
 The v2 preview supports streaming replies, session browsing and reopening,
-attachments, session settings, plans, usage, tool details, and form and URL
-questions. It also supports follow-up prompts during a turn and inspection of
-reported background work and additional workspace roots on compatible agents.
-Use v1 for tool permission prompts, Mitten-managed sign-in, preset MCP servers,
-and system prompts.
+attachments, session settings, plans, usage, tool details, permission requests,
+and form and URL questions. It also supports follow-up prompts during a turn,
+inspection of reported background work, and additional workspace roots on
+compatible agents.
+Use v1 for Mitten-managed sign-in, preset MCP servers, and system prompts.
 See the [agent compatibility matrix](agent-compatibility.md) for tested
 adapter versions and features.
 
@@ -419,13 +419,17 @@ configured file types can open in external applications.
 
 ### Tool permission requests
 
-Read the tool details and any diff the agent provides. Use Page Up and
-Page Down to scroll. Nothing is selected when the request opens. Use Up or
-Down to choose an option, then press Enter. Escape or `C-g` clears the
-selection and keeps the request open. Diffs show the affected path and change
+Read the request and any command details or diff the agent provides. Use
+Page Up and Page Down to scroll. Nothing is selected when the request opens.
+Use Up or Down to choose an option, then press Enter. In v2, wait for the
+highlighted choice to appear before pressing Enter. Enlarge the terminal if
+the pane has too little room to show the request or the highlighted choice.
+Escape or `C-g` dismisses a visible v2 request. In v1, these keys clear the
+selection and keep the request open. Diffs show the affected path and change
 counts when available. `+` and `-` mark changes, and Git patch hunk ranges
-provide source line numbers when the terminal has room. `C-c C-c` cancels the
-turn and its pending permission requests.
+provide source line numbers when the terminal has room. `C-c C-c` requests
+cancellation of the foreground turn. In v2, the agent withdraws the requests
+that belong to the cancelled work. Pending background requests can remain.
 
 ### Answer a form or open a URL
 

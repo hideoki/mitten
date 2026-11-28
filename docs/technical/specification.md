@@ -37,7 +37,7 @@ An RPC error or invalid v2 initialize result fails setup.
 | --- | --- | --- |
 | Reopen a saved session | Prefer `session/load` for history. A negotiated `session/resume` without replay preserves an existing local transcript. | Request full replay. Replacing history requires a successful resume result after one `replay_complete` marker and a valid current state update. |
 | Send prompts | One outstanding prompt per session. The transcript shows the submitted text locally and the RPC reply settles the turn. | Follow-ups can be submitted during a turn. The RPC reply acknowledges insertion, the agent's `user_message` supplies the transcript entry, and foreground state determines turn progress. |
-| Agent questions | Tool permissions and supported form or URL elicitation. | Session-scoped and request-scoped form or URL elicitation. |
+| Agent questions | Tool permissions and supported form or URL elicitation. | Session permissions with tool or command context and session-scoped or request-scoped form or URL elicitation. |
 | Authentication | Mitten can use the agent's advertised sign-in and sign-out methods. Terminal sign-in requires an eligible command. | Sign in with the agent directly. |
 | Session options | Preset MCP servers, system prompts, and additional workspace roots depend on the applicable capability or transport. | Additional workspace roots require `session.additionalDirectories`. System prompts and preset MCP servers require v1. |
 | Activity | Session updates include messages, thoughts, and tool calls. | Updates also describe terminals, subagents, and background work. Stopping an activity requires its advertised cancellation capability. |

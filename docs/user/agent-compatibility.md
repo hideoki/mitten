@@ -67,6 +67,19 @@ session setup, even when an adapter advertises additional capabilities.
 See [v2 client limits](../technical/acp-v2.md#shared-features-and-v1-only-operations)
 and the [ACP v1 session setup specification](https://agentclientprotocol.com/protocol/v1/session-setup).
 
+### ACP v2 permission requests
+
+The [permission tests](../technical/acp-v2.md#verification) use mock agents
+to check approval, rejection, withdrawal, and routing across buffers.
+In a Linux check on 2026-11-28, Claude Agent ACP 0.113.0 negotiated v2 and
+opened a session. Its prompt ended with authentication required before it
+sent a permission request. Codex ACP 2.12.1 stopped during initialization
+because its app-server state directory was read-only.
+
+On macOS 15.7.3, Codex ACP 2.9.0 in read-only mode sent a v2
+`session/request_permission` with a `tool_call` subject for a write to a
+temporary file. Escape returned `cancelled`, and the file was not created.
+
 ## Repeat the checks
 
 Use the adapter versions in the table. Check the client with

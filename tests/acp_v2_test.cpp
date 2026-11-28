@@ -28,6 +28,15 @@ protected:
     update(R"({"sessionUpdate":"state_update","state":")" + std::string(state) + R"("})");
   }
 
+  void request_permission(std::string_view id, std::string_view params) {
+    client.receive(R"({"jsonrpc":"2.0","method":"session/request_permission","id":)" + std::string(id) +
+                   R"(,"params":)" + std::string(params) + '}');
+  }
+
+  void withdraw_request(std::string_view id) {
+    client.receive(R"({"jsonrpc":"2.0","method":"$/cancel_request","params":{"requestId":)" + std::string(id) + "}}");
+  }
+
   SessionSnapshot snapshot(bool stopped = false) const {
     return SessionSnapshot({1, 1}, 0, client, {}, false, stopped, false);
   }
@@ -230,6 +239,137 @@ TEST_F(AcpV2, AppliesToolPatchesAndStreamsStructuredContentWhileIdle) {
   EXPECT_EQ(tool.content->size(), 2);
   EXPECT_FALSE(std::get<acp_v1::ToolCall>(events[3]).content);
   EXPECT_EQ(client.state(), State::Ready);
+}
+
+TEST_F(AcpV2, AppliesPermissionToolContextAndSendsOnlyExplicitChoices) {
+  ready_v2();
+  update(R"({"sessionUpdate":"tool_call_update","toolCallId":"t","title":"Read notes",)"
+         R"("rawInput":{"path":"notes.txt"},"status":"pending"})");
+  const auto sent_before = sent.size();
+  request_permission("42", R"({"sessionId":"session","title":"Read this file?","description":"Review the path.",)"
+                           R"("subject":{"type":"tool_call","toolCall":{"toolCallId":"t","status":"in_progress"}},)"
+                           R"("options":[{"optionId":"yes","name":"Allow once","kind":"allow_once"}]})");
+  ASSERT_TRUE(client.permission() && client.permission()->tool());
+  const auto& question = *client.permission();
+  EXPECT_EQ(question.title, "Read this file?");
+  EXPECT_EQ(question.description, "Review the path.");
+  EXPECT_EQ(question.tool()->title, "Read notes");
+  EXPECT_EQ(question.tool()->status, "in_progress");
+  ASSERT_TRUE(question.tool()->raw_input);
+  EXPECT_EQ(question.tool()->raw_input->str, R"({"path":"notes.txt"})");
+  EXPECT_EQ(client.state(), State::Ready);
+  EXPECT_TRUE(client.has_pending_work());
+  EXPECT_FALSE(client.choose_permission(1));
+  EXPECT_EQ(sent.size(), sent_before);
+  ASSERT_TRUE(client.choose_permission(0));
+  EXPECT_EQ(sent.back(), R"({"jsonrpc":"2.0","id":42,"result":{"outcome":{"outcome":"selected","optionId":"yes"}}})");
+  EXPECT_FALSE(client.permission());
+  EXPECT_FALSE(client.has_pending_work());
+}
+
+TEST_F(AcpV2, RejectsAnOfferedCommandAndDismissesARequestWithoutRejectOptions) {
+  ready_v2();
+  request_permission(R"("command")", R"({"sessionId":"session","title":"Run the command?","description":null,)"
+                                    R"("subject":{"type":"command","command":"printf fixture","cwd":"/workspace",)"
+                                    R"("toolCallId":null,"terminalId":"terminal"},)"
+                                    R"("options":[{"optionId":"deny","name":"Decline","kind":"reject_always"}]})");
+  ASSERT_TRUE(client.permission());
+  const auto* command = std::get_if<acp_v1::PermissionCommand>(&client.permission()->subject);
+  ASSERT_TRUE(command);
+  EXPECT_EQ(command->command, "printf fixture");
+  EXPECT_EQ(command->cwd, "/workspace");
+  EXPECT_FALSE(command->tool_call_id);
+  EXPECT_EQ(command->terminal_id, "terminal");
+  EXPECT_FALSE(client.permission()->description);
+  ASSERT_TRUE(client.choose_permission(0));
+  EXPECT_EQ(sent.back(), R"({"jsonrpc":"2.0","id":"command","result":{"outcome":{"outcome":"selected","optionId":"deny"}}})");
+  request_permission("43", R"({"sessionId":"session","title":"Try another operation?","subject":null,)"
+                           R"("options":[{"optionId":"yes","name":"Approve","kind":"_custom"}]})");
+  ASSERT_TRUE(client.permission());
+  EXPECT_EQ(client.permission()->options.front().kind, "_custom");
+  EXPECT_TRUE(std::holds_alternative<std::monostate>(client.permission()->subject));
+  ASSERT_TRUE(client.choose_permission(std::nullopt));
+  EXPECT_EQ(sent.back(), R"({"jsonrpc":"2.0","id":43,"result":{"outcome":{"outcome":"cancelled"}}})");
+}
+
+TEST_F(AcpV2, CancelsOnlyTheWithdrawnInteractionAndIgnoresRepeatedNotifications) {
+  ready_v2();
+  state_update("requires_action");
+  constexpr auto params = R"({"sessionId":"session","title":"Operation",)"
+                          R"("options":[{"optionId":"allow","name":"Allow","kind":"allow_once"}]})";
+  request_permission("1", params);
+  request_permission("2", params);
+  request_permission("3", params);
+  client.receive(R"({"jsonrpc":"2.0","id":"form","method":"elicitation/create","params":{)"
+                 R"("sessionId":"session","mode":"form","message":"A separate question",)"
+                 R"("requestedSchema":{"type":"object"}}})");
+  const auto foreground = client.permission_sequence();
+  ASSERT_TRUE(foreground && client.form());
+  const auto sent_before = sent.size();
+  client.cancel();
+  EXPECT_EQ(sent.size(), sent_before + 1);
+  EXPECT_EQ(rpc::parse(sent.back())->method, "session/cancel");
+  EXPECT_EQ(client.permission_sequence(), foreground);
+  withdraw_request("2");
+  EXPECT_EQ(client.permission_sequence(), foreground);
+  EXPECT_EQ(sent.back(), R"({"jsonrpc":"2.0","id":2,"result":{"outcome":{"outcome":"cancelled"}}})");
+  const auto answered = sent.size();
+  withdraw_request("2");
+  withdraw_request("99");
+  EXPECT_EQ(sent.size(), answered);
+  withdraw_request("1");
+  EXPECT_NE(client.permission_sequence(), foreground);
+  state_update("idle");
+  EXPECT_TRUE(client.form());
+  ASSERT_TRUE(client.permission());
+  ASSERT_TRUE(client.choose_permission(0));
+  EXPECT_EQ(sent.back(), R"({"jsonrpc":"2.0","id":3,"result":{"outcome":{"outcome":"selected","optionId":"allow"}}})");
+  EXPECT_FALSE(client.permission());
+}
+
+TEST_F(AcpV2, FailsClosedForMalformedRequestsAndUnknownSubjects) {
+  ready_v2();
+  constexpr auto options = R"("options":[{"optionId":"yes","name":"Allow","kind":"allow_once"}])";
+  constexpr std::string_view bad[] = {
+      R"("sessionId":"other","title":"Wrong session")",
+      R"("sessionId":"session","toolCall":{"toolCallId":"legacy"})",
+      R"("sessionId":"session","title":"Invalid description","description":{})",
+      R"("sessionId":"session","title":"Relative directory","subject":{"type":"command","command":"printf x","cwd":"."})",
+      R"("sessionId":"session","title":"Missing tool","subject":{"type":"tool_call","toolCall":{}})",
+      R"("sessionId":"session","title":"Missing subject type","subject":{})",
+  };
+  for (const auto fields : bad) {
+    request_permission("42", "{" + std::string(fields) + ',' + options + '}');
+    const auto response = rpc::parse(sent.back());
+    ASSERT_TRUE(response && response->error) << fields;
+    EXPECT_EQ(response->error->code, -32602);
+    EXPECT_FALSE(client.permission());
+  }
+  request_permission("42", R"({"sessionId":"session","title":"Duplicate options","options":[)"
+                           R"({"optionId":"same","name":"Allow","kind":"allow_once"},)"
+                           R"({"optionId":"same","name":"Reject","kind":"reject_once"}]})");
+  ASSERT_TRUE(rpc::parse(sent.back())->error);
+  EXPECT_EQ(rpc::parse(sent.back())->error->code, -32602);
+  EXPECT_FALSE(client.permission());
+
+  request_permission("43", R"({"sessionId":"session","title":"Unknown subject","subject":{"type":"_other"},)" +
+                               std::string(options) + '}');
+  EXPECT_EQ(sent.back(), R"({"jsonrpc":"2.0","id":43,"result":{"outcome":{"outcome":"cancelled"}}})");
+  EXPECT_FALSE(client.permission());
+}
+
+TEST_F(AcpV2, ClearsPermissionsOnDisconnectWithoutSendingAChoice) {
+  ready_v2();
+  request_permission("42", R"({"sessionId":"session","title":"Approve?",)"
+                           R"("options":[{"optionId":"yes","name":"Allow","kind":"allow_once"}]})");
+  ASSERT_TRUE(client.permission());
+  const auto sent_before = sent.size();
+  EXPECT_FALSE(client.close_session());
+  client.disconnected("Lost the transport");
+  EXPECT_FALSE(client.permission());
+  EXPECT_TRUE(client.inbound_requests().empty());
+  EXPECT_FALSE(client.choose_permission(0));
+  EXPECT_EQ(sent.size(), sent_before);
 }
 
 TEST_F(AcpV2, TracksBackgroundItemsAndCancelsOnlyTheSelectedActivity) {
@@ -648,6 +788,49 @@ protected:
   AcpV2Resume() : AcpV2("existing") {}
 };
 
+TEST_F(AcpV2Resume, ReestablishesPermissionsAfterReplayWithTheToolContextAtRequestTime) {
+  initialize(V2_INITIALIZE);
+  const auto resume = rpc::parse(sent.back());
+  ASSERT_TRUE(resume && resume->id);
+  update(R"({"sessionUpdate":"tool_call_update","toolCallId":"t","title":"Replayed title","kind":"read"})",
+         "existing");
+  update(R"({"sessionUpdate":"replay_complete"})", "existing");
+  request_permission(R"("reestablished")", R"({"sessionId":"existing","title":"Review resumed operation",)"
+                                         R"("subject":{"type":"tool_call","toolCall":{"toolCallId":"t","title":"Live title"}},)"
+                                         R"("options":[{"optionId":"yes","name":"Allow","kind":"allow_once"}]})");
+  EXPECT_FALSE(client.permission());
+  EXPECT_FALSE(client.permission_sequence());
+  EXPECT_FALSE(client.choose_permission(0));
+  EXPECT_EQ(client.inbound_requests(), (std::vector<rpc::Id>{std::string{"reestablished"}}));
+  update(R"({"sessionUpdate":"tool_call_update","toolCallId":"t","title":"Later title"})", "existing");
+  update(R"({"sessionUpdate":"state_update","state":"requires_action"})", "existing");
+  reply_to(*resume->id, "{}");
+  ASSERT_TRUE(client.permission() && client.permission()->tool());
+  EXPECT_EQ(client.permission()->title, "Review resumed operation");
+  EXPECT_EQ(client.permission()->tool()->title, "Live title");
+  EXPECT_EQ(client.permission()->tool()->kind, "read");
+  const auto events = client.take_events();
+  ASSERT_EQ(events.size(), 3);
+  EXPECT_EQ(std::get<acp_v1::ToolCall>(events.back()).title, "Later title");
+}
+
+TEST_F(AcpV2Resume, DiscardsDeferredPermissionsWhenResumeFails) {
+  initialize(V2_INITIALIZE);
+  constexpr auto params = R"({"sessionId":"existing","title":"Pending question",)"
+                          R"("options":[{"optionId":"yes","name":"Allow","kind":"allow_once"}]})";
+  request_permission("90", params);
+  request_permission("91", params);
+  EXPECT_FALSE(client.permission());
+  const auto resume = rpc::parse(sent.back());
+  ASSERT_TRUE(resume && resume->id);
+  withdraw_request("90");
+  EXPECT_EQ(sent.back(), R"({"jsonrpc":"2.0","id":90,"result":{"outcome":{"outcome":"cancelled"}}})");
+  error_reply_to(*resume->id, {-32002, "Missing session"});
+  EXPECT_EQ(sent.back(), R"({"jsonrpc":"2.0","id":91,"result":{"outcome":{"outcome":"cancelled"}}})");
+  EXPECT_TRUE(client.inbound_requests().empty());
+  EXPECT_FALSE(client.permission());
+}
+
 TEST_F(AcpV2Resume, RequestsFullReplayAtStartupAndAcceptsEmptyHistory) {
   initialize(V2_INITIALIZE);
   ASSERT_EQ(client.state(), State::LoadingSession);
@@ -1065,11 +1248,11 @@ TEST_F(AcpV2, RejectsNullRequestIdsAndBatchesAndAnswersUnsupportedRequests) {
   ASSERT_EQ(sent.size(), wire_count + 2);
   EXPECT_NE(sent.back().find(R"("id":null)"), std::string::npos);
   EXPECT_NE(sent.back().find(R"("code":-32600)"), std::string::npos);
-  client.receive(R"({"jsonrpc":"2.0","id":"permission","method":"session/request_permission","params":{}})");
+  client.receive(R"({"jsonrpc":"2.0","id":"unsupported","method":"example","params":{}})");
   ASSERT_EQ(sent.size(), wire_count + 3);
   const auto response = rpc::parse(sent.back());
   ASSERT_TRUE(response && response->error);
-  EXPECT_EQ(response->id, rpc::Id{std::string("permission")});
+  EXPECT_EQ(response->id, rpc::Id{std::string("unsupported")});
   EXPECT_EQ(response->error->code, -32601);
   EXPECT_EQ(client.state(), State::Ready);
 }

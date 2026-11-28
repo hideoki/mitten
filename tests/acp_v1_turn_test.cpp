@@ -67,7 +67,8 @@ TEST_F(AcpV1, PublishesTranscriptEventsAndSettlesPermissionState) {
   update(R"({"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"reply"}})");
   permission(R"("approval")");
   ASSERT_TRUE(client.permission());
-  EXPECT_EQ(client.permission()->tool_call.tool_call_id, "tool");
+  ASSERT_TRUE(client.permission()->tool());
+  EXPECT_EQ(client.permission()->tool()->tool_call_id, "tool");
   client.choose_permission(0);
   const auto answer = rpc::parse(sent.back());
   ASSERT_TRUE(answer && answer->id);
@@ -361,9 +362,10 @@ TEST_F(AcpV1, RepliesWithExplicitSelectionAndPreservesPermissionIdType) {
   permission(R"("first")");
   permission("12");
   ASSERT_NE(client.permission(), nullptr);
-  EXPECT_EQ(client.permission()->tool_call.title, "Read a file");
-  ASSERT_TRUE(client.permission()->tool_call.raw_input.has_value());
-  EXPECT_EQ(client.permission()->tool_call.raw_input->str, R"({"path":"file"})");
+  const auto* tool = client.permission()->tool();
+  ASSERT_TRUE(tool && tool->raw_input);
+  EXPECT_EQ(tool->title, "Read a file");
+  EXPECT_EQ(tool->raw_input->str, R"({"path":"file"})");
   const auto before = sent.size();
   client.choose_permission(100);
   EXPECT_EQ(sent.size(), before);
