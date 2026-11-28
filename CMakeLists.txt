@@ -103,7 +103,7 @@ add_library(mitten_core STATIC
 )
 
 target_include_directories(mitten_core PUBLIC ${PROJECT_SOURCE_DIR}/src)
-target_link_libraries(mitten_core PUBLIC glaze::glaze Threads::Threads)
+target_link_libraries(mitten_core PUBLIC Threads::Threads PRIVATE glaze::glaze)
 target_compile_definitions(mitten_core PRIVATE MITTEN_VERSION="${PROJECT_VERSION}")
 
 add_executable(${PROJECT_NAME}
@@ -158,6 +158,7 @@ target_link_libraries(${PROJECT_NAME}
         mitten_core
         ftxui::component
         cli20::cli20
+        glaze::glaze
 )
 
 foreach(target IN ITEMS mitten_core ${PROJECT_NAME})

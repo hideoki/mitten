@@ -7,20 +7,6 @@
 #define MITTEN_VERSION "0.1.0"
 #endif
 
-namespace mitten {
-
-std::string_view diagnostic_rpc_method(std::string_view method) {
-  static constexpr std::array<std::string_view, 18> methods{
-      "initialize", "authenticate", "logout", "session/new", "session/load", "session/resume", "session/list",
-      "session/close", "session/delete", "session/prompt", "session/cancel", "session/set_config_option",
-      "session/set_mode", "session/set_model", "terminal/cancel", "subagent/cancel", "session/request_permission",
-      "elicitation/create"};
-  const auto found = std::ranges::find(methods, method);
-  return found == methods.end() ? "other" : *found;
-}
-
-}  // namespace mitten
-
 namespace mitten::acp_v1::wire {
 
 inline constexpr int PROTOCOL_VERSION = 1;

@@ -91,7 +91,7 @@ Element activity_rule(int width, int position) {
                rule(width - position - ACTIVITY_LENGTH, StyleRole::Secondary)});
 }
 
-std::string elapsed_label(const std::optional<acp_v1::Session::TurnTiming>& timing, Clock::time_point now) {
+std::string elapsed_label(const std::optional<acp_v1::TurnTiming>& timing, Clock::time_point now) {
   if (!timing) return {};
   using namespace std::chrono;
   const auto seconds_elapsed = duration_cast<seconds>(timing->finished_at.value_or(now) - timing->started_at).count();

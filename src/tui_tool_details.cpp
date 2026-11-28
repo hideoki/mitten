@@ -9,6 +9,7 @@
 #include <ranges>
 #include <utility>
 
+#include "json_rpc.hpp"
 #include "line_diff.hpp"
 
 namespace mitten::tui::tool_detail {

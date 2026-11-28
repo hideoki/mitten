@@ -13,6 +13,8 @@
 
 namespace mitten {
 
+std::string_view diagnostic_rpc_method(std::string_view method);
+
 class EventTrace {
 public:
   static constexpr std::size_t CAPACITY = 512;

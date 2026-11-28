@@ -7,32 +7,34 @@
 #include <mutex>
 #include <optional>
 
-#include "session_manager.hpp"
+#include "session_publication.hpp"
 
 namespace mitten {
+
+class EventTrace;
 
 class SessionPublicationStore {
 public:
   void subscribe(std::function<void()> wake);
-  void publish(SessionHandle handle, SessionManager::Publication next, EventTrace& trace);
+  void publish(SessionHandle handle, SessionPublication next, EventTrace& trace);
   void remove(SessionHandle handle);
-  SessionManager::Publication read(SessionHandle handle);
-  std::map<SessionHandle, SessionManager::Publication> read_all();
+  SessionPublication read(SessionHandle handle);
+  std::map<SessionHandle, SessionPublication> read_all();
   std::shared_ptr<const SessionSnapshot> snapshot(SessionHandle handle) const;
 
   bool try_claim_debug_request();
-  void publish_debug(SessionManager::DebugSnapshot snapshot);
-  std::optional<SessionManager::DebugSnapshot> take_debug_snapshot();
+  void publish_debug(SessionDebugSnapshot snapshot);
+  std::optional<SessionDebugSnapshot> take_debug_snapshot();
 
 private:
   // Hold the lock through notification so unsubscription waits for an in-flight callback.
   void notify_subscriber();
 
   mutable std::mutex mutex_;
-  std::map<SessionHandle, SessionManager::Publication> publications_;
+  std::map<SessionHandle, SessionPublication> publications_;
   std::function<void()> subscriber_;
   bool repaint_pending_ = false;
-  std::optional<SessionManager::DebugSnapshot> debug_snapshot_;
+  std::optional<SessionDebugSnapshot> debug_snapshot_;
   std::atomic_bool debug_request_pending_ = false;
 };
 

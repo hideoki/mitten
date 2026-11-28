@@ -7,6 +7,8 @@
 #include <latch>
 #include <thread>
 
+#include "event_trace.hpp"
+
 namespace mitten {
 namespace {
 

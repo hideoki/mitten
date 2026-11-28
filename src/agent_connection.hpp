@@ -1,27 +1,24 @@
 #pragma once
 
-#include <array>
 #include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <expected>
+#include <functional>
 #include <map>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
 
 #include "acp_types.hpp"
+#include "agent_config.hpp"
+#include "connection_stats.hpp"
 #include "event_trace.hpp"
+#include "json_rpc.hpp"
+#include "session_types.hpp"
 #include "stdio_transport.hpp"
-
-namespace mitten {
-
-using SessionHandle = std::uint64_t;
-using ConnectionGeneration = std::uint64_t;
-
-std::string_view diagnostic_rpc_method(std::string_view method);
-
-struct AgentDeadlines {
-  std::chrono::milliseconds control{30'000};
-  std::chrono::milliseconds session_setup{120'000};
-  std::chrono::milliseconds cancellation{10'000};
-};
-
-}  // namespace mitten
 
 namespace mitten::acp_v1 {
 
@@ -82,16 +79,8 @@ public:
     Clock::time_point sent_at;
   };
 
-  struct RequestSample {
-    std::int64_t id = 0;
-    std::string_view method;
-    std::chrono::milliseconds age{};
-  };
-
-  struct RequestStats {
-    std::size_t count = 0;
-    std::array<RequestSample, 4> oldest{};
-  };
+  using RequestSample = RpcRequestSample;
+  using RequestStats = RpcRequestStats;
 
   RequestStats request_stats(Clock::time_point now) const;
   std::optional<StdioTransport::QueueStats> try_queue_stats() {

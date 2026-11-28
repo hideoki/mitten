@@ -1,0 +1,52 @@
+#pragma once
+
+#include <chrono>
+#include <compare>
+#include <cstdint>
+#include <optional>
+
+namespace mitten {
+
+using SessionHandle = std::uint64_t;
+using ConnectionGeneration = std::uint64_t;
+
+struct SessionTarget {
+  SessionHandle handle = 0;
+  ConnectionGeneration generation = 0;
+
+  auto operator<=>(const SessionTarget&) const = default;
+};
+
+struct AgentDeadlines {
+  std::chrono::milliseconds control{30'000};
+  std::chrono::milliseconds session_setup{120'000};
+  std::chrono::milliseconds cancellation{10'000};
+};
+
+namespace acp_v1 {
+
+enum class SessionState {
+  Starting,
+  ReviewingRoots,
+  CreatingSession,
+  LoadingSession,
+  ClosingSession,
+  DeletingSession,
+  Closed,
+  SettingConfig,
+  AuthenticationRequired,
+  Authenticating,
+  LoggingOut,
+  Ready,
+  Running,
+  Cancelling,
+  Failed
+};
+
+struct TurnTiming {
+  std::chrono::steady_clock::time_point started_at;
+  std::optional<std::chrono::steady_clock::time_point> finished_at;
+};
+
+}  // namespace acp_v1
+}  // namespace mitten

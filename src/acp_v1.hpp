@@ -1,40 +1,34 @@
 #pragma once
 
 #include <chrono>
+#include <cstddef>
+#include <cstdint>
 #include <deque>
-#include <functional>
+#include <expected>
 #include <map>
+#include <optional>
 #include <set>
 #include <span>
+#include <string>
+#include <string_view>
 #include <vector>
 
+#include "acp_types.hpp"
+#include "acp_v1_wire.hpp"
 #include "activity_tracker.hpp"
+#include "agent_config.hpp"
 #include "agent_connection.hpp"
 #include "elicitation.hpp"
 #include "json_rpc.hpp"
 #include "prompt_snippet.hpp"
+#include "session_types.hpp"
 
 namespace mitten::acp_v1 {
 
 class Session {
 public:
-  enum class State {
-    Starting,
-    ReviewingRoots,
-    CreatingSession,
-    LoadingSession,
-    ClosingSession,
-    DeletingSession,
-    Closed,
-    SettingConfig,
-    AuthenticationRequired,
-    Authenticating,
-    LoggingOut,
-    Ready,
-    Running,
-    Cancelling,
-    Failed
-  };
+  using State = SessionState;
+  using TurnTiming = acp_v1::TurnTiming;
 
   Session(AgentConnection& connection, std::string cwd, std::string resume_id = {}, SessionOptions options = {},
           std::vector<UnansweredPrompt> unanswered = {}, SessionHandle handle = 0);
@@ -121,10 +115,6 @@ public:
 
   State state() const { return state_; }
   std::uint64_t completed_turns() const { return completed_turns_; }
-  struct TurnTiming {
-    std::chrono::steady_clock::time_point started_at;
-    std::optional<std::chrono::steady_clock::time_point> finished_at;
-  };
   const std::optional<TurnTiming>& turn_timing() const { return turn_timing_; }
   bool awaiting_first_prompt() const { return awaiting_first_prompt_; }
   std::string_view status() const { return status_; }

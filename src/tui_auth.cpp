@@ -1,6 +1,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <glaze/json.hpp>
 #include <utility>
 
 #include "interactive_command.hpp"

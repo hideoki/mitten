@@ -6,6 +6,8 @@
 #include <set>
 #include <span>
 
+#include "json_rpc.hpp"
+
 namespace mitten::acp_v1::form_wire {
 
 struct Choice {

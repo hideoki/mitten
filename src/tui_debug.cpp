@@ -2,10 +2,12 @@
 
 #include <sys/resource.h>
 
+#include <algorithm>
 #include <format>
 #include <ranges>
 
 #include "build_info.hpp"
+#include "event_trace.hpp"
 
 namespace mitten::tui {
 namespace {

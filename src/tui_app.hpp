@@ -20,6 +20,7 @@
 #include "prompt_history.hpp"
 #include "prompt_snippet.hpp"
 #include "session_manager.hpp"
+#include "session_types.hpp"
 #include "tui.hpp"
 #include "tui_commands.hpp"
 #include "tui_single_flight.hpp"
@@ -41,7 +42,7 @@ using acp_v1::FormAction;
 using acp_v1::FormField;
 using acp_v1::FormValue;
 using acp_v1::Message;
-using State = acp_v1::Session::State;
+using State = acp_v1::SessionState;
 
 inline constexpr auto SPINNER_INTERVAL = std::chrono::milliseconds(120);
 inline constexpr auto SEPARATOR_INTERVAL = std::chrono::milliseconds(80);

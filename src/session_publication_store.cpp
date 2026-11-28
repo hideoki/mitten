@@ -3,10 +3,12 @@
 #include <iterator>
 #include <utility>
 
+#include "event_trace.hpp"
+
 namespace mitten {
 namespace {
 
-using Publication = SessionManager::Publication;
+using Publication = SessionPublication;
 
 Publication consume(Publication& publication) {
   auto result = std::exchange(publication, {});
@@ -79,14 +81,14 @@ std::shared_ptr<const SessionSnapshot> SessionPublicationStore::snapshot(Session
 
 bool SessionPublicationStore::try_claim_debug_request() { return !debug_request_pending_.exchange(true); }
 
-void SessionPublicationStore::publish_debug(SessionManager::DebugSnapshot snapshot) {
+void SessionPublicationStore::publish_debug(SessionDebugSnapshot snapshot) {
   std::lock_guard lock(mutex_);
   debug_snapshot_ = std::move(snapshot);
   debug_request_pending_ = false;
   notify_subscriber();
 }
 
-std::optional<SessionManager::DebugSnapshot> SessionPublicationStore::take_debug_snapshot() {
+std::optional<SessionDebugSnapshot> SessionPublicationStore::take_debug_snapshot() {
   const std::unique_lock lock(mutex_, std::try_to_lock);
   if (!lock) return {};
   return std::exchange(debug_snapshot_, {});

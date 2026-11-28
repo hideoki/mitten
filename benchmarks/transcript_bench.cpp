@@ -14,7 +14,10 @@
 #include <iostream>
 #include <stdexcept>
 
-#include "session_manager.hpp"
+#include "acp_v1.hpp"
+#include "agent_connection.hpp"
+#include "json_rpc.hpp"
+#include "session_publication.hpp"
 #include "tui_tool_details.hpp"
 #include "tui_transcript.hpp"
 

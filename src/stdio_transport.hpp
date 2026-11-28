@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <deque>
 #include <functional>
@@ -7,9 +8,11 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <thread>
 
 #include "agent_config.hpp"
+#include "connection_stats.hpp"
 
 namespace mitten {
 
@@ -28,13 +31,7 @@ public:
     std::optional<JobControl> job_control{};
   };
 
-  struct QueueStats {
-    std::size_t send_frames;
-    std::size_t send_bytes;
-    std::size_t receive_frames;
-    std::size_t receive_bytes;
-    int child_pid;
-  };
+  using QueueStats = TransportQueueStats;
 
   StdioTransport(AgentCommand command, std::function<void()> wake_ui, std::string protocol_log_path = {},
                  std::uint64_t generation = 0);

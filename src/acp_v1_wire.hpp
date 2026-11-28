@@ -2,10 +2,20 @@
 
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "acp_types.hpp"
 #include "json_rpc.hpp"
+
+namespace mitten::acp_v1 {
+
+struct SessionUpdate {
+  std::string session_id;
+  rpc::Raw update;
+};
+
+}  // namespace mitten::acp_v1
 
 namespace mitten::acp_v1::wire {
 
@@ -37,6 +47,19 @@ struct ElicitationComplete {
 };
 
 }  // namespace mitten::acp_v1::wire
+
+template <>
+struct glz::meta<mitten::acp_v1::Content> : glz::camel_case {};
+template <>
+struct glz::meta<mitten::acp_v1::FileChange> : glz::camel_case {};
+template <>
+struct glz::meta<mitten::acp_v1::ToolContent> : glz::camel_case {};
+template <>
+struct glz::meta<mitten::acp_v1::ToolCall> : glz::camel_case {};
+template <>
+struct glz::meta<mitten::acp_v1::PermissionOption> : glz::camel_case {};
+template <>
+struct glz::meta<mitten::acp_v1::SessionUpdate> : glz::camel_case {};
 
 template <>
 struct glz::meta<mitten::acp_v1::wire::SessionConfig> : glz::camel_case {};

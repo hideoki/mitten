@@ -2,6 +2,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <thread>
@@ -15,7 +16,7 @@ using namespace std::chrono_literals;
 using acp_v1::Message;
 using acp_v1::TranscriptContent;
 using RestartMode = SessionManager::RestartMode;
-using State = acp_v1::Session::State;
+using State = acp_v1::SessionState;
 
 constexpr std::string_view STARTUP = R"(
   IFS= read -r initialize || exit 2

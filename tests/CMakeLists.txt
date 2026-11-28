@@ -17,7 +17,7 @@ add_executable(mitten_tests
     stdio_transport_test.cpp
     working_directory_test.cpp
 )
-target_link_libraries(mitten_tests PRIVATE mitten_core GTest::gtest_main)
+target_link_libraries(mitten_tests PRIVATE mitten_core glaze::glaze GTest::gtest_main)
 gtest_discover_tests(mitten_tests)
 
 add_executable(mitten_tui_tests
@@ -32,7 +32,7 @@ add_executable(mitten_tui_tests
     ../src/tui_tool_details.cpp
     ../src/tui_transcript.cpp
 )
-target_link_libraries(mitten_tui_tests PRIVATE mitten_core ftxui::dom GTest::gtest_main)
+target_link_libraries(mitten_tui_tests PRIVATE mitten_core ftxui::dom glaze::glaze GTest::gtest_main)
 gtest_discover_tests(mitten_tui_tests)
 
 add_test(NAME Mitten.BuildInfo

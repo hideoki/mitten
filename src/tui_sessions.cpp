@@ -4,6 +4,7 @@
 #include <ranges>
 #include <utility>
 
+#include "event_trace.hpp"
 #include "tui_app.hpp"
 #include "tui_view.hpp"
 

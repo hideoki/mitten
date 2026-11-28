@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <glaze/base64/base64.hpp>
 #include <set>
 
 #include "acp_v1.hpp"

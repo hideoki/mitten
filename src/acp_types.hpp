@@ -1,10 +1,16 @@
 #pragma once
 
+#include <compare>
+#include <cstdint>
 #include <expected>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <variant>
 #include <vector>
 
 #include "agent_config.hpp"
-#include "json_rpc.hpp"
+#include "rpc_types.hpp"
 
 namespace mitten::acp_v1 {
 
@@ -153,11 +159,6 @@ struct Compaction {
 
 using Event = std::variant<Message, ToolCall, ToolContentChunk, TerminalOutputChunk, Notice, Compaction>;
 
-struct SessionUpdate {
-  std::string session_id;
-  rpc::Raw update;
-};
-
 struct SessionInfo {
   std::string session_id;
   std::string cwd;
@@ -236,16 +237,3 @@ struct UnansweredPrompt {
 };
 
 }  // namespace mitten::acp_v1
-
-template <>
-struct glz::meta<mitten::acp_v1::Content> : glz::camel_case {};
-template <>
-struct glz::meta<mitten::acp_v1::FileChange> : glz::camel_case {};
-template <>
-struct glz::meta<mitten::acp_v1::ToolContent> : glz::camel_case {};
-template <>
-struct glz::meta<mitten::acp_v1::ToolCall> : glz::camel_case {};
-template <>
-struct glz::meta<mitten::acp_v1::PermissionOption> : glz::camel_case {};
-template <>
-struct glz::meta<mitten::acp_v1::SessionUpdate> : glz::camel_case {};

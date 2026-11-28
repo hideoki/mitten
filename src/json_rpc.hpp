@@ -1,17 +1,36 @@
 #pragma once
 
-#include <cstdint>
 #include <expected>
-#include <glaze/glaze.hpp>
+#include <glaze/json.hpp>
+#include <glaze/util/key_transformers.hpp>
 #include <optional>
 #include <string>
 #include <string_view>
-#include <variant>
+#include <utility>
+
+#include "rpc_types.hpp"
+
+// Use Glaze's raw JSON path to retain the original lexeme.
+template <>
+struct glz::from<glz::JSON, mitten::rpc::Raw> {
+  template <auto Opts>
+  static void op(auto& value, auto& ctx, auto& it, auto end) {
+    glz::raw_json raw;
+    glz::from<glz::JSON, glz::raw_json>::op<Opts>(raw, ctx, it, end);
+    if (!bool(ctx.error)) value.str = std::move(raw.str);
+  }
+};
+
+template <>
+struct glz::to<glz::JSON, mitten::rpc::Raw> {
+  template <auto Opts, class Buffer>
+  static void op(const auto& value, auto& ctx, Buffer&& buffer, auto& index) {
+    glz::to<glz::JSON, glz::raw_json_view>::op<Opts>(glz::raw_json_view{value.str}, ctx, std::forward<Buffer>(buffer),
+                                                     index);
+  }
+};
 
 namespace mitten::rpc {
-
-using Id = std::variant<std::int64_t, std::string>;
-using Raw = glz::raw_json;
 
 struct ReadOptions : glz::opts {
   bool validate_skipped = true;
