@@ -1,32 +1,22 @@
-import errno
-import fcntl
 import json
 import os
 from pathlib import Path
-import pty
 import re
-import select
-import signal
-import struct
 import sys
-import termios
 from tempfile import TemporaryDirectory
 import time
 
-SYNC_BEGIN = b"\x1b[?2026h"
-SYNC_END = b"\x1b[?2026l"
-HIDE_CURSOR = b"\x1b[?25l"
-SHOW_CURSOR = b"\x1b[?25h"
-WHITE_CURSOR = b"\x1b]12;#ffffff\x1b\\"
-RESET_CURSOR_COLOR = b"\x1b]112\x1b\\"
-SGR = rb"\x1b\[[0-9;]+m"
+sys.dont_write_bytecode = True
+from pty_support import (ANSI_CSI, ENTER_SCREEN, HIDE_CURSOR, LEAVE_SCREEN, RESET_CURSOR_COLOR, SGR, SHOW_CURSOR,
+                         SYNC_BEGIN, SYNC_END, WHITE_CURSOR, TerminalOutput, get_output, last_complete_frame,
+                         mitten_pty, read_output, set_size, wait_for_file)
+
 PROMPT_STYLE = b"\x1b[1m\x1b[96m\x1b[49m"
 MONOCHROME_PROMPT_STYLE = b"\x1b[1m"
 COLOR_SGR = rb"\x1b\[(?:3[0-7]|4[0-7]|9[0-7]|10[0-7]|[34]8;[0-9;]+)m"
 BACKGROUND_SGR = rb"\x1b\[(?:4[0-7]|10[0-7]|48;[0-9;]+)m"
 RULE = "─".encode()
 BRIGHT_RULE = b"\x1b[1m" + RULE * 4
-ANSI_CSI = rb"\x1b\[[0-?]*[ -/]*[@-~]"
 
 
 def options(running=False):
@@ -81,73 +71,9 @@ def agent():
             raise AssertionError(method)
 
 
-def set_size(fd, rows, columns):
-    fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, columns, 0, 0))
-
-
-def wait_for_file(name, timeout=5):
-    deadline = time.monotonic() + timeout
-    path = Path(name)
-    while not path.exists():
-        assert time.monotonic() < deadline, name
-        time.sleep(0.01)
-
-
-def read_output(fd, deadline):
-    remaining = deadline - time.monotonic()
-    if remaining <= 0 or not select.select([fd], [], [], remaining)[0]:
-        return b""
-    try:
-        return os.read(fd, 65536)
-    except OSError as error:
-        if error.errno != errno.EIO:
-            raise
-        return b""
-
-
-def get_output(fd, duration, marker=None):
-    output = bytearray()
-    deadline = time.monotonic() + duration
-    while data := read_output(fd, deadline):
-        output.extend(data)
-        if marker is not None and b"\0" in output.partition(marker)[2]:
-            break
-    if marker is not None:
-        assert b"\0" in output.partition(marker)[2], f"Missing {marker!r} in {output[-3000:]!r}"
-    return bytes(output)
-
-
-class TerminalOutput:
-    def __init__(self, fd):
-        self.fd = fd
-        self.pending = bytearray()
-
-    def wait_for_file(self, path, timeout=5):
-        deadline = time.monotonic() + timeout
-        while not path.exists():
-            now = time.monotonic()
-            assert now < deadline, path
-            # Keep the application writing to the PTY while waiting for its side effect.
-            self.pending.extend(read_output(self.fd, min(now + 0.01, deadline)))
-
-    def read_through(self, delimiter, deadline, *, after=b""):
-        while True:
-            start = self.pending.find(after)
-            if start != -1:
-                end = self.pending.find(delimiter, start + len(after))
-                if end != -1:
-                    end += len(delimiter)
-                    output = bytes(self.pending[:end])
-                    del self.pending[:end]
-                    return output
-            data = read_output(self.fd, deadline)
-            assert data, f"Missing {delimiter!r} after {after!r} in {self.pending[-3000:]!r}"
-            self.pending.extend(data)
-
-
 def check_frame(terminal, marker, *, cursor=True):
     output = terminal.read_through(b"\0", time.monotonic() + 4, after=marker)
-    frame = output[:-1].rsplit(b"\0", 1)[-1]
+    frame = last_complete_frame(output)
     prefix, begin, payload = frame.rpartition(SYNC_BEGIN)
     assert begin and prefix.count(SYNC_BEGIN) == prefix.count(SYNC_END), frame
     assert payload.startswith(HIDE_CURSOR) and payload.endswith(SYNC_END), frame
@@ -212,17 +138,11 @@ def test(executable, spinner, palette="color"):
         git = Path(directory, ".git")
         git.mkdir()
         (git / "HEAD").write_text("ref: refs/heads/layout-probe\n", encoding="utf-8")
-        child, fd = pty.fork()
-        if child == 0:
-            os.chdir(directory)
-            set_size(0, 22, 89)
-            command = [executable, "--acp-version", "1", *agent_args]
-            env = dict(os.environ, TERM="xterm-256color", NO_COLOR="1" if monochrome else "", XDG_CONFIG_HOME=directory,
-                       XDG_STATE_HOME=str(Path(directory, "state")))
-            os.execve(executable, command, env)
-        try:
+        command = [executable, "--acp-version", "1", *agent_args]
+        with mitten_pty(command, cwd=directory, size=(22, 89), NO_COLOR="1" if monochrome else "",
+                        XDG_STATE_HOME=str(Path(directory, "state"))) as fd:
             terminal = TerminalOutput(fd)
-            terminal.read_through(WHITE_CURSOR, time.monotonic() + 4, after=b"\x1b[?1049h")
+            terminal.read_through(WHITE_CURSOR, time.monotonic() + 4, after=ENTER_SCREEN)
             rows = check_prompt_frame(terminal, b"[layout-probe]", prompt_style)
             if rows[-1] != "Ready":
                 rows = check_prompt_frame(terminal, b"Ready", prompt_style)
@@ -278,15 +198,8 @@ def test(executable, spinner, palette="color"):
                 check_session_timing(fd, terminal, directory, prompt_style, rows[-1])
 
             os.write(fd, b"\x18\x03")
-            shutdown = terminal.read_through(b"\0", time.monotonic() + 4, after=b"\x1b[?1049l")
-            assert RESET_CURSOR_COLOR in shutdown.partition(b"\x1b[?1049l")[0], shutdown
-        except BaseException:
-            os.kill(child, signal.SIGKILL)
-            raise
-        finally:
-            _, status = os.waitpid(child, 0)
-            os.close(fd)
-        assert os.WIFEXITED(status) and os.WEXITSTATUS(status) == 0, status
+            shutdown = terminal.read_through(b"\0", time.monotonic() + 4, after=LEAVE_SCREEN)
+            assert RESET_CURSOR_COLOR in shutdown.partition(LEAVE_SCREEN)[0], shutdown
 
 
 def check_session_timing(fd, terminal, directory, prompt_style, cancelled_status):

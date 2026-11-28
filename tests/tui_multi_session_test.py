@@ -2,7 +2,6 @@ import errno
 import json
 import os
 from pathlib import Path
-import pty
 import re
 import select
 import signal
@@ -12,7 +11,8 @@ import threading
 import time
 
 sys.dont_write_bytecode = True
-from tui_spinner_test import SGR, SYNC_END, set_size
+from acp_mock import send, send_update
+from pty_support import LEAVE_SCREEN, SGR, SHOW_CURSOR, SYNC_END, last_complete_frame, set_size, spawn_mitten
 
 
 FIRST = "first"
@@ -74,27 +74,20 @@ def agent():
     delayed_close = None
     received = b""
 
-    def send(message):
-        print(json.dumps({"jsonrpc": "2.0", **message}), flush=True)
-
     def reply(request, result):
         send({"id": request["id"], "result": result})
 
-    def update(session_id, kind, **fields):
-        send({"method": "session/update", "params": {"sessionId": session_id,
-                                                   "update": {"sessionUpdate": kind, **fields}}})
-
     def message(session_id, text, role="agent"):
         if version == 2:
-            update(session_id, role + "_message", messageId=role + "-" + text,
-                   content=[{"type": "text", "text": text}])
+            send_update(session_id, role + "_message", messageId=role + "-" + text,
+                        content=[{"type": "text", "text": text}])
         else:
-            update(session_id, role + "_message_chunk", content={"type": "text", "text": text})
+            send_update(session_id, role + "_message_chunk", content={"type": "text", "text": text})
 
     def finish(request, session_id, text):
         message(session_id, text)
         if version == 2:
-            update(session_id, "state_update", state="idle", stopReason="end_turn")
+            send_update(session_id, "state_update", state="idle", stopReason="end_turn")
         else:
             reply(request, {"stopReason": "end_turn"})
         record(root, {"method": "mock/finished", "session": session_id})
@@ -125,13 +118,13 @@ def agent():
             if not welcome_fixture:
                 message(session, "Replayed " + session)
             if version == 2:
-                update(session, "replay_complete")
-                update(session, "state_update", state="idle")
+                send_update(session, "replay_complete")
+                send_update(session, "state_update", state="idle")
         result = {"sessionId": session}
         if welcome_fixture and request["method"] == "session/new":
             result["configOptions"] = welcome_options()
         reply(request, result)
-        update(session, "session_info_update", title=titles.get(session, session))
+        send_update(session, "session_info_update", title=titles.get(session, session))
 
     def welcome_options():
         key = "id" if version == 1 else "configId"
@@ -279,7 +272,7 @@ def agent():
                     session = params["sessionId"]
                     first_text = params["prompt"][0].get("text")
                     if version == 2:
-                        update(session, "state_update", state="running")
+                        send_update(session, "state_update", state="running")
                         message(session, first_text, role="user")
                         reply(request, {"messageId": "user-" + first_text})
                     if session == "A":
@@ -307,11 +300,11 @@ def agent():
             question_sent = True
         if permission_fixture and (root / "request-permissions").exists():
             (root / "request-permissions").unlink()
-            update("A", "tool_call_update", toolCallId="read", title="Read A notes",
-                   rawInput={"path": "a-notes.txt"})
+            send_update("A", "tool_call_update", toolCallId="read", title="Read A notes",
+                        rawInput={"path": "a-notes.txt"})
             permission("A", "a-first", "Review first A permission",
                        {"type": "tool_call", "toolCall": {"toolCallId": "read"}})
-            update("B", "state_update", state="requires_action")
+            send_update("B", "state_update", state="requires_action")
             permission("B", "b-command", "Review B command",
                        {"type": "command", "command": "printf fixture", "cwd": str(root / SECOND)})
             permission("B", "b-dismiss", "Review an allow-only operation", reject=False)
@@ -360,22 +353,16 @@ class Terminal:
         self.root = root
         config = root / "mitten"
         config.mkdir(exist_ok=True)
-        child, self.fd = pty.fork()
-        if child == 0:
-            os.chdir(root / FIRST)
-            set_size(0, 27, 108)
-            env = dict(os.environ, TERM="xterm-256color", XDG_CONFIG_HOME=str(root),
-                       MITTEN_TEST_ROOT=str(root), MITTEN_TEST_VERSION=str(version), MITTEN_TEST_MODE=mode)
-            if home is not None:
-                env["HOME"] = str(home)
-            argv = [executable, "--acp-version", str(version)]
-            if resume:
-                argv += ["--resume", "A"]
-            if log:
-                argv += ["--protocol-log", str(root / "protocol.log")]
-            argv += ["fixture"] if preset else ["--", sys.executable, TEST_PATH, "--agent"]
-            os.execve(executable, argv, env)
-        self.pid = child
+        env = dict(MITTEN_TEST_ROOT=str(root), MITTEN_TEST_VERSION=str(version), MITTEN_TEST_MODE=mode)
+        if home is not None:
+            env["HOME"] = str(home)
+        argv = [executable, "--acp-version", str(version)]
+        if resume:
+            argv += ["--resume", "A"]
+        if log:
+            argv += ["--protocol-log", str(root / "protocol.log")]
+        argv += ["fixture"] if preset else ["--", sys.executable, TEST_PATH, "--agent"]
+        self.pid, self.fd = spawn_mitten(argv, cwd=root / FIRST, size=(27, 108), config_home=root, **env)
         self.changed = threading.Condition()
         self.output = bytearray()
         self.eof = False
@@ -454,7 +441,7 @@ class Terminal:
 
     def close(self):
         self.send(b"\x18\x03")
-        self.wait("\x1b[?1049l")
+        self.wait(LEAVE_SCREEN.decode())
         self.check_exit()
 
     def check_exit(self):
@@ -652,7 +639,7 @@ def attachment_queue(executable):
             tty.cmd("attachments")
             tty.wait("File  remove me.txt")
             tty.send(b"\x1b[B\x1b[3~")
-            frame = tty.wait("File  keep.txt").split(b"\0")[-2]
+            frame = last_complete_frame(tty.wait("File  keep.txt"))
             assert b"remove me.txt" not in frame and b"data with spaces.txt" not in frame, frame
             tty.send(b"\x07")
             tty.wait("A unsent draft")
@@ -880,7 +867,7 @@ def catalog_search(executable, version):
             tty.send(b"\x18\x06")
             first = watch(root, "session/list", lambda event: event["id"] > recent["id"])
             assert first["params"] == {"cwd": str(root / FIRST)}, first
-            frame = tty.wait("n more").rsplit(b"\0", 2)[-2]
+            frame = last_complete_frame(tty.wait("n more"))
             assert "Sessions · current directory".encode() in frame, frame[-3500:]
             assert os.fsencode(root / FIRST) in frame, frame[-3500:]
             assert b"Local Alpha" in frame and b"Local Keeper" in frame, frame[-3500:]
@@ -948,7 +935,7 @@ def combined_switcher(executable, version):
             tty.cmd("new-session ../second folder")
             tty.wait("/second folder")
             tty.send(b"\x18b")
-            frame = tty.wait("Saved sessions").split(b"\0")[-2]
+            frame = last_complete_frame(tty.wait("Saved sessions"))
             plain = re.sub(SGR, b"", frame)
             lines = [line.rstrip() for line in plain.split(b"\r\n")]
             assert lines.count(b"(new session)  Ready") == 2, frame
@@ -958,7 +945,7 @@ def combined_switcher(executable, version):
             if not os.environ.get("NO_COLOR"):
                 assert b"\x1b[92m\x1b[49mReady" in frame, frame
             tty.send(b"\x1b")
-            tty.wait("\x1b[?25h")
+            tty.wait(SHOW_CURSOR.decode())
             tty.send(b"Background work\r")
             tty.wait("Job B started")
             running = watch(root, "session/prompt", lambda e: e["params"]["sessionId"] == "B")
@@ -969,7 +956,7 @@ def combined_switcher(executable, version):
 
             (root / "switch-paged").touch()
             tty.send(b"\x18b")
-            frame = tty.wait("n more").rsplit(b"\0", 2)[-2]
+            frame = last_complete_frame(tty.wait("n more"))
             prompt_rows = ["› kept draft".encode(), b"  second draft"]
             assert [re.sub(SGR, b"", row).rstrip() for row in frame.split(b"\r\n")[-4:-2]] == prompt_rows, frame
             tty.send(b"\x13XSECOND FOLDER")
@@ -977,16 +964,16 @@ def combined_switcher(executable, version):
             tty.send(b"\x01\x04")
             tty.wait("Second workspace  Running", strip_sgr=True)
             tty.send(b"\t")
-            frame = tty.wait("No matching open buffers").rsplit(b"\0", 2)[-2]
+            frame = last_complete_frame(tty.wait("No matching open buffers"))
             assert "Switch session · current directory".encode() in frame and b"SECOND FOLDER" in frame, frame
             assert [re.sub(SGR, b"", row).rstrip() for row in frame.split(b"\r\n")[-4:-2]] == prompt_rows, frame
-            assert b"\x1b[?25h" in frame, frame
+            assert SHOW_CURSOR in frame, frame
             tty.send(b"\t")
             tty.wait("Second workspace  Running", strip_sgr=True)
             tty.send(b"\x07")
             tty.wait("n more")
             tty.send(b"n")
-            frame = tty.wait("Saved workspace").split(b"\0")[-2]
+            frame = last_complete_frame(tty.wait("Saved workspace"))
             assert frame.find(b"Open buffers") < frame.find(b"Saved sessions") < frame.find(b"Saved workspace"), frame
             assert frame.count(b"(new session)") == 1 and frame.count(b"Second workspace") == 1, frame
             lines = re.sub(rb"\x1b\[[0-9;?]*[A-Za-z]", b"", frame).split(b"\r\n")
@@ -1008,7 +995,7 @@ def combined_switcher(executable, version):
             tty.send(b"\t\x13")
             tty.wait("No matching saved sessions")
             tty.send(b"\t")
-            frame = tty.wait("Saved workspace").split(b"\0")[-2]
+            frame = last_complete_frame(tty.wait("Saved workspace"))
             assert "Switch session · all directories".encode() in frame, frame
             assert b"SAVED" in frame and b"Second workspace" not in frame, frame
             tty.send(b"\x18k\r")
@@ -1022,7 +1009,7 @@ def combined_switcher(executable, version):
             tty.send(b"\x07")
             tty.wait("Replayed C")
             tty.cmd("sessions")
-            frame = tty.wait("Saved workspace").rsplit(b"\0", 2)[-2]
+            frame = last_complete_frame(tty.wait("Saved workspace"))
             assert "Sessions · current directory".encode() in frame, frame
             assert re.search(rb"\x1b\[1m(?:" + SGR + rb")*Saved workspace", frame), frame
             assert b"  ~/saved folder" in re.sub(SGR, b"", frame), frame
@@ -1049,30 +1036,30 @@ def v2_permissions(executable):
             tty.wait("Job B started")
             set_size(tty.fd, 2, 108)
             (root / "request-permissions").touch()
-            frame = tty.wait("Permission request").split(b"\0")[-2]
+            frame = last_complete_frame(tty.wait("Permission request"))
             assert b"Review B command" not in frame and b"Allow once" not in frame, frame
             tty.send(b"\x1b[B\r")
             tty.wait("Permission request")
             assert not any(e.get("id") == "b-command" for e in records(root))
             set_size(tty.fd, 1, 108)
-            frame = tty.wait("Action required").split(b"\0")[-2]
+            frame = last_complete_frame(tty.wait("Action required"))
             assert b"Permission request" not in frame, frame
             tty.send(b"\x1b")
             tty.wait("Action required")
             assert not any(e.get("id") == "b-command" for e in records(root))
 
             set_size(tty.fd, 27, 108)
-            frame = tty.wait("Review B command").split(b"\0")[-2]
+            frame = last_complete_frame(tty.wait("Review B command"))
             assert b"Review the requested operation." in frame and b"Command  printf fixture" in frame, frame
             directory = re.sub(SGR, b"", frame).split(b"Directory  ", 1)[1]
             assert b"".join(directory.splitlines()).startswith(os.fsencode(root / SECOND)), frame
             assert b"Review first A permission" not in frame, frame
 
             tty.send(b"\x18b")
-            frame = tty.wait("Action required").split(b"\0")[-2]
+            frame = last_complete_frame(tty.wait("Action required"))
             assert frame.count(b"Action required") >= 2, frame
             tty.send(b"\x1b[A\r")
-            frame = tty.wait("Review first A permission").split(b"\0")[-2]
+            frame = last_complete_frame(tty.wait("Review first A permission"))
             assert b"Tool  Read A notes" in frame and b"a-notes.txt" in frame, frame
             tty.send(b"\x1b[B")
             tty.wait("\x1b[7m  Allow once")
@@ -1088,7 +1075,7 @@ def v2_permissions(executable):
             tty.send(b"\x1b[B")
             tty.wait("\x1b[7m  Allow once")
             tty.send(b"\x1b[5~")
-            frame = tty.wait("Review replacement A permission").split(b"\0")[-2]
+            frame = last_complete_frame(tty.wait("Review replacement A permission"))
             assert b"Allow once" not in frame, frame
             tty.send(b"\r")
             tty.wait("Review replacement A permission")
@@ -1214,13 +1201,13 @@ def welcome_views(executable, version):
         (root / "mitten" / "keybindings.yml").write_text('bindings: {"C-x b": "", "F2": switch-session}\n')
         tty = Terminal(executable, root, version=version)
         try:
-            frame = tty.wait(f"ACP v{version} (configured)").rsplit(b"\0", 2)[-2]
+            frame = last_complete_frame(tty.wait(f"ACP v{version} (configured)"))
             assert b"mitten v" in frame and b"Initializing ACP" in frame and b"Ready" not in frame, frame
             (root / "release-initialize").touch()
             tty.wait("Creating session")
             watch(root, "session/new")
             (root / "release-new").touch()
-            frame = tty.wait("2026-06-02 23:02Z").rsplit(b"\0", 2)[-2]
+            frame = last_complete_frame(tty.wait("2026-06-02 23:02Z"))
             assert b"F2  Browse sessions" in frame and b"Recent sessions" in frame, frame
             assert frame.find(b"Dated workspace") < frame.find(b"Past session without a date"), frame
             assert b"Compute engine" in frame and b"Local model" in frame, frame
@@ -1229,7 +1216,7 @@ def welcome_views(executable, version):
             assert not lines[heading - 1].strip(), frame
 
             tty.cmd("new-session ../second folder")
-            frame = tty.wait("/second folder").rsplit(b"\0", 2)[-2]
+            frame = last_complete_frame(tty.wait("/second folder"))
             assert b"New session" in frame and b"Compute engine" in frame and b"Local model" in frame, frame
             assert b"Recent sessions" not in frame, frame
             tty.cmd("session-settings")
@@ -1240,7 +1227,7 @@ def welcome_views(executable, version):
             assert watch(root, "session/set_config_option")["params"]["value"] == "remote"
             tty.wait("Compute engine  Remote model")
             tty.send(b"\x07")
-            frame = tty.wait("New session").rsplit(b"\0", 2)[-2]
+            frame = last_complete_frame(tty.wait("New session"))
             assert b"Compute engine" in frame and b"Remote model" in frame, frame
             set_size(tty.fd, 18, 32)
             tty.send(b"\x0c")
@@ -1248,7 +1235,7 @@ def welcome_views(executable, version):
             set_size(tty.fd, 27, 108)
 
             tty.send(b"First prompt in B\r")
-            frame = tty.wait("Job B started").rsplit(b"\0", 2)[-2]
+            frame = last_complete_frame(tty.wait("Job B started"))
             assert b"New session" not in frame and b"Compute engine" not in frame, frame
             tty.cmd("switch-session")
             tty.wait("Open buffers")
@@ -1257,7 +1244,7 @@ def welcome_views(executable, version):
             tty.send(b"\x1b[B\r")
             reopened = watch(root, "session/load" if version == 1 else "session/resume")
             assert reopened["params"]["sessionId"] == "C", reopened
-            frame = tty.wait("/saved folder").rsplit(b"\0", 2)[-2]
+            frame = last_complete_frame(tty.wait("/saved folder"))
             assert b"New session" not in frame and b"mitten v" not in frame, frame
             tty.close()
         finally:

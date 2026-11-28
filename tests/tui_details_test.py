@@ -1,15 +1,13 @@
 import json
 import os
 from pathlib import Path
-import pty
 import re
-import signal
 import sys
 from tempfile import TemporaryDirectory
 import time
 
 sys.dont_write_bytecode = True
-from tui_spinner_test import SYNC_BEGIN, TerminalOutput, set_size, wait_for_file
+from pty_support import ANSI_CSI, LEAVE_SCREEN, SYNC_BEGIN, TerminalOutput, last_complete_frame, mitten_pty, wait_for_file
 
 
 def agent():
@@ -63,8 +61,8 @@ def frame_with(terminal, marker):
     deadline = time.monotonic() + 4
     while time.monotonic() < deadline:
         output = terminal.read_through(b"\0", deadline)
-        frame = output[:-1].rpartition(SYNC_BEGIN)[2]
-        plain = re.sub(rb"\x1b\[[0-?]*[ -/]*[@-~]", b"", frame).decode()
+        frame = last_complete_frame(output).rpartition(SYNC_BEGIN)[2]
+        plain = re.sub(ANSI_CSI, b"", frame).decode()
         if marker in plain:
             return plain
     raise AssertionError(f"Missing {marker!r} in terminal output")
@@ -108,14 +106,8 @@ def test(executable):
         clipboard = json.dumps([sys.executable, __file__, "--clipboard"])
         (config / "config.yml").write_text(f"transcript-detail-level: expanded\nclipboard-command: {clipboard}\n",
                                            encoding="utf-8")
-        child, fd = pty.fork()
-        if child == 0:
-            os.chdir(directory)
-            set_size(0, 25, columns)
-            command = [executable, "--acp-version", "1", "--", sys.executable, __file__, "--agent"]
-            os.execve(executable, command, dict(os.environ, TERM="xterm-256color", XDG_CONFIG_HOME=directory,
-                                                XDG_STATE_HOME=str(Path(directory, "state"))))
-        try:
+        command = [executable, "--acp-version", "1", "--", sys.executable, __file__, "--agent"]
+        with mitten_pty(command, cwd=directory, size=(25, columns), XDG_STATE_HOME=str(Path(directory, "state"))) as fd:
             terminal = TerminalOutput(fd)
             frame = frame_with(terminal, "Ready")
             lines = frame.strip("\r\n").split("\n")
@@ -207,14 +199,7 @@ def test(executable):
             os.write(fd, b"\x15")
             check_clipboard(fd, terminal, directory)
             os.write(fd, b"\x18\x03")
-            terminal.read_through(b"\x1b[?1049l", time.monotonic() + 4)
-        except BaseException:
-            os.kill(child, signal.SIGKILL)
-            raise
-        finally:
-            _, status = os.waitpid(child, 0)
-            os.close(fd)
-        assert os.WIFEXITED(status) and os.WEXITSTATUS(status) == 0, status
+            terminal.read_through(LEAVE_SCREEN, time.monotonic() + 4)
 
 
 if __name__ == "__main__":

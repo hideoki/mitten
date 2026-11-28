@@ -4,11 +4,9 @@ import fcntl
 import json
 import os
 from pathlib import Path
-import pty
 import re
 import shlex
 import shutil
-import signal
 import stat
 import subprocess
 import sys
@@ -16,14 +14,20 @@ from tempfile import TemporaryDirectory
 import time
 
 sys.dont_write_bytecode = True
-from tui_spinner_test import SGR, TerminalOutput, get_output, set_size, wait_for_file
+from acp_mock import send, send_update
+from pty_support import (LEAVE_SCREEN, SGR, SHOW_CURSOR, TerminalOutput, get_output, last_complete_frame, mitten_pty,
+                         set_size, wait_for_file)
+
+
+def record_json(filename, value):
+    pending = Path(filename + ".tmp")
+    pending.write_text(json.dumps(value), encoding="utf-8")
+    pending.rename(filename)
 
 
 def agent(version):
     def update(kind, **fields):
-        print(json.dumps({"jsonrpc": "2.0", "method": "session/update", "params": {
-            "sessionId": "keybindings-test", "update": {"sessionUpdate": kind, **fields},
-        }}))
+        send_update("keybindings-test", kind, flush=False, **fields)
 
     prompts = []
     for line in sys.stdin:
@@ -62,7 +66,7 @@ def agent(version):
                 result = {"stopReason": "end_turn"}
         else:
             raise AssertionError(method)
-        print(json.dumps({"jsonrpc": "2.0", "id": request["id"], "result": result}), flush=True)
+        send({"id": request["id"], "result": result})
 
 
 def workspace_roots_agent(version=1):
@@ -71,14 +75,6 @@ def workspace_roots_agent(version=1):
     config_options = [{id_key: category, "type": "select", "category": category, "name": category,
                        "currentValue": "initial", "options": [{"value": "initial", "name": label}]}
                       for category, label in (("model", "Quartz"), ("thought_level", "Standard"))]
-
-    def send(**fields):
-        print(json.dumps({"jsonrpc": "2.0", **fields}), flush=True)
-
-    def record(filename, value):
-        pending = Path(filename + ".tmp")
-        pending.write_text(json.dumps(value), encoding="utf-8")
-        pending.rename(filename)
 
     for line in sys.stdin:
         request = json.loads(line)
@@ -95,7 +91,7 @@ def workspace_roots_agent(version=1):
         elif method == "session/new":
             session_count += 1
             ident = f"roots-{session_count}"
-            record(f"{ident}.json", request["params"])
+            record_json(f"{ident}.json", request["params"])
             result = {"sessionId": ident, "configOptions": config_options}
         elif method == "session/list":
             saved = {"sessionId": "external", "cwd": os.getcwd()}
@@ -105,20 +101,20 @@ def workspace_roots_agent(version=1):
             result = {"sessions": [saved]}
         elif method in ("session/load", "session/resume"):
             ident = request["params"]["sessionId"]
-            record(f"load-{ident}.json", request["params"])
+            record_json(f"load-{ident}.json", request["params"])
             result = {"configOptions": config_options}
             if version == 2:
-                for update in ({"sessionUpdate": "replay_complete"}, {"sessionUpdate": "state_update", "state": "idle"}):
-                    send(method="session/update", params={"sessionId": ident, "update": update})
+                send_update(ident, "replay_complete")
+                send_update(ident, "state_update", state="idle")
                 result["sessionId"] = ident
         elif method == "session/close":
             result = {}
         elif method == "session/prompt":
-            record("roots-prompt.json", request["params"])
+            record_json("roots-prompt.json", request["params"])
             result = {"stopReason": "end_turn"}
         else:
             raise AssertionError(method)
-        send(id=request["id"], result=result)
+        send({"id": request["id"], "result": result})
 
 
 FORM_VALUE = "界 tail " + "z" * 60
@@ -126,14 +122,6 @@ FORM_VALUE = "界 tail " + "z" * 60
 
 def text_input_agent():
     pending = None
-
-    def send(**fields):
-        print(json.dumps({"jsonrpc": "2.0", **fields}), flush=True)
-
-    def record(name, value):
-        pending_file = Path(name + ".tmp")
-        pending_file.write_text(json.dumps(value), encoding="utf-8")
-        pending_file.rename(name)
 
     for line in sys.stdin:
         request = json.loads(line)
@@ -146,27 +134,27 @@ def text_input_agent():
         elif method == "session/list":
             result = {"sessions": [{"sessionId": "saved", "title": "Saved without directory"}]}
         elif method == "session/load":
-            record("load.json", request["params"])
+            record_json("load.json", request["params"])
             result = {}
         elif method == "session/prompt":
             pending = request["id"]
-            send(id="edit", method="elicitation/create", params={
+            send({"id": "edit", "method": "elicitation/create", "params": {
                 "sessionId": "keybindings-form", "mode": "form", "message": "Edit existing value",
                 "requestedSchema": {"type": "object", "properties": {
                     "value": {"type": "string", "default": FORM_VALUE, "title": "Test value"}}}
-            })
+            }})
             continue
         elif request["id"] == "edit":
-            record("answer.json", request["result"])
-            send(id=pending, result={"stopReason": "end_turn"})
+            record_json("answer.json", request["result"])
+            send({"id": pending, "result": {"stopReason": "end_turn"}})
             continue
         else:
             raise AssertionError(request)
-        send(id=request["id"], result=result)
+        send({"id": request["id"], "result": result})
 
 
 def caret_column(output, columns):
-    frame = output.rsplit(b"\0", 1)[0].rsplit(b"\0", 1)[-1]
+    frame = last_complete_frame(output)
     cursor = re.search(rb"(?:\x1b\[(\d+)D)?\x1b\[\?25h\x1b\[2 q\x1b\[\?2026l$", frame)
     assert cursor, frame
     column = columns - 1 - int(cursor[1] or 0)
@@ -280,8 +268,7 @@ def settings_agent(version):
             changes.append([params["configId"], params["value"]])
             Path("changes.json").write_text(json.dumps(changes), encoding="utf-8")
             if option is effort and params["value"] == "max":
-                print(json.dumps({"jsonrpc": "2.0", "id": request["id"],
-                                  "error": {"code": -32602, "message": "Maximum effort unavailable"}}), flush=True)
+                send({"id": request["id"], "error": {"code": -32602, "message": "Maximum effort unavailable"}})
                 continue
             option["currentValue"] = params["value"]
             if option is engine:
@@ -291,13 +278,13 @@ def settings_agent(version):
             pending_prompt = request["id"]
             if request["params"]["prompt"][0]["text"] == "hold permission":
                 pending_permission = True
-                print(json.dumps({
-                    "jsonrpc": "2.0", "id": "permission", "method": "session/request_permission",
+                send({
+                    "id": "permission", "method": "session/request_permission",
                     "params": {
                         "sessionId": "settings-test", "toolCall": {"toolCallId": "tool", "title": "Fixture tool"},
                         "options": [{"optionId": "allow", "name": "Allow once", "kind": "allow_once"}],
                     },
-                }), flush=True)
+                })
             continue
         elif method == "session/cancel" and pending_prompt is not None:
             if pending_permission:
@@ -315,35 +302,22 @@ def settings_agent(version):
             result = {"stopReason": "cancelled"}
         else:
             raise AssertionError(method)
-        print(json.dumps({"jsonrpc": "2.0", "id": request["id"], "result": result}), flush=True)
+        send({"id": request["id"], "result": result})
 
 
 @contextmanager
 def running_mitten(executable, directory, version=1, agent_args=("--agent",), options=(), path=None,
                    first_screen=b"Ready", preset=None):
-    child, fd = pty.fork()
-    if child == 0:
-        os.chdir(directory)
-        set_size(0, 25, 108)
-        agent_command = [preset] if preset else ["--", sys.executable, __file__, *agent_args]
-        command = [executable, "--acp-version", str(version), *options, *agent_command]
-        env = dict(os.environ, TERM="xterm-256color", XDG_CONFIG_HOME=directory,
-                   XDG_STATE_HOME=str(Path(directory, "state")))
-        if path is not None:
-            env["PATH"] = path
-        os.execve(executable, command, env)
-    try:
+    agent_command = [preset] if preset else ["--", sys.executable, __file__, *agent_args]
+    command = [executable, "--acp-version", str(version), *options, *agent_command]
+    env = dict(XDG_STATE_HOME=str(Path(directory, "state")))
+    if path is not None:
+        env["PATH"] = path
+    with mitten_pty(command, cwd=directory, size=(25, 108), **env) as fd:
         get_output(fd, 4, first_screen)
         yield fd
         os.write(fd, b"\x18\x03")
-        get_output(fd, 4, b"\x1b[?1049l")
-    except BaseException:
-        os.kill(child, signal.SIGKILL)
-        raise
-    finally:
-        _, status = os.waitpid(child, 0)
-        os.close(fd)
-    assert os.WIFEXITED(status) and os.WEXITSTATUS(status) == 0, status
+        get_output(fd, 4, LEAVE_SCREEN)
 
 
 def test_debug_snapshot(executable):
@@ -422,7 +396,7 @@ def test_prefix_hints(executable):
                 return terminal.read_through(b"\0", time.monotonic() + 4, after=marker)
 
             def frame(output):
-                return output.rsplit(b"\0", 2)[-2] + b"\0"
+                return last_complete_frame(output) + b"\0"
 
             def transcript_rows(output):
                 return {row: match[0] for row, line in enumerate(frame(output).split(b"\r\n"))
@@ -486,7 +460,7 @@ def test_prefix_hints(executable):
             assert b"C-x bindings" not in frame(send(b"\x1b", b"kept draft"))
             picker = re.sub(SGR, b"", frame(send(b"\x18b", b"Switch session")))
             assert b"keybindings-test" in picker and "› kept draft".encode() in picker, picker
-            restored = send(b"\x07", b"\x1b[?25h")
+            restored = send(b"\x07", SHOW_CURSOR)
             assert b"kept draft" in frame(restored) and caret_column(restored, 32) == 12, restored
 
 
@@ -799,9 +773,9 @@ def test_workspace_roots(executable):
         def show_external(picker):
             title = b"Saved sessions" if picker == b"\x18b" else b"Sessions"
             os.write(fd, picker)
-            frame = wait_for_frame(b"external").rsplit(b"\0", 2)[-2]
+            frame = last_complete_frame(wait_for_frame(b"external"))
             if title not in frame:
-                frame = wait_for_frame(b"external").rsplit(b"\0", 2)[-2]
+                frame = last_complete_frame(wait_for_frame(b"external"))
             assert title in frame, frame
 
         options = ("--add-dir", "../first", "--add-dir", "../second root", "--add-dir", "../alias", "--add-dir", ".")
@@ -917,7 +891,7 @@ def test_system_prompts(executable, version):
 
         def send(keys, marker):
             os.write(terminal.fd, keys)
-            return terminal.read_through(b"\0", time.monotonic() + 4, after=marker).rsplit(b"\0", 2)[-2]
+            return last_complete_frame(terminal.read_through(b"\0", time.monotonic() + 4, after=marker))
 
         with running_mitten(executable, str(root), version, options=options, preset="demo") as fd:
             terminal = TerminalOutput(fd)
@@ -1007,7 +981,7 @@ def test_settings(executable, version):
                 send(b"hold permission\r", b"Permission request")
                 send(b"\x1b[B\x07\r", b"Permission request")
                 output = send(b"\x03", b"C-c bindings")
-                hint = re.sub(SGR, b"", output.rsplit(b"\0", 2)[-2])
+                hint = re.sub(SGR, b"", last_complete_frame(output))
                 assert b"C-c  cancel" in hint, hint
                 assert all(entry not in hint for entry in (b"session-settings", b"cycle-mode", b"select-model")), hint
                 send(b"\x1b", b"Permission request")

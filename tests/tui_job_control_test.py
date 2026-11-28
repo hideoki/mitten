@@ -10,7 +10,7 @@ from tempfile import TemporaryDirectory
 import termios
 
 sys.dont_write_bytecode = True
-from tui_spinner_test import get_output, set_size, wait_for_file
+from pty_support import ENTER_SCREEN, LEAVE_SCREEN, get_output, set_size, wait_for_file
 
 
 def check_terminal():
@@ -108,7 +108,7 @@ def run_mitten(executable, directory, agent_command, exercise, *, resume=False):
     try:
         exercise(fd)
         os.write(fd, b"\x18\x03")
-        get_output(fd, 4, b"\x1b[?1049l")
+        get_output(fd, 4, LEAVE_SCREEN)
     except BaseException:
         os.kill(child, signal.SIGKILL)
         pid_file = Path(directory, "agent-pid")
@@ -211,7 +211,7 @@ def test_background_start(executable):
                 os.close(fd)
             assert status == 0, output
             assert b"mitten requires the terminal foreground" in output, output
-            assert b"\x1b[?1049h" not in output, output
+            assert ENTER_SCREEN not in output, output
 
 
 if __name__ == "__main__":

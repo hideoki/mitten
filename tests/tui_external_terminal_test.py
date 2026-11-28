@@ -1,7 +1,6 @@
 import json
 import os
 from pathlib import Path
-import pty
 import shlex
 import signal
 import sys
@@ -11,11 +10,8 @@ import time
 import tty
 
 sys.dont_write_bytecode = True
-from tui_spinner_test import (RESET_CURSOR_COLOR, SYNC_BEGIN, SYNC_END, WHITE_CURSOR,
-                              TerminalOutput, get_output, read_output, set_size, wait_for_file)
-
-ENTER_SCREEN = b"\x1b[?1049h"
-LEAVE_SCREEN = b"\x1b[?1049l"
+from pty_support import (ENTER_SCREEN, LEAVE_SCREEN, RESET_CURSOR_COLOR, SYNC_BEGIN, SYNC_END, WHITE_CURSOR,
+                         TerminalOutput, get_output, mitten_pty, read_output, spawn_mitten, wait_for_file)
 
 
 def agent():
@@ -138,7 +134,7 @@ def exercise_link_openers(fd, root):
     read_record("web", ["https://example.test/a?q=1&view=2"])
     os.write(fd, b"\x0c")
     output = wait_for_frame(b"\x1b[2J\x1b[H")
-    assert b"\x1b[?1049l" not in output, output[-3500:]
+    assert LEAVE_SCREEN not in output, output[-3500:]
     (root / "release-browser").touch()
 
     for name, target in (("web", "https://example.test/chart.png"),
@@ -191,14 +187,8 @@ def test_editor_handoff(executable, mode):
         config.mkdir()
         argv = json.dumps([sys.executable, __file__, "--handoff-editor", mode])
         (config / "config.yml").write_text(f"editor: {argv}\n", encoding="utf-8")
-        child, fd = pty.fork()
-        if child == 0:
-            os.chdir(directory)
-            set_size(0, 25, 100)
-            command = [executable, "--acp-version", "1", "--no-prompt-history", "--",
-                       sys.executable, __file__, "--agent"]
-            os.execve(executable, command, dict(os.environ, TERM="xterm-256color", XDG_CONFIG_HOME=directory,
-                                                MITTEN_TEST_EXTERNAL=mode))
+        command = [executable, "--acp-version", "1", "--no-prompt-history", "--", sys.executable, __file__, "--agent"]
+        child, fd = spawn_mitten(command, cwd=directory, size=(25, 100), MITTEN_TEST_EXTERNAL=mode)
         try:
             terminal = TerminalOutput(fd)
             terminal.read_through(b"\0", time.monotonic() + 4, after=b"Ready")
@@ -255,15 +245,9 @@ def test(executable, mode):
             argv = json.dumps([sys.executable, __file__, "--external", mode])
             settings = f"{mode}: {argv}\n"
         (config / "config.yml").write_text(settings, encoding="utf-8")
-        child, fd = pty.fork()
-        if child == 0:
-            os.chdir(directory)
-            set_size(0, 22, 89)
-            command = [executable, "--acp-version", "1", "--", sys.executable, __file__, "--agent"]
-            env = dict(os.environ, TERM="xterm-256color", XDG_CONFIG_HOME=directory,
-                       XDG_STATE_HOME=str(Path(directory, "state")), MITTEN_TEST_EXTERNAL=mode)
-            os.execve(executable, command, env)
-        try:
+        command = [executable, "--acp-version", "1", "--", sys.executable, __file__, "--agent"]
+        with mitten_pty(command, cwd=directory, size=(22, 89), XDG_STATE_HOME=str(Path(directory, "state")),
+                        MITTEN_TEST_EXTERNAL=mode) as fd:
             get_output(fd, 4, b"Ready")
             if mode == "links":
                 exercise_link_openers(fd, Path(directory).resolve())
@@ -286,14 +270,7 @@ def test(executable, mode):
                     output = get_output(fd, 4, b"Stream finished")
                 assert b"Ready" in output and b"Disconnected" not in output, output
             os.write(fd, b"\x18\x03")
-            get_output(fd, 4, b"\x1b[?1049l")
-        except BaseException:
-            os.kill(child, signal.SIGKILL)
-            raise
-        finally:
-            _, status = os.waitpid(child, 0)
-            os.close(fd)
-        assert os.WIFEXITED(status) and os.WEXITSTATUS(status) == 0, status
+            get_output(fd, 4, LEAVE_SCREEN)
 
 
 if __name__ == "__main__":
