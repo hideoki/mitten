@@ -2,6 +2,7 @@
 #include <utility>
 
 #include "session_manager.hpp"
+#include "session_publication_store.hpp"
 
 namespace mitten {
 namespace {
@@ -71,11 +72,7 @@ void SessionManager::remove_buffer(SessionHandle handle) {
   } else {
     start_next_open(*connection);
   }
-  {
-    std::lock_guard lock(publication_mutex_);
-    publications_.erase(handle);
-    notify_subscriber();
-  }
+  publication_store_->remove(handle);
 }
 
 std::expected<void, std::string> SessionManager::close(SessionTarget target) {

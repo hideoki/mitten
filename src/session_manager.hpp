@@ -1,6 +1,5 @@
 #pragma once
 
-#include <atomic>
 #include <condition_variable>
 #include <future>
 #include <memory>
@@ -127,6 +126,8 @@ private:
   std::optional<acp_v1::Elicitation> catalog_elicitation_;
   std::optional<std::uint64_t> permission_sequence_;
 };
+
+class SessionPublicationStore;
 
 class SessionManager {
 public:
@@ -325,7 +326,6 @@ private:
   void wake_transport(ConnectionGeneration generation);
   void publish(Buffer& buffer);
   DebugSnapshot collect_debug_snapshot(SessionHandle active, std::uint64_t request, Clock::time_point requested);
-  void notify_subscriber();
   void stop_transport(Connection& connection);
   void retire_connection(Connection& connection);
   void drain(ConnectionGeneration generation, std::size_t limit = 64);
@@ -373,12 +373,7 @@ private:
   bool terminal_auth_ = false;
   std::uint64_t revision_ = 0;
 
-  mutable std::mutex publication_mutex_;
-  std::map<SessionHandle, Publication> publications_;
-  std::function<void()> subscriber_;
-  bool repaint_pending_ = false;
-  std::optional<DebugSnapshot> debug_snapshot_;
-  std::atomic_bool debug_snapshot_pending_ = false;
+  const std::unique_ptr<SessionPublicationStore> publication_store_;
 
   std::mutex queue_mutex_;
   std::condition_variable work_;

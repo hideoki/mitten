@@ -2,11 +2,11 @@
 
 #include <atomic>
 #include <filesystem>
-#include <iterator>
 #include <signal.h>
 #include <utility>
 
 #include "acp_v1_wire.hpp"
+#include "session_publication_store.hpp"
 
 namespace mitten {
 
@@ -138,7 +138,8 @@ SessionManager::SessionManager(AgentCommand command, std::string cwd, std::strin
       protocol_log_path_(std::move(protocol_log_path)),
       prefer_v2_(prefer_v2),
       deadlines_(deadlines),
-      primary_handle_(next_handle()) {
+      primary_handle_(next_handle()),
+      publication_store_(std::make_unique<SessionPublicationStore>()) {
   auto connection = make_connection(command_);
   const auto entry =
       buffers_.try_emplace(primary_handle_, primary_handle_, connection, startup_cwd_, std::move(resume_id)).first;
@@ -838,48 +839,20 @@ void SessionManager::publish(Buffer& buffer) {
     next.reset_transcript |= *buffer.reset_after_open || buffer.session.replays_session_history();
     buffer.reset_after_open.reset();
   }
-  std::lock_guard lock(publication_mutex_);
-  auto& publication = publications_[buffer.target.handle];
-  if (event_trace_.enabled()) {
-    const auto* previous = publication.snapshot.get();
-    if (!previous || previous->state() != next.snapshot->state())
-      event_trace_.record(Trace::BufferState, buffer.target.handle, buffer.target.generation,
-                          static_cast<std::uint64_t>(next.snapshot->state()));
-    if (next.reset_transcript || next.snapshot->changed_interaction_or_state(previous))
-      event_trace_.record(Trace::SnapshotPublished, buffer.target.handle, buffer.target.generation,
-                          next.snapshot->revision());
-  }
-  publication.snapshot = std::move(next.snapshot);
-  if (next.reset_transcript) {
-    publication.events.clear();
-    publication.reset_transcript = true;
-  }
-  publication.events.insert(publication.events.end(), std::make_move_iterator(next.events.begin()),
-                            std::make_move_iterator(next.events.end()));
-  if (next.catalog_reply) publication.catalog_reply = std::move(next.catalog_reply);
-  if (next.recent_sessions) publication.recent_sessions = std::move(next.recent_sessions);
-  if (next.deleted_session) publication.deleted_session = std::move(next.deleted_session);
-  notify_subscriber();
+  publication_store_->publish(buffer.target.handle, std::move(next), event_trace_);
 }
 
 void SessionManager::subscribe(std::function<void()> wake) {
-  std::lock_guard lock(publication_mutex_);
-  subscriber_ = std::move(wake);
-  repaint_pending_ = false;
-  notify_subscriber();
+  publication_store_->subscribe(std::move(wake));
 }
 
 bool SessionManager::request_debug_snapshot(SessionHandle active, std::uint64_t request) {
   const auto requested = Clock::now();
   {
     const std::unique_lock lock(queue_mutex_, std::try_to_lock);
-    if (!lock || stopping_ || debug_snapshot_pending_.exchange(true)) return false;
+    if (!lock || stopping_ || !publication_store_->try_claim_debug_request()) return false;
     queue_.emplace_back([this, active, request, requested] {
-      auto snapshot = collect_debug_snapshot(active, request, requested);
-      const std::lock_guard lock(publication_mutex_);
-      debug_snapshot_ = std::move(snapshot);
-      debug_snapshot_pending_ = false;
-      notify_subscriber();
+      publication_store_->publish_debug(collect_debug_snapshot(active, request, requested));
     });
   }
   work_.notify_one();
@@ -918,43 +891,19 @@ SessionManager::DebugSnapshot SessionManager::collect_debug_snapshot(SessionHand
 }
 
 std::optional<SessionManager::DebugSnapshot> SessionManager::take_debug_snapshot() {
-  const std::unique_lock lock(publication_mutex_, std::try_to_lock);
-  if (!lock) return {};
-  return std::exchange(debug_snapshot_, {});
-}
-
-void SessionManager::notify_subscriber() {
-  if (!subscriber_ || repaint_pending_) return;
-  repaint_pending_ = true;
-  subscriber_();
+  return publication_store_->take_debug_snapshot();
 }
 
 SessionManager::Publication SessionManager::read(SessionHandle handle) {
-  std::lock_guard lock(publication_mutex_);
-  repaint_pending_ = false;
-  const auto entry = publications_.find(handle ? handle : primary_handle_);
-  if (entry == publications_.end()) return {};
-  auto published = std::exchange(entry->second, {});
-  entry->second.snapshot = published.snapshot;
-  return published;
+  return publication_store_->read(handle ? handle : primary_handle_);
 }
 
 std::map<SessionHandle, SessionManager::Publication> SessionManager::read_all() {
-  std::lock_guard lock(publication_mutex_);
-  repaint_pending_ = false;
-  std::map<SessionHandle, Publication> result;
-  for (auto& [handle, publication] : publications_) {
-    auto read = std::exchange(publication, {});
-    publication.snapshot = read.snapshot;
-    result.emplace(handle, std::move(read));
-  }
-  return result;
+  return publication_store_->read_all();
 }
 
 std::shared_ptr<const SessionSnapshot> SessionManager::snapshot(SessionHandle handle) const {
-  std::lock_guard lock(publication_mutex_);
-  const auto entry = publications_.find(handle ? handle : primary_handle_);
-  return entry == publications_.end() ? nullptr : entry->second.snapshot;
+  return publication_store_->snapshot(handle ? handle : primary_handle_);
 }
 
 }  // namespace mitten
