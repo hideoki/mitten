@@ -143,6 +143,42 @@ result.
 [Activity handlers](../../src/acp_v2_tools.cpp),
 [Transcript model and output limit](../../src/transcript_content.cpp).
 
+## Review permission requests
+
+`session/request_permission` is available on a negotiated v2 connection
+without a separate permission capability. The permission request, subject,
+options, and outcomes use the same wire shape in schema beta.3 and beta.4
+and in the [ACP v2 preview specification](https://agentclientprotocol.com/protocol/v2/tool-calls#requesting-permission).
+The v2 decoder maps the request into the approval view shared with v1.
+The view shows the request title and optional description separately from
+its subject. A `tool_call` subject patches the stored tool call like a
+`tool_call_update` and shows its details in the approval view. A `command`
+subject shows the command, absolute working directory, and any supplied
+activity IDs. The adapter runs an approved operation.
+
+The view starts with no option selected. It shows the offered names and
+kinds, including custom kinds. Mitten accepts selection keys for the request
+shown in the active buffer. Choosing any option returns `selected`
+with that option's ID, including for rejection. Dismissing the view and
+declining an unknown subject return `cancelled`. Malformed requests,
+duplicate option IDs, and requests that cannot be mapped to an attached
+buffer or a known resume target receive an error. Child sessions are
+displayed as subagent activities and do not have their own approval view.
+
+Each buffer queues its own permission requests. A request can arrive while
+foreground work is idle. During resume, the client stages the tool subject
+in wire order and exposes the request after a valid resume. A failed
+resume cancels pending requests for that open. `session/cancel` asks the
+agent to stop foreground work. Mitten withdraws the matching permission
+when the agent sends `$/cancel_request`, leaving other foreground and
+background requests pending. A disconnect clears the old requests, and
+the agent can reestablish them on resume.
+
+[Pinned beta.3 schema](https://github.com/agentclientprotocol/agent-client-protocol/blob/schema-v2.0.0-beta.3/schema/v2/schema.json) ·
+[Beta.4 schema](https://github.com/agentclientprotocol/agent-client-protocol/blob/schema-v2.0.0-beta.4/schema/v2/schema.json) ·
+[ACP v2 cancellation](https://agentclientprotocol.com/protocol/v2/cancellation) ·
+[Permission decoder](../../src/acp_v2_tools.cpp)
+
 ## Shared features and v1-only operations
 
 Mitten shares its plan, usage, session metadata, notice, compaction, and
@@ -151,9 +187,9 @@ choice or boolean values for configuration requests, and advertises
 slash commands as typed entries. It supports session-scoped and
 request-scoped form and URL elicitations.
 
-Use ACP v1 for tool permission requests, Mitten-managed sign-in and sign-out,
-preset MCP servers, and system prompts. V2 session setup reports when direct
-agent sign-in is required and rejects presets with MCP servers or system prompts.
+Use ACP v1 for Mitten-managed sign-in and sign-out, preset MCP servers, and
+system prompts. V2 session setup reports when direct agent sign-in is
+required and rejects presets with MCP servers or system prompts.
 [Session setup](../../src/acp_v1.cpp), [Configuration requests](../../src/acp_v1_turn.cpp),
 [Elicitation dispatch](../../src/acp_v1_turn.cpp).
 
@@ -161,7 +197,8 @@ agent sign-in is required and rejects presets with MCP servers or system prompts
 
 The [ACP v2 fixtures](../../tests/acp_v2_test.cpp) cover fallback, staged replay,
 out-of-order submission and activity, cancellation, retries, and tool and
-terminal updates. The [multi-session PTY matrix](../../tests/CMakeLists.txt)
-exercises v2 in both connection modes with mock agents. See the
+terminal updates. The [multi-session PTY tests](../../tests/CMakeLists.txt)
+exercise v2 in both connection modes and verify permission choices and
+withdrawal across buffers with mock agents. See the
 [agent compatibility matrix](../user/agent-compatibility.md) for checks
 with specific adapter versions.

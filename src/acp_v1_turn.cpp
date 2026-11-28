@@ -17,6 +17,12 @@ struct PromptResult {
   std::string stop_reason;
 };
 
+struct PermissionParams {
+  std::string session_id;
+  ToolCall tool_call;
+  std::vector<PermissionOption> options;
+};
+
 struct PermissionOutcome {
   std::string_view outcome;
   std::optional<std::string> option_id;
@@ -47,6 +53,8 @@ template <>
 struct glz::meta<mitten::acp_v1::wire::PromptParams> : glz::camel_case {};
 template <>
 struct glz::meta<mitten::acp_v1::wire::PromptResult> : glz::camel_case {};
+template <>
+struct glz::meta<mitten::acp_v1::wire::PermissionParams> : glz::camel_case {};
 template <>
 struct glz::meta<mitten::acp_v1::wire::PermissionOutcome> : glz::camel_case {};
 template <>
@@ -161,7 +169,8 @@ void Session::set_turn_ready() {
 }
 
 const PermissionRequest* Session::permission() const {
-  return permissions_.empty() ? nullptr : &permissions_.front().request;
+  if (permissions_.empty() || (use_v2() && opening())) return nullptr;
+  return &permissions_.front().request;
 }
 
 const Elicitation* Session::next_elicitation(bool catalog) const {
@@ -225,22 +234,22 @@ void Session::on_elicitation_complete(std::string_view params) {
 }
 
 std::optional<std::uint64_t> Session::permission_sequence() const {
-  if (permissions_.empty()) {
-    return {};
-  }
+  if (!permission()) return {};
   return permissions_.front().sequence;
 }
 
-void Session::choose_permission(std::size_t index) {
-  if (permissions_.empty() || index >= permissions_.front().request.options.size()) {
-    return;
-  }
+std::expected<void, std::string> Session::choose_permission(std::optional<std::size_t> index) {
+  const auto* request = permission();
+  if (!request) return std::unexpected("This permission request is no longer pending.");
+  if (index && *index >= request->options.size()) return std::unexpected("Invalid permission choice.");
   const auto& pending = permissions_.front();
-  if (answer_permission(pending.id, pending.request.options[index].option_id)) {
-    permissions_.pop_front();
-  } else {
+  const auto option = index ? std::optional{request->options[*index].option_id} : std::nullopt;
+  if (!answer_permission(pending.id, option)) {
     transport_error();
+    return std::unexpected("Could not send the permission answer to the agent.");
   }
+  permissions_.pop_front();
+  return {};
 }
 
 void Session::on_request(const rpc::Id& id, std::string_view method, std::string_view params) {
@@ -249,11 +258,15 @@ void Session::on_request(const rpc::Id& id, std::string_view method, std::string
     return;
   }
   if (method != "session/request_permission") {
-    respond_error(id, -32601, "Method not supported");
+    respond_error(id, -32601, use_v2() ? "Method not available in the ACP v2 preview" : "Method not supported");
+    return;
+  }
+  if (use_v2()) {
+    on_v2_permission_request(id, params);
     return;
   }
 
-  auto permission = rpc::read<PermissionRequest>(params);
+  auto permission = rpc::read<PermissionParams>(params);
   if (!permission || permission->session_id.empty() ||
       (permission->session_id != session_id_ && permission->session_id != opening_id()) ||
       permission->tool_call.tool_call_id.empty() || permission->options.empty() ||
@@ -273,8 +286,9 @@ void Session::on_request(const rpc::Id& id, std::string_view method, std::string
     return;
   }
   update_tool(permission->tool_call);
-  permission->tool_call = turn_tools_.at(permission->tool_call.tool_call_id);
-  permissions_.push_back({id, ++permission_sequence_, std::move(*permission)});
+  const auto& tool = turn_tools_.at(permission->tool_call.tool_call_id);
+  permissions_.push_back({id, ++permission_sequence_,
+                          {tool.title.value_or(tool.tool_call_id), {}, tool, std::move(permission->options)}});
 }
 
 void Session::on_elicitation_request(const rpc::Id& id, std::string_view params) {

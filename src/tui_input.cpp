@@ -769,9 +769,17 @@ bool Tui::handle(Event event) {
   }
 
   if (active_session().permission()) {
+    const bool v2_permission = active_session().protocol_version() == 2;
     if (event == Event::Escape) {
+      if (v2_permission) choose_permission(std::nullopt);
       active_view().permission_choice.reset();
       active_view().reveal_choice = false;
+      return true;
+    }
+    if (v2_permission) {
+      const auto sequence = active_session().permission_sequence();
+      // A publication can arrive while keys meant for the previous view are queued.
+      if (!sequence || rendered_permission_ != std::pair{active_session().target(), *sequence}) return true;
     }
     if (event == Event::ArrowUp || event == Event::CtrlP) move_choice(-1);
     if (event == Event::ArrowDown || event == Event::CtrlN || event == Event::Tab) move_choice(1);

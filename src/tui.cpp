@@ -243,7 +243,7 @@ void Tui::perform_restart(SessionTarget target, SessionManager::RestartMode mode
   command_ = std::move(*command);
 }
 
-void Tui::choose_permission(std::size_t index) {
+void Tui::choose_permission(std::optional<std::size_t> index) {
   if (const auto sequence = active_session().permission_sequence()) {
     auto result = manager_.choose_permission(active_session().target(), *sequence, index);
     if (!result) say(std::move(result.error()));

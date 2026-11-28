@@ -369,7 +369,8 @@ TEST(SessionManager, RoutesConcurrentTurnsAndRequestsOnOneConnection) {
   const auto question = wait_for_snapshot(manager, [](const auto& snapshot) { return snapshot.permission(); });
   ASSERT_TRUE(question && question->permission_sequence());
   EXPECT_EQ(question->state(), State::Running);
-  EXPECT_EQ(question->permission()->tool_call.title, "A activity");
+  ASSERT_TRUE(question->permission()->tool());
+  EXPECT_EQ(question->permission()->tool()->title, "A activity");
   EXPECT_EQ(manager.snapshot(*b_handle)->state(), State::Running);
   EXPECT_EQ(manager.snapshot(*b_handle)->permission(), nullptr);
   ASSERT_TRUE(manager.choose_permission(question->target(), *question->permission_sequence(), 0));

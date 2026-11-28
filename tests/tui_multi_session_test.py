@@ -56,6 +56,7 @@ def agent():
     ids = {FIRST: "A", SECOND: "B", SAVED: "C"}
     titles = {"A": "First workspace", "B": "Second workspace", "C": "Saved workspace"}
     welcome_fixture = (root / "welcome-views").exists()
+    permission_fixture = (root / "v2-permissions").exists()
     engine = "local"
     sessions = set()
     prompt_a = None
@@ -108,6 +109,15 @@ def agent():
             send({"id": request_id, "method": "session/request_permission",
                   "params": {"sessionId": "A", "toolCall": {"toolCallId": request_id, "title": title},
                              "options": [{"optionId": "allow-a", "name": "Allow once", "kind": "allow_once"}]}})
+
+    def permission(session, request_id, title, subject=None, reject=True):
+        options = [{"optionId": "allow-" + request_id, "name": "Allow once", "kind": "allow_once"}]
+        if reject:
+            options.append({"optionId": "reject-" + request_id, "name": "Reject once", "kind": "reject_once"})
+        send({"id": request_id, "method": "session/request_permission", "params": {
+            "sessionId": session, "title": title, "description": "Review the requested operation.",
+            "subject": subject, "options": options,
+        }})
 
     def open_session(request, session):
         sessions.add(session)
@@ -278,6 +288,15 @@ def agent():
                     else:
                         prompt_b = request
                         message("B", "Job B started")
+                        if permission_fixture:
+                            update("A", "tool_call_update", toolCallId="read", title="Read A notes",
+                                   rawInput={"path": "a-notes.txt"})
+                            permission("A", "a-first", "Review first A permission",
+                                       {"type": "tool_call", "toolCall": {"toolCallId": "read"}})
+                            update("B", "state_update", state="requires_action")
+                            permission("B", "b-command", "Review B command",
+                                       {"type": "command", "command": "printf fixture", "cwd": str(root / SECOND)})
+                            permission("B", "b-dismiss", "Review an allow-only operation", reject=False)
                 elif method == "session/close":
                     if params["sessionId"] == "A" and (root / "hold-close").exists():
                         delayed_close = request
@@ -295,6 +314,10 @@ def agent():
         if prompt_a and (root / "request-a").exists() and not question_sent:
             question("question-a", "Approve job A")
             question_sent = True
+        if permission_fixture and (root / "withdraw-a-permission").exists():
+            (root / "withdraw-a-permission").unlink()
+            send({"method": "$/cancel_request", "params": {"requestId": "a-first"}})
+            permission("A", "a-replacement", "Review replacement A permission")
         if question_sent and (root / "replace-question").exists() and not replacement_sent:
             send({"method": "$/cancel_request", "params": {"requestId": "question-a"}})
             question("replacement-a", "Replacement for A")
@@ -527,14 +550,14 @@ def shared_tui(executable):
             tty.send(b"\x1b[A\r")
             tty.wait("Approve job A")
             tty.send(b"\x1b[B")
-            tty.wait("Allow once")
+            tty.wait("\x1b[7m  Allow once")
             (root / "replace-question").touch()
             tty.wait("Replacement for A")
             tty.send(b"\r")
             time.sleep(0.1)
             assert not any(e.get("id") == "replacement-a" for e in records(root))
             tty.send(b"\t")
-            tty.wait("Allow once")
+            tty.wait("\x1b[7m  Allow once")
             tty.send(b"\x1b[13u")
             try:
                 eventually(lambda: any(e.get("id") == "replacement-a" and
@@ -977,6 +1000,71 @@ def combined_switcher(executable, version):
             tty.cleanup()
 
 
+def v2_permissions(executable):
+    with TemporaryDirectory(prefix="mitten-v2-permissions-") as temporary:
+        root = Path(temporary).resolve()
+        setup(root)
+        (root / "v2-permissions").touch()
+        tty = Terminal(executable, root, version=2)
+
+        def answer(request_id):
+            return watch(root, None, lambda event: event.get("id") == request_id)
+
+        try:
+            tty.wait("Ready")
+            tty.cmd("new-session ../second folder")
+            tty.wait("/second folder")
+            tty.send(b"Trigger approvals\r")
+            frame = tty.wait("Review B command").split(b"\0")[-2]
+            assert b"Review the requested operation." in frame and b"Command  printf fixture" in frame, frame
+            assert b"Directory  " + os.fsencode(root / SECOND) in frame, frame
+            assert b"Review first A permission" not in frame, frame
+
+            set_size(tty.fd, 1, 108)
+            frame = tty.wait("Action required").split(b"\0")[-2]
+            assert b"Review B command" not in frame, frame
+            tty.send(b"\x1b[B\r")
+            tty.wait("Action required")
+            assert not any(e.get("id") == "b-command" for e in records(root))
+            set_size(tty.fd, 27, 108)
+            tty.wait("Review B command")
+
+            tty.send(b"\x18b")
+            frame = tty.wait("Action required").split(b"\0")[-2]
+            assert frame.count(b"Action required") >= 2, frame
+            tty.send(b"\x1b[A\r")
+            frame = tty.wait("Review first A permission").split(b"\0")[-2]
+            assert b"Tool  Read A notes" in frame and b"a-notes.txt" in frame, frame
+            tty.send(b"\x1b[B")
+            tty.wait("\x1b[7m  Allow once")
+            (root / "withdraw-a-permission").touch()
+            tty.wait("Review replacement A permission")
+            assert answer("a-first")["result"] == {"outcome": {"outcome": "cancelled"}}
+
+            tty.send(b"\r")
+            tty.wait("Review replacement A permission")
+            assert not any(e.get("id") == "a-replacement" for e in records(root))
+            tty.send(b"\x1b[B\r")
+            selected = answer("a-replacement")
+            assert selected["result"] == {"outcome": {"outcome": "selected", "optionId": "allow-a-replacement"}}
+            assert not any(e.get("id") == "b-command" for e in records(root))
+
+            tty.switch(b"\x1b[B")
+            tty.wait("Review B command")
+            tty.send(b"\x1b[B\x1b[B\r")
+            rejected = answer("b-command")
+            assert rejected["pid"] == selected["pid"]
+            assert rejected["result"] == {"outcome": {"outcome": "selected", "optionId": "reject-b-command"}}
+            tty.wait("Review an allow-only operation")
+            tty.send(b"\x1b")
+            assert answer("b-dismiss")["result"] == {"outcome": {"outcome": "cancelled"}}
+            (root / "complete-b").touch()
+            tty.wait("Job B completed")
+            tty.close()
+        finally:
+            tty.cleanup()
+
+
 def catalog_interactions(executable, combined=False):
     with TemporaryDirectory(prefix="mitten-catalog-interactions-") as temporary:
         root = Path(temporary).resolve()
@@ -1398,6 +1486,8 @@ if __name__ == "__main__":
         catalog_interactions(sys.argv[1])
     elif len(sys.argv) > 2 and sys.argv[2] == "combined-switcher":
         combined_switcher(sys.argv[1], int(sys.argv[3]))
+    elif len(sys.argv) > 2 and sys.argv[2] == "v2-permissions":
+        v2_permissions(sys.argv[1])
     elif len(sys.argv) > 2 and sys.argv[2] == "combined-catalog-interactions":
         catalog_interactions(sys.argv[1], combined=True)
     elif len(sys.argv) > 2 and sys.argv[2] == "catalog-during-turn-form":

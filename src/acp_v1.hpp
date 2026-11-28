@@ -50,7 +50,7 @@ public:
   std::string_view opening_id() const;
   const std::optional<SessionInfo>& load_target() const { return load_target_; }
   const SessionInfo* reserved_session() const;
-  bool stage_open_update(SessionUpdate update);
+  bool stage_open_update(SessionUpdate update, std::optional<std::uint64_t> permission_tool = {});
   void reject_open(std::string reason);
   void apply(const rpc::Incoming& message);
   void apply_update(const SessionUpdate& update);
@@ -101,7 +101,7 @@ public:
   bool load_session(const SessionInfo& session);
   std::optional<CatalogReply> take_catalog_reply();
   bool set_config(std::string_view id, const ConfigValue& value);
-  void choose_permission(std::size_t index);
+  std::expected<void, std::string> choose_permission(std::optional<std::size_t> index);
   const Elicitation* elicitation() const { return next_elicitation(false); }
   const Elicitation* catalog_elicitation() const { return next_elicitation(true); }
   const ElicitationForm* form() const;
@@ -195,7 +195,8 @@ private:
   bool on_v2_prompt_response(const rpc::Incoming& message);
   void on_v2_session_setup(const rpc::Incoming& message);
   void on_v2_update(const SessionUpdate& update, bool replaying = false);
-  void on_v2_tool_update(std::string_view kind, std::string_view payload);
+  const ToolCall* on_v2_tool_update(std::string_view kind, std::string_view payload);
+  void on_v2_permission_request(const rpc::Id& id, std::string_view params);
   void on_v2_terminal_update(std::string_view kind, std::string_view payload);
   void on_v2_subagent_update(std::string_view payload, bool replaying);
   void on_v2_subagent_state(std::string_view session_id, std::string_view state);
@@ -242,11 +243,16 @@ private:
   };
 
   struct EarlyUpdates {
-    std::vector<SessionUpdate> updates;
+    struct Entry {
+      SessionUpdate update;
+      std::optional<std::uint64_t> permission_tool;
+    };
+    std::vector<Entry> updates;
     std::size_t bytes = 0;
     bool overflow = false;
 
-    void add(SessionUpdate update);
+    void add(SessionUpdate update, std::optional<std::uint64_t> permission_tool = {});
+    std::optional<std::size_t> replay_boundary(std::string_view session_id) const;
   };
 
   AgentConnection* connection_;

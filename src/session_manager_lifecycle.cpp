@@ -332,14 +332,13 @@ std::expected<void, std::string> SessionManager::logout(SessionTarget target) {
 }
 
 std::expected<void, std::string> SessionManager::choose_permission(SessionTarget target, std::uint64_t sequence,
-                                                                   std::size_t option) {
+                                                                   std::optional<std::size_t> option) {
   return execute(
       target,
       [=](Buffer& buffer) -> std::expected<void, std::string> {
         if (buffer.session.permission_sequence() != sequence)
           return std::unexpected("This permission request is no longer pending.");
-        buffer.session.choose_permission(option);
-        return {};
+        return buffer.session.choose_permission(option);
       },
       TransitionAccess::Owner);
 }

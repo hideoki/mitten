@@ -118,11 +118,14 @@ std::string text_block(const Content& block) {
   return "[" + block.type + "]" + (block.name ? " " + *block.name : "");
 }
 
-std::optional<std::size_t> replay_boundary(const std::vector<SessionUpdate>& updates, std::string_view session_id) {
+}  // namespace
+
+std::optional<std::size_t> Session::EarlyUpdates::replay_boundary(std::string_view session_id) const {
   std::optional<std::size_t> boundary;
   bool received_state = false;
   for (std::size_t index = 0; index < updates.size(); ++index) {
-    const auto& update = updates[index];
+    const auto& [update, permission_tool] = updates[index];
+    if (permission_tool) continue;
     if (update.session_id != session_id) continue;
     const auto kind = rpc::read<v2::UpdateKind>(update.update.str);
     if (!kind) continue;
@@ -136,8 +139,6 @@ std::optional<std::size_t> replay_boundary(const std::vector<SessionUpdate>& upd
   }
   return received_state ? boundary : std::nullopt;
 }
-
-}  // namespace
 
 void Session::open_v2_session() {
   if (load_target_) {
@@ -251,7 +252,7 @@ void Session::on_v2_session_setup(const rpc::Incoming& message) {
     return;
   }
   if (load_target_) {
-    const auto replay = replay_boundary(early_updates_.updates, load_target_->session_id);
+    const auto replay = early_updates_.replay_boundary(load_target_->session_id);
     if (!replay) {
       session_setup_failed("Incomplete session/resume replay or state snapshot.");
       return;
@@ -280,7 +281,14 @@ void Session::on_v2_session_setup(const rpc::Incoming& message) {
   restore_idle_state();
   const auto updates = std::exchange(early_updates_, {});
   for (std::size_t index = 0; index < updates.updates.size(); ++index) {
-    on_v2_update(updates.updates[index], index < boundary);
+    const auto& [update, permission_tool] = updates.updates[index];
+    if (permission_tool) {
+      const auto* tool = on_v2_tool_update("tool_call_update", update.update.str);
+      const auto pending = std::ranges::find(permissions_, *permission_tool, &PendingPermission::sequence);
+      if (tool && pending != permissions_.end()) pending->request.subject = *tool;
+    } else {
+      on_v2_update(update, index < boundary);
+    }
   }
   if (const auto config = rpc::read<std::vector<rpc::Raw>>(result->config_options.str)) replace_config(*config);
   replace_v2_commands(

@@ -173,10 +173,23 @@ Element Tui::render_status_line(int width, bool attention) {
 }
 
 Element Tui::render_permission(const acp_v1::PermissionRequest& request, int width) {
+  if (const auto sequence = active_session().permission_sequence()) {
+    rendered_permission_.emplace(active_session().target(), *sequence);
+  }
   std::vector<Row> rows;
   wrap(rows, "Permission request", width, StyleRole::Warning, {}, true);
-  wrap(rows, request.tool_call.title.value_or(request.tool_call.tool_call_id), width);
-  describe_tool(rows, request.tool_call, width);
+  wrap(rows, request.title, width);
+  if (request.description) wrap(rows, *request.description, width);
+  if (const auto* tool = request.tool()) {
+    const auto title = tool->title.value_or(tool->tool_call_id);
+    if (title != request.title) wrap(rows, "Tool  " + title, width, StyleRole::Secondary);
+    describe_tool(rows, *tool, width);
+  } else if (const auto* command = std::get_if<acp_v1::PermissionCommand>(&request.subject)) {
+    wrap(rows, "Command  " + command->command, width);
+    wrap(rows, "Directory  " + command->cwd, width);
+    if (command->tool_call_id) wrap(rows, "Tool call  " + *command->tool_call_id, width, StyleRole::Secondary);
+    if (command->terminal_id) wrap(rows, "Terminal  " + *command->terminal_id, width, StyleRole::Secondary);
+  }
   rows.push_back({});
 
   int start = -1;
@@ -341,6 +354,7 @@ Element Tui::render_prefix_hints(int width, int height, const KeybindingContext&
 
 Element Tui::render() {
   update();
+  rendered_permission_.reset();
   const auto [columns, lines] = Terminal::Size();
   const int width = std::max(1, columns);
   const auto* interaction = interaction_view();
@@ -527,6 +541,11 @@ std::string Tui::view_hint(bool palette) {
     return hint + " · Esc close";
   }
   if (permission) {
+    if (active_session().protocol_version() == 2) {
+      return default_turn_cancel && active_session().can_cancel()
+                 ? "↑/↓ select · Enter confirm · Esc dismiss · C-c C-c stop turn"
+                 : "↑/↓ select · Enter confirm · Esc dismiss · PgUp/PgDn scroll";
+    }
     return default_turn_cancel ? "↑/↓ select · Enter confirm · C-c C-c stop turn"
                                : "↑/↓ select · Enter confirm · PgUp/PgDn scroll";
   }

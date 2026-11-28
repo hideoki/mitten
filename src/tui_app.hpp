@@ -307,7 +307,7 @@ private:
   std::vector<const acp_v1::AuthMethod*> catalog_auth_methods() const;
 
   bool report_session_result(std::expected<bool, std::string> result);
-  void choose_permission(std::size_t index);
+  void choose_permission(std::optional<std::size_t> index);
   std::expected<void, std::string> answer_elicitation(FormAction action, std::optional<acp_v1::FormValues> values);
   void restart_agent(std::string_view argument);
   void perform_restart(SessionTarget target, SessionManager::RestartMode mode, bool force);
@@ -455,6 +455,7 @@ private:
   std::uint64_t visit_sequence_ = 0;
   std::optional<Navigation> navigation_;
   std::optional<BufferPicker> buffer_picker_;
+  std::optional<std::pair<SessionTarget, std::uint64_t>> rendered_permission_;
   std::optional<SessionTarget> close_confirmation_;
   std::optional<RestartConfirmation> restart_confirmation_;
   std::optional<CatalogFilter> catalog_filter_;
