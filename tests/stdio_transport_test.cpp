@@ -73,8 +73,11 @@ TEST(StdioTransport, KeepsArgumentsAndFramesIntactAndSeparatesStderr) {
 }
 
 TEST(StdioTransport, ReportsSpawnFailure) {
-  StdioTransport transport({.argv = {"/nonexistent/mitten-fixture"}}, [] {});
-  const auto batch = collect(transport, 0, true);
+  std::binary_semaphore wake{0};
+  StdioTransport transport({.argv = {"/nonexistent/mitten-fixture"}}, [&] { wake.release(); });
+  ASSERT_TRUE(wake.try_acquire_for(3s));
+  const auto batch = transport.drain(0);
+  EXPECT_FALSE(batch.more);
   EXPECT_NE(batch.disconnect_reason.find("Start /nonexistent/mitten-fixture"), std::string::npos);
   EXPECT_FALSE(transport.send("after failed spawn"));
 }
@@ -84,6 +87,35 @@ TEST(StdioTransport, ReportsAnIncompleteMessageAtEof) {
   const auto batch = collect(transport, 0, true);
   EXPECT_TRUE(batch.messages.empty());
   EXPECT_NE(batch.disconnect_reason.find("during a JSON-RPC message"), std::string::npos);
+}
+
+TEST(StdioTransport, HoldsDisconnectUntilBoundedDrainConsumesAllFrames) {
+  std::counting_semaphore<> wakes{0};
+  StdioTransport transport({.argv = {"/bin/sh", "-c", "printf 'first\\nsecond\\n\\npartial'"}},
+                           [&] { wakes.release(); });
+  ASSERT_TRUE(wakes.try_acquire_for(3s));
+  ASSERT_TRUE(wakes.try_acquire_for(3s));
+
+  const auto zero = transport.drain(0);
+  EXPECT_TRUE(zero.messages.empty());
+  EXPECT_TRUE(zero.more);
+  EXPECT_TRUE(zero.disconnect_reason.empty());
+
+  const auto first = transport.drain(1);
+  EXPECT_EQ(first.messages, std::deque<std::string>{"first"});
+  EXPECT_TRUE(first.more);
+  EXPECT_TRUE(first.disconnect_reason.empty());
+
+  const auto remaining = transport.try_queue_stats();
+  ASSERT_TRUE(remaining);
+  EXPECT_EQ(remaining->receive_frames, 1u);
+  EXPECT_EQ(remaining->receive_bytes, 6u);
+
+  const auto last = transport.drain(1);
+  EXPECT_EQ(last.messages, std::deque<std::string>{"second"});
+  EXPECT_FALSE(last.more);
+  EXPECT_TRUE(last.disconnect_reason.contains("during a JSON-RPC message"));
+  EXPECT_TRUE(transport.drain(0).disconnect_reason.empty());
 }
 
 TEST(StdioTransport, ReportsClosedAgentInputWithoutTerminatingTheClient) {

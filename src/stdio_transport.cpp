@@ -208,26 +208,20 @@ StdioTransport::~StdioTransport() = default;
 bool StdioTransport::send(std::string message) {
   std::lock_guard lock(mutex_);
   if (!accepting_writes_ || message.size() > MAX_FRAME_BYTES || outgoing_.size() >= MAX_FRAMES ||
-      outgoing_bytes_ + message.size() + 1 > MAX_QUEUED) {
+      outgoing_.bytes() + message.size() + 1 > MAX_QUEUED) {
     return false;
   }
   message.push_back('\n');
-  outgoing_bytes_ += message.size();
-  outgoing_.push_back(std::move(message));
+  outgoing_.push(std::move(message));
   return true;
 }
 
 StdioTransport::Batch StdioTransport::drain(std::size_t limit) {
   std::lock_guard lock(mutex_);
-  if (incoming_.messages.size() <= limit) {
-    incoming_bytes_ = 0;
-    return std::exchange(incoming_, {});
-  }
-  Batch batch{.messages = {}, .disconnect_reason = {}, .more = true};
-  while (batch.messages.size() < limit) {
-    incoming_bytes_ -= incoming_.messages.front().size();
-    batch.messages.push_back(std::move(incoming_.messages.front()));
-    incoming_.messages.pop_front();
+  Batch batch{.messages = incoming_.drain(limit), .disconnect_reason = {}, .more = !incoming_.empty()};
+  if (!batch.more) {
+    batch.disconnect_reason = std::exchange(disconnect_reason_, {});
+    batch.job_control = std::exchange(job_control_, {});
   }
   return batch;
 }
@@ -235,7 +229,7 @@ StdioTransport::Batch StdioTransport::drain(std::size_t limit) {
 std::optional<StdioTransport::QueueStats> StdioTransport::try_queue_stats() {
   const std::unique_lock lock(mutex_, std::try_to_lock);
   if (!lock) return {};
-  return QueueStats{outgoing_.size(), outgoing_bytes_, incoming_.messages.size(), incoming_bytes_, child_pid_};
+  return QueueStats{outgoing_.size(), outgoing_.bytes(), incoming_.size(), incoming_.bytes(), child_pid_};
 }
 
 void StdioTransport::stop() {
@@ -260,9 +254,8 @@ bool StdioTransport::receive(std::string_view bytes, std::string& partial, int p
 
     std::lock_guard lock(mutex_);
     if (!partial.empty()) {
-      wake = wake || incoming_.messages.empty();
-      incoming_bytes_ += partial.size();
-      incoming_.messages.push_back(std::exchange(partial, {}));
+      wake = wake || incoming_.empty();
+      incoming_.push(std::exchange(partial, {}));
     }
   }
   if (wake) {
@@ -273,21 +266,20 @@ bool StdioTransport::receive(std::string_view bytes, std::string& partial, int p
 
 bool StdioTransport::receive_queue_full() {
   std::lock_guard lock(mutex_);
-  return incoming_.messages.size() >= MAX_FRAMES || incoming_bytes_ >= MAX_QUEUED;
+  return incoming_.size() >= MAX_FRAMES || incoming_.bytes() >= MAX_QUEUED;
 }
 
 void StdioTransport::stop_sending() {
   std::lock_guard lock(mutex_);
   accepting_writes_ = false;
   outgoing_.clear();
-  outgoing_bytes_ = 0;
 }
 
 void StdioTransport::report_disconnect(std::string reason) {
   {
     std::lock_guard lock(mutex_);
     child_pid_ = 0;
-    incoming_.disconnect_reason = std::move(reason);
+    disconnect_reason_ = std::move(reason);
   }
   wake_ui_();
 }
@@ -295,7 +287,7 @@ void StdioTransport::report_disconnect(std::string reason) {
 void StdioTransport::report_job_control(JobControl event) {
   {
     std::lock_guard lock(mutex_);
-    incoming_.job_control = event;
+    job_control_ = event;
   }
   wake_ui_();
 }
@@ -373,10 +365,8 @@ void StdioTransport::run(std::stop_token stop, AgentCommand command, const std::
   while (Clock::now() < output_deadline) {
     if (frame.empty()) {
       std::lock_guard lock(mutex_);
-      if (!outgoing_.empty()) {
-        frame = std::move(outgoing_.front());
-        outgoing_.pop_front();
-        outgoing_bytes_ -= frame.size();
+      if (auto next = outgoing_.pop()) {
+        frame = std::move(*next);
         written = 0;
       }
     }

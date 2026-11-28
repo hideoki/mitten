@@ -12,6 +12,7 @@
 #include <thread>
 
 #include "agent_config.hpp"
+#include "byte_frame_queue.hpp"
 #include "connection_stats.hpp"
 
 namespace mitten {
@@ -53,11 +54,11 @@ private:
   std::function<void()> wake_ui_;
   const std::uint64_t generation_;
   std::mutex mutex_;
-  Batch incoming_;
+  ByteFrameQueue incoming_;
+  std::string disconnect_reason_;
+  std::optional<JobControl> job_control_;
   bool accepting_writes_ = true;
-  std::deque<std::string> outgoing_;
-  std::size_t incoming_bytes_ = 0;
-  std::size_t outgoing_bytes_ = 0;
+  ByteFrameQueue outgoing_;
   int child_pid_ = 0;
   std::jthread worker_;
 };
