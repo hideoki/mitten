@@ -203,7 +203,7 @@ Element Tui::render_attachments(int width) const {
   return vbox({std::move(heading), render_menu(rows, pane_height_ - 1, selected)});
 }
 
-Element Tui::render_prefix_hints(int width, int height, const KeybindingContext& context) const {
+Element Tui::render_prefix_hints(int width, int height, const ViewContext& context) const {
   if (height < 3 || width < 7) return {};
   const int inner_width = width - 2;
   const auto prefix = pending_key_ + ' ';
@@ -238,35 +238,65 @@ Element Tui::render_prefix_hints(int width, int height, const KeybindingContext&
   return clear_under(window(text(fit_head(" " + title + " ", inner_width)) | bold, vbox(std::move(rows))));
 }
 
+Element Tui::render_pane(int width, bool working, const ViewContext& context) {
+  using enum ViewSurface;
+  switch (context.layers.pane()) {
+    case Debug:
+    case Help:
+      return render_help(width);
+    case BufferControls:
+      return render_buffers(width);
+    case Permission:
+      return render_permission(*context.permission, width);
+    case Url:
+      return render_url(width, *context.url);
+    case Form:
+      return render_form(width, *context.editor);
+    case AuthReview:
+      return render_auth_review(width);
+    case Sessions:
+      return render_sessions(width);
+    case Closing:
+      return active_view().transcript.render(width, pane_height_, false);
+    case Config:
+      return render_config();
+    case Tools:
+      return render_tools(width);
+    case Links:
+      return render_links(width);
+    case Attachments:
+      return render_attachments(width);
+    case SessionIntro:
+      return render_session_intro(width);
+    case Transcript:
+      return active_view().transcript.render(width, pane_height_, working);
+    default:
+      std::unreachable();
+  }
+}
+
 Element Tui::render() {
   update();
   rendered_permission_.reset();
   const auto [columns, lines] = Terminal::Size();
   const int width = std::max(1, columns);
-  const auto* interaction = interaction_view();
-  const auto* permission = session_browser_ ? nullptr : active_session().permission();
-  const auto* url = interaction ? interaction->url() : nullptr;
-  auto* editor = active_form_editor();
-  const bool auth_review = interaction && interaction->auth_review;
-  const bool choosing_buffer = restart_confirmation_ || close_confirmation_ || showing_buffer_picker();
-  const bool closing = active_session().state() == State::ClosingSession;
-  const bool modal = closing || choosing_buffer || permission || url || editor || auth_review || session_browser_ ||
-                     active_view().config_browser || active_view().tool_browser || active_view().link_browser ||
-                     active_view().attachment_selection || help_view_;
-  const bool stopped = active_session().agent_stopped() && !session_browser_ && !choosing_buffer;
-  if (!modal && !stopped) replay_mention_keys();
-  const bool recovery = palette_mode_ == PaletteMode::Recovery && !session_browser_ && !choosing_buffer;
-  const bool palette = palette_open_ && (!modal || stopped || recovery);
-  const bool mention = palette && palette_mode_ == PaletteMode::FileMention;
-  const bool suggest_prompt_commands = !palette && !modal && !active_view().prompt_history.searching() &&
-                                       !active_view().transcript.searching();
+  const auto before_replay = view_context();
+  const bool replayed =
+      !before_replay.layers.pane_modal() && !before_replay.layers.stopped_display() && replay_mention_keys();
+  const auto context = replayed ? view_context() : before_replay;
+  const auto& layers = context.layers;
+  const auto& session = *context.session;
+  const bool modal = layers.pane_modal();
+  const bool palette = layers.palette_visible();
+  const bool mention = palette && layers.palette_mode == PaletteMode::FileMention;
+  const bool suggest_prompt_commands = !palette && !modal && !layers.history_searching && !layers.transcript_searching;
   const auto matches = palette && !mention    ? local_suggestions()
                        : suggest_prompt_commands ? agent_suggestions()
                                                  : std::vector<CommandSuggestion>{};
   const int draft_height =
       std::clamp(static_cast<int>(std::ranges::count(draft_, '\n')) + 1, 1, std::clamp(lines / 4, 1, 5));
   const int footer_height = lines >= 3 ? 2 : 1;
-  const bool debug_view = help_view_ && help_view_->debug;
+  const bool debug_view = layers.debug;
   const int header_height = !debug_view && lines >= (modal ? 8 : 4) ? 1 : 0;
   const int header_gap = header_height && lines >= (modal ? 9 : 6) ? 1 : 0;
   const int body_height = std::max(0, lines - footer_height - header_height - header_gap);
@@ -280,10 +310,9 @@ Element Tui::render() {
       std::min(match_count, std::clamp(body_height - input_height - 1, 0, std::min(lines / 6, 5)));
   const int pane_rows = body_height - input_height - matches_height;
   pane_height_ = std::max(1, pane_rows);
-  const bool working = !active_session().agent_stopped() &&
-                       (active_session().state() == State::Running || active_session().state() == State::Cancelling);
-  const bool animate_separator = working && !active_session().cancel_timed_out() && !active_session().permission() &&
-                                 !active_session().elicitation();
+  const bool working =
+      !layers.agent_stopped && (session.state() == State::Running || session.state() == State::Cancelling);
+  const bool animate_separator = working && !session.cancel_timed_out() && !session.permission() && !layers.elicitation;
   spinners_.clear();
   prefix_hint_box_ = {.x_max = -1};
   activity_box_ = {.x_max = -1};
@@ -291,23 +320,7 @@ Element Tui::render() {
   const auto now = std::chrono::steady_clock::now();
 
   Elements layout;
-  if (pane_rows > 0) {
-    layout.push_back(debug_view                           ? render_help(width)
-                     : choosing_buffer                    ? render_buffers(width)
-                     : permission                         ? render_permission(*permission, width)
-                     : url                                ? render_url(width, *url)
-                     : editor                             ? render_form(width, *editor)
-                     : auth_review                        ? render_auth_review(width)
-                     : session_browser_                   ? render_sessions(width)
-                     : closing                            ? active_view().transcript.render(width, pane_height_, false)
-                     : active_view().config_browser       ? render_config()
-                     : active_view().tool_browser         ? render_tools(width)
-                     : active_view().link_browser         ? render_links(width)
-                     : active_view().attachment_selection ? render_attachments(width)
-                     : help_view_                         ? render_help(width)
-                     : showing_session_intro()            ? render_session_intro(width)
-                                               : active_view().transcript.render(width, pane_height_, working));
-  }
+  if (pane_rows > 0) layout.push_back(render_pane(width, working, context));
   if (matches_height > 0) {
     if (mention) {
       std::vector<Row> rows;
@@ -356,13 +369,12 @@ Element Tui::render() {
     }
   }
   if (footer_height == 2) layout.push_back(render_settings_line(width));
-  layout.push_back(render_echo(width, palette, now));
+  layout.push_back(render_echo(width, context, now));
   auto frame = vbox(std::move(layout));
   const auto hint_at = prefix_hint_at_.load();
   if (hint_at != std::chrono::steady_clock::time_point{} && std::chrono::steady_clock::now() >= hint_at) {
     const int bottom = input_height + footer_height + header_height + header_gap;
     const int height = std::min(lines - bottom, std::max(2, lines / 2));
-    const auto context = keybinding_context(modal || buffer_picker_, editor, permission || url);
     if (auto hints = render_prefix_hints(width, height, context)) {
       rendered_permission_.reset();
       // Keep the transcript and input in the original layout under the overlay.
@@ -375,30 +387,33 @@ Element Tui::render() {
   return frame;
 }
 
-std::string Tui::view_hint(bool palette) {
+std::string Tui::view_hint(const ViewContext& context) {
+  using enum ViewSurface;
+  const auto& layers = context.layers;
+  const auto& session = *context.session;
+  const auto pane = layers.pane();
+  const bool palette = layers.palette_visible();
   const auto stop = keybindings_.find(TURN_CANCEL_SEQUENCE);
-  const bool default_turn_cancel = stop != keybindings_.end() && stop->second == "cancel";
+  const bool default_turn_cancel =
+      stop != keybindings_.end() && stop->second == local_command(LocalCommandId::Cancel).name;
   if (!pending_key_.empty() && prefix_hint_at_.load() == std::chrono::steady_clock::time_point{}) {
     return pending_key_ + " …";
   }
   if (!binding_notice_.empty()) return display_text(binding_notice_, false);
-  if (restart_confirmation_) return "y restart · n/Esc keep running · PgUp/PgDn scroll";
-  if (palette && palette_mode_ == PaletteMode::Recovery) return "restart-agent force · debug-info · Esc close";
-  if (help_view_ && help_view_->debug) return "Esc close · ↑/↓ scroll";
-  if (!palette && active_session().cancel_timed_out() && !session_browser_ && !buffer_picker_ && !close_confirmation_)
+  if (layers.restart_confirmation) return "y restart · n/Esc keep running · PgUp/PgDn scroll";
+  if (palette && layers.palette_mode == PaletteMode::Recovery) return "restart-agent force · debug-info · Esc close";
+  if (pane == Debug) return "Esc close · ↑/↓ scroll";
+  if (!palette && session.cancel_timed_out() && !layers.sessions && !layers.buffer_picker_open &&
+      !layers.close_confirmation) {
     return "M-x restart-agent force to recover";
-  if (active_session().agent_stopped() && !session_browser_ && !buffer_picker_ && !close_confirmation_) {
-    if (!palette) return "M-x restart-agent to recover";
-    if (palette_mode_ == PaletteMode::Commands) return "Enter run · Esc close";
   }
-  if (close_confirmation_) return "y discard and close · n/Esc keep";
-  const bool picker = showing_buffer_picker();
-  const auto* interaction = interaction_view();
-  const auto* permission = session_browser_ ? nullptr : active_session().permission();
-  const auto* url = interaction ? interaction->url() : nullptr;
-  const auto* editor = active_form_editor();
-  const bool auth_review = interaction && interaction->auth_review;
-  if (picker || (session_browser_ && !url && !editor && !auth_review)) {
+  if (layers.stopped_input()) {
+    if (!palette) return "M-x restart-agent to recover";
+    if (layers.palette_mode == PaletteMode::Commands) return "Enter run · Esc close";
+  }
+  if (layers.close_confirmation) return "y discard and close · n/Esc keep";
+  const bool picker = layers.buffer_picker_visible;
+  if (pane == BufferControls || pane == Sessions) {
     const auto* browser = session_browser_ ? &*session_browser_ : nullptr;
     if (!picker) {
       if (browser->confirm_delete) return "y remove · n/Esc keep";
@@ -439,9 +454,9 @@ std::string Tui::view_hint(bool palette) {
     if (can_delete) hint += " · d remove";
     return hint + " · Esc close";
   }
-  if (permission) {
-    if (active_session().protocol_version() == 2) {
-      return default_turn_cancel && active_session().can_cancel()
+  if (pane == Permission) {
+    if (session.protocol_version() == 2) {
+      return default_turn_cancel && session.can_cancel()
                  ? "↑/↓ select · Enter confirm · Esc dismiss · C-c C-c stop turn"
                  : "↑/↓ select · Enter confirm · Esc dismiss · PgUp/PgDn scroll";
     }
@@ -449,14 +464,14 @@ std::string Tui::view_hint(bool palette) {
                                : "↑/↓ select · Enter confirm · PgUp/PgDn scroll";
   }
   const auto escape = keybindings_.contains("C-g") ? "Esc / C-g" : "Esc";
-  if (url) {
-    return interaction->url_review.reviewed ? "o open in browser · d decline · Esc cancel · PgUp/PgDn scroll"
-                                             : "PgDn review URL · d decline · Esc cancel";
+  if (pane == Url) {
+    return context.interaction->url_review.reviewed ? "o open in browser · d decline · Esc cancel · PgUp/PgDn scroll"
+                                                    : "PgDn review URL · d decline · Esc cancel";
   }
-  if (editor) {
-    switch (editor->mode) {
+  if (pane == Form) {
+    switch (context.editor->mode) {
       case FormEditor::Mode::Review:
-        return ((interaction && interaction->form_editor) || active_view().directory_editor ||
+        return ((context.interaction && context.interaction->form_editor) || active_view().directory_editor ||
                 active_view().workspace_editor)
                    ? "↑/↓ select · Enter edit or submit · Del clear · Esc cancel"
                    : "↑/↓ select · Enter edit or insert · Del clear · Esc cancel";
@@ -466,48 +481,47 @@ std::string Tui::view_hint(bool palette) {
         return "↑/↓ select · Space toggle multiple · Enter keep · Esc back";
     }
   }
-  if (auth_review) {
-    return interaction->auth_review->reviewed ? "y run sign-in · Esc cancel · PgUp/PgDn scroll"
-                                               : "PgDn review sign-in · Esc cancel";
+  if (pane == AuthReview) {
+    return context.interaction->auth_review->reviewed ? "y run sign-in · Esc cancel · PgUp/PgDn scroll"
+                                                      : "PgDn review sign-in · Esc cancel";
   }
-  if (active_session().state() == State::ClosingSession) return {};
-  if (active_view().config_browser) {
+  if (pane == Closing) return {};
+  if (pane == Config) {
     if (active_view().config_browser->choice) {
       return std::format("↑/↓ select · Enter apply · {} {}", escape, active_view().config_browser->direct ? "close" : "back");
     }
-    if (active_session().state() == State::SettingConfig || active_view().config_browser->options.empty()) {
+    if (session.state() == State::SettingConfig || active_view().config_browser->options.empty()) {
       return std::format("{} close", escape);
     }
     return std::format("↑/↓ select · Enter open · {} close", escape);
   }
-  if (active_view().tool_browser) {
+  if (pane == Tools) {
     const auto& browser = *active_view().tool_browser;
     const auto& target = browser.details ? browser.details : browser.selection;
     const bool stoppable =
-        target && active_session().can_cancel_activity(*target) &&
-        (!browser.background_only || (active_session().background() && std::ranges::contains(*active_session().background(), *target)));
+        target && session.can_cancel_activity(*target) &&
+        (!browser.background_only || (session.background() && std::ranges::contains(*session.background(), *target)));
     const auto keys = browser.details ? "PgUp/PgDn scroll" : "↑/↓ select · Enter inspect";
     return std::format("{} · {} {}{}", keys, escape, browser.details ? "back" : "close", stoppable ? " · x stop" : "");
   }
-  if (active_view().link_browser) return "↑/↓ select · Enter open · Tab scope · Esc back";
-  if (active_view().attachment_selection) {
+  if (pane == Links) return "↑/↓ select · Enter open · Tab scope · Esc back";
+  if (pane == Attachments) {
     return active_view().attachments.empty() ? std::format("{} close", escape)
                                              : std::format("↑/↓ select · Del/d remove · {} close", escape);
   }
-  if (help_view_) {
+  if (pane == Help) {
     return std::format("{} close · Tab {} · ↑/↓ scroll", escape,
                        help_view_->agent_commands ? "local help" : "agent commands");
   }
-  if (palette && palette_mode_ == PaletteMode::FileMention) {
+  if (palette && layers.palette_mode == PaletteMode::FileMention) {
     if (mention_search_pending_) return "Searching files… · Esc cancel";
     if (mention_index_limited_) return "File index limit reached · type an explicit path for more · Esc cancel";
     return "↑/↓ select · Tab complete · Enter open or insert · Esc cancel · @@ insert @";
   }
   if (palette) return "↑/↓ select · Tab complete · Enter run · Esc close";
-  if (active_view().transcript.searching()) return active_view().transcript.search_hint();
-  if (active_view().transcript.selecting_details())
-    return std::format("↑/↓ select · Enter/Space toggle · {} back to prompt", escape);
-  if (active_view().prompt_history.searching()) {
+  if (layers.transcript_searching) return active_view().transcript.search_hint();
+  if (layers.selecting_details) return std::format("↑/↓ select · Enter/Space toggle · {} back to prompt", escape);
+  if (layers.history_searching) {
     if (active_view().prompt_archive_load) {
       return std::format("Loading prompt history · {} · {} cancel",
                          display_text(active_view().prompt_history.search_query(), false), escape);
@@ -525,8 +539,8 @@ std::string Tui::view_hint(bool palette) {
       }
     }
   }
-  if (active_view().welcome && !active_view().welcome->sessions.empty() && active_session().awaiting_first_prompt() &&
-      active_session().state() == State::Ready && draft_.empty() && active_view().attachments.empty()) {
+  if (active_view().welcome && !active_view().welcome->sessions.empty() && session.awaiting_first_prompt() &&
+      session.state() == State::Ready && draft_.empty() && active_view().attachments.empty()) {
     return "↑/↓ select session · Enter reopen · Esc back to prompt";
   }
 
@@ -535,10 +549,10 @@ std::string Tui::view_hint(bool palette) {
     if (!hint.empty()) hint += " · ";
     hint += detail;
   };
-  if (const auto pending = active_session().pending_prompt_count(); pending > 0) {
+  if (const auto pending = session.pending_prompt_count(); pending > 0) {
     append(std::format("{} awaiting acceptance", pending));
   }
-  if (const auto& work = active_session().background(); work && !work->empty()) {
+  if (const auto& work = session.background(); work && !work->empty()) {
     append(std::format("{} background · M-x background", work->size()));
   }
   const auto& files = active_view().attachments;

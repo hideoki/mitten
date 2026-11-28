@@ -1,0 +1,103 @@
+#include "tui_view_context.hpp"
+
+#include <gtest/gtest.h>
+
+namespace mitten::tui {
+namespace {
+
+using enum ViewSurface;
+
+TEST(TuiViewContext, TranscriptOrIntroSharesPromptInput) {
+  ViewLayers layers;
+  EXPECT_EQ(layers.pane(), Transcript);
+  EXPECT_EQ(layers.input_target(), Prompt);
+  EXPECT_TRUE(layers.local_allowed());
+  EXPECT_FALSE(layers.escape_allowed());
+
+  layers.session_intro = true;
+  layers.welcome_selection = true;
+  EXPECT_EQ(layers.pane(), SessionIntro);
+  EXPECT_EQ(layers.input_target(), Prompt);
+  EXPECT_TRUE(layers.escape_allowed());
+
+  layers.history_searching = true;
+  EXPECT_EQ(layers.input_target(), HistorySearch);
+  EXPECT_FALSE(layers.local_allowed());
+  layers.transcript_searching = true;
+  EXPECT_EQ(layers.input_target(), TranscriptSearch);
+  layers.palette_open = true;
+  EXPECT_EQ(layers.input_target(), Palette);
+  EXPECT_TRUE(layers.palette_visible());
+  EXPECT_FALSE(layers.prompt());
+}
+
+TEST(TuiViewContext, RecoveryPaletteCoexistsWithPermissionPane) {
+  ViewLayers layers{.permission = true, .form = true, .palette_open = true};
+  EXPECT_EQ(layers.pane(), Permission);
+  EXPECT_EQ(layers.input_target(), Permission);
+  EXPECT_TRUE(layers.open_recovery());
+  EXPECT_FALSE(layers.palette_visible());
+  EXPECT_FALSE(layers.form_text_available());
+
+  layers.palette_mode = PaletteMode::Recovery;
+  EXPECT_EQ(layers.pane(), Permission);
+  EXPECT_EQ(layers.input_target(), Palette);
+  EXPECT_TRUE(layers.palette_visible());
+  EXPECT_FALSE(layers.local_allowed());
+
+  layers.restart_confirmation = true;
+  EXPECT_EQ(layers.pane(), BufferControls);
+  EXPECT_EQ(layers.input_target(), BufferControls);
+  EXPECT_FALSE(layers.palette_visible());
+
+  layers.help = true;
+  layers.debug = true;
+  EXPECT_EQ(layers.pane(), Debug);
+  EXPECT_EQ(layers.input_target(), Debug);
+}
+
+TEST(TuiViewContext, CatalogInteractionCanOwnAnOpenBufferPicker) {
+  ViewLayers layers{.buffer_picker_open = true,
+                    .form = true,
+                    .sessions = true,
+                    .palette_open = true,
+                    .palette_mode = PaletteMode::Recovery};
+  EXPECT_EQ(layers.pane(), Form);
+  EXPECT_EQ(layers.input_target(), Form);
+  EXPECT_TRUE(layers.form_text_available());
+  EXPECT_FALSE(layers.palette_visible());
+
+  layers.url = true;
+  EXPECT_EQ(layers.pane(), Url);
+  EXPECT_EQ(layers.input_target(), Url);
+  EXPECT_FALSE(layers.form_text_available());
+
+  layers.buffer_picker_visible = true;
+  EXPECT_EQ(layers.pane(), BufferControls);
+  EXPECT_EQ(layers.input_target(), BufferControls);
+}
+
+TEST(TuiViewContext, PreservesDistinctPaneAndInputPrecedence) {
+  ViewLayers layers{.tools = true, .links = true, .attachments = true, .help = true};
+  EXPECT_EQ(layers.pane(), Tools);
+  EXPECT_EQ(layers.input_target(), Links);
+  layers.links = false;
+  EXPECT_EQ(layers.input_target(), Attachments);
+  layers.attachments = false;
+  EXPECT_EQ(layers.input_target(), Help);
+  layers.help = false;
+  EXPECT_EQ(layers.input_target(), Tools);
+
+  layers.closing = true;
+  EXPECT_EQ(layers.pane(), Closing);
+  EXPECT_EQ(layers.input_target(), Closing);
+  EXPECT_TRUE(layers.open_recovery());
+  layers.agent_stopped = true;
+  layers.palette_open = true;
+  EXPECT_EQ(layers.pane(), Closing);
+  EXPECT_EQ(layers.input_target(), Palette);
+  EXPECT_TRUE(layers.palette_visible());
+}
+
+}  // namespace
+}  // namespace mitten::tui

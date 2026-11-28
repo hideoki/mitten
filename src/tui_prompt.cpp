@@ -236,11 +236,11 @@ Element Tui::render_settings_line(int width) const {
   return hbox(std::move(row));
 }
 
-Element Tui::render_echo(int width, bool palette, Clock::time_point now) {
-  const auto& session = active_session();
-  const bool stopped = session.agent_stopped() || session.cancel_timed_out();
-  const bool action_required = session.permission() || session.elicitation();
-  echo_hint_ = view_hint(palette);
+Element Tui::render_echo(int width, const ViewContext& context, Clock::time_point now) {
+  const auto& session = *context.session;
+  const bool stopped = context.layers.agent_stopped || session.cancel_timed_out();
+  const bool action_required = session.permission() || context.layers.elicitation;
+  echo_hint_ = view_hint(context);
   echo_status_ = action_required && !stopped ? "Action required" : display_text(session.status(), false);
   echo_status_priority_ = stopped || session.state() == State::Cancelling || session.state() == State::Failed ||
                           session.status().starts_with("Ready · ");

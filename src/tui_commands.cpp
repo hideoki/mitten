@@ -98,7 +98,7 @@ Element Tui::render_help(int width) {
                  context != CONTEXT_BINDINGS.end()) {
         help_row(rows, sequence, context->description, width, indent);
       } else {
-        const auto entry = std::ranges::find(LOCAL_COMMANDS, command, &CommandSuggestion::name);
+        const auto* entry = find_local_command(command);
         help_row(rows, sequence, entry->description, width, indent);
       }
     }
@@ -167,131 +167,196 @@ void Tui::retry_prompt(std::string_view argument) {
   say(std::move(text));
 }
 
-void Tui::run_local_command(std::string_view command, std::string_view argument) {
+void Tui::run_local_command(LocalCommandId command, std::string_view argument) {
+  using enum LocalCommandId;
   auto& transcript = active_view().transcript;
-  if (command != "toggle-details") transcript.leave_details();
+  if (command != ToggleDetails) transcript.leave_details();
   const auto set_detail_level = [&](TranscriptDetailLevel level, std::string_view label) {
     transcript.set_detail_level(level);
     binding_notice_ = "Transcript details · " + std::string(label);
   };
-  if (command == "quit") {
-    screen_.Exit();
-  } else if (command == "help" || command == "agent-commands") {
-    help_view_ = HelpView{.agent_commands = command == "agent-commands"};
-  } else if (command == "build-info") {
-    say(std::string(build_info()));
-  } else if (command == "copy-reply" || command == "copy-code") {
-    const bool code = command == "copy-code";
-    if (const auto text = transcript.reply_text(code)) copy_transcript_text(*text);
-    else binding_notice_ = code ? "No fenced code block to copy" : "No agent reply to copy";
-  } else if (command == "debug-info") {
-    show_debug_info();
-  } else if (command == "start-event-trace" || command == "stop-event-trace") {
-    set_event_trace_enabled(command == "start-event-trace");
-  } else if (command == "dump-event-trace") {
-    dump_event_trace(argument);
-  } else if (command == "clear-prompt-history") {
-    clear_prompt_history();
-  } else if (command == "status") {
-    const auto& metadata = active_session().session_metadata();
-    std::string session;
-    if (!active_session().session_id().empty()) session = "\nSession  " + std::string(active_session().session_id());
-    if (metadata.title && !metadata.title->empty()) session += "\nTitle  " + display_text(*metadata.title, false);
-    if (metadata.updated_at && !metadata.updated_at->empty()) {
-      session += "\nUpdated  " + display_text(*metadata.updated_at, false);
+  switch (command) {
+    case Quit:
+      screen_.Exit();
+      break;
+    case Help:
+    case AgentCommands:
+      help_view_ = HelpView{.agent_commands = command == AgentCommands};
+      break;
+    case BuildInfo:
+      say(std::string(build_info()));
+      break;
+    case CopyReply:
+    case CopyCode: {
+      const bool code = command == CopyCode;
+      if (const auto text = transcript.reply_text(code))
+        copy_transcript_text(*text);
+      else
+        binding_notice_ = code ? "No fenced code block to copy" : "No agent reply to copy";
+      break;
     }
-    auto details = std::format("ACP v{} · {}\n{}{}\n{}", active_session().protocol_version(), agent_name(), active_session().status(),
-                               session, context_label(true));
-    if (const auto& cost = active_session().session_cost()) {
-      details += std::format("\nSession cost  {} {}", cost->amount, display_text(cost->currency, false));
-    }
-    say(std::move(details));
-  } else if (command == "restart-agent") {
-    restart_agent(argument.substr(0, argument.find_last_not_of(" \t") + 1));
-  } else if (command == "retry-prompt") {
-    retry_prompt(argument);
-  } else if (command == "new-session") {
-    open_buffer(argument);
-  } else if (command == "new-session-with-options" || command == "new-session-with-roots") {
-    edit_new_workspace(argument);
-  } else if (command == "close-session") {
-    close_buffer(highlighted_buffer());
-  } else if (command == "switch-session" || command == "switch-session-with-options") {
-    show_buffers(command == "switch-session-with-options");
-  } else if (command == "reopen-session" || command == "reopen-session-with-options" ||
-             command == "reopen-session-with-roots") {
-    reopen_buffer(command != "reopen-session");
-  } else if (command == "sessions") {
-    show_catalog();
-  } else if (command == CYCLE_MODE_COMMAND) {
-    handle_agent_setting_shortcut(true);
-  } else if (command == SESSION_SETTINGS_COMMAND) {
-    if (active_session().state() != State::Ready) {
-      say("Wait until the agent is ready to change settings.");
-    } else if (active_session().config_options().empty()) {
-      say("The agent did not provide session settings.");
-    } else {
-      active_view().config_browser = ConfigBrowser{active_session().config_options()};
-    }
-  } else if (command == "tools") {
-    if (active_view().transcript.tools().empty()) {
-      say("No tool calls in this conversation.");
-    } else {
-      active_view().tool_browser.emplace();
-    }
-  } else if (command == "background") {
-    if (active_session().protocol_version() == 2) {
-      active_view().tool_browser = ToolBrowser{.background_only = true, .selection = {}, .details = {}};
-    } else {
-      say("Background work is reported by ACP v2 agents.");
-    }
-  } else if (command == "expand-all-details" ||
-             (command == CYCLE_DETAILS_COMMAND && transcript.detail_level() == TranscriptDetailLevel::Compact)) {
-    set_detail_level(TranscriptDetailLevel::Expanded, "expanded");
-  } else if (command == "collapse-all-details" ||
-             (command == CYCLE_DETAILS_COMMAND && transcript.detail_level() == TranscriptDetailLevel::Expanded)) {
-    set_detail_level(TranscriptDetailLevel::Collapsed, "collapsed");
-  } else if (command == "compact-all-details" || command == CYCLE_DETAILS_COMMAND) {
-    set_detail_level(TranscriptDetailLevel::Compact, "compact");
-  } else if (command == "toggle-details") {
-    if (!transcript.select_details()) binding_notice_ = "No expandable headings";
-  } else if (command == "links") {
-    active_view().link_browser = LinkBrowser{.links = active_view().transcript.file_links()};
-  } else if (command == "plan") {
-    std::string summary;
-    for (const auto& plan : active_session().plans()) {
-      if (!summary.empty()) summary += '\n';
-      if (!plan.id.empty()) summary += "Plan " + plan.id + '\n';
-      if (const auto* entries = std::get_if<std::vector<acp_v1::PlanEntry>>(&plan.content)) {
-        for (const auto& entry : *entries) {
-          summary += "[" + entry.status + "] " + entry.content + '\n';
-        }
-      } else {
-        const auto& markdown = std::get<acp_v1::PlanMarkdown>(plan.content);
-        if (markdown.path) summary += *markdown.path + '\n';
-        summary += markdown.content + '\n';
+    case DebugInfo:
+      show_debug_info();
+      break;
+    case StartEventTrace:
+    case StopEventTrace:
+      set_event_trace_enabled(command == StartEventTrace);
+      break;
+    case DumpEventTrace:
+      dump_event_trace(argument);
+      break;
+    case ClearPromptHistory:
+      clear_prompt_history();
+      break;
+    case Status: {
+      const auto& metadata = active_session().session_metadata();
+      std::string session;
+      if (!active_session().session_id().empty()) session = "\nSession  " + std::string(active_session().session_id());
+      if (metadata.title && !metadata.title->empty()) session += "\nTitle  " + display_text(*metadata.title, false);
+      if (metadata.updated_at && !metadata.updated_at->empty()) {
+        session += "\nUpdated  " + display_text(*metadata.updated_at, false);
       }
+      auto details = std::format("ACP v{} · {}\n{}{}\n{}", active_session().protocol_version(), agent_name(),
+                                 active_session().status(), session, context_label(true));
+      if (const auto& cost = active_session().session_cost()) {
+        details += std::format("\nSession cost  {} {}", cost->amount, display_text(cost->currency, false));
+      }
+      say(std::move(details));
+      break;
     }
-    if (!summary.empty()) summary.pop_back();
-    say(summary.empty() ? "The agent has not reported a plan." : std::move(summary));
-  } else if (command == "edit-prompt") {
-    edit_prompt();
-  } else if (command == "attach") {
-    if (argument.empty()) {
-      say("Use M-x attach PATH to attach a file to the next prompt.");
-    } else {
-      attach(argument);
+    case RestartAgent:
+      restart_agent(argument.substr(0, argument.find_last_not_of(" \t") + 1));
+      break;
+    case RetryPrompt:
+      retry_prompt(argument);
+      break;
+    case NewSession:
+      open_buffer(argument);
+      break;
+    case NewSessionWithOptions:
+    case NewSessionWithRoots:
+      edit_new_workspace(argument);
+      break;
+    case CloseSession:
+      close_buffer(highlighted_buffer());
+      break;
+    case SwitchSession:
+    case SwitchSessionWithOptions:
+      show_buffers(command == SwitchSessionWithOptions);
+      break;
+    case ReopenSession:
+    case ReopenSessionWithOptions:
+    case ReopenSessionWithRoots:
+      reopen_buffer(command != ReopenSession);
+      break;
+    case Sessions:
+      show_catalog();
+      break;
+    case CycleMode:
+      handle_agent_setting_shortcut(true);
+      break;
+    case SessionSettings:
+      if (active_session().state() != State::Ready) {
+        say("Wait until the agent is ready to change settings.");
+      } else if (active_session().config_options().empty()) {
+        say("The agent did not provide session settings.");
+      } else {
+        active_view().config_browser = ConfigBrowser{active_session().config_options()};
+      }
+      break;
+    case Tools:
+      if (active_view().transcript.tools().empty()) {
+        say("No tool calls in this conversation.");
+      } else {
+        active_view().tool_browser.emplace();
+      }
+      break;
+    case Background:
+      if (active_session().protocol_version() == 2) {
+        active_view().tool_browser = ToolBrowser{.background_only = true, .selection = {}, .details = {}};
+      } else {
+        say("Background work is reported by ACP v2 agents.");
+      }
+      break;
+    case CycleAllDetails:
+      switch (transcript.detail_level()) {
+        case TranscriptDetailLevel::Compact:
+          set_detail_level(TranscriptDetailLevel::Expanded, "expanded");
+          break;
+        case TranscriptDetailLevel::Expanded:
+          set_detail_level(TranscriptDetailLevel::Collapsed, "collapsed");
+          break;
+        case TranscriptDetailLevel::Collapsed:
+          set_detail_level(TranscriptDetailLevel::Compact, "compact");
+          break;
+      }
+      break;
+    case ExpandAllDetails:
+      set_detail_level(TranscriptDetailLevel::Expanded, "expanded");
+      break;
+    case CollapseAllDetails:
+      set_detail_level(TranscriptDetailLevel::Collapsed, "collapsed");
+      break;
+    case CompactAllDetails:
+      set_detail_level(TranscriptDetailLevel::Compact, "compact");
+      break;
+    case ToggleDetails:
+      if (!transcript.select_details()) binding_notice_ = "No expandable headings";
+      break;
+    case Links:
+      active_view().link_browser = LinkBrowser{.links = active_view().transcript.file_links()};
+      break;
+    case Plan: {
+      std::string summary;
+      for (const auto& plan : active_session().plans()) {
+        if (!summary.empty()) summary += '\n';
+        if (!plan.id.empty()) summary += "Plan " + plan.id + '\n';
+        if (const auto* entries = std::get_if<std::vector<acp_v1::PlanEntry>>(&plan.content)) {
+          for (const auto& entry : *entries) {
+            summary += "[" + entry.status + "] " + entry.content + '\n';
+          }
+        } else {
+          const auto& markdown = std::get<acp_v1::PlanMarkdown>(plan.content);
+          if (markdown.path) summary += *markdown.path + '\n';
+          summary += markdown.content + '\n';
+        }
+      }
+      if (!summary.empty()) summary.pop_back();
+      say(summary.empty() ? "The agent has not reported a plan." : std::move(summary));
+      break;
     }
-  } else if (command == "attachments") {
-    active_view().attachment_selection = 0;
-  } else if (command == "detach") {
-    active_view().attachments.clear();
-  } else if (command == "cancel") {
-    if (auto result = manager_.cancel_turn(active_session().target()); !result) say(std::move(result.error()));
-  } else if (command == "logout") {
-    if (auto result = manager_.logout(active_session().target()); !result) say(std::move(result.error()));
-  } else if (command == "auth") {
-    authenticate(argument.substr(0, argument.find_last_not_of(" \t") + 1));
+    case EditPrompt:
+      edit_prompt();
+      break;
+    case Attach:
+      if (argument.empty()) {
+        say("Use M-x attach PATH to attach a file to the next prompt.");
+      } else {
+        attach(argument);
+      }
+      break;
+    case Attachments:
+      active_view().attachment_selection = 0;
+      break;
+    case Detach:
+      active_view().attachments.clear();
+      break;
+    case Cancel:
+      if (auto result = manager_.cancel_turn(active_session().target()); !result) say(std::move(result.error()));
+      break;
+    case Logout:
+      if (auto result = manager_.logout(active_session().target()); !result) say(std::move(result.error()));
+      break;
+    case Auth:
+      authenticate(argument.substr(0, argument.find_last_not_of(" \t") + 1));
+      break;
+    case Snippet:
+      palette_query_ = std::string(local_command(Snippet).name) + ' ';
+      palette_cursor_ = static_cast<int>(palette_query_.size());
+      palette_selected_ = 0;
+      break;
+    case Count:
+      std::unreachable();
   }
 }
 
@@ -344,7 +409,8 @@ std::optional<std::string_view> Tui::snippet_prefix() const {
   if (palette_mode_ == PaletteMode::Recovery) return std::nullopt;
   const auto separator = palette_query_.find_first_of(" \t");
   const std::string_view query(palette_query_);
-  if (separator == std::string::npos || query.substr(0, separator) != "snippet") return std::nullopt;
+  if (separator == std::string::npos || query.substr(0, separator) != local_command(LocalCommandId::Snippet).name)
+    return std::nullopt;
   return query.substr(separator + 1);
 }
 
@@ -377,13 +443,16 @@ void Tui::update_mention_matches(bool new_palette) {
   palette_selected_ = 0;
 }
 
-void Tui::replay_mention_keys() {
+bool Tui::replay_mention_keys() {
+  bool replayed = false;
   while (palette_open_ && palette_mode_ == PaletteMode::FileMention && !mention_search_pending_ &&
          !mention_keys_.empty()) {
     auto event = std::move(mention_keys_.front());
     mention_keys_.pop_front();
     handle_palette(std::move(event));
+    replayed = true;
   }
+  return replayed;
 }
 
 std::vector<CommandSuggestion> Tui::local_suggestions() {
@@ -402,18 +471,12 @@ std::vector<CommandSuggestion> Tui::local_suggestions() {
     return matches;
   }
 
-  const auto separator = palette_query_.find_first_of(" \t");
-  const auto name = std::string_view(palette_query_).substr(0, separator);
-  const bool has_argument = palette_query_.find_first_not_of(" \t", separator) != std::string::npos;
+  const LocalCommandQuery query(palette_query_);
+  const auto scope = palette_mode_ == PaletteMode::Recovery ? LocalCommandScope::Recovery : LocalCommandScope::Commands;
   std::vector<CommandSuggestion> matches;
-  for (const auto& entry : LOCAL_COMMANDS) {
-    if (palette_mode_ == PaletteMode::Recovery && entry.name != "restart-agent" && entry.name != "debug-info" &&
-        entry.name != "dump-event-trace")
-      continue;
-    if (separator == std::string::npos ? entry.name.starts_with(name)
-                                       : entry.name == name && (!has_argument || entry.accepts_argument)) {
-      matches.push_back(entry);
-    }
+  for (const auto& command : LOCAL_COMMANDS) {
+    if (query.matches(command, scope))
+      matches.push_back({command.name, command.description, command.accepts_argument()});
   }
   return matches;
 }
@@ -475,26 +538,26 @@ void Tui::handle_palette(Event event) {
       palette_selected_ = move_selection(event, palette_selected_, static_cast<int>(matches.size()), 1);
     } else {
       const auto& match = matches[palette_selected_];
-      const auto separator = palette_query_.find_first_of(" \t");
       if (snippet_prefix()) {
         if (event == Event::Tab) {
-          palette_query_ = "snippet " + std::string(match.name);
+          palette_query_ = std::string(local_command(LocalCommandId::Snippet).name) + ' ' + std::string(match.name);
           palette_cursor_ = static_cast<int>(palette_query_.size());
           palette_selected_ = 0;
         } else {
           close_palette();
           open_snippet(snippet_files_->value().find(match.name)->second);
         }
-      } else if (separator == std::string::npos && (event == Event::Tab || match.name == "snippet")) {
-        palette_query_ = match.name;
-        if (match.accepts_argument) palette_query_ += ' ';
-        palette_cursor_ = static_cast<int>(palette_query_.size());
-        palette_selected_ = 0;
-      } else if (event == Event::Return) {
-        const auto start = palette_query_.find_first_not_of(" \t", separator);
-        const auto argument = std::string_view(palette_query_).substr(std::min(start, palette_query_.size()));
-        close_palette();
-        run_local_command(match.name, argument);
+      } else if (const auto* command = find_local_command(match.name)) {
+        const LocalCommandQuery query(palette_query_);
+        if (query.separator == std::string_view::npos && event == Event::Tab) {
+          palette_query_ = command->name;
+          if (command->accepts_argument()) palette_query_ += ' ';
+          palette_cursor_ = static_cast<int>(palette_query_.size());
+          palette_selected_ = 0;
+        } else if (event == Event::Return) {
+          if (command->argument != LocalCommandArgument::Snippet) close_palette();
+          run_local_command(command->id, query.argument);
+        }
       }
     }
     return;

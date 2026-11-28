@@ -1,9 +1,9 @@
 #pragma once
 
 #include <array>
+#include <string_view>
 
 #include "agent_config.hpp"
-#include "tui_commands.hpp"
 
 namespace mitten::tui {
 
@@ -32,7 +32,6 @@ inline constexpr std::array CONTEXT_BINDINGS{
     ContextBinding{"C-w", KILL_WORD_BACKWARD_BINDING, "Cut the previous word"},
     ContextBinding{"M-d", KILL_WORD_FORWARD_BINDING, "Cut the next word"},
     ContextBinding{"C-l", REDRAW_BINDING, "Redraw the terminal"},
-    ContextBinding{"Shift-Tab", CYCLE_DETAILS_COMMAND, "Cycle transcript detail levels in this buffer"},
     ContextBinding{"M-p", SELECT_MODEL_BINDING, "Open the agent's model choices"},
     ContextBinding{"C-s", CATALOG_SEARCH_BINDING, "Search the transcript forward or search sessions in the catalog"},
     ContextBinding{"C-x C-r", TRANSCRIPT_REVERSE_SEARCH_BINDING, "Search the transcript backward"},

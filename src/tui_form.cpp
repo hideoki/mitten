@@ -87,8 +87,8 @@ void Tui::handle_form_edit(const Event& event, FormEditor& editor, const FormFie
   }
 }
 
-Tui::FormEditor* Tui::active_form_editor() {
-  if (auto* interaction = interaction_view(); interaction && interaction->form_editor) {
+Tui::FormEditor* Tui::form_editor(InteractionView* interaction) {
+  if (interaction && interaction->form_editor) {
     return &*interaction->form_editor;
   }
   if (session_browser_ || active_session().state() == State::ClosingSession) return nullptr;

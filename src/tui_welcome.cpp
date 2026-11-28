@@ -155,7 +155,9 @@ ftxui::Element Tui::render_session_intro(int width) const {
       const auto choice = std::ranges::find(option.choices, option.current, &acp_v1::ConfigChoice::value);
       if (choice != option.choices.end() && !option.name.empty() && !choice->name.empty()) info(option.name, choice->name);
     }
-    rows.push_back({fit_head(shortcut(SESSION_SETTINGS_COMMAND) + "  Configure session", width), StyleRole::Secondary});
+    rows.push_back(
+        {fit_head(shortcut(local_command(LocalCommandId::SessionSettings).name) + "  Configure session", width),
+         StyleRole::Secondary});
   }
 
   int selected = -1;

@@ -465,56 +465,99 @@ void Tui::run_prompt_binding(std::string_view action) {
   }
 }
 
-Tui::KeybindingContext Tui::keybinding_context(bool modal, FormEditor* editor, bool hide_form) {
-  const auto& transcript = active_view().transcript;
-  const bool transcript_search = !modal && !palette_open_ && transcript.searching();
-  const bool prompt = !modal && !palette_open_ && (!transcript.selecting_details() || transcript_search);
-  const bool searching = active_view().prompt_history.searching() || transcript_search;
-  const bool escape_allowed = modal || palette_open_ || searching || transcript.selecting_details() ||
-                              (active_view().welcome && active_view().welcome->selected);
-  KeybindingContext context{.local_allowed = !modal && !palette_open_ && !searching,
-                            .escape_allowed = escape_allowed,
-                            .prompt = prompt,
-                            .transcript_search = transcript_search,
-                            .searching = searching,
-                            .text_input = std::nullopt};
-  const bool choosing_buffer = close_confirmation_ || showing_buffer_picker();
-  if (editor && editor->mode == FormEditor::Mode::Text && !choosing_buffer && !hide_form) {
+Tui::ViewContext Tui::view_context() {
+  auto& view = active_view();
+  const auto& session = *view.snapshot;
+  auto* interaction = interaction_view();
+  const auto* permission = session_browser_ ? nullptr : session.permission();
+  const auto* url = interaction ? interaction->url() : nullptr;
+  auto* editor = form_editor(interaction);
+  ViewContext context{
+      .session = &session,
+      .interaction = interaction,
+      .permission = permission,
+      .url = url,
+      .editor = editor,
+      .layers =
+          {
+              .restart_confirmation = restart_confirmation_.has_value(),
+              .close_confirmation = close_confirmation_.has_value(),
+              .buffer_picker_open = buffer_picker_.has_value(),
+              .buffer_picker_visible = showing_buffer_picker(),
+              .permission = permission != nullptr,
+              .url = url != nullptr,
+              .form = editor != nullptr,
+              .auth_review = interaction && interaction->auth_review,
+              .sessions = session_browser_.has_value(),
+              .closing = session.state() == State::ClosingSession,
+              .config = view.config_browser.has_value(),
+              .tools = view.tool_browser.has_value(),
+              .links = view.link_browser.has_value(),
+              .attachments = view.attachment_selection.has_value(),
+              .help = help_view_.has_value(),
+              .debug = help_view_ && help_view_->debug,
+              .session_intro = showing_session_intro(),
+              .agent_stopped = session.agent_stopped(),
+              .elicitation = session.elicitation() != nullptr,
+              .transcript_searching = view.transcript.searching(),
+              .history_searching = view.prompt_history.searching(),
+              .selecting_details = view.transcript.selecting_details(),
+              .welcome_selection = view.welcome && view.welcome->selected,
+              .palette_open = palette_open_,
+              .palette_mode = palette_mode_,
+          },
+      .catalog_search = catalog_search_available(),
+      .text_input = std::nullopt,
+  };
+  const auto& layers = context.layers;
+  if (editor && editor->mode == FormEditor::Mode::Text && layers.form_text_available()) {
     context.text_input.emplace(editor->text, editor->cursor, editor->input);
-  } else if (catalog_search_available() && catalog_filter_->search) {
+  } else if (context.catalog_search && catalog_filter_->search) {
     auto& search = *catalog_filter_->search;
     context.text_input.emplace(search.text, search.cursor, search.input);
-  } else if (palette_open_ && !modal) {
+  } else if (layers.palette_open && !layers.input_modal()) {
     context.text_input.emplace(palette_query_, palette_cursor_, palette_input_);
-  } else if (prompt && !searching) {
+  } else if (layers.prompt() && !layers.searching()) {
     context.text_input.emplace(draft_, cursor_, input_, true);
   }
   return context;
 }
 
-bool Tui::keybinding_available(const NamedValues::value_type& binding, const KeybindingContext& context) const {
+bool Tui::keybinding_available(const NamedValues::value_type& binding, const ViewContext& context) const {
   const auto& [sequence, command] = binding;
-  if (sequence == TURN_CANCEL_SEQUENCE && command == "cancel") {
-    return (context.local_allowed || active_session().permission()) && active_session().can_cancel();
+  const auto& layers = context.layers;
+  if (const auto* local = find_local_command(command)) {
+    using enum LocalCommandBinding;
+    switch (local->binding) {
+      case Local:
+        return layers.local_allowed();
+      case Always:
+        return true;
+      case BufferPicker:
+        return layers.local_allowed() || layers.buffer_picker_open;
+      case Prompt:
+        return layers.prompt() && !layers.history_searching;
+      case TurnCancel:
+        if (sequence == TURN_CANCEL_SEQUENCE) {
+          return (layers.local_allowed() || context.session->permission()) && context.session->can_cancel();
+        }
+        return layers.local_allowed();
+    }
   }
-  if (command == REDRAW_BINDING || command == "switch-session" || command == "sessions") return true;
-  if (command == "close-session" && buffer_picker_) return true;
+  if (command == REDRAW_BINDING) return true;
   if (command == CATALOG_SEARCH_BINDING) {
-    return catalog_search_available() || context.local_allowed || context.transcript_search;
+    return context.catalog_search || layers.local_allowed() || layers.transcript_search();
   }
   if (command == TRANSCRIPT_REVERSE_SEARCH_BINDING) {
-    return context.local_allowed || context.transcript_search;
+    return layers.local_allowed() || layers.transcript_search();
   }
   if (command == CATALOG_DELETE_BINDING) {
-    return !showing_buffer_picker() && catalog_search_available() && session_browser_->can_delete();
+    return !layers.buffer_picker_visible && context.catalog_search && session_browser_->can_delete();
   }
   if (is_text_binding(command)) return context.text_input.has_value();
-  if (command == HISTORY_SEARCH_BINDING) return context.prompt;
-  if (command == CYCLE_DETAILS_COMMAND) return context.local_allowed;
-  if (command == CYCLE_MODE_COMMAND || std::ranges::contains(CONTEXT_BINDINGS, command, &ContextBinding::action)) {
-    return context.prompt && !active_view().prompt_history.searching();
-  }
-  return command == ESCAPE_BINDING ? context.escape_allowed : context.local_allowed || command == "quit";
+  if (command == HISTORY_SEARCH_BINDING) return layers.prompt();
+  if (command == SELECT_MODEL_BINDING) return layers.prompt() && !layers.history_searching;
+  return command == ESCAPE_BINDING && layers.escape_allowed();
 }
 
 void Tui::clear_pending_key() {
@@ -522,7 +565,7 @@ void Tui::clear_pending_key() {
   prefix_hint_at_.store({});
 }
 
-bool Tui::handle_keybinding(Event& event, const KeybindingContext& context) {
+bool Tui::handle_keybinding(Event& event, const ViewContext& context) {
   if (event.is_mouse() || event.is_cursor_position() || event.is_cursor_shape()) return false;
   const auto stroke = keybinding_stroke(event);
   const auto first = std::move(pending_key_);
@@ -539,18 +582,18 @@ bool Tui::handle_keybinding(Event& event, const KeybindingContext& context) {
       event = Event::Escape;
       return false;
     }
-    const auto command = std::ranges::find(LOCAL_COMMANDS, binding->second, &CommandSuggestion::name);
+    const auto* command = find_local_command(binding->second);
     if (is_text_binding(binding->second)) {
       run_text_binding(binding->second, *context.text_input);
-    } else if ((binding->second == CATALOG_SEARCH_BINDING && catalog_search_available()) ||
+    } else if ((binding->second == CATALOG_SEARCH_BINDING && context.catalog_search) ||
                binding->second == CATALOG_DELETE_BINDING) {
       run_catalog_binding(binding->second);
-    } else if (command == LOCAL_COMMANDS.end()) {
+    } else if (!command) {
       run_prompt_binding(binding->second);
-    } else if (command->accepts_argument) {
+    } else if (command->accepts_argument()) {
       open_palette(binding->second + " ");
     } else {
-      run_local_command(command->name, {});
+      run_local_command(command->id, {});
     }
     return true;
   }
@@ -606,12 +649,12 @@ bool Tui::handle(Event event) {
   update();
   if (event == Event::Custom) return false;
   if (drawn->target().handle != active_session().target().handle) return true;
-  const auto* interaction = interaction_view();
-  const auto* next = interaction ? interaction->snapshot.get() : nullptr;
+  const auto before_replay = view_context();
+  const auto* next = before_replay.interaction ? before_replay.interaction->snapshot.get() : nullptr;
   if (drawn_interaction && (drawn_permission || drawn_question)) {
     if (!next || drawn_interaction->target() != next->target() ||
-        drawn_permission != (session_browser_ ? std::nullopt : next->permission_sequence()) ||
-        drawn_question != interaction->question_sequence()) {
+        drawn_permission != (before_replay.layers.sessions ? std::nullopt : next->permission_sequence()) ||
+        drawn_question != before_replay.interaction->question_sequence()) {
       return true;
     }
   }
@@ -620,20 +663,15 @@ bool Tui::handle(Event event) {
   const bool newline = event == Event::CtrlJ || shift_enter || input == "\x1b[106;5u";
   // Keep the original Return stroke for custom two-key sequences.
   if (event == Event::CtrlM || input == "\x1b[13u" || input == "\x1b[13;1u") event = Event::Return;
-  const auto* permission = session_browser_ ? nullptr : active_session().permission();
-  const auto* url = interaction ? interaction->url() : nullptr;
-  auto* editor = active_form_editor();
-  const bool auth_review = interaction && interaction->auth_review;
-  const bool closing = active_session().state() == State::ClosingSession;
-  const bool modal = closing || buffer_picker_ || close_confirmation_ || restart_confirmation_ || permission || url || editor || auth_review ||
-                     session_browser_ || active_view().config_browser || active_view().tool_browser ||
-                     active_view().link_browser || active_view().attachment_selection || help_view_;
-  if (!modal && !active_session().agent_stopped()) replay_mention_keys();
+  const bool replayed =
+      !before_replay.layers.input_modal() && !before_replay.layers.agent_stopped && replay_mention_keys();
+  const auto context = replayed ? view_context() : before_replay;
+  const auto& layers = context.layers;
   auto& transcript = active_view().transcript;
-  const auto context = keybinding_context(modal, editor, permission || url);
-  const bool prompt = context.prompt;
-  const bool searching = context.searching;
-  if (context.local_allowed) {
+  const auto target = layers.input_target();
+  const bool modal = layers.input_modal();
+  using enum ViewSurface;
+  if (layers.local_allowed()) {
     if (keybinding_stroke(event) == "M-w" && pending_key_.empty()) {
       if (const auto text = transcript.selected_text()) copy_transcript_text(*text);
       else binding_notice_ = "Select transcript text with the mouse first";
@@ -653,12 +691,12 @@ bool Tui::handle(Event event) {
   if (event == Event::PageDown || event == Event::CtrlV) scroll = page;
   if (event.is_mouse() && event.mouse().button == Mouse::WheelUp) scroll = -3;
   if (event.is_mouse() && event.mouse().button == Mouse::WheelDown) scroll = 3;
-  if (help_view_ && help_view_->debug) {
+  if (target == Debug) {
     handle_help(event, scroll);
     return true;
   }
-  if (handle_buffers(event)) return true;
-  if (context.transcript_search) {
+  if (target == BufferControls) return handle_buffers(event);
+  if (target == TranscriptSearch) {
     if (event == Event::Escape || event == Event::CtrlG || event == Event::CtrlC) {
       transcript.finish_search(false);
     } else if (event == Event::Return) {
@@ -674,71 +712,63 @@ bool Tui::handle(Event event) {
     }
     return true;
   }
-  if (!session_browser_ && !buffer_picker_) {
-    if (palette_open_ && palette_mode_ == PaletteMode::Recovery) {
-      handle_palette(event);
-      return true;
-    }
-    if (event == Event::AltX && (closing || permission || active_session().elicitation())) {
-      open_palette({}, PaletteMode::Recovery);
-      return true;
-    }
+  if (layers.recovery_palette()) {
+    handle_palette(event);
+    return true;
   }
-  if (active_session().agent_stopped() && !session_browser_ && !buffer_picker_ && !close_confirmation_) {
-    if (event == Event::AltX) {
-      open_palette();
-      return true;
-    }
-    if (palette_open_) {
-      handle_palette(event);
-      return true;
-    }
+  if (event == Event::AltX && layers.open_recovery()) {
+    open_palette({}, PaletteMode::Recovery);
+    return true;
   }
-  if (newline && !(shift_enter && session_browser_ && !url && !editor && !auth_review)) {
-    if (prompt && !searching) {
+  if (event == Event::AltX && layers.stopped_input()) {
+    open_palette();
+    return true;
+  }
+  if (target == Palette && layers.stopped_input()) {
+    handle_palette(event);
+    return true;
+  }
+  if (newline && !(shift_enter && layers.sessions && !layers.url && !layers.form && !layers.auth_review)) {
+    if (layers.prompt() && !layers.searching()) {
       if (active_view().welcome) active_view().welcome->selected.reset();
       insert_draft("\n");
     }
     return true;
   }
-  if (prompt && searching) {
-    handle_history_search(event);
-    return true;
-  }
-  if (url && !permission) {
-    handle_url(event, *url);
-    return true;
-  }
-  if (editor && !permission) {
-    handle_form(event, *editor);
-    return true;
-  }
-  if (auth_review && !permission) {
-    handle_auth_review(event);
-    return true;
-  }
-  if (session_browser_) {
-    handle_sessions(event);
-    return true;
-  }
-  if (closing && !permission) return true;
-  if (active_view().config_browser && !permission) {
-    handle_config(event);
-    return true;
-  }
-  if (active_view().link_browser && !permission) {
-    handle_links(event);
-    return true;
-  }
-  if (active_view().attachment_selection && !permission) {
-    handle_attachments(event);
-    return true;
-  }
-  if (!modal) {
-    if (palette_open_) {
+  switch (target) {
+    case HistorySearch:
+      handle_history_search(event);
+      return true;
+    case Url:
+      handle_url(event, *context.url);
+      return true;
+    case Form:
+      handle_form(event, *context.editor);
+      return true;
+    case AuthReview:
+      handle_auth_review(event);
+      return true;
+    case Sessions:
+      handle_sessions(event);
+      return true;
+    case Closing:
+      return true;
+    case Config:
+      handle_config(event);
+      return true;
+    case Links:
+      handle_links(event);
+      return true;
+    case Attachments:
+      handle_attachments(event);
+      return true;
+    case Palette:
       handle_palette(event);
       return true;
-    }
+    default:
+      break;
+  }
+  if (!modal) {
     if (event == Event::AltX) {
       open_palette();
       return true;
@@ -749,19 +779,20 @@ bool Tui::handle(Event event) {
         return transcript.select_text(mouse);
     }
   }
-  if (help_view_ && !active_session().permission()) {
+  if (target == Help) {
     handle_help(event, scroll);
     return true;
   }
   if (event == Event::CtrlG || event == Event::CtrlC) return true;
 
-  if (active_session().permission()) {
-    const bool v2_permission = active_session().protocol_version() == 2;
+  if (target == Permission) {
+    const auto& session = *context.session;
+    const bool v2_permission = session.protocol_version() == 2;
     if (v2_permission) {
       const auto [width, height] = Terminal::Size();
-      if (!rendered_permission_ || rendered_permission_->target != active_session().target() ||
-          rendered_permission_->sequence != active_session().permission_sequence() ||
-          rendered_permission_->width != width || rendered_permission_->height != height) {
+      if (!rendered_permission_ || rendered_permission_->target != session.target() ||
+          rendered_permission_->sequence != session.permission_sequence() || rendered_permission_->width != width ||
+          rendered_permission_->height != height) {
         return true;
       }
     }
@@ -786,7 +817,7 @@ bool Tui::handle(Event event) {
     }
     return true;
   }
-  if (active_view().tool_browser) {
+  if (target == Tools) {
     handle_tools(event, scroll);
     return true;
   }
@@ -800,7 +831,7 @@ bool Tui::handle(Event event) {
     active_view().transcript.follow();
     return true;
   }
-  if (active_view().transcript.selecting_details()) {
+  if (layers.selecting_details) {
     if (event == Event::ArrowUp || event == Event::CtrlP) active_view().transcript.move_details(-1);
     if (event == Event::ArrowDown || event == Event::CtrlN) active_view().transcript.move_details(1);
     if (event == Event::Return || event == Event::Character(' ')) active_view().transcript.toggle_selected_details();
@@ -808,7 +839,7 @@ bool Tui::handle(Event event) {
     return true;
   }
   if (event == Event::Character('?') && draft_.empty()) {
-    run_local_command("help", {});
+    run_local_command(LocalCommandId::Help, {});
     return true;
   }
   if (event == Event::Character('@') && active_session().can_submit() &&

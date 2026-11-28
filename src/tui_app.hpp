@@ -16,6 +16,7 @@
 
 #include "keybindings.hpp"
 #include "link_openers.hpp"
+#include "prompt_archive.hpp"
 #include "prompt_history.hpp"
 #include "prompt_snippet.hpp"
 #include "session_manager.hpp"
@@ -23,11 +24,17 @@
 #include "tui_commands.hpp"
 #include "tui_single_flight.hpp"
 #include "tui_transcript.hpp"
-#include "prompt_archive.hpp"
+#include "tui_view_context.hpp"
 #include "working_directory.hpp"
 #include "workspace_file_search.hpp"
 
 namespace mitten::tui {
+
+struct CommandSuggestion {
+  std::string_view name;
+  std::string_view description;
+  bool accepts_argument = false;
+};
 
 using acp_v1::ElicitationForm;
 using acp_v1::FormAction;
@@ -347,14 +354,13 @@ private:
   std::vector<CommandSuggestion> local_suggestions();
   void attach(std::string_view file);
   void retry_prompt(std::string_view argument);
-  void run_local_command(std::string_view command, std::string_view argument);
+  void run_local_command(LocalCommandId command, std::string_view argument);
   void open_snippet(const std::filesystem::path& path);
   PromptSnippetContext snippet_context() const;
-  enum class PaletteMode { Commands, FileMention, Recovery };
   void open_palette(std::string query = {}, PaletteMode mode = PaletteMode::Commands);
   void close_palette();
   void update_mention_matches(bool new_palette = false);
-  void replay_mention_keys();
+  bool replay_mention_keys();
   std::optional<std::string_view> snippet_prefix() const;
   void handle_palette(ftxui::Event event);
   static bool terminal_auth_available(const AgentCommand& command);
@@ -372,12 +378,14 @@ private:
     const ftxui::Component& component;
     bool multiline = false;
   };
-  struct KeybindingContext {
-    bool local_allowed;
-    bool escape_allowed;
-    bool prompt;
-    bool transcript_search;
-    bool searching;
+  struct ViewContext {
+    const SessionSnapshot* session;
+    InteractionView* interaction;
+    const acp_v1::PermissionRequest* permission;
+    const acp_v1::UrlElicitation* url;
+    FormEditor* editor;
+    ViewLayers layers;
+    bool catalog_search;
     std::optional<TextInput> text_input;
   };
 
@@ -388,9 +396,9 @@ private:
   bool handle(ftxui::Event event);
   bool handle_welcome(const ftxui::Event& event);
   bool showing_session_intro() const;
-  KeybindingContext keybinding_context(bool modal, FormEditor* editor, bool hide_form);
-  bool keybinding_available(const NamedValues::value_type& binding, const KeybindingContext& context) const;
-  bool handle_keybinding(ftxui::Event& event, const KeybindingContext& context);
+  ViewContext view_context();
+  bool keybinding_available(const NamedValues::value_type& binding, const ViewContext& context) const;
+  bool handle_keybinding(ftxui::Event& event, const ViewContext& context);
   void clear_pending_key();
   void run_prompt_binding(std::string_view action);
   void handle_history_search(const ftxui::Event& event);
@@ -409,7 +417,7 @@ private:
   void handle_attachments(const ftxui::Event& event);
   void handle_help(const ftxui::Event& event, int scroll);
 
-  FormEditor* active_form_editor();
+  FormEditor* form_editor(InteractionView* interaction);
   const ElicitationForm& active_form();
   void store_form_value(FormEditor& editor, const FormField& field, FormValue value);
   void handle_form_edit(const ftxui::Event& event, FormEditor& editor, const FormField& field);
@@ -418,11 +426,12 @@ private:
   void handle_url(const ftxui::Event& event, const acp_v1::UrlElicitation& request);
 
   ftxui::Element render();
+  ftxui::Element render_pane(int width, bool working, const ViewContext& context);
   ftxui::Element render_session_intro(int width) const;
-  ftxui::Element render_prefix_hints(int width, int height, const KeybindingContext& context) const;
+  ftxui::Element render_prefix_hints(int width, int height, const ViewContext& context) const;
   ftxui::Element render_prompt_header(int width, bool working, std::chrono::steady_clock::time_point now);
   ftxui::Element render_settings_line(int width) const;
-  ftxui::Element render_echo(int width, bool palette, std::chrono::steady_clock::time_point now);
+  ftxui::Element render_echo(int width, const ViewContext& context, std::chrono::steady_clock::time_point now);
   ftxui::Element render_echo_line(int width, std::string_view elapsed) const;
   struct Spinner {
     ftxui::Box box{.x_max = -1};
@@ -436,7 +445,7 @@ private:
   void poll_clipboard();
   enum class ExternalScreen { Restore, KeepVisible };
   void with_external_terminal(const ftxui::Closure& command, ExternalScreen mode = ExternalScreen::Restore);
-  std::string view_hint(bool palette);
+  std::string view_hint(const ViewContext& context);
   ftxui::Element render_permission(const acp_v1::PermissionRequest& request, int width);
   ftxui::Element render_sessions(int width) const;
   ftxui::Element render_config() const;

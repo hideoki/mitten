@@ -6,63 +6,171 @@
 
 namespace mitten::tui {
 
-struct CommandSuggestion {
+enum class LocalCommandId {
+  Help,
+  AgentCommands,
+  Attach,
+  Attachments,
+  Auth,
+  Background,
+  BuildInfo,
+  Cancel,
+  ClearPromptHistory,
+  CloseSession,
+  CollapseAllDetails,
+  CompactAllDetails,
+  CopyCode,
+  CopyReply,
+  CycleAllDetails,
+  CycleMode,
+  DebugInfo,
+  Detach,
+  DumpEventTrace,
+  EditPrompt,
+  ExpandAllDetails,
+  Links,
+  Logout,
+  NewSession,
+  NewSessionWithOptions,
+  NewSessionWithRoots,
+  Plan,
+  Quit,
+  ReopenSession,
+  ReopenSessionWithOptions,
+  ReopenSessionWithRoots,
+  RestartAgent,
+  RetryPrompt,
+  SessionSettings,
+  Sessions,
+  Snippet,
+  StartEventTrace,
+  Status,
+  StopEventTrace,
+  SwitchSession,
+  SwitchSessionWithOptions,
+  ToggleDetails,
+  Tools,
+  Count,
+};
+
+enum class LocalCommandArgument { None, Text, Snippet };
+enum class LocalCommandBinding { Local, Always, BufferPicker, Prompt, TurnCancel };
+enum class LocalCommandScope { Commands, Recovery };
+
+struct LocalCommand {
+  LocalCommandId id;
   std::string_view name;
   std::string_view description;
-  bool accepts_argument = false;
-};
+  LocalCommandArgument argument = LocalCommandArgument::None;
+  LocalCommandBinding binding = LocalCommandBinding::Local;
+  LocalCommandScope scope = LocalCommandScope::Commands;
 
-inline constexpr std::string_view SESSION_SETTINGS_COMMAND = "session-settings";
-inline constexpr std::string_view CYCLE_MODE_COMMAND = "cycle-mode";
-inline constexpr std::string_view CYCLE_DETAILS_COMMAND = "cycle-all-details";
+  constexpr bool accepts_argument() const { return argument != LocalCommandArgument::None; }
+};
 
 inline constexpr std::array LOCAL_COMMANDS{
-    CommandSuggestion{"help", "Show local commands and keybindings"},
-    CommandSuggestion{"agent-commands", "Browse agent slash commands"},
-    CommandSuggestion{"attach", "Attach a file to the next prompt", true},
-    CommandSuggestion{"attachments", "Inspect or remove individual queued attachments"},
-    CommandSuggestion{"auth", "List sign-in methods or authenticate with auth ID", true},
-    CommandSuggestion{"background", "Inspect and stop background work"},
-    CommandSuggestion{"build-info", "Show build information"},
-    CommandSuggestion{"cancel", "Cancel the current turn"},
-    CommandSuggestion{"clear-prompt-history", "Delete saved prompt history and clear in-memory recall"},
-    CommandSuggestion{"close-session", "Close the current session and keep its history"},
-    CommandSuggestion{"collapse-all-details", "Collapse transcript details in this buffer"},
-    CommandSuggestion{"compact-all-details", "Summarize transcript activity in this buffer"},
-    CommandSuggestion{"copy-code", "Copy the fenced code block nearest the visible reply"},
-    CommandSuggestion{"copy-reply", "Copy the current agent reply as Markdown"},
-    CommandSuggestion{CYCLE_DETAILS_COMMAND, "Cycle transcript detail levels in this buffer"},
-    CommandSuggestion{CYCLE_MODE_COMMAND, "Cycle the agent's session modes"},
-    CommandSuggestion{"debug-info", "Inspect an internal state snapshot"},
-    CommandSuggestion{"detach", "Clear explicit attachments from the next prompt"},
-    CommandSuggestion{"dump-event-trace", "Export the recent internal event trace to a file", true},
-    CommandSuggestion{"edit-prompt", "Edit the draft in an external editor"},
-    CommandSuggestion{"expand-all-details", "Expand transcript details in this buffer"},
-    CommandSuggestion{"links", "Open links in the conversation"},
-    CommandSuggestion{"logout", "Sign out of the agent"},
-    CommandSuggestion{"new-session", "Start a conversation in an optional directory", true},
-    CommandSuggestion{"new-session-with-options", "Review options before starting a session", true},
-    CommandSuggestion{"new-session-with-roots", "Review options before starting a session", true},
-    CommandSuggestion{"plan", "Show the agent's execution plan"},
-    CommandSuggestion{"quit", "Exit mitten and stop the agent"},
-    CommandSuggestion{"reopen-session", "Reconnect a disconnected buffer"},
-    CommandSuggestion{"reopen-session-with-options", "Review options before reconnecting a disconnected buffer"},
-    CommandSuggestion{"reopen-session-with-roots", "Review options before reconnecting a disconnected buffer"},
-    CommandSuggestion{"restart-agent", "Restart the agent and reopen the session", true},
-    CommandSuggestion{"retry-prompt", "Review or retry an unanswered prompt by number", true},
-    CommandSuggestion{SESSION_SETTINGS_COMMAND, "Change settings for the current agent session"},
-    CommandSuggestion{"sessions", "Browse saved sessions"},
-    CommandSuggestion{"snippet", "Insert a saved prompt snippet", true},
-    CommandSuggestion{"start-event-trace", "Record recent internal events in memory"},
-    CommandSuggestion{"status", "Show connection and session details"},
-    CommandSuggestion{"stop-event-trace", "Stop recording internal events"},
-    CommandSuggestion{"switch-session", "Switch buffers or open a saved session"},
-    CommandSuggestion{"switch-session-with-options", "Select a saved session and review its options"},
-    CommandSuggestion{"toggle-details", "Select a conversation heading to expand or collapse"},
-    CommandSuggestion{"tools", "Inspect tool calls, output and diffs"},
+    LocalCommand{LocalCommandId::Help, "help", "Show local commands and keybindings"},
+    LocalCommand{LocalCommandId::AgentCommands, "agent-commands", "Browse agent slash commands"},
+    LocalCommand{LocalCommandId::Attach, "attach", "Attach a file to the next prompt", LocalCommandArgument::Text},
+    LocalCommand{LocalCommandId::Attachments, "attachments", "Inspect or remove individual queued attachments"},
+    LocalCommand{LocalCommandId::Auth, "auth", "List sign-in methods or authenticate with auth ID",
+                 LocalCommandArgument::Text},
+    LocalCommand{LocalCommandId::Background, "background", "Inspect and stop background work"},
+    LocalCommand{LocalCommandId::BuildInfo, "build-info", "Show build information"},
+    LocalCommand{LocalCommandId::Cancel, "cancel", "Cancel the current turn", LocalCommandArgument::None,
+                 LocalCommandBinding::TurnCancel},
+    LocalCommand{LocalCommandId::ClearPromptHistory, "clear-prompt-history",
+                 "Delete saved prompt history and clear in-memory recall"},
+    LocalCommand{LocalCommandId::CloseSession, "close-session", "Close the current session and keep its history",
+                 LocalCommandArgument::None, LocalCommandBinding::BufferPicker},
+    LocalCommand{LocalCommandId::CollapseAllDetails, "collapse-all-details",
+                 "Collapse transcript details in this buffer"},
+    LocalCommand{LocalCommandId::CompactAllDetails, "compact-all-details",
+                 "Summarize transcript activity in this buffer"},
+    LocalCommand{LocalCommandId::CopyCode, "copy-code", "Copy the fenced code block nearest the visible reply"},
+    LocalCommand{LocalCommandId::CopyReply, "copy-reply", "Copy the current agent reply as Markdown"},
+    LocalCommand{LocalCommandId::CycleAllDetails, "cycle-all-details", "Cycle transcript detail levels in this buffer"},
+    LocalCommand{LocalCommandId::CycleMode, "cycle-mode", "Cycle the agent's session modes", LocalCommandArgument::None,
+                 LocalCommandBinding::Prompt},
+    LocalCommand{LocalCommandId::DebugInfo, "debug-info", "Inspect an internal state snapshot",
+                 LocalCommandArgument::None, LocalCommandBinding::Local, LocalCommandScope::Recovery},
+    LocalCommand{LocalCommandId::Detach, "detach", "Clear explicit attachments from the next prompt"},
+    LocalCommand{LocalCommandId::DumpEventTrace, "dump-event-trace", "Export the recent internal event trace to a file",
+                 LocalCommandArgument::Text, LocalCommandBinding::Local, LocalCommandScope::Recovery},
+    LocalCommand{LocalCommandId::EditPrompt, "edit-prompt", "Edit the draft in an external editor"},
+    LocalCommand{LocalCommandId::ExpandAllDetails, "expand-all-details", "Expand transcript details in this buffer"},
+    LocalCommand{LocalCommandId::Links, "links", "Open links in the conversation"},
+    LocalCommand{LocalCommandId::Logout, "logout", "Sign out of the agent"},
+    LocalCommand{LocalCommandId::NewSession, "new-session", "Start a conversation in an optional directory",
+                 LocalCommandArgument::Text},
+    LocalCommand{LocalCommandId::NewSessionWithOptions, "new-session-with-options",
+                 "Review options before starting a session", LocalCommandArgument::Text},
+    LocalCommand{LocalCommandId::NewSessionWithRoots, "new-session-with-roots",
+                 "Review options before starting a session", LocalCommandArgument::Text},
+    LocalCommand{LocalCommandId::Plan, "plan", "Show the agent's execution plan"},
+    LocalCommand{LocalCommandId::Quit, "quit", "Exit mitten and stop the agent", LocalCommandArgument::None,
+                 LocalCommandBinding::Always},
+    LocalCommand{LocalCommandId::ReopenSession, "reopen-session", "Reconnect a disconnected buffer"},
+    LocalCommand{LocalCommandId::ReopenSessionWithOptions, "reopen-session-with-options",
+                 "Review options before reconnecting a disconnected buffer"},
+    LocalCommand{LocalCommandId::ReopenSessionWithRoots, "reopen-session-with-roots",
+                 "Review options before reconnecting a disconnected buffer"},
+    LocalCommand{LocalCommandId::RestartAgent, "restart-agent", "Restart the agent and reopen the session",
+                 LocalCommandArgument::Text, LocalCommandBinding::Local, LocalCommandScope::Recovery},
+    LocalCommand{LocalCommandId::RetryPrompt, "retry-prompt", "Review or retry an unanswered prompt by number",
+                 LocalCommandArgument::Text},
+    LocalCommand{LocalCommandId::SessionSettings, "session-settings", "Change settings for the current agent session"},
+    LocalCommand{LocalCommandId::Sessions, "sessions", "Browse saved sessions", LocalCommandArgument::None,
+                 LocalCommandBinding::Always},
+    LocalCommand{LocalCommandId::Snippet, "snippet", "Insert a saved prompt snippet", LocalCommandArgument::Snippet},
+    LocalCommand{LocalCommandId::StartEventTrace, "start-event-trace", "Record recent internal events in memory"},
+    LocalCommand{LocalCommandId::Status, "status", "Show connection and session details"},
+    LocalCommand{LocalCommandId::StopEventTrace, "stop-event-trace", "Stop recording internal events"},
+    LocalCommand{LocalCommandId::SwitchSession, "switch-session", "Switch buffers or open a saved session",
+                 LocalCommandArgument::None, LocalCommandBinding::Always},
+    LocalCommand{LocalCommandId::SwitchSessionWithOptions, "switch-session-with-options",
+                 "Select a saved session and review its options"},
+    LocalCommand{LocalCommandId::ToggleDetails, "toggle-details",
+                 "Select a conversation heading to expand or collapse"},
+    LocalCommand{LocalCommandId::Tools, "tools", "Inspect tool calls, output and diffs"},
 };
 
-static_assert(LOCAL_COMMANDS.front().name == "help");
-static_assert(std::ranges::is_sorted(LOCAL_COMMANDS.begin() + 1, LOCAL_COMMANDS.end(), {}, &CommandSuggestion::name));
+static_assert([] {
+  if (LOCAL_COMMANDS.size() != static_cast<std::size_t>(LocalCommandId::Count) ||
+      LOCAL_COMMANDS.front().id != LocalCommandId::Help)
+    return false;
+  for (std::size_t i = 0; i < LOCAL_COMMANDS.size(); ++i) {
+    const auto& command = LOCAL_COMMANDS[i];
+    if (static_cast<std::size_t>(command.id) != i || command.name.empty() || command.description.empty()) return false;
+    if (i > 0 && command.name == LOCAL_COMMANDS.front().name) return false;
+    if (i > 1 && command.name <= LOCAL_COMMANDS[i - 1].name) return false;
+  }
+  return true;
+}());
+
+constexpr const LocalCommand& local_command(LocalCommandId id) { return LOCAL_COMMANDS[static_cast<std::size_t>(id)]; }
+
+constexpr const LocalCommand* find_local_command(std::string_view name) {
+  const auto found = std::ranges::find(LOCAL_COMMANDS, name, &LocalCommand::name);
+  return found == LOCAL_COMMANDS.end() ? nullptr : &*found;
+}
+
+struct LocalCommandQuery {
+  explicit constexpr LocalCommandQuery(std::string_view query)
+      : separator(query.find_first_of(" \t")),
+        name(query.substr(0, separator)),
+        argument(query.substr(std::min(query.find_first_not_of(" \t", separator), query.size()))) {}
+
+  constexpr bool matches(const LocalCommand& command, LocalCommandScope scope) const {
+    if (scope == LocalCommandScope::Recovery && command.scope != LocalCommandScope::Recovery) return false;
+    return separator == std::string_view::npos
+               ? command.name.starts_with(name)
+               : command.name == name && (argument.empty() || command.accepts_argument());
+  }
+
+  std::size_t separator;
+  std::string_view name;
+  std::string_view argument;
+};
 
 }  // namespace mitten::tui

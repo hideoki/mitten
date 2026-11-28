@@ -212,11 +212,11 @@ TEST_F(AgentConfig, UsesDefaultKeybindingsWithoutAFile) {
   EXPECT_EQ(bindings->at("C-x C-e"), "edit-prompt");
   EXPECT_EQ(bindings->at("C-x C-c"), "quit");
   EXPECT_EQ(bindings->at("C-c C-c"), "cancel");
-  EXPECT_EQ(bindings->at("C-c c"), tui::SESSION_SETTINGS_COMMAND);
-  EXPECT_EQ(bindings->at("C-c m"), tui::CYCLE_MODE_COMMAND);
+  EXPECT_EQ(bindings->at("C-c c"), "session-settings");
+  EXPECT_EQ(bindings->at("C-c m"), "cycle-mode");
   EXPECT_EQ(bindings->at("C-c p"), tui::SELECT_MODEL_BINDING);
   EXPECT_EQ(bindings->at("C-r"), tui::HISTORY_SEARCH_BINDING);
-  EXPECT_EQ(bindings->at("Shift-Tab"), tui::CYCLE_DETAILS_COMMAND);
+  EXPECT_EQ(bindings->at("Shift-Tab"), "cycle-all-details");
   EXPECT_EQ(bindings->at("M-p"), tui::SELECT_MODEL_BINDING);
 }
 
@@ -302,8 +302,8 @@ bindings:
   ASSERT_TRUE(bindings) << bindings.error();
   EXPECT_FALSE(bindings->contains("Shift-Tab"));
   EXPECT_FALSE(bindings->contains("M-p"));
-  EXPECT_EQ(bindings->at("C-x c"), tui::SESSION_SETTINGS_COMMAND);
-  EXPECT_EQ(bindings->at("F2 Shift-Tab"), tui::CYCLE_MODE_COMMAND);
+  EXPECT_EQ(bindings->at("C-x c"), "session-settings");
+  EXPECT_EQ(bindings->at("F2 Shift-Tab"), "cycle-mode");
   EXPECT_EQ(bindings->at("M-p p"), tui::SELECT_MODEL_BINDING);
 }
 

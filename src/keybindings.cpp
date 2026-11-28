@@ -17,6 +17,11 @@ struct KeybindingFile {
 
 namespace {
 
+static_assert(!find_local_command(ESCAPE_BINDING));
+static_assert(std::ranges::none_of(CONTEXT_BINDINGS, [](const auto& binding) {
+  return find_local_command(binding.action) != nullptr;
+}));
+
 bool valid_stroke(std::string_view stroke, bool allow_printable) {
   if (stroke.empty()) return false;
   if (stroke == "Shift-Tab") return true;
@@ -42,30 +47,35 @@ bool valid_sequence(std::string_view sequence) {
 }
 
 NamedValues local_keybindings() {
+  using enum LocalCommandId;
   return {{"C-g", std::string(ESCAPE_BINDING)},
-          {"C-x b", "switch-session"},
-          {"C-x C-f", "sessions"},
-          {"C-x C-b", "sessions"},
-          {"C-x k", "close-session"},
-          {"C-x l", "links"},
-          {"C-x t", "toggle-details"},
-          {"C-x C-e", "edit-prompt"},
-          {"C-x C-c", "quit"},
-          {"C-c c", std::string(SESSION_SETTINGS_COMMAND)},
-          {"C-c m", std::string(CYCLE_MODE_COMMAND)},
+          {"C-x b", std::string(local_command(SwitchSession).name)},
+          {"C-x C-f", std::string(local_command(Sessions).name)},
+          {"C-x C-b", std::string(local_command(Sessions).name)},
+          {"C-x k", std::string(local_command(CloseSession).name)},
+          {"C-x l", std::string(local_command(Links).name)},
+          {"C-x t", std::string(local_command(ToggleDetails).name)},
+          {"C-x C-e", std::string(local_command(EditPrompt).name)},
+          {"C-x C-c", std::string(local_command(Quit).name)},
+          {"C-c c", std::string(local_command(SessionSettings).name)},
+          {"C-c m", std::string(local_command(CycleMode).name)},
           {"C-c p", std::string(SELECT_MODEL_BINDING)},
-          {std::string(TURN_CANCEL_SEQUENCE), "cancel"}};
+          {std::string(TURN_CANCEL_SEQUENCE), std::string(local_command(Cancel).name)}};
 }
 
 void add_context_defaults(NamedValues& bindings, const NamedValues& overrides) {
-  for (const auto& [key, action, description] : CONTEXT_BINDINGS) {
-    if (overrides.contains(key)) continue;
+  const auto add = [&](std::string_view key, std::string_view action) {
+    if (overrides.contains(key)) return;
     const auto prefix = std::string(key) + ' ';
     const auto first_chord = bindings.lower_bound(prefix);
     if (first_chord == bindings.end() || !first_chord->first.starts_with(prefix)) {
       bindings.emplace(key, action);
     }
+  };
+  for (const auto& binding : CONTEXT_BINDINGS) {
+    add(binding.key, binding.action);
   }
+  add("Shift-Tab", local_command(LocalCommandId::CycleAllDetails).name);
 }
 
 }  // namespace
@@ -92,12 +102,13 @@ std::expected<NamedValues, std::string> load_keybindings(const std::filesystem::
   }
   auto bindings = local_keybindings();
   for (const auto& [sequence, configured_command] : file.bindings) {
-    const std::string_view command = configured_command == "config" ? SESSION_SETTINGS_COMMAND : configured_command;
+    const std::string_view command =
+        configured_command == "config" ? local_command(LocalCommandId::SessionSettings).name : configured_command;
     const bool valid = sequence == "C-g" ? command.empty() || command == ESCAPE_BINDING : valid_sequence(sequence);
     if (!valid) return std::unexpected("Invalid key sequence in keybindings.yml: " + sequence);
     if (command.empty()) {
       bindings.erase(sequence);
-    } else if (command == ESCAPE_BINDING || std::ranges::contains(LOCAL_COMMANDS, command, &CommandSuggestion::name) ||
+    } else if (command == ESCAPE_BINDING || find_local_command(command) ||
                std::ranges::contains(CONTEXT_BINDINGS, command, &ContextBinding::action)) {
       bindings.insert_or_assign(sequence, std::string(command));
     } else {
