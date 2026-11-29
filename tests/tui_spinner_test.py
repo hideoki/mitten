@@ -232,7 +232,9 @@ def check_session_timing(fd, terminal, directory, prompt_style, cancelled_status
     running_seconds = int(re.search(r"(\d+)s$", rows[-1])[1])
     assert running_seconds >= 2, rows[-1]
 
-    os.write(fd, b"\t\r")
+    os.write(fd, b"\t")
+    check_frame(terminal, b"\x1b[7m  Allow once", cursor=False)
+    os.write(fd, b"\r")
     rows = check_prompt_frame(terminal, b"Ready", prompt_style)
     assert int(re.search(r"(\d+)s$", rows[-1])[1]) >= running_seconds, rows[-1]
     os.write(fd, b"fail\r")
