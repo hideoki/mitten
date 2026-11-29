@@ -24,6 +24,8 @@ enum class StyleRole : std::uint8_t {
   DiffAdded,
   DiffRemoved,
   PromptMarker,
+  PromptDirectory,
+  PromptBranch,
   PromptActivity,
   Spinner,
   ReadyBuffer,
@@ -36,6 +38,8 @@ enum class StyleRole : std::uint8_t {
   SettingsSpeed,
   SettingsReview,
   EchoStatus,
+  HintDescription,
+  HelpCommand,
 };
 
 ftxui::Decorator style(StyleRole role, bool emphasized = false);

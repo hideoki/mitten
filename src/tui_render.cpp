@@ -231,7 +231,9 @@ Element Tui::render_prefix_hints(int width, int height, const ViewContext& conte
       auto label = fit_head(std::string(key), cell_width);
       const auto remaining = cell_width - string_width(label);
       auto name = remaining > 2 ? "  " + fit_head(std::string(action), remaining - 2) : std::string{};
-      row.push_back(hbox({text(std::move(label)) | bold, text(std::move(name))}) | size(WIDTH, EQUAL, cell_width));
+      row.push_back(
+          hbox({text(std::move(label)) | bold, text(std::move(name)) | style(StyleRole::HintDescription)}) |
+          size(WIDTH, EQUAL, cell_width));
     }
     rows.push_back(hbox(std::move(row)));
   }
@@ -331,9 +333,12 @@ Element Tui::render() {
     } else if (palette) {
       std::vector<Row> rows;
       for (const auto& match : matches) {
-        auto label = std::string(match.name);
-        if (!match.description.empty()) label += "  " + std::string(match.description);
-        rows.push_back({display_text(label, false), StyleRole::Secondary});
+        const auto name = display_text(match.name, false);
+        auto line = name;
+        if (!match.description.empty()) line += "  " + display_text(match.description, false);
+        Row row{.text = std::move(line), .role = StyleRole::HintDescription};
+        if (!name.empty()) row.spans.push_back({0, name.size(), StyleRole::HelpCommand});
+        rows.push_back(std::move(row));
       }
       if (rows.empty()) {
         if (snippet_prefix()) {
@@ -388,6 +393,7 @@ Element Tui::render() {
 }
 
 std::string Tui::view_hint(const ViewContext& context) {
+  echo_hint_keyed_ = false;
   using enum ViewSurface;
   const auto& layers = context.layers;
   const auto& session = *context.session;
@@ -416,16 +422,24 @@ std::string Tui::view_hint(const ViewContext& context) {
   if (pane == BufferControls || pane == Sessions) {
     const auto* browser = session_browser_ ? &*session_browser_ : nullptr;
     if (!picker) {
-      if (browser->confirm_delete) return "y remove · n/Esc keep";
+      if (browser->confirm_delete) {
+        echo_hint_keyed_ = true;
+        return "y remove · n/Esc keep";
+      }
       if (browser->deleting) return "Removing session…";
       if (browser->snapshot() && browser->snapshot()->catalog_only()) {
         const auto state = browser->snapshot()->state();
-        if (state == State::Authenticating) return "Esc close";
+        if (state == State::Authenticating) {
+          echo_hint_keyed_ = true;
+          return "Esc close";
+        }
         if (state == State::AuthenticationRequired) {
+          echo_hint_keyed_ = true;
           return catalog_auth_methods().empty() ? "Esc close" : "↑/↓ select · Enter sign in · Esc close";
         }
       }
     }
+    echo_hint_keyed_ = true;
     const auto shortcut = [&](std::string_view action) -> std::string {
       const auto binding = std::ranges::find_if(keybindings_, [action](const auto& binding) {
         return binding.second == action;
@@ -541,6 +555,7 @@ std::string Tui::view_hint(const ViewContext& context) {
   }
   if (active_view().welcome && !active_view().welcome->sessions.empty() && session.awaiting_first_prompt() &&
       session.state() == State::Ready && draft_.empty() && active_view().attachments.empty()) {
+    echo_hint_keyed_ = true;
     return "↑/↓ select session · Enter reopen · Esc back to prompt";
   }
 

@@ -38,16 +38,24 @@ constexpr std::array KEY_HELP{
 void help_row(std::vector<Row>& rows, std::string label, std::string_view description, int width, int indent,
               bool summarize = false) {
   const int label_width = string_width(label);
+  std::size_t command_bytes = 0;
   if (label_width >= indent || width - indent < 12) {
     rows.push_back({fit_head(std::move(label), width), StyleRole::Plain, true});
     label.clear();
     indent = std::min(2, width - 1);
+  } else {
+    command_bytes = label.size();
   }
   label.append(indent - string_width(label), ' ');
+  const auto first_row = rows.size();
   if (summarize) {
-    rows.push_back({label + fit_head(display_text(description, false), width - indent)});
+    rows.push_back({label + fit_head(display_text(description, false), width - indent), StyleRole::HintDescription});
   } else {
-    wrap(rows, description, width, StyleRole::Plain, label);
+    wrap(rows, description, width, StyleRole::HintDescription, label);
+  }
+  if (command_bytes > 0 && first_row < rows.size()) {
+    const auto span_length = std::min(command_bytes, rows[first_row].text.size());
+    if (span_length > 0) rows[first_row].spans.push_back({0, span_length, StyleRole::HelpCommand});
   }
 }
 
