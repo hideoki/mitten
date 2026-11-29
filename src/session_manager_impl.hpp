@@ -176,6 +176,7 @@ private:
   Clock::time_point next_deadline() const;
   Clock::time_point next_cancellation(const Connection& connection) const;
   void expire_deadlines();
+  bool disconnect_after_reply_failure(Connection& connection);
   void apply_batch(Connection& connection, StdioTransport::Batch& batch);
   void route(Connection& connection, std::string_view line);
   void route_response(Connection& connection, const acp_v1::AgentConnection::PendingRpc& request,

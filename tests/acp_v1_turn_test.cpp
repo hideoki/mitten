@@ -112,7 +112,7 @@ TEST_F(AcpV1, IgnoresAStalePromptResponseWhileTheNextTurnIsPending) {
   EXPECT_TRUE(answer->result.str.contains(R"("outcome":"cancelled")"));
 }
 
-TEST_F(AcpV1, StaysDisconnectedWhenCancellingAFormOnPromptCompletionFails) {
+TEST_F(AcpV1, FailedFormCancellationPreservesInteractionsUntilDisconnect) {
   ready();
   ASSERT_TRUE(client.submit("Prompt"));
   permission("42");
@@ -125,16 +125,63 @@ TEST_F(AcpV1, StaysDisconnectedWhenCancellingAFormOnPromptCompletionFails) {
   accepting_sends = false;
 
   reply(R"({"stopReason":"end_turn"})");
+  ASSERT_TRUE(connection.reply_failure());
+  EXPECT_EQ(client.state(), State::Running);
+  EXPECT_NE(client.form(), nullptr);
+  EXPECT_NE(client.permission(), nullptr);
+  client.disconnected(std::string(*connection.reply_failure()));
   EXPECT_EQ(client.state(), State::Failed);
   EXPECT_EQ(client.form(), nullptr);
   EXPECT_EQ(client.permission(), nullptr);
   const auto events = client.take_events();
   ASSERT_EQ(events.size(), 1);
-  EXPECT_EQ(std::get<Message>(events.front()).text, "Could not send a JSON-RPC message to the agent");
+  EXPECT_EQ(std::get<Message>(events.front()).text, "The agent transport is closed.");
+  EXPECT_TRUE(client.unanswered_prompts().empty());
 
   reply(R"({"stopReason":"end_turn"})");
   EXPECT_EQ(client.state(), State::Failed);
   EXPECT_TRUE(client.take_events().empty());
+}
+
+TEST_F(AcpV1, RejectedTurnCancelPreservesTheRunningTurnAndPermission) {
+  ready();
+  ASSERT_TRUE(client.submit("Prompt"));
+  const auto prompt = rpc::parse(sent.back());
+  ASSERT_TRUE(prompt && prompt->id);
+  permission("42");
+
+  accepting_sends = false;
+  const auto result = client.cancel();
+  ASSERT_FALSE(result);
+  EXPECT_TRUE(result.error().contains("transport is closed"));
+  EXPECT_FALSE(connection.reply_failure());
+  EXPECT_EQ(client.state(), State::Running);
+  ASSERT_TRUE(client.permission());
+  EXPECT_TRUE(connection.pending(*prompt->id));
+
+  accepting_sends = true;
+  reply_to(*prompt->id, R"({"stopReason":"end_turn"})");
+  EXPECT_EQ(client.state(), State::Ready);
+  EXPECT_FALSE(client.permission());
+}
+
+TEST_F(AcpV1, RejectsAnOversizedReplyWithoutClearingTheForm) {
+  ready();
+  client.receive(R"({"jsonrpc":"2.0","id":"form","method":"elicitation/create","params":)"
+                 R"({"mode":"form","message":"Respond","sessionId":"session","requestedSchema":)"
+                 R"({"type":"object","properties":{"text":{"type":"string"}}}}})");
+  ASSERT_TRUE(client.elicitation());
+  const auto sequence = client.elicitation()->sequence;
+  const auto sent_count = sent.size();
+  const auto rejected = client.answer_elicitation(
+      sequence, acp_v1::FormAction::Accept, acp_v1::FormValues{{"text", std::string(StdioTransport::MAX_FRAME_BYTES, 'x')}});
+
+  ASSERT_FALSE(rejected);
+  EXPECT_TRUE(rejected.error().contains("8 MiB transport limit"));
+  EXPECT_TRUE(connection.reply_failure());
+  ASSERT_TRUE(client.elicitation());
+  EXPECT_EQ(client.elicitation()->sequence, sequence);
+  EXPECT_EQ(sent.size(), sent_count);
 }
 
 TEST_F(AcpV1, StreamsTextAndMergesToolUpdates) {

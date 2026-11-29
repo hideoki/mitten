@@ -253,6 +253,10 @@ void SessionManager::Impl::drain(ConnectionGeneration generation, std::size_t li
 void SessionManager::Impl::apply_batch(Connection& connection, StdioTransport::Batch& batch) {
   for (const auto& message : batch.messages) {
     route(connection, message);
+    if (disconnect_after_reply_failure(connection)) {
+      publish_changed();
+      return;
+    }
     if (connection.protocol.needs_v1_fallback() && connection.active) {
       event_trace_.record(Trace::ConnectionEnded, 0, connection.generation);
       connection.protocol.stop_transport();
@@ -298,6 +302,14 @@ void SessionManager::Impl::apply_batch(Connection& connection, StdioTransport::B
   publish_changed();
 }
 
+bool SessionManager::Impl::disconnect_after_reply_failure(Connection& connection) {
+  const auto failure = connection.protocol.reply_failure();
+  if (!failure) return false;
+  disconnect(connection, "Could not deliver a JSON-RPC reply. " + std::string(*failure),
+             DebugSnapshot::Failure::Transport);
+  return true;
+}
+
 void SessionManager::Impl::disconnect(Connection& connection, std::string reason, DebugSnapshot::Failure failure) {
   if (connection.active)
     event_trace_.record(Trace::ConnectionEnded, 0, connection.generation, static_cast<std::uint64_t>(failure));
@@ -323,6 +335,7 @@ void SessionManager::Impl::disconnect(Connection& connection, std::string reason
     buffer.remote_id.clear();
     changed_.insert(handle);
   }
+  connection.protocol.clear_pending();
 }
 
 void SessionManager::Impl::route(Connection& connection, std::string_view line) {
@@ -372,9 +385,11 @@ void SessionManager::Impl::route_response(Connection& connection, const acp_v1::
     const auto result = rpc::read<acp_v1::wire::SessionId>(message.result.str);
     if (result && find_remote(connection, result->session_id)) {
       session.reject_open("The agent returned an already attached session ID.");
+      if (connection.protocol.reply_failure()) return;
     }
   }
   session.apply(message);
+  if (connection.protocol.reply_failure()) return;
   if (buffer.close_requested && request.method == "session/close") {
     buffer.close_requested = false;
     if (session.state() == State::Closed) {
@@ -461,9 +476,7 @@ void SessionManager::Impl::route_request(Connection& connection, const rpc::Inco
     const auto error = detached && recognized ? rpc::Error{-32800, "The session is detached"}
                        : recognized           ? rpc::Error{-32602, "Invalid session or request scope"}
                                               : rpc::Error{-32601, "Method not supported"};
-    if (!connection.protocol.send(rpc::ErrorResponse{.id = id, .error = error})) {
-      disconnect(connection, "Could not send a JSON-RPC message to the agent", DebugSnapshot::Failure::Transport);
-    }
+    connection.protocol.send_reply(rpc::ErrorResponse{.id = id, .error = error});
     return;
   }
   if (message.method)
@@ -518,6 +531,11 @@ void SessionManager::Impl::command_applied(SessionHandle handle) {
   if (found == buffers_.end()) return;
   auto& buffer = found->second;
   auto& connection = *buffer.connection;
+  if (disconnect_after_reply_failure(connection)) {
+    retire_connection(connection);
+    publish_changed();
+    return;
+  }
   if (!connection.opening && buffer.session.opening()) connection.opening = handle;
   update_routes(buffer);
   publish(buffer);
@@ -547,8 +565,7 @@ std::expected<void, std::string> SessionManager::Impl::cancel_turn(SessionTarget
   return execute(target, [this](Buffer& buffer) -> std::expected<void, std::string> {
     if (buffer.session.can_cancel())
       event_trace_.record(Trace::TurnCancelRequested, buffer.target.handle, buffer.target.generation);
-    buffer.session.cancel();
-    return {};
+    return buffer.session.cancel();
   });
 }
 
@@ -767,6 +784,7 @@ void SessionManager::Impl::expire_deadlines() {
         route_response(*connection, request,
                        rpc::Incoming{.jsonrpc = "2.0", .id = id, .method = {}, .params = {}, .result = {},
                                      .error = rpc::Error{.code = -32001, .message = std::move(reason)}});
+        if (disconnect_after_reply_failure(*connection)) retire_connection(*connection);
       } else {
         // The remote state is uncertain after a control request times out.
         disconnect(*connection, reason + " Use M-x restart-agent to recover.", DebugSnapshot::Failure::Timeout);

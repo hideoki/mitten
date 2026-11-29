@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <expected>
 #include <functional>
 #include <limits>
 #include <mutex>
@@ -33,12 +34,13 @@ public:
   };
 
   using QueueStats = TransportQueueStats;
+  enum class SendError { Closed, QueueFull, FrameTooLarge };
 
   StdioTransport(AgentCommand command, std::function<void()> wake_ui, std::string protocol_log_path = {},
                  std::uint64_t generation = 0);
   ~StdioTransport();
 
-  bool send(std::string message);
+  std::expected<void, SendError> send(std::string message);
   Batch drain(std::size_t limit = std::numeric_limits<std::size_t>::max());
   std::optional<QueueStats> try_queue_stats();
   void stop();

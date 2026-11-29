@@ -49,15 +49,28 @@ public:
   StdioTransport::Batch stop_transport();
 
   template <class T>
-  bool send(const T& message) {
-    return send_checked(message).has_value();
+  std::expected<void, std::string_view> send(const T& message) {
+    if (reply_failure_) return std::unexpected(*reply_failure_);
+    auto encoded = glz::write_json(message);
+    if (!encoded) return std::unexpected("Could not encode the JSON message.");
+    return send_encoded(std::move(*encoded));
   }
+
+  template <class T>
+  bool send_reply(const T& message) {
+    // A rejected reply cannot leave the agent waiting on a live generation.
+    const auto sent = send(message);
+    if (!sent) reply_failure_ = sent.error();
+    return sent.has_value();
+  }
+
+  std::optional<std::string_view> reply_failure() const { return reply_failure_; }
 
   template <class Params>
   std::expected<rpc::Id, std::string_view> request_checked(std::string_view method, const Params& params,
                                                           SessionHandle owner) {
     const auto id = ++next_id_;
-    auto sent = send_checked(rpc::Request<Params>{.id = id, .method = method, .params = params});
+    const auto sent = send(rpc::Request<Params>{.id = id, .method = method, .params = params});
     if (trace_) {
       trace_->record(sent ? EventTrace::Kind::RpcSent : EventTrace::Kind::RpcSendFailed, owner, generation_, id, method);
     }
@@ -100,7 +113,8 @@ public:
   Decoded decode(std::string_view line);
 
   const PendingRpc* pending(const rpc::Id& id) const;
-  void clear_pending(SessionHandle owner, const std::optional<rpc::Id>& keep_request = {});
+  void clear_pending(SessionHandle owner);
+  void clear_pending() { pending_.clear(); }
   void forget_request(const rpc::Id& id) { pending_.erase(id); }
   std::optional<rpc::Id> initialize(bool terminal_auth, SessionHandle owner);
   std::expected<void, std::string> negotiate(const rpc::Incoming& response);
@@ -114,18 +128,7 @@ public:
   const std::string& agent_name() const { return agent_name_; }
 
 private:
-  template <class T>
-  std::expected<void, std::string_view> send_checked(const T& message) {
-    auto encoded = glz::write_json(message);
-    if (!encoded) return std::unexpected("Could not encode the JSON message.");
-    if (encoded->size() > StdioTransport::MAX_FRAME_BYTES) {
-      return std::unexpected("The encoded JSON message exceeds the 8 MiB transport limit.");
-    }
-    const bool sent = transport_ ? transport_->send(std::move(*encoded)) : send_ && send_(std::move(*encoded));
-    if (!sent) return std::unexpected("The connection is closed or the send queue is full.");
-    return {};
-  }
-
+  std::expected<void, std::string_view> send_encoded(std::string encoded);
   Decoded decode_v2(std::string_view line);
   Decoded reject_v2(std::optional<rpc::Id> id, std::string reason);
   std::optional<PendingRpc> take_response(const std::optional<rpc::Id>& id);
@@ -146,6 +149,7 @@ private:
   ConnectionGeneration generation_ = 0;
   EventTrace* trace_ = nullptr;
   std::map<rpc::Id, PendingRpc> pending_;
+  std::optional<std::string_view> reply_failure_;
   std::optional<StdioTransport> transport_;
 };
 

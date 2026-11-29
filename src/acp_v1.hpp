@@ -74,7 +74,7 @@ public:
   std::vector<UnansweredPrompt> take_unanswered_prompts();
   bool retry_prompt(std::uint64_t number);
   std::size_t pending_prompt_count() const { return v2_prompts_.size(); }
-  void cancel();
+  std::expected<void, std::string> cancel();
   const std::optional<std::vector<ActivityId>>& background() const { return background_; }
   std::set<ActivityId> cancellable_activities() const;
   bool can_cancel_activity(const ActivityId& activity) const;
@@ -111,7 +111,7 @@ public:
   std::expected<void, std::string> answer_elicitation(std::uint64_t sequence, FormAction action,
                                                       std::optional<FormValues> values);
   void receive(std::string_view line);
-  void disconnected(std::string reason, std::optional<rpc::Id> keep_request = {});
+  void disconnected(std::string reason);
 
   State state() const { return state_; }
   std::uint64_t completed_turns() const { return completed_turns_; }
@@ -138,11 +138,6 @@ public:
   std::uint64_t transcript_epoch() const { return transcript_epoch_; }
 
 private:
-  template <class T>
-  bool send(const T& message) {
-    return connection_->send(message);
-  }
-
   template <class Params>
   bool request(std::string_view method, const Params& params) {
     return request(method, params, pending_);
@@ -178,6 +173,7 @@ private:
   bool cancel_open_interactions();
   void session_setup_failed(std::string error);
   void restore_idle_state();
+  bool set_config(std::string_view id, const ConfigValue& value, bool initial);
   void report_authentication_required(std::string reason);
   void authentication_failed(std::string reason);
   void replace_config(const std::vector<rpc::Raw>& options);
@@ -217,6 +213,7 @@ private:
   std::optional<rpc::Id> send_v2_prompt(const UnansweredPrompt& prompt);
   void track_v2_prompt(rpc::Id id, UnansweredPrompt prompt, bool retrying);
   void cancel_v2();
+  std::expected<void, std::string_view> send_cancel(const std::string& session_id);
   void refresh_v2_turn_state();
   void on_prompt_response(std::string_view payload);
   void set_turn_ready();

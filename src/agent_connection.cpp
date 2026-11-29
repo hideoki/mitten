@@ -214,6 +214,7 @@ void AgentConnection::replace_transport(const AgentCommand& command, std::functi
                                         const std::string& log_path, ConnectionGeneration generation, EventTrace* trace) {
   generation_ = generation;
   trace_ = trace;
+  reply_failure_.reset();
   transport_.emplace(AgentCommand{command.argv, command.env}, std::move(notify), log_path, generation);
 }
 
@@ -229,7 +230,25 @@ StdioTransport::Batch AgentConnection::stop_transport() {
   return remaining;
 }
 
+std::expected<void, std::string_view> AgentConnection::send_encoded(std::string encoded) {
+  constexpr std::string_view FRAME_TOO_LARGE = "The encoded JSON message exceeds the 8 MiB transport limit.";
+  if (transport_) {
+    const auto sent = transport_->send(std::move(encoded));
+    if (sent) return {};
+    switch (sent.error()) {
+      case StdioTransport::SendError::FrameTooLarge: return std::unexpected(FRAME_TOO_LARGE);
+      case StdioTransport::SendError::QueueFull: return std::unexpected("The agent send queue is full.");
+      case StdioTransport::SendError::Closed: break;
+    }
+  } else {
+    if (encoded.size() > StdioTransport::MAX_FRAME_BYTES) return std::unexpected(FRAME_TOO_LARGE);
+    if (send_ && send_(std::move(encoded))) return {};
+  }
+  return std::unexpected("The agent transport is closed.");
+}
+
 AgentConnection::Decoded AgentConnection::decode(std::string_view line) {
+  if (reply_failure_) return {};
   if (use_v2_) return decode_v2(line);
   auto message = rpc::parse(line);
   if (!message) return {.diagnostic = "Invalid agent message: " + message.error()};
@@ -290,10 +309,12 @@ AgentConnection::Decoded AgentConnection::decode_v2(std::string_view line) {
 
 AgentConnection::Decoded AgentConnection::reject_v2(std::optional<rpc::Id> id, std::string reason) {
   const rpc::Error error{-32600, std::move(reason)};
-  const bool sent = id ? send(rpc::ErrorResponse{.id = std::move(*id), .error = error})
-                       : send(v2::InvalidRequestResponse{.error = error});
-  if (sent) return {};
-  return {.diagnostic = "Could not send a JSON-RPC message to the agent", .fatal = true};
+  if (id) {
+    send_reply(rpc::ErrorResponse{.id = std::move(*id), .error = error});
+  } else {
+    send_reply(v2::InvalidRequestResponse{.error = error});
+  }
+  return {};
 }
 
 AgentConnection::Clock::time_point AgentConnection::request_deadline(std::string_view method) const {
@@ -340,10 +361,8 @@ AgentConnection::RequestStats AgentConnection::request_stats(Clock::time_point n
   return stats;
 }
 
-void AgentConnection::clear_pending(SessionHandle owner, const std::optional<rpc::Id>& keep_request) {
-  std::erase_if(pending_, [owner, &keep_request](const auto& entry) {
-    return entry.second.owner == owner && entry.first != keep_request;
-  });
+void AgentConnection::clear_pending(SessionHandle owner) {
+  std::erase_if(pending_, [owner](const auto& entry) { return entry.second.owner == owner; });
 }
 
 std::optional<AgentConnection::PendingRpc> AgentConnection::take_response(const std::optional<rpc::Id>& id) {

@@ -127,15 +127,18 @@ bool Session::can_cancel() const {
           std::ranges::any_of(v2_prompts_, [](const auto& entry) { return !entry.second.cancel_requested; }));
 }
 
-void Session::cancel() {
-  if (!can_cancel()) return;
+std::expected<void, std::string_view> Session::send_cancel(const std::string& session_id) {
+  return connection_->send(rpc::Request<SessionId>{.id = {}, .method = "session/cancel", .params = {session_id}});
+}
+
+std::expected<void, std::string> Session::cancel() {
+  if (!can_cancel()) return {};
+  if (const auto sent = send_cancel(session_id_); !sent) {
+    return std::unexpected("Could not send the turn cancellation. " + std::string(sent.error()));
+  }
   if (use_v2()) {
     cancel_v2();
-    return;
-  }
-  if (!send(rpc::Request<SessionId>{.id = {}, .method = "session/cancel", .params = {session_id_}})) {
-    transport_error();
-    return;
+    return {};
   }
 
   state_ = State::Cancelling;
@@ -146,7 +149,10 @@ void Session::cancel() {
       emit(tool);
     }
   }
-  if (cancel_permissions()) cancel_elicitations(pending_, true);
+  if (!cancel_permissions() || !cancel_elicitations(pending_, true)) {
+    return std::unexpected("Could not send an interaction cancellation. " + std::string(*connection_->reply_failure()));
+  }
+  return {};
 }
 
 void Session::on_prompt_response(std::string_view payload) {
@@ -227,7 +233,7 @@ std::expected<void, std::string> Session::answer_elicitation(std::uint64_t seque
   }
   if (action != FormAction::Accept) values.reset();
   if (!send_elicitation_answer(pending->id, action, std::move(values))) {
-    return std::unexpected("Could not send the answer to the agent.");
+    return std::unexpected("Could not send the answer to the agent. " + std::string(*connection_->reply_failure()));
   }
   if (const auto* url = pending->question.url(); url && action == FormAction::Accept) accepted_urls_.insert(url->id);
   elicitations_.erase(pending);
@@ -252,8 +258,8 @@ std::expected<void, std::string> Session::choose_permission(std::optional<std::s
   const auto& pending = permissions_.front();
   const auto option = index ? std::optional{request->options[*index].option_id} : std::nullopt;
   if (!answer_permission(pending.id, option)) {
-    transport_error();
-    return std::unexpected("Could not send the permission answer to the agent.");
+    return std::unexpected("Could not send the permission answer to the agent. " +
+                           std::string(*connection_->reply_failure()));
   }
   permissions_.pop_front();
   return {};
@@ -284,9 +290,7 @@ void Session::on_request(const rpc::Id& id, std::string_view method, std::string
     return;
   }
   if (state_ != State::Running && permission->session_id != opening_id()) {
-    if (!answer_permission(id, {})) {
-      transport_error();
-    }
+    answer_permission(id, {});
     return;
   }
   if (std::ranges::any_of(permissions_, [&](const PendingPermission& entry) { return entry.id == id; })) {
@@ -371,8 +375,6 @@ void Session::on_cancel_request(std::string_view params) {
   if (found != permissions_.end()) {
     if (answer_permission(found->id, {})) {
       permissions_.erase(found);
-    } else {
-      transport_error();
     }
     return;
   }
@@ -384,10 +386,7 @@ void Session::on_cancel_request(std::string_view params) {
 
 bool Session::cancel_permissions() {
   while (!permissions_.empty()) {
-    if (!answer_permission(permissions_.front().id, {})) {
-      transport_error();
-      return false;
-    }
+    if (!answer_permission(permissions_.front().id, {})) return false;
     permissions_.pop_front();
   }
   return true;
@@ -409,22 +408,16 @@ bool Session::cancel_elicitations(const std::optional<rpc::Id>& request_id, bool
 
 bool Session::send_elicitation_answer(const rpc::Id& id, FormAction action, std::optional<FormValues> values) {
   const auto name = action == FormAction::Accept ? "accept" : action == FormAction::Decline ? "decline" : "cancel";
-  if (send(rpc::Response<FormAnswer>{.id = id, .result = {name, std::move(values)}})) {
-    return true;
-  }
-  transport_error();
-  return false;
+  return connection_->send_reply(rpc::Response<FormAnswer>{.id = id, .result = {name, std::move(values)}});
 }
 
 bool Session::answer_permission(const rpc::Id& id, std::optional<std::string> option) {
   const auto outcome = option ? "selected" : "cancelled";
-  return send(rpc::Response<PermissionResult>{.id = id, .result = {{outcome, std::move(option)}}});
+  return connection_->send_reply(rpc::Response<PermissionResult>{.id = id, .result = {{outcome, std::move(option)}}});
 }
 
 void Session::respond_error(const rpc::Id& id, int code, std::string message) {
-  if (!send(rpc::ErrorResponse{.id = id, .error = {code, std::move(message)}})) {
-    transport_error();
-  }
+  connection_->send_reply(rpc::ErrorResponse{.id = id, .error = {code, std::move(message)}});
 }
 
 }  // namespace mitten::acp_v1

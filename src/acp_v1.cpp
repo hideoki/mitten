@@ -444,12 +444,11 @@ std::expected<rpc::Id, std::string> Session::list_sessions(bool all, const std::
     return std::unexpected("Wait until the agent is ready to list sessions.");
   }
   if (pending_catalog_) cancel_catalog(*pending_catalog_);
-  if (state_ == State::Failed) return std::unexpected("Could not cancel the previous catalog query.");
+  if (connection_->reply_failure()) return std::unexpected("Could not cancel the previous catalog question.");
   const auto cwd = all ? std::nullopt : std::optional<std::string_view>{directory.empty() ? cwd_ : directory};
-  if (!request("session/list", ListSessionsParams{cwd, cursor}, pending_catalog_)) {
-    transport_error();
-    return std::unexpected("Could not send the catalog query to the agent.");
-  }
+  auto sent = connection_->request_checked("session/list", ListSessionsParams{cwd, cursor}, handle_);
+  if (!sent) return std::unexpected("Could not send the catalog query. " + std::string(sent.error()));
+  pending_catalog_ = *sent;
   catalog_reply_.reset();
   return *pending_catalog_;
 }
@@ -472,6 +471,10 @@ bool Session::list_recent_sessions() {
 std::optional<std::vector<SessionInfo>> Session::take_recent_sessions() { return std::exchange(recent_sessions_, {}); }
 
 bool Session::set_config(std::string_view id, const ConfigValue& value) {
+  return set_config(id, value, false);
+}
+
+bool Session::set_config(std::string_view id, const ConfigValue& value, bool initial) {
   if (state_ != State::Ready) {
     report("Wait until the agent is ready to change settings.");
     return false;
@@ -492,7 +495,11 @@ bool Session::set_config(std::string_view id, const ConfigValue& value) {
       },
       value);
   if (!sent) {
-    transport_error();
+    if (initial) {
+      transport_error();
+    } else {
+      report("Could not send the settings change to the agent.");
+    }
     return false;
   }
   state_ = State::SettingConfig;
@@ -535,7 +542,7 @@ void Session::start_initial_settings() {
 }
 
 void Session::apply_initial_settings() {
-  while (state_ == State::Ready && !initial_settings_.empty()) {
+  while (state_ == State::Ready && !initial_settings_.empty() && !connection_->reply_failure()) {
     const auto requested = [this](const ConfigOption& option) { return initial_settings_.contains(option.id); };
     auto option = std::ranges::find_if(config_options_, [&](const ConfigOption& candidate) {
       return (candidate.id == "model" || candidate.category == "model") && requested(candidate);
@@ -549,7 +556,7 @@ void Session::apply_initial_settings() {
       return;
     }
     const auto setting = initial_settings_.extract(option->id);
-    set_config(setting.key(), setting.mapped());
+    set_config(setting.key(), setting.mapped(), true);
   }
 }
 
@@ -601,7 +608,7 @@ bool Session::delete_session(std::string_view session_id) {
       (state_ != State::Ready && state_ != State::Closed))
     return false;
   if (!request("session/delete", SessionId{std::string(session_id)})) {
-    transport_error();
+    report("Could not send the session deletion request to the agent.");
     return false;
   }
   deleting_session_ = session_id;
@@ -1064,11 +1071,15 @@ void Session::on_response(const rpc::Incoming& message) {
 }
 
 void Session::transport_error() {
-  // A rejected send can still be followed by the outstanding open response.
-  disconnected("Could not send a JSON-RPC message to the agent", opening() ? pending_ : std::nullopt);
+  if (!cancel_permissions()) return;
+  while (!elicitations_.empty()) {
+    if (!send_elicitation_answer(elicitations_.front().id, FormAction::Cancel)) return;
+    elicitations_.pop_front();
+  }
+  disconnected("Could not send a JSON-RPC message to the agent");
 }
 
-void Session::disconnected(std::string reason, std::optional<rpc::Id> keep_request) {
+void Session::disconnected(std::string reason) {
   finish_turn_timing();
   if (v1_prompt_) mark_uncertain(std::move(*std::exchange(v1_prompt_, {})));
   for (auto& [id, prompt] : v2_prompts_) mark_uncertain(std::move(prompt.submission));
@@ -1078,7 +1089,7 @@ void Session::disconnected(std::string reason, std::optional<rpc::Id> keep_reque
   state_ = State::Failed;
   status_ = "Disconnected";
   pending_.reset();
-  connection_->clear_pending(handle_, keep_request);
+  connection_->clear_pending(handle_);
   initial_settings_.clear();
   pending_recent_sessions_.reset();
   pending_catalog_.reset();

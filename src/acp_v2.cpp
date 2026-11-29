@@ -377,10 +377,6 @@ void Session::track_v2_prompt(rpc::Id id, UnansweredPrompt prompt, bool retrying
 }
 
 void Session::cancel_v2() {
-  if (!send(rpc::Request<wire::SessionId>{.id = {}, .method = "session/cancel", .params = {session_id_}})) {
-    transport_error();
-    return;
-  }
   for (auto& [id, prompt] : v2_prompts_) prompt.cancel_requested = true;
   v2_waiting_for_work_ = false;
   v2_cancelling_ = foreground_ != Foreground::Idle || !v2_prompts_.empty();

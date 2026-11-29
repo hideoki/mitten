@@ -205,15 +205,16 @@ StdioTransport::StdioTransport(AgentCommand command, std::function<void()> wake_
 
 StdioTransport::~StdioTransport() = default;
 
-bool StdioTransport::send(std::string message) {
+std::expected<void, StdioTransport::SendError> StdioTransport::send(std::string message) {
+  if (message.size() > MAX_FRAME_BYTES) return std::unexpected(SendError::FrameTooLarge);
   std::lock_guard lock(mutex_);
-  if (!accepting_writes_ || message.size() > MAX_FRAME_BYTES || outgoing_.size() >= MAX_FRAMES ||
-      outgoing_.bytes() + message.size() + 1 > MAX_QUEUED) {
-    return false;
+  if (!accepting_writes_) return std::unexpected(SendError::Closed);
+  if (outgoing_.size() >= MAX_FRAMES || outgoing_.bytes() + message.size() + 1 > MAX_QUEUED) {
+    return std::unexpected(SendError::QueueFull);
   }
   message.push_back('\n');
   outgoing_.push(std::move(message));
-  return true;
+  return {};
 }
 
 StdioTransport::Batch StdioTransport::drain(std::size_t limit) {

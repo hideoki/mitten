@@ -3,10 +3,12 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <thread>
 
+#include "stdio_transport.hpp"
 #include "transcript_content.hpp"
 
 namespace mitten {
@@ -86,6 +88,127 @@ TEST(SessionManager, DiagnosesUnansweredRequestsAndDisconnectedBuffers) {
   EXPECT_FALSE(disconnected->active_connection->active);
   EXPECT_EQ(disconnected->active_connection->failure, SessionManager::DebugSnapshot::Failure::Transport);
   EXPECT_EQ(disconnected->active_connection->requests.count, 0u);
+}
+
+TEST(SessionManager, RetiresOnlyTheSharedGenerationWhenARequiredPermissionReplyCannotBeQueued) {
+  constexpr std::string_view initialize = R"(
+    IFS= read -r initialize || exit 2
+    printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":2,"info":{"name":"fixture","version":"1"},"capabilities":{"session":{}}}}'
+    IFS= read -r open || exit 3
+  )";
+  const std::string shared_script = std::string(initialize) + R"(
+    permission() {
+      printf '{"jsonrpc":"2.0","id":"%s","method":"session/request_permission","params":{"sessionId":"%s","title":"Review","options":[{"optionId":"allow","name":"Allow","kind":"allow_once"},{"optionId":"deny","name":"Deny","kind":"reject_once"}]}}\n' "$1" "$2"
+    }
+    permission_id=$(printf '%01024d' 0)
+    case "$open" in
+      *'"method":"session/resume"'*'"sessionId":"a"'*)
+        printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"a","update":{"sessionUpdate":"replay_complete"}}}'
+        printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"a","update":{"sessionUpdate":"state_update","state":"idle"}}}'
+        printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{}}'
+        permission "$permission_id" a
+        IFS= read -r answer || exit 4
+        case "$answer" in *'"id":"'"$permission_id"'"'*'"optionId":"deny"'*) ;; *) exit 5 ;; esac
+        IFS= read -r prompt || exit 6
+        case "$prompt" in *'"method":"session/prompt"'*) ;; *) exit 7 ;; esac
+        printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"a","update":{"sessionUpdate":"state_update","state":"running"}}}'
+        printf '%s\n' '{"jsonrpc":"2.0","id":3,"result":{"messageId":"reopened"}}'
+        printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"a","update":{"sessionUpdate":"state_update","state":"idle"}}}'
+        cat >/dev/null ;;
+      *)
+        printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"a"}}'
+        IFS= read -r next || exit 8
+        printf '%s\n' '{"jsonrpc":"2.0","id":3,"result":{"sessionId":"b"}}'
+        permission "$permission_id" a
+        permission other-permission b
+        sleep 30 ;;
+    esac
+  )";
+  const AgentCommand independent{{"/bin/sh", "-c", std::string(initialize) + R"(
+    printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"independent"}}'
+    IFS= read -r prompt || exit 4
+    printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"independent","update":{"sessionUpdate":"state_update","state":"running"}}}'
+    printf '%s\n' '{"jsonrpc":"2.0","id":3,"result":{"messageId":"independent-prompt"}}'
+    printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"independent","update":{"sessionUpdate":"state_update","state":"idle"}}}'
+    cat >/dev/null
+  )"}, {}, {}, "independent", ConnectionMode::PerSession};
+
+  const auto ready = [](const auto& snapshot) { return snapshot.state() == State::Ready; };
+  const auto asking = [](const auto& snapshot) { return snapshot.permission_sequence().has_value(); };
+  const auto failed = [](const auto& snapshot) { return snapshot.state() == State::Failed; };
+  const std::string large_prompt(StdioTransport::MAX_FRAME_BYTES - 256, 'x');
+  for (const auto choice : std::array<std::optional<std::size_t>, 3>{0, 1, std::nullopt}) {
+    SCOPED_TRACE(choice.value_or(2));
+    SessionManager manager({{"/bin/sh", "-c", shared_script}, {}}, "/a", {}, {}, true);
+    manager.start(false);
+    const auto a = wait_for_snapshot(manager, ready);
+    ASSERT_TRUE(a);
+    const auto b = manager.open(a->target(), "/b");
+    ASSERT_TRUE(b);
+    const auto permission = wait_for_snapshot(manager, asking);
+    const auto other_permission = wait_for_snapshot(manager, asking, *b);
+    ASSERT_TRUE(permission && other_permission);
+    EXPECT_EQ(other_permission->target().generation, a->target().generation);
+    const auto separate = manager.restart({}, independent, RestartMode::NewSession, false);
+    ASSERT_TRUE(separate);
+    const auto separate_session = wait_for_snapshot(manager, ready, *separate);
+    ASSERT_TRUE(separate_session);
+
+    ASSERT_TRUE(manager.submit_prompt(a->target(), large_prompt).value_or(false));
+    std::uint64_t debug_request = 0;
+    const auto first_write = [&] {
+      const auto deadline = std::chrono::steady_clock::now() + 3s;
+      do {
+        const auto debug = debug_snapshot(manager, a->target().handle, ++debug_request);
+        if (debug && debug->active_connection && debug->active_connection->queues &&
+            debug->active_connection->queues->send_frames == 0) return true;
+      } while (std::chrono::steady_clock::now() < deadline);
+      return false;
+    };
+    ASSERT_TRUE(first_write());
+    // The child stopped reading. With one frame in flight, two near-limit frames leave less than one reply.
+    ASSERT_TRUE(manager.submit_prompt(a->target(), large_prompt).value_or(false));
+    ASSERT_TRUE(manager.submit_prompt(a->target(), large_prompt).value_or(false));
+    EXPECT_FALSE(manager.submit_prompt(a->target(), std::string(1024, 'x')).value_or(true));
+    ASSERT_EQ(manager.snapshot()->state(), State::Running);
+    ASSERT_TRUE(manager.snapshot()->permission_sequence());
+
+    const auto rejected = manager.choose_permission(permission->target(), *permission->permission_sequence(), choice);
+    ASSERT_FALSE(rejected);
+    EXPECT_TRUE(rejected.error().contains("send queue is full"));
+    const auto disconnected_a = wait_for_snapshot(manager, failed);
+    const auto disconnected_b = wait_for_snapshot(manager, failed, *b);
+    ASSERT_TRUE(disconnected_a && disconnected_b);
+    EXPECT_FALSE(disconnected_a->permission());
+    EXPECT_FALSE(disconnected_b->permission());
+    EXPECT_EQ(disconnected_a->unanswered_prompts().size(), 3u);
+    const auto debug = debug_snapshot(manager, a->target().handle, ++debug_request);
+    ASSERT_TRUE(debug && debug->active_connection);
+    EXPECT_EQ(debug->connection_count, 1u);
+    EXPECT_EQ(debug->active_connection->failure, SessionManager::DebugSnapshot::Failure::Transport);
+    EXPECT_FALSE(debug->active_connection->active);
+    EXPECT_FALSE(debug->active_connection->queues);
+    EXPECT_EQ(debug->active_connection->requests.count, 0u);
+    EXPECT_EQ(debug->active_connection->incoming_requests, 0u);
+
+    EXPECT_EQ(manager.snapshot(*separate)->target(), separate_session->target());
+    EXPECT_EQ(manager.snapshot(*separate)->state(), State::Ready);
+    EXPECT_TRUE(manager.submit_prompt(separate_session->target(), "Independent prompt").value_or(false));
+    ASSERT_TRUE(wait_for_snapshot(manager, ready, *separate));
+
+    ASSERT_TRUE(manager.reopen(disconnected_a->target()));
+    const auto reopened = wait_for_snapshot(manager, asking);
+    ASSERT_TRUE(reopened);
+    EXPECT_EQ(reopened->session_id(), "a");
+    EXPECT_NE(reopened->target().generation, permission->target().generation);
+    EXPECT_EQ(manager.snapshot(*b)->state(), State::Failed);
+    const auto stale = manager.choose_permission(permission->target(), *permission->permission_sequence(), 0);
+    ASSERT_FALSE(stale);
+    EXPECT_EQ(stale.error(), "The session connection changed.");
+    ASSERT_TRUE(manager.choose_permission(reopened->target(), *reopened->permission_sequence(), 1));
+    ASSERT_TRUE(manager.submit_prompt(reopened->target(), "After reconnect").value_or(false));
+    ASSERT_TRUE(wait_for_snapshot(manager, ready));
+  }
 }
 
 TEST(SessionManager, ReportsMissingConnectionAndRejectsRequestsAfterShutdown) {

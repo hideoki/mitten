@@ -281,7 +281,7 @@ void Session::on_v2_permission_request(const rpc::Id& id, std::string_view param
     return;
   }
   if (state_ == State::ClosingSession) {
-    if (!answer_permission(id, {})) transport_error();
+    answer_permission(id, {});
     return;
   }
 
@@ -321,7 +321,7 @@ void Session::on_v2_permission_request(const rpc::Id& id, std::string_view param
       request.subject = PermissionCommand{std::move(command->command), std::move(command->cwd),
                                           std::move(command->tool_call_id), std::move(command->terminal_id)};
     } else {
-      if (!answer_permission(id, {})) transport_error();
+      answer_permission(id, {});
       return;
     }
   }
@@ -422,13 +422,13 @@ bool Session::cancel_activity(const ActivityId& id) {
       sent = request("terminal/cancel", v2::CancelTerminal{session_id_, id.id}, pending);
       break;
     case ActivityKind::Subagent:
-      sent = send(rpc::Request<wire::SessionId>{.id = {}, .method = "session/cancel", .params = {id.id}});
+      sent = send_cancel(id.id).has_value();
       break;
     case ActivityKind::Unknown:
       return false;
   }
   if (pending) activities_.track_cancellation(std::move(*pending), id);
-  if (!sent) transport_error();
+  if (!sent) report("Could not send the activity cancellation to the agent.");
   return sent;
 }
 

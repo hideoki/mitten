@@ -497,6 +497,16 @@ TEST_F(AcpV2, TracksBackgroundItemsAndCancelsOnlyTheSelectedActivity) {
   EXPECT_TRUE(initial.can_cancel_activity(child));
   EXPECT_FALSE(snapshot(true).can_cancel_activity(terminal));
 
+  accepting_sends = false;
+  EXPECT_FALSE(client.cancel_activity(terminal));
+  EXPECT_FALSE(client.cancel_activity(child));
+  EXPECT_TRUE(snapshot().can_cancel_activity(terminal));
+  EXPECT_TRUE(snapshot().can_cancel_activity(child));
+  EXPECT_FALSE(connection.reply_failure());
+  EXPECT_EQ(client.state(), State::Ready);
+  client.take_events();
+  accepting_sends = true;
+
   ASSERT_TRUE(client.cancel_activity(terminal));
   ASSERT_FALSE(client.cancel_activity(terminal));
   EXPECT_FALSE(snapshot().can_cancel_activity(terminal));
@@ -878,6 +888,27 @@ TEST_F(AcpV2PresetSettings, WaitsForIdleAndContinuesAfterAnAgentRejectsASetting)
   const auto events = client.take_events();
   ASSERT_EQ(events.size(), 1);
   EXPECT_TRUE(std::get<Message>(events.front()).text.contains("Effort rejected"));
+}
+
+TEST_F(AcpV2PresetSettings, PreservesPermissionUntilFailedInitialSettingsCanBeCleanedUp) {
+  initialize(V2_INITIALIZE);
+  reply(R"({"sessionId":"session","configOptions":[
+    {"type":"select","configId":"model","name":"Model","currentValue":"fast",
+     "options":[{"value":"fast","name":"Fast"},{"value":"deep","name":"Deep"}]}
+  ]})");
+  ASSERT_EQ(client.state(), State::SettingConfig);
+  request_permission(R"("permission")", R"({"sessionId":"session","title":"Review",
+    "options":[{"optionId":"allow","name":"Allow","kind":"allow_once"}]})");
+  ASSERT_TRUE(client.permission());
+
+  accepting_sends = false;
+  reply(R"({"configOptions":[{"type":"boolean","configId":"fast-mode","name":"Fast mode","currentValue":false}]})");
+
+  EXPECT_TRUE(client.permission());
+  ASSERT_TRUE(connection.reply_failure());
+  client.disconnected(std::string(*connection.reply_failure()));
+  EXPECT_FALSE(client.permission());
+  EXPECT_FALSE(client.can_submit());
 }
 
 TEST_F(AcpV2, TracksSharedSessionUpdatesAndResumedSettings) {
@@ -1425,6 +1456,13 @@ TEST_F(AcpV2, RejectsNullRequestIdsAndBatchesAndAnswersUnsupportedRequests) {
   EXPECT_EQ(response->id, rpc::Id{std::string("unsupported")});
   EXPECT_EQ(response->error->code, -32601);
   EXPECT_EQ(client.state(), State::Ready);
+
+  accepting_sends = false;
+  client.receive(R"({"jsonrpc":"2.0","id":null,"method":"test"})");
+  ASSERT_TRUE(connection.reply_failure());
+  accepting_sends = true;
+  client.receive(R"({"jsonrpc":"2.0","id":"late","method":"test"})");
+  EXPECT_EQ(sent.size(), wire_count + 3);
 }
 
 }  // namespace

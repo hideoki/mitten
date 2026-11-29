@@ -69,7 +69,9 @@ TEST(StdioTransport, KeepsArgumentsAndFramesIntactAndSeparatesStderr) {
   EXPECT_NE(batch.disconnect_reason.find("exit 7"), std::string::npos);
   EXPECT_NE(batch.disconnect_reason.find("fixture log"), std::string::npos);
   EXPECT_GT(wakes.load(), 0);
-  EXPECT_FALSE(transport.send("after exit"));
+  const auto closed = transport.send("after exit");
+  ASSERT_FALSE(closed);
+  EXPECT_EQ(closed.error(), StdioTransport::SendError::Closed);
 }
 
 TEST(StdioTransport, ReportsSpawnFailure) {
@@ -142,7 +144,7 @@ TEST(StdioTransport, DrainsFinalOutputAfterTheAgentClosesItsInput) {
         }
       });
   const auto ready = collect(transport, 1);
-  const bool queued = transport.send("request");
+  const auto queued = transport.send("request");
   request_queued.release();
   ASSERT_EQ(ready.messages, std::deque<std::string>{"ready"});
   ASSERT_TRUE(queued);

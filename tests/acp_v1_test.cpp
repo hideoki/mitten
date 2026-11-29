@@ -732,7 +732,7 @@ TEST_F(AcpV1, PreservesTheClosedStateAcrossLogoutAndAuthentication) {
   EXPECT_EQ(sent.size(), 7);
 }
 
-TEST_F(AcpV1Resume, KeepsTheLoadReplyRoutableWhenPermissionCancellationCannotBeSent) {
+TEST_F(AcpV1Resume, PreservesTheOpeningInteractionUntilConnectionFailure) {
   begin_loading();
   const auto load = rpc::parse(sent.back());
   ASSERT_TRUE(load && load->id);
@@ -741,11 +741,15 @@ TEST_F(AcpV1Resume, KeepsTheLoadReplyRoutableWhenPermissionCancellationCannotBeS
 
   accepting_sends = false;
   client.reject_open("Replay limit exceeded");
-  EXPECT_EQ(client.state(), State::Failed);
-  EXPECT_FALSE(client.permission());
+  EXPECT_EQ(client.state(), State::LoadingSession);
+  EXPECT_TRUE(client.permission());
+  ASSERT_TRUE(connection.reply_failure());
   ASSERT_TRUE(connection.pending(*load->id));
   reply_to(*load->id, "{}");
+  EXPECT_TRUE(connection.pending(*load->id));
+  client.disconnected(std::string(*connection.reply_failure()));
   EXPECT_FALSE(connection.pending(*load->id));
+  EXPECT_FALSE(client.permission());
   EXPECT_EQ(client.state(), State::Failed);
   EXPECT_TRUE(client.session_id().empty());
 }
