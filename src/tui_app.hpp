@@ -224,7 +224,13 @@ private:
     std::uint64_t sequence;
     int width;
     int height = 0;
+    int pane_height;
+    int top;
     std::optional<int> choice;
+    int choice_start;
+    int choice_end;
+    bool confirmable = false;
+    std::vector<bool> reviewed_rows{};
   };
 
   struct CatalogSearch {
@@ -448,6 +454,7 @@ private:
   void with_external_terminal(const ftxui::Closure& command, ExternalScreen mode = ExternalScreen::Restore);
   std::string view_hint(const ViewContext& context);
   ftxui::Element render_permission(const acp_v1::PermissionRequest& request, int width);
+  void review_permission_frame(std::optional<RenderedPermission>& previous, int height);
   ftxui::Element render_sessions(int width) const;
   ftxui::Element render_config() const;
   ftxui::Element render_tools(int width);

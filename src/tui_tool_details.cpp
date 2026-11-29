@@ -4,6 +4,7 @@
 #include <charconv>
 #include <format>
 #include <ftxui/screen/string.hpp>
+#include <ftxui/screen/string_internal.hpp>
 #include <iterator>
 #include <limits>
 #include <ranges>
@@ -67,14 +68,21 @@ struct ToolHeading {
   std::string title;
 };
 
+std::optional<std::string> tool_command(const ToolCall& tool) {
+  if (tool.raw_input) {
+    if (auto input = rpc::read<tool_detail::Input>(tool.raw_input->str)) {
+      if (input->command && !input->command->empty()) return std::move(input->command);
+      if (input->cmd && !input->cmd->empty()) return std::move(input->cmd);
+    }
+  }
+  return std::nullopt;
+}
+
 ToolHeading tool_heading(const ToolCall& tool, bool paired) {
   const std::string_view title = tool.title ? *tool.title : std::string_view{};
   const auto verb = tool_verb(tool, paired);
-  if (tool.source == ActivityKind::Tool && tool.kind == "execute" && tool.raw_input) {
-    if (const auto input = rpc::read<tool_detail::Input>(tool.raw_input->str)) {
-      if (input->command && !input->command->empty()) return {verb, *input->command};
-      if (input->cmd && !input->cmd->empty()) return {verb, *input->cmd};
-    }
+  if (tool.source == ActivityKind::Tool && tool.kind == "execute") {
+    if (auto command = tool_command(tool)) return {verb, std::move(*command)};
   }
   if (title.empty()) {
     return {verb,
@@ -319,17 +327,72 @@ std::optional<ChangeCount> edit_change_count(const ToolCall& tool) {
   return total;
 }
 
-void describe_file_changes(std::vector<Row>& rows, const acp_v1::ToolContent& diff, int width) {
+std::string detail_path(std::string_view path, ToolDetailMode mode) {
+  return mode == ToolDetailMode::Permission ? permission_value(path) : std::string(path);
+}
+
+void describe_file_changes(std::vector<Row>& rows, const acp_v1::ToolContent& diff, int width, ToolDetailMode mode) {
   for (const auto& change : *diff.changes) {
     auto label = change.operation;
     if (change.file_type) label += " (" + *change.file_type + ")";
-    if (change.old_path) label += "  " + *change.old_path + " →";
-    wrap(rows, label + "  " + change.path, width, StyleRole::Warning);
+    if (change.old_path) label += "  " + detail_path(*change.old_path, mode) + " →";
+    wrap(rows, label + "  " + detail_path(change.path, mode), width, StyleRole::Warning);
   }
   if (diff.patch && diff.patch->format == "git_patch") describe_patch(rows, diff.patch->text, width);
 }
 
+bool invisible_permission_character(std::uint32_t codepoint) {
+  using ftxui::CodepointToWordBreakProperty;
+  using ftxui::WordBreakProperty;
+  return ftxui::IsControl(codepoint) || CodepointToWordBreakProperty(codepoint) == WordBreakProperty::Format ||
+         codepoint == 0xa0 || codepoint == 0x34f || codepoint == 0x1680 ||
+         (codepoint >= 0x2000 && codepoint <= 0x200f) || (codepoint >= 0x2028 && codepoint <= 0x202f) ||
+         codepoint == 0x205f || (codepoint >= 0x2060 && codepoint <= 0x206f) || codepoint == 0x3000;
+}
+
 }  // namespace
+
+std::string permission_value(std::string_view value, bool multiline) {
+  std::string output(1, '"');
+  for (std::size_t position = 0; position < value.size();) {
+    std::size_t end = position;
+    std::uint32_t codepoint{};
+    const bool decoded = ftxui::EatCodePoint(value, position, &end, &codepoint);
+    const auto bytes = value.substr(position, end - position);
+    if (!decoded || (bytes.size() > 1 && !glz::validate_utf8(bytes.data(), bytes.size()))) {
+      output += std::format("\\x{{{:02x}}}", static_cast<unsigned char>(value[position++]));
+      continue;
+    }
+    switch (codepoint) {
+      case '\t':
+        output += "\\t";
+        break;
+      case '\r':
+        output += "\\r";
+        break;
+      case '\n':
+        output += multiline ? "\\n\n" : "\\n";
+        break;
+      case '\\':
+      case '"':
+        output += '\\';
+        output += static_cast<char>(codepoint);
+        break;
+      default:
+        if (invisible_permission_character(codepoint))
+          output += std::format("\\u{{{:x}}}", codepoint);
+        else
+          output += bytes;
+    }
+    position = end;
+  }
+  output += '"';
+  return output;
+}
+
+void describe_permission_command(std::vector<Row>& rows, std::string_view command, int width) {
+  wrap(rows, "Command  " + permission_value(command, true), width);
+}
 
 std::string_view activity_label(ActivityKind kind) {
   switch (kind) {
@@ -407,17 +470,20 @@ Row describe_tool_heading(const ToolCall& tool, std::string_view arrow, HeadingS
   return section_heading(arrow, title, std::move(status), width, label.verb, changes);
 }
 
-void describe_tool(std::vector<Row>& rows, const ToolCall& tool, int width) {
+void describe_tool(std::vector<Row>& rows, const ToolCall& tool, int width, ToolDetailMode mode) {
   if (tool.kind) {
     wrap(rows, "Kind  " + *tool.kind, width, StyleRole::Secondary);
   }
   if (tool.locations) {
     for (const auto& location : *tool.locations) {
       const auto suffix = location.line ? ":" + std::to_string(*location.line) : "";
-      wrap(rows, location.path + suffix, width);
+      wrap(rows, detail_path(location.path, mode) + suffix, width);
     }
   }
   if (tool.raw_input) {
+    if (mode == ToolDetailMode::Permission) {
+      if (const auto command = tool_command(tool)) describe_permission_command(rows, *command, width);
+    }
     wrap(rows, tool.raw_input->str, width);
   }
   if (tool.raw_output) {
@@ -430,7 +496,7 @@ void describe_tool(std::vector<Row>& rows, const ToolCall& tool, int width) {
     for (auto next = tool.content->begin(); next != tool.content->end();) {
       const auto& item = *next++;
       if (item.path && !(item.type == "diff" && item.new_text && !item.changes)) {
-        wrap(rows, *item.path, width);
+        wrap(rows, detail_path(*item.path, mode), width);
       }
       if (item.type == "terminal" && item.terminal_id)
         wrap(rows, "Terminal  " + *item.terminal_id, width, StyleRole::Secondary);
@@ -443,10 +509,11 @@ void describe_tool(std::vector<Row>& rows, const ToolCall& tool, int width) {
         wrap(rows, text, width);
       }
       if (item.type == "diff" && item.changes) {
-        describe_file_changes(rows, item, width);
+        describe_file_changes(rows, item, width, mode);
       } else if (item.type == "diff" && item.new_text) {
         const std::string_view before = item.old_text ? *item.old_text : std::string_view{};
-        describe_diff(rows, item.path ? *item.path : std::string_view{}, before, *item.new_text, width);
+        const auto path = item.path ? detail_path(*item.path, mode) : std::string{};
+        describe_diff(rows, path, before, *item.new_text, width);
       }
     }
   }

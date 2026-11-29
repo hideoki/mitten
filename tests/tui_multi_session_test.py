@@ -298,6 +298,12 @@ def agent():
         if prompt_a and (root / "request-a").exists() and not question_sent:
             question("question-a", "Approve job A")
             question_sent = True
+        pending_permissions = root / "send-permissions.json"
+        if pending_permissions.exists():
+            messages = json.loads(pending_permissions.read_text())
+            pending_permissions.unlink()
+            for message in messages:
+                send(message)
         if permission_fixture and (root / "request-permissions").exists():
             (root / "request-permissions").unlink()
             send_update("A", "tool_call_update", toolCallId="read", title="Read A notes",
@@ -545,8 +551,10 @@ def shared_tui(executable):
             (root / "request-a").touch()
             tty.send(b"\x18b")
             tty.wait("Action required")
-            tty.send(b"\x1b[A\r")
-            tty.wait("Approve job A")
+            tty.send(b"\x1b[A\r\x1b[B\r")
+            frame = last_complete_frame(tty.wait("Approve job A"))
+            assert b"\x1b[7m  Allow once" not in frame, frame
+            assert not any(e.get("id") == "question-a" for e in records(root))
             tty.send(b"\x1b[B")
             tty.wait("\x1b[7m  Allow once")
             (root / "replace-question").touch()
@@ -1050,8 +1058,8 @@ def v2_permissions(executable):
 
             set_size(tty.fd, 27, 108)
             frame = last_complete_frame(tty.wait("Review B command"))
-            assert b"Review the requested operation." in frame and b"Command  printf fixture" in frame, frame
-            directory = re.sub(SGR, b"", frame).split(b"Directory  ", 1)[1]
+            assert b"Review the requested operation." in frame and b'Command  "printf fixture"' in frame, frame
+            directory = re.sub(SGR, b"", frame).split(b'Directory  "', 1)[1]
             assert b"".join(directory.splitlines()).startswith(os.fsencode(root / SECOND)), frame
             assert b"Review first A permission" not in frame, frame
 
@@ -1100,6 +1108,120 @@ def v2_permissions(executable):
             assert answer("b-dismiss")["result"] == {"outcome": {"outcome": "cancelled"}}
             (root / "complete-b").touch()
             tty.wait("Job B completed")
+            tty.close()
+        finally:
+            tty.cleanup()
+
+
+def permission_review(executable, version):
+    with TemporaryDirectory(prefix="mitten-permission-review-") as temporary:
+        root = Path(temporary).resolve()
+        setup(root)
+        tty = Terminal(executable, root, version=version)
+        down, homeward, forward, enter = b"\x1b[B", b"\x1b[5~", b"\x1b[6~", b"\r"
+        tall_name = "".join(f"Review row {row} ".ljust(106 if row == 1 else 108, "-") for row in range(1, 8))
+        tall_name += "Review row 8"
+
+        def request(request_id, title, names):
+            options = [{"optionId": f"{request_id}-{index}", "name": name, "kind": "allow_once"}
+                       for index, name in enumerate(names)]
+            tool = {"toolCallId": request_id, "title": title}
+            params = {"sessionId": "A", "options": options}
+            if version == 1:
+                params["toolCall"] = tool
+            else:
+                params.update(title=title, subject={"type": "tool_call", "toolCall": tool})
+            return {"id": request_id, "method": "session/request_permission", "params": params}
+
+        def deliver(*messages):
+            staging = root / "permissions-staging.json"
+            staging.write_text(json.dumps(messages))
+            staging.rename(root / "send-permissions.json")
+
+        def expect_pending(request_id):
+            assert not any(event.get("id") == request_id for event in records(root)), records(root)
+
+        def answer(request_id):
+            return watch(root, None, lambda event: event.get("id") == request_id)["result"]
+
+        def page(keys, row):
+            tty.send(keys)
+            prefix = "  " if row == 1 else ""
+            return last_complete_frame(tty.wait(f"\x1b[7m{prefix}Review row {row}"))
+
+        try:
+            tty.wait("Ready")
+            tty.send(b"Trigger review requests\r")
+            tty.wait("Job A started")
+
+            deliver(request("short", "Review a short choice", ("First choice", "Second choice")))
+            tty.wait("Review a short choice")
+            tty.send(down + enter)
+            tty.wait("\x1b[7m  First choice")
+            expect_pending("short")
+            tty.send(down + enter)
+            tty.wait("\x1b[7m  Second choice")
+            expect_pending("short")
+            tty.send(enter)
+            assert answer("short") == {"outcome": {"outcome": "selected", "optionId": "short-1"}}
+
+            set_size(tty.fd, 6, 108)
+            deliver(request("tall", "Review a tall choice", (tall_name, "Alternative")))
+            tty.wait("Review a tall choice")
+            frame = page(down + enter, 1)
+            assert b"Review row 8" not in frame, frame
+            expect_pending("tall")
+            frame = page(forward * 3 + enter, 7)
+            assert b"Review row 8" in frame and b"Review row 1" not in frame, frame
+            expect_pending("tall")
+            page(enter, 7)
+            expect_pending("tall")
+            page(homeward, 5)
+            page(homeward + enter, 3)
+            expect_pending("tall")
+
+            set_size(tty.fd, 7, 108)
+            tty.wait("\x1b[7mReview row 3")
+            page(enter, 3)
+            expect_pending("tall")
+
+            deliver({"method": "$/cancel_request", "params": {"requestId": "tall"}},
+                    request("replacement", "Review the replacement choice", (tall_name, "Alternative")))
+            frame = last_complete_frame(tty.wait("Review the replacement choice"))
+            assert b"\x1b[7m" not in frame, frame
+            assert answer("tall") == {"outcome": {"outcome": "cancelled"}}
+            tty.send(enter)
+            tty.wait("Review the replacement choice")
+            expect_pending("replacement")
+            page(down + enter, 1)
+            expect_pending("replacement")
+            page(forward, 4)
+            page(forward + enter, 7)
+            expect_pending("replacement")
+            tty.send(enter)
+            assert answer("replacement") == {"outcome": {"outcome": "selected", "optionId": "replacement-0"}}
+
+            if version == 2:
+                deliver(request("dismiss", "Dismiss an unread tall choice", (tall_name,)))
+                tty.wait("Dismiss an unread tall choice")
+                page(down, 1)
+                tty.send(b"\x1b")
+                assert answer("dismiss") == {"outcome": {"outcome": "cancelled"}}
+
+                set_size(tty.fd, 27, 108)
+                command = request("command-controls", "Review the command bytes", ("Allow",))
+                command["params"]["subject"] = {
+                    "type": "command",
+                    "command": "printf \tvalue\r\x1b]0;injected-title\x07\nnext \\t",
+                    "cwd": "/fixture/path\tspace\\t\nchild",
+                }
+                deliver(command)
+                frame = re.sub(SGR, b"", last_complete_frame(tty.wait("Review the command bytes")))
+                assert rb'Command  "printf \tvalue\r\u{1b}]0;injected-title\u{7}\n' in frame, frame
+                assert rb'next \\t"' in frame and rb'Directory  "/fixture/path\tspace\\t\nchild"' in frame, frame
+                assert b"\x1b]0;injected-title\x07" not in frame, frame
+                tty.send(b"\x1b")
+                assert answer("command-controls") == {"outcome": {"outcome": "cancelled"}}
             tty.close()
         finally:
             tty.cleanup()
@@ -1533,6 +1655,8 @@ if __name__ == "__main__":
         combined_switcher(sys.argv[1], int(sys.argv[3]))
     elif len(sys.argv) > 2 and sys.argv[2] == "v2-permissions":
         v2_permissions(sys.argv[1])
+    elif len(sys.argv) > 2 and sys.argv[2] == "permission-review":
+        permission_review(sys.argv[1], int(sys.argv[3]))
     elif len(sys.argv) > 2 and sys.argv[2] == "combined-catalog-interactions":
         catalog_interactions(sys.argv[1], combined=True)
     elif len(sys.argv) > 2 and sys.argv[2] == "catalog-during-turn-form":

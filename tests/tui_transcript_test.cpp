@@ -73,6 +73,51 @@ TEST(Transcript, NumbersGitPatchLinesFromExplicitHunkRanges) {
   EXPECT_TRUE(std::ranges::contains(text, "   72 + more"));
 }
 
+TEST(PermissionToolDetails, EscapesControlsAndKeepsLiteralEscapeSequencesDistinct) {
+  EXPECT_EQ(permission_value("a\tb\rc\x1b[31m d\nnext\\t雪\u202e\u200b\u0085"),
+            R"("a\tb\rc\u{1b}[31m d\nnext\\t雪\u{202e}\u{200b}\u{85}")");
+  EXPECT_EQ(permission_value("a    b"), R"("a    b")");
+  EXPECT_EQ(permission_value("a\\tb"), R"("a\\tb")");
+  EXPECT_EQ(permission_value(std::string_view{"\0\xff", 2}), R"("\u{0}\x{ff}")");
+
+  std::vector<Row> rows;
+  describe_permission_command(rows, "long\tcmd\nnext", 12);
+  ASSERT_EQ(rows.size(), 3u);
+  EXPECT_EQ(rows[0].text, R"(Command  "lo)");
+  EXPECT_EQ(rows[1].text, R"(ng\tcmd\n)");
+  EXPECT_EQ(rows[2].text, R"(next")");
+}
+
+TEST(PermissionToolDetails, EscapesToolCommandsAndStructuredPathsOnlyForApproval) {
+  const ToolCall tool{
+      .tool_call_id = "approval",
+      .kind = "execute",
+      .locations = {{acp_v1::Location{.path = "/dir/location\tname", .line = 5}}},
+      .content = {{acp_v1::ToolContent{.type = "content", .path = "/dir/entry\\tname"},
+                   acp_v1::ToolContent{.type = "diff", .path = "/dir/diff\rname", .new_text = "added\n"},
+                   acp_v1::ToolContent{.type = "diff",
+                                       .changes = {{acp_v1::FileChange{.operation = "move",
+                                                                      .path = "/dir/new\nname",
+                                                                      .old_path = "/dir/old\x1b[31mname"}}}}}},
+      .raw_input = rpc::Raw{R"({"cmd":"printf\tvalue\r\u001b[31m\nnext\\t"})"},
+  };
+
+  std::vector<Row> rows;
+  describe_tool(rows, tool, 80, ToolDetailMode::Permission);
+  EXPECT_TRUE(std::ranges::contains(rows, R"("/dir/location\tname":5)", &Row::text));
+  EXPECT_TRUE(std::ranges::contains(rows, R"(Command  "printf\tvalue\r\u{1b}[31m\n)", &Row::text));
+  EXPECT_TRUE(std::ranges::contains(rows, R"(next\\t")", &Row::text));
+  EXPECT_TRUE(std::ranges::contains(rows, R"("/dir/entry\\tname")", &Row::text));
+  EXPECT_TRUE(std::ranges::contains(rows, R"("/dir/diff\rname"  +1 -0)", &Row::text));
+  EXPECT_TRUE(std::ranges::contains(rows, R"(move  "/dir/old\u{1b}[31mname" →  "/dir/new\nname")", &Row::text));
+
+  rows.clear();
+  describe_tool(rows, tool, 80);
+  EXPECT_TRUE(std::ranges::contains(rows, "/dir/location    name:5", &Row::text));
+  EXPECT_TRUE(std::ranges::contains(rows, "/dir/diffname  +1 -0", &Row::text));
+  EXPECT_FALSE(std::ranges::any_of(rows, [](const auto& row) { return row.text.starts_with("Command  "); }));
+}
+
 TEST(Transcript, ShowsColoredLineCountsWhenAnEditCompletes) {
   using namespace ftxui;
   Transcript transcript;

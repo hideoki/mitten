@@ -22,6 +22,7 @@ void Tui::select_buffer(SessionHandle handle) {
   active_view().draft = std::exchange(draft_, std::move(next.draft));
   active_view().cursor = std::exchange(cursor_, next.cursor);
   active_handle_ = handle;
+  rendered_permission_.reset();
   manager_.event_trace().record(EventTrace::Kind::BufferSelected, handle, active_session().target().generation);
   active_view().visited = ++visit_sequence_;
   active_view().seen_turns = active_session().completed_turns();

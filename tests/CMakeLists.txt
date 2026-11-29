@@ -34,6 +34,7 @@ add_executable(mitten_tui_tests
     ../src/tui_tool_details.cpp
     ../src/tui_transcript.cpp
 )
+target_include_directories(mitten_tui_tests SYSTEM PRIVATE "${ftxui_SOURCE_DIR}/src")
 target_link_libraries(mitten_tui_tests PRIVATE mitten_core ftxui::dom glaze::glaze GTest::gtest_main)
 gtest_discover_tests(mitten_tui_tests)
 
@@ -86,6 +87,11 @@ if(Python3_Interpreter_FOUND)
     endif()
 
     foreach(version IN ITEMS 1 2)
+        add_test(NAME Mitten.MultiSession.PermissionReview.v${version}
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_multi_session_test.py"
+                "$<TARGET_FILE:mitten>" permission-review "${version}")
+        set_tests_properties(Mitten.MultiSession.PermissionReview.v${version} PROPERTIES TIMEOUT 30)
+
         add_test(NAME Mitten.SessionSystemPrompts.v${version}
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_keybindings_test.py"
                 "$<TARGET_FILE:mitten>" --system-prompts "${version}")

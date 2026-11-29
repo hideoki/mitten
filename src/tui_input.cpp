@@ -169,9 +169,14 @@ void Tui::move_choice(int step) {
   const auto* request = active_session().permission();
   if (request) {
     const int size = static_cast<int>(request->options.size());
-    const int current = active_view().permission_choice.value_or(step > 0 ? -1 : size);
-    active_view().permission_choice = std::clamp(current + step, 0, size - 1);
-    active_view().reveal_choice = true;
+    auto& view = active_view();
+    const int current = view.permission_choice.value_or(step > 0 ? -1 : size);
+    const int choice = std::clamp(current + step, 0, size - 1);
+    if (choice != view.permission_choice) {
+      view.permission_choice = choice;
+      rendered_permission_->choice.reset();
+    }
+    view.reveal_choice = true;
   }
 }
 
@@ -787,33 +792,35 @@ bool Tui::handle(Event event) {
 
   if (target == Permission) {
     const auto& session = *context.session;
-    const bool v2_permission = session.protocol_version() == 2;
-    if (v2_permission) {
-      const auto [width, height] = Terminal::Size();
-      if (!rendered_permission_ || rendered_permission_->target != session.target() ||
-          rendered_permission_->sequence != session.permission_sequence() || rendered_permission_->width != width ||
-          rendered_permission_->height != height) {
-        return true;
+    auto& view = active_view();
+    const auto [width, height] = Terminal::Size();
+    const bool request_rendered = rendered_permission_ && rendered_permission_->target == session.target() &&
+                                  rendered_permission_->sequence == session.permission_sequence() &&
+                                  rendered_permission_->width == width && rendered_permission_->height == height;
+    if (event == Event::Escape) {
+      if (session.protocol_version() == 2) {
+        if (!request_rendered) return true;
+        choose_permission(std::nullopt);
       }
-    }
-    if (scroll != 0) {
-      active_view().permission_top = std::clamp(active_view().permission_top + scroll, 0, active_view().permission_bottom);
+      view.permission_choice.reset();
+      view.reveal_choice = false;
+      if (rendered_permission_) rendered_permission_->choice.reset();
       return true;
     }
-    if (event == Event::Escape) {
-      if (v2_permission) choose_permission(std::nullopt);
-      active_view().permission_choice.reset();
-      active_view().reveal_choice = false;
+    if (!request_rendered) return true;
+    if (scroll != 0) {
+      view.permission_top = std::clamp(view.permission_top + scroll, 0, view.permission_bottom);
       return true;
     }
     if (event == Event::ArrowUp || event == Event::CtrlP) move_choice(-1);
     if (event == Event::ArrowDown || event == Event::CtrlN || event == Event::Tab) move_choice(1);
-    if (event == Event::Return && active_view().permission_choice) {
-      // FTXUI can dispatch both a selection key and Enter before drawing the highlight.
-      if (v2_permission && rendered_permission_->choice != active_view().permission_choice) return true;
-      choose_permission(static_cast<std::size_t>(*active_view().permission_choice));
-      active_view().permission_choice.reset();
-      active_view().permission_top = 0;
+    // FTXUI dispatches a batch of events before drawing the resulting selection and viewport.
+    const auto& rendered = *rendered_permission_;
+    if (event == Event::Return && rendered.confirmable && rendered.choice && rendered.choice == view.permission_choice &&
+        rendered.top == view.permission_top) {
+      choose_permission(static_cast<std::size_t>(*rendered.choice));
+      view.permission_choice.reset();
+      view.permission_top = 0;
     }
     return true;
   }
