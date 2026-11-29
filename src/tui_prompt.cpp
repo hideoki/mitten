@@ -36,7 +36,12 @@ std::string config_label(const acp_v1::ConfigOption* option) {
   return {};
 }
 
-std::string fit_directory(std::string directory, const std::string& branch, int width) {
+struct FittedDirectory {
+  std::string directory;
+  std::string branch;
+};
+
+FittedDirectory fit_directory(std::string directory, const std::string& branch, int width) {
   std::string suffix;
   if (!branch.empty() && width >= 8) {
     const int branch_width = width - string_width(directory) - 3;
@@ -44,9 +49,9 @@ std::string fit_directory(std::string directory, const std::string& branch, int 
     width -= string_width(suffix);
   }
   if (directory.starts_with("~/") && width >= 5 && string_width(directory) > width) {
-    return "~/" + fit_tail(directory.substr(2), width - 2) + suffix;
+    return {"~/" + fit_tail(directory.substr(2), width - 2), std::move(suffix)};
   }
-  return fit_tail(std::move(directory), width) + suffix;
+  return {fit_tail(std::move(directory), width), std::move(suffix)};
 }
 
 std::span<const std::string_view> spinner_frames(SpinnerType type) {
@@ -101,6 +106,31 @@ std::string elapsed_label(const std::optional<acp_v1::TurnTiming>& timing, Clock
   if (hours > 0) return std::format("{}h {}m {}s", hours, minutes, seconds);
   if (minutes > 0) return std::format("{}m {}s", minutes, seconds);
   return std::format("{}s", seconds);
+}
+
+Element render_hint_text(std::string_view hint, bool keyed) {
+  if (!keyed || hint.empty()) return text(std::string(hint));
+  constexpr std::string_view SEPARATOR = " · ";
+  Elements parts;
+  if (hint.starts_with(SEPARATOR)) {
+    parts.push_back(text(std::string(SEPARATOR)) | style(StyleRole::HintDescription));
+    hint.remove_prefix(SEPARATOR.size());
+  }
+  while (!hint.empty()) {
+    const auto sep = hint.find(SEPARATOR);
+    const auto item = hint.substr(0, sep);
+    const auto space = item.find(' ');
+    if (space == std::string_view::npos) {
+      parts.push_back(text(std::string(item)));
+    } else {
+      parts.push_back(text(std::string(item.substr(0, space))));
+      parts.push_back(text(std::string(item.substr(space))) | style(StyleRole::HintDescription));
+    }
+    if (sep == std::string_view::npos) break;
+    parts.push_back(text(std::string(SEPARATOR)) | style(StyleRole::HintDescription));
+    hint.remove_prefix(sep + SEPARATOR.size());
+  }
+  return hbox(std::move(parts));
 }
 
 }  // namespace
@@ -165,11 +195,12 @@ Element Tui::render_prompt_header(int width, bool working, Clock::time_point now
   const int available = width - (show_context ? context_width + 1 : 0);
   const bool show_rule = available >= 8;
   const int reserved = show_rule ? std::max(ACTIVITY_LENGTH + 2, available / 5) : 0;
-  directory = fit_directory(std::move(directory), branch, available - reserved);
+  const auto fitted = fit_directory(std::move(directory), branch, available - reserved);
 
   Elements row;
-  const int directory_width = string_width(directory);
-  if (directory_width > 0) row.push_back(text(std::move(directory)) | style(StyleRole::Heading));
+  const int directory_width = string_width(fitted.directory) + string_width(fitted.branch);
+  if (!fitted.directory.empty()) row.push_back(text(fitted.directory) | style(StyleRole::PromptDirectory));
+  if (!fitted.branch.empty()) row.push_back(text(fitted.branch) | style(StyleRole::PromptBranch));
   if (show_rule) {
     if (directory_width > 0) row.push_back(text(" "));
     const int rule_width = available - directory_width - (directory_width > 0 ? 1 : 0);
@@ -260,8 +291,8 @@ Element Tui::render_echo_line(int width, std::string_view elapsed) const {
   const int hint_width = available - string_width(status) - (status.empty() ? 0 : 3);
   auto hint = fit_head(echo_hint_, hint_width);
   if (!hint.empty() && !status.empty()) hint = " · " + hint;
-  return hbox({text(std::move(status)) | style(StyleRole::EchoStatus), text(std::move(hint)), filler(),
-               text(show_elapsed ? std::string(elapsed) : "") | style(StyleRole::Secondary)});
+  return hbox({text(std::move(status)) | style(StyleRole::EchoStatus), render_hint_text(hint, echo_hint_keyed_),
+               filler(), text(show_elapsed ? std::string(elapsed) : "") | style(StyleRole::Secondary)});
 }
 
 }  // namespace mitten::tui

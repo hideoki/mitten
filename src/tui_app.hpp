@@ -527,6 +527,7 @@ private:
   std::string drawn_elapsed_;
   std::string echo_status_;
   std::string echo_hint_;
+  bool echo_hint_keyed_ = false;
   bool echo_status_priority_ = false;
   std::string binding_notice_;
   // Reflected boxes must keep their addresses while the frame is assembled.

@@ -150,23 +150,31 @@ ftxui::Element Tui::render_session_intro(int width) const {
   const auto* home = std::getenv("HOME");
   info("Directory", abbreviate_home(snapshot.cwd(), home ? home : ""), true);
 
+  const auto hint_row = [&](std::string key, std::string_view description) {
+    if (string_width(key) >= width) {
+      rows.push_back({fit_head(std::move(key), width), StyleRole::HelpCommand});
+      return;
+    }
+    Row row{.text = fit_head(key + "  " + std::string(description), width), .role = StyleRole::HintDescription};
+    if (!key.empty()) row.spans.push_back({0, key.size(), StyleRole::HelpCommand});
+    rows.push_back(std::move(row));
+  };
+
   if (!opening && !snapshot.config_options().empty()) {
     for (const auto& option : snapshot.config_options()) {
       const auto choice = std::ranges::find(option.choices, option.current, &acp_v1::ConfigChoice::value);
       if (choice != option.choices.end() && !option.name.empty() && !choice->name.empty()) info(option.name, choice->name);
     }
-    rows.push_back(
-        {fit_head(shortcut(local_command(LocalCommandId::SessionSettings).name) + "  Configure session", width),
-         StyleRole::Secondary});
+    hint_row(shortcut(local_command(LocalCommandId::SessionSettings).name), "Configure session");
   }
 
   int selected = -1;
   if (welcome && !opening) {
     rows.push_back({});
-    if (!active_handle_) rows.push_back({"M-x new-session  Start a conversation", StyleRole::Secondary});
-    rows.push_back({fit_head(shortcut("switch-session") + "  Browse sessions", width), StyleRole::Secondary});
-    rows.push_back({"M-x  Commands", StyleRole::Secondary});
-    rows.push_back({"M-x help  Help", StyleRole::Secondary});
+    if (!active_handle_) hint_row("M-x new-session", "Start a conversation");
+    hint_row(shortcut("switch-session"), "Browse sessions");
+    hint_row("M-x", "Commands");
+    hint_row("M-x help", "Help");
   }
   if (welcome && snapshot.state() == State::Ready && !welcome->sessions.empty()) {
     rows.push_back({});
@@ -177,12 +185,18 @@ ftxui::Element Tui::render_session_intro(int width) const {
       auto label = display_text(title, false);
       const auto activity = last_activity(session);
       const int activity_width = string_width(activity);
+      std::optional<std::size_t> activity_offset;
       if (!activity.empty() && width >= activity_width + 12) {
         label = fit_head(std::move(label), width - activity_width - 2);
         label.append(width - activity_width - string_width(label), ' ');
+        activity_offset = label.size();
         label += activity;
       }
-      rows.push_back({fit_head(std::move(label), width)});
+      Row row{.text = fit_head(std::move(label), width)};
+      if (activity_offset && *activity_offset < row.text.size()) {
+        row.spans.push_back({*activity_offset, row.text.size() - *activity_offset, StyleRole::SettingsModel});
+      }
+      rows.push_back(std::move(row));
     }
   }
   return render_menu(rows, pane_height_, selected);

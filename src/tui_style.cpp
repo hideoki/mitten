@@ -25,8 +25,13 @@ Appearance resolve(StyleRole role, bool extended_palette) {
     case StyleRole::Thinking:
       return {.dim = true};
     case StyleRole::Heading:
-    case StyleRole::PromptMarker:
       return {.foreground = Color::CyanLight, .bold = true};
+    case StyleRole::PromptDirectory:
+      return {.foreground = Color::YellowLight, .bold = true};
+    case StyleRole::PromptBranch:
+      return {.foreground = Color::GreenLight};
+    case StyleRole::PromptMarker:
+      return {.foreground = Color::GreenLight, .bold = true};
     case StyleRole::Action:
     case StyleRole::ToolStatus:
     case StyleRole::Spinner:
@@ -42,8 +47,6 @@ Appearance resolve(StyleRole role, bool extended_palette) {
     case StyleRole::ReadyBuffer:
     case StyleRole::DiffAdded:
       return {.foreground = Color::GreenLight};
-    case StyleRole::ActivitySummarySucceeded:
-      return {.foreground = Color::Yellow};
     case StyleRole::UserMessage:
       if (extended_palette) return {.foreground = Color::Grey93, .background = Color::Grey15};
       return {};
@@ -62,10 +65,15 @@ Appearance resolve(StyleRole role, bool extended_palette) {
     case StyleRole::ToolAction:
     case StyleRole::EchoStatus:
     case StyleRole::PromptActivity:
+    case StyleRole::HelpCommand:
+    case StyleRole::ActivitySummaryLabel:
       return {.bold = true};
     case StyleRole::Selection:
     case StyleRole::SearchMatch:
       return {.inverted = true};
+    case StyleRole::HintDescription:
+      if (extended_palette) return {.foreground = Color::Grey66};
+      return {.foreground = Color::GrayLight};
   }
   std::unreachable();
 }

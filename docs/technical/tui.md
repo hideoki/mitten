@@ -124,7 +124,10 @@ foreground. Settings and echo lines use the default background; the agent
 name and certain setting values use semantic foreground colors. User messages
 and pinned prompt previews use paired foreground and background colors on
 terminals with 256 colors or more. They use terminal defaults with a smaller
-palette. Prefix hints appear in a bordered overlay. Selection and search
+palette. The prompt header distinguishes the working directory from the Git
+branch. Hint descriptions use a secondary foreground where styled separately
+from shortcuts. Prefix hints appear in a bordered overlay. Compact activity
+summaries emphasize outcome labels and color the counts. Selection and search
 matches use reverse video. A nonempty `NO_COLOR` disables palette colors
 while preserving emphasis, selection, and animation.
 

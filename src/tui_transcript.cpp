@@ -593,7 +593,7 @@ void Transcript::render_compact_activity(std::size_t first, int width) {
     std::vector<std::pair<std::string_view, std::size_t>> counts{};
   };
   std::array summaries{
-      Summary{ToolOutcome::Succeeded, "Succeeded", StyleRole::ActivitySummarySucceeded},
+      Summary{ToolOutcome::Succeeded, "Succeeded", StyleRole::ActivitySucceeded},
       Summary{ToolOutcome::Failed, "Failed", StyleRole::Error},
       Summary{ToolOutcome::Cancelled, "Cancelled", StyleRole::Secondary},
       Summary{ToolOutcome::Finished, "Finished", StyleRole::Secondary},
@@ -638,7 +638,22 @@ void Transcript::render_compact_activity(std::size_t first, int width) {
         text += std::to_string(count);
         text += ')';
       }
-      wrap(rows_, text, width, role, prefix);
+      const auto first_row = rows_.size();
+      wrap(rows_, text, width, StyleRole::Plain, prefix);
+      if (first_row < rows_.size()) {
+        auto& heading_row = rows_[first_row];
+        const auto label_start = heading_row.copy_prefix;
+        const auto label_end = std::min(label_start + label.size(), heading_row.text.size());
+        if (label_end > label_start) {
+          heading_row.spans.push_back({label_start, label_end - label_start, StyleRole::ActivitySummaryLabel});
+        }
+        constexpr std::size_t separator_length = 3;  // " - "
+        const auto counts_start = label_start + label.size() + separator_length;
+        if (counts_start < heading_row.text.size()) {
+          heading_row.spans.push_back({counts_start, heading_row.text.size() - counts_start, role});
+        }
+        for (auto row = first_row + 1; row < rows_.size(); ++row) rows_[row].role = role;
+      }
       prefix = "  ";
     }
     auto& layout = entry_rows_.back();

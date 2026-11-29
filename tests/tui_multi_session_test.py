@@ -1330,12 +1330,19 @@ def welcome_views(executable, version):
             watch(root, "session/new")
             (root / "release-new").touch()
             frame = last_complete_frame(tty.wait("2026-06-02 23:02Z"))
-            assert b"F2  Browse sessions" in frame and b"Recent sessions" in frame, frame
+            assert b"F2  Browse sessions" in re.sub(SGR, b"", frame) and b"Recent sessions" in frame, frame
             assert frame.find(b"Dated workspace") < frame.find(b"Past session without a date"), frame
             assert b"Compute engine" in frame and b"Local model" in frame, frame
             lines = re.sub(SGR, b"", frame).split(b"\r\n")
             heading = next(index for index, line in enumerate(lines) if b"New session" in line)
             assert not lines[heading - 1].strip(), frame
+
+            set_size(tty.fd, 27, 7)
+            tty.send(b"\x0c")
+            tty.wait("M-x he…", strip_sgr=True)
+            set_size(tty.fd, 27, 108)
+            tty.send(b"\x0c")
+            tty.wait("2026-06-02 23:02Z")
 
             tty.cmd("new-session ../second folder")
             frame = last_complete_frame(tty.wait("/second folder"))
