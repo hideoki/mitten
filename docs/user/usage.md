@@ -463,15 +463,23 @@ configured file types can open in external applications.
 
 Read the request and any command details or diff the agent provides. Use
 Page Up and Page Down to scroll. Nothing is selected when the request opens.
-Use Up or Down to choose an option, then press Enter. In v2, wait for the
-highlighted choice to appear before pressing Enter. Enlarge the terminal if
-the pane has too little room to show the request or the highlighted choice.
+Use Up or Down to choose an option. Wait for the highlighted choice to
+appear before pressing Enter. If the choice spans several pages, scroll
+through all its highlighted lines while it is selected, then press Enter
+with part of the highlight still visible. Resizing the terminal or
+switching buffers restarts that review. Enlarge the terminal if it is too
+small to display the permission pane.
+
 Escape or `C-g` dismisses a visible v2 request. In v1, these keys clear the
-selection and keep the request open. Diffs show the affected path and change
-counts when available. `+` and `-` mark changes, and Git patch hunk ranges
-provide source line numbers when the terminal has room. `C-c C-c` requests
-cancellation of the foreground turn. In v2, the agent withdraws the requests
-that belong to the cancelled work. Pending background requests can remain.
+selection and keep the request open. `C-c C-c` requests cancellation of the
+foreground turn. In v2, the agent withdraws the requests that belong to
+the cancelled work. Pending background requests can remain.
+
+Commands, working directories, and paths appear in quotes. A tab appears
+as `\t` and a literal backslash as `\\`. Command line breaks appear
+as `\n` followed by a new display line. Diffs show the affected path and
+change counts when available. `+` and `-` mark changes, and Git patch
+hunk ranges provide source line numbers when the terminal has room.
 
 ### Answer a form or open a URL
 
@@ -520,6 +528,10 @@ waiting for sign-in. You can repeat other operations after signing in.
 Use `M-x reopen-session` in a disconnected buffer to keep its draft and
 attachments while reconnecting. A successful replay replaces the transcript.
 ACP v1 resume without replay keeps the local transcript.
+
+If Mitten cannot send a required reply such as a permission answer, every
+buffer on that connection disconnects. Reopening lets the agent request
+any approvals it still needs.
 
 To restart the child that serves the current buffer, run `M-x restart-agent`.
 The child must be idle across its attached sessions, or stopped by a signal.

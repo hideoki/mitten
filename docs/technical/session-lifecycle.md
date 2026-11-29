@@ -212,24 +212,40 @@ both ACP versions.
   by the transport or the connection is consistently failed. Never
   silently reuse or retry an old approval on another generation.
 
-### Current implementation and known gaps
+### Permission confirmation
 
-- The executor checks the target and interaction sequence in both versions.
-  V2 also checks that the permission view showed the current request and
-  highlighted choice before confirmation. V1 lacks that TUI guard. A v2
-  option taller than the pane cannot be confirmed at that terminal size.
-  [#47](https://github.com/hideoki/mitten/issues/47) · [#48](https://github.com/hideoki/mitten/issues/48)
-- A v2 permission tool subject can reuse stale field values if its patch
-  contains malformed fields. Command and path strings can also lose visible
-  distinctions when the TUI normalizes tabs and control characters.
-  [#45](https://github.com/hideoki/mitten/issues/45) · [#49](https://github.com/hideoki/mitten/issues/49)
-- A failed permission response send can clear the interaction and fail its
-  buffer while the shared connection stays active. This can leave the agent
-  waiting for that response. [#46](https://github.com/hideoki/mitten/issues/46)
+Both ACP versions require the current permission request and highlighted
+choice to appear in the active buffer before Enter can confirm. The TUI
+checks the rendered buffer, generation, request sequence, terminal size,
+choice, and scroll position. The executor checks the target and sequence
+again before responding.
 
-For exact v2 permission wire behavior see
-[ACP v2 permissions](acp-v2.md#review-permission-requests).
+A choice that fits in the pane must be highlighted in full. For a taller
+choice, Mitten tracks which highlighted rows have appeared while the same
+request, choice, and layout are visible. Enter requires every row to have
+appeared and part of the highlight to be in view. Resizing, switching
+buffers, changing the selection, or obscuring the permission view resets
+the review. The pane quotes structured commands, working directories, and
+paths, with visible escapes for control characters and literal backslashes.
 [TUI input](../../src/tui_input.cpp) · [TUI permission rendering](../../src/tui_render.cpp) ·
+[ACP v2 permission subjects and outcomes](acp-v2.md#review-permission-requests)
+
+### Reply delivery failures
+
+The connection records the first failure to enqueue a required JSON-RPC
+reply, including permission outcomes, elicitation answers, and errors
+returned to agent requests. The diagnostic distinguishes a full send queue,
+a closed transport, a frame beyond the size limit, and an encoding error.
+The executor stops dispatching for that generation, clears its RPC and
+session routes, disconnects its buffers, and stops the child. This policy
+also applies to transient queue saturation. Independent connections can
+continue. Each approval belongs to its original generation. Reopening a
+buffer lets the agent establish new interactions.
+
+A rejected outbound turn or activity cancellation leaves the corresponding
+work pending. If a v1 turn cancellation is queued but a required interaction
+reply fails, the reply failure retires the generation.
+[Connection sends](../../src/agent_connection.hpp) · [Executor](../../src/session_manager.cpp) ·
 [Interaction response routing](../../src/session_manager_lifecycle.cpp)
 
 ## Open and restore a buffer
@@ -413,9 +429,11 @@ as appropriate. Other buffers on the replaced child become disconnected.
 | Invariant | Coverage |
 | --- | --- |
 | Only the current generation and interaction sequence can answer a question. The same RPC or tool ID can belong to different scopes. | `SessionManager.RoutesConcurrentTurnsAndRequestsOnOneConnection`, `Mitten.MultiSession.CatalogDuringTurnForm` |
+| Both ACP versions require the displayed permission choice to be reviewed before confirmation. | `Mitten.MultiSession.PermissionReview.v1`, `Mitten.MultiSession.PermissionReview.v2` |
+| A rejected required reply retires the shared generation. Independent connections remain usable, and a reopened buffer rejects the stale choice. | `SessionManager.RetiresOnlyTheSharedGenerationWhenARequiredPermissionReplyCannotBeQueued` |
 | A connection owns one open handshake at a time. The saved identity remains reserved through initialization, authentication, and replay. | `SessionManager.ReservesDedicatedLoadsThroughInitializationAuthenticationAndReplay`, `SessionManager.ClosingAnAuthenticationRequiredOpenReleasesTheSharedHandshake` |
 | Early updates become visible as history only after a valid open. An abandoned or rejected load cannot install a late transcript. | `SessionManager.AbandonsOverflowingReplayWithoutAdoptingALateResponse`, `SessionManager.SettlesLaterOpensAfterAManualReopenExceedsTheReplayLimit` |
-| The last complete frames reach the session before a disconnect failure. Unsubscribing from repaint notifications keeps protocol work and unread events available. | `SessionManager.ProcessesCompletionAndQuestionWhileSubscriberIsPausedAndDrainsBeforeEof` |
+| The last complete frames reach the session before a worker disconnect report is applied. Unsubscribing from repaint notifications keeps protocol work and unread events available. | `SessionManager.ProcessesCompletionAndQuestionWhileSubscriberIsPausedAndDrainsBeforeEof` |
 | A list timeout cannot fail an unrelated turn. Cancellation timeout preserves the ability to process a late completion. | `SessionManager.RetriesATimedOutListAndIgnoresItsLateResponse`, `SessionManager.ReportsStalledCancellationAndAcceptsLateCompletionInBothVersions` |
 | Closing or restarting one connection affects only its buffers. Reopening keeps the saved identity and local draft associated with the invoking handle. | `SessionManager.BlocksDisruptiveActionsOnAWhileBIsBusyAndReopensOnlyAAfterRestart`, [multi-session PTY tests](../../tests/tui_multi_session_test.py) |
 

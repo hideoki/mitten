@@ -177,26 +177,26 @@ options, and outcomes use the same wire shape in schema beta.3 and beta.4
 and in the [ACP v2 preview specification](https://agentclientprotocol.com/protocol/v2/tool-calls#requesting-permission).
 The v2 decoder maps the request into the approval view shared with v1.
 The view shows the request title and optional description separately from
-its subject. A `tool_call` subject patches the stored tool call like a
-`tool_call_update` and shows its details in the approval view. A `command`
-subject shows the command, absolute working directory, and any supplied
-activity IDs. The adapter runs an approved operation.
+its subject. A `tool_call` subject patches the stored tool call and shows
+the resulting details. Mitten validates recognized fields before applying
+the patch or staging it for resume. An omitted field keeps its cached
+value, and an allowed `null` clears or resets it. Unknown fields are
+accepted. Malformed recognized fields return JSON-RPC error `-32602`
+before the request is shown or the tool state is changed.
+A `command` subject shows the command, absolute working directory, and
+any supplied activity IDs. The adapter runs an approved operation.
 
 The view starts with no option selected. It shows the offered names and
-kinds, including custom kinds. Mitten accepts navigation and dismissal keys
-once the current request is rendered in the active buffer at the current
-terminal size. Enter confirms a choice when all its highlighted rows are
-visible. Enlarge the terminal if the option does not fit.
+kinds, including custom kinds. The active request must be visible at the
+current terminal size before navigation or dismissal. The same rendered
+choice checks apply to both protocol versions, including review across pages
+for a tall option. [Permission confirmation](session-lifecycle.md#permission-confirmation)
 
 Choosing any option returns `selected` with that option's ID, including
 for rejection. Dismissal and an unknown subject type return `cancelled`.
-Mitten returns an error for malformed envelopes, invalid required fields
-that the decoder checks, duplicate option IDs, and requests without an
-attached buffer or known resume target. Tool subject patches can silently
-ignore malformed fields. See the
-[known gaps](session-lifecycle.md#current-implementation-and-known-gaps)
-for the resulting limitations. Mitten displays child sessions as subagent
-activities without a separate approval view.
+Mitten returns an error for malformed envelopes, invalid required fields,
+duplicate option IDs, and requests without an attached buffer or known
+resume target. Mitten displays child sessions as subagent activities.
 
 Each buffer queues its own permission requests. A request can arrive while
 foreground work is idle. During resume, the client stages the tool subject
@@ -205,8 +205,8 @@ resume cancels pending requests for that open. `session/cancel` asks the
 agent to stop foreground work. Mitten withdraws the matching permission
 when the agent sends `$/cancel_request`, leaving other foreground and
 background requests pending. A disconnect clears the old requests, and
-the agent can reestablish them on resume. See [interaction safety](session-lifecycle.md#interaction-safety)
-for cross-version requirements and known implementation gaps.
+the agent can reestablish them on resume.
+[Reply delivery failures](session-lifecycle.md#reply-delivery-failures)
 
 [Pinned beta.3 schema](https://github.com/agentclientprotocol/agent-client-protocol/blob/schema-v2.0.0-beta.3/schema/v2/schema.json) ·
 [Beta.4 schema](https://github.com/agentclientprotocol/agent-client-protocol/blob/schema-v2.0.0-beta.4/schema/v2/schema.json) ·

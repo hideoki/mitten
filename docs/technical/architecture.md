@@ -15,7 +15,7 @@ maps tasks to references and tests.
 
 Changes must preserve these design constraints. See
 [interaction safety](session-lifecycle.md#interaction-safety) for permission
-requirements and known gaps in the implementation.
+confirmation and reply delivery.
 
 | Invariant | Why it matters |
 | --- | --- |
@@ -24,7 +24,7 @@ requirements and known gaps in the implementation.
 | Keep a session's connection record alive for the lifetime of its binding. Retiring a generation stops and joins its transport before the manager releases the record. Ignore wakes and commands for replaced generations. | A session keeps a reference to its protocol connection. Late work must never reach a replacement child or a different buffer. |
 | Scope wire IDs to the connection, preserve their JSON types, and keep inbound and outbound ID tables separate. Validate the handle, generation, and interaction sequence when answering. | Different sessions, peers, and replacement children can reuse IDs. A delayed response must not be routed to a different interaction. |
 | Reserve one open at a time per connection and commit staged history only after the matching open succeeds. Keep detached IDs out of unrelated opens. | Early or late replay must not overwrite another conversation or erase readable history after a rejected load. |
-| Process frames in order within each connection and drain queued frames before handling disconnect or expiring a request. Keep unread events until consumed unless the transcript resets. | A final reply can settle delivery or cancellation before failure is reported. A coalesced repaint must carry all applicable transcript changes. |
+| Process frames in order within each connection and drain queued frames before processing a worker disconnect report or expiring a request. Keep unread events until consumed unless the transcript resets. | A final reply can settle delivery or cancellation before failure is reported. A coalesced repaint must carry all applicable transcript changes. |
 | Keep drafts, view state, transcript, and relative paths scoped to the owning buffer. Check connection-wide work before a disruptive operation and apply failures to the affected generation. | Switching views must preserve background work and user input. Restarting one child can interrupt its shared sessions, while independent children can continue. |
 | Report uncertain delivery and require explicit retry against the original session. Treat catalog timeout as query-local and cancellation timeout as a recovery hint. | An agent may have acted before a reply was lost. Read-only failures and slow cancellation should leave other or late work intact. |
 
@@ -125,14 +125,17 @@ stdio workers continue processing eligible work during those handoffs.
 `StdioTransport` adds newline delimiters to outbound messages and
 assembles complete inbound frames. It uses separate pipes for protocol
 stdout and diagnostic stderr. The send queue rejects a frame that would
-exceed its byte or frame limit. The worker pauses stdout reads when the
-receive queue reaches its thresholds and resumes reading after the queue
-drains below them. After a pipe write failure, the worker stops accepting
-sends and reads remaining output until it reaches EOF or its output timeout.
+exceed its byte or frame limit. When it rejects a required JSON-RPC reply,
+the manager stops dispatching for the affected generation and retires the
+connection. The worker pauses stdout reads when the receive queue reaches
+its thresholds and resumes reading after the queue drains below them. After
+a pipe write failure, the worker stops accepting sends and reads remaining
+output until it reaches EOF or its output timeout.
 The disconnect diagnostic can include the child's exit status and up to 4 KiB
 of its final stderr. See the [protocol log](diagnostics.md#protocol-log) for
 the timing and scope of recorded frames.
-[Stdio transport](../../src/stdio_transport.cpp).
+[Stdio transport](../../src/stdio_transport.cpp) ·
+[Reply delivery failures](session-lifecycle.md#reply-delivery-failures)
 
 Each direction uses a byte-counted frame queue. The send total includes
 newline delimiters and counts frames until the worker takes them for
