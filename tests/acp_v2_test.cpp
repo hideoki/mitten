@@ -255,7 +255,7 @@ TEST_F(AcpV2, AppliesToolPatchesAndStreamsStructuredContentWhileIdle) {
          R"("changes":[{"operation":"move","oldPath":"/old","path":"/new"},)"
          R"({"operation":"delete","path":"/image","fileType":"binary"}],)"
          R"("patch":{"format":"git_patch","text":"rename from /old\nrename to /new"}}})");
-  update(R"({"sessionUpdate":"tool_call_update","toolCallId":"edit",)"
+  update(R"({"sessionUpdate":"tool_call_update","toolCallId":"edit","title":42,)"
          R"("status":"completed","rawInput":null,"rawOutput":"done"})");
   update(R"({"sessionUpdate":"tool_call_update","toolCallId":"edit","content":null})");
 
@@ -286,10 +286,14 @@ TEST_F(AcpV2, AppliesToolPatchesAndStreamsStructuredContentWhileIdle) {
 TEST_F(AcpV2, AppliesPermissionToolContextAndSendsOnlyExplicitChoices) {
   ready_v2();
   update(R"({"sessionUpdate":"tool_call_update","toolCallId":"t","title":"Read notes",)"
-         R"("rawInput":{"path":"notes.txt"},"status":"pending"})");
+         R"("rawInput":{"path":"notes.txt"},"status":"pending","locations":[{"path":"/workspace/notes.txt"}]})");
   const auto sent_before = sent.size();
   request_permission("42", R"({"sessionId":"session","title":"Read this file?","description":"Review the path.",)"
-                           R"("subject":{"type":"tool_call","toolCall":{"toolCallId":"t","status":"in_progress"}},)"
+                           R"("subject":{"type":"tool_call","toolCall":{"toolCallId":"t","status":"in_progress",)"
+                           R"("locations":null,"name":"read_file","rawOutput":false,)"
+                           R"("content":[{"type":"content","content":{"type":"text","text":"checking"}},)"
+                           R"({"type":"_fixture","payload":123}],)"
+                           R"("_meta":{"fixture":true},"futureField":[1]},"_meta":null},)"
                            R"("options":[{"optionId":"yes","name":"Allow once","kind":"allow_once"}]})");
   ASSERT_TRUE(client.permission() && client.permission()->tool());
   const auto& question = *client.permission();
@@ -297,8 +301,13 @@ TEST_F(AcpV2, AppliesPermissionToolContextAndSendsOnlyExplicitChoices) {
   EXPECT_EQ(question.description, "Review the path.");
   EXPECT_EQ(question.tool()->title, "Read notes");
   EXPECT_EQ(question.tool()->status, "in_progress");
+  EXPECT_FALSE(question.tool()->locations);
   ASSERT_TRUE(question.tool()->raw_input);
   EXPECT_EQ(question.tool()->raw_input->str, R"({"path":"notes.txt"})");
+  ASSERT_TRUE(question.tool()->raw_output);
+  EXPECT_EQ(question.tool()->raw_output->str, "false");
+  ASSERT_TRUE(question.tool()->content && question.tool()->content->size() == 2);
+  EXPECT_EQ(question.tool()->content->back().type, "_fixture");
   EXPECT_EQ(client.state(), State::Ready);
   EXPECT_TRUE(client.has_pending_work());
   EXPECT_FALSE(client.choose_permission(1));
@@ -307,6 +316,58 @@ TEST_F(AcpV2, AppliesPermissionToolContextAndSendsOnlyExplicitChoices) {
   EXPECT_EQ(sent.back(), R"({"jsonrpc":"2.0","id":42,"result":{"outcome":{"outcome":"selected","optionId":"yes"}}})");
   EXPECT_FALSE(client.permission());
   EXPECT_FALSE(client.has_pending_work());
+}
+
+TEST_F(AcpV2, RejectsMalformedPermissionToolPatchesWithoutChangingCachedContext) {
+  ready_v2();
+  update(R"({"sessionUpdate":"tool_call_update","toolCallId":"t","title":"Cached title","status":"pending",)"
+         R"("locations":[{"path":"/workspace/notes.txt","line":1}]})");
+  client.take_events();
+  constexpr auto prefix = R"({"sessionId":"session","title":"Approve?","subject":{"type":"tool_call",)"
+                          R"("toolCall":{"toolCallId":"t")";
+  constexpr auto suffix = R"(}},"options":[{"optionId":"yes","name":"Allow","kind":"allow_once"}]})";
+  constexpr std::string_view malformed[] = {
+      R"("title":42)",
+      R"("kind":[])",
+      R"("status":true)",
+      R"("locations":{})",
+      R"("locations":[{"line":1}])",
+      R"("locations":[{"path":"/notes.txt","line":0}])",
+      R"("content":true)",
+      R"("content":[{}])",
+      R"("content":[{"type":"content"}])",
+      R"("content":[{"type":"content","content":{"type":"text"}}])",
+      R"("content":[{"type":"diff","changes":[{"path":"/b","operation":"move"}]}])",
+      R"("content":[{"type":"diff","changes":[{"path":"/b","operation":"modify"}],"patch":{"format":"git_patch"}}])",
+      R"("capabilities":false)",
+      R"("capabilities":{"cancel":[]})",
+      R"("name":1)",
+      R"("_meta":[])",
+  };
+  for (const auto field : malformed) {
+    SCOPED_TRACE(field);
+    const auto sent_before = sent.size();
+    request_permission("42",
+                       std::string(prefix) + R"(,"rawOutput":{"replacement":true},)" + std::string(field) + suffix);
+    ASSERT_EQ(sent.size(), sent_before + 1);
+    const auto response = rpc::parse(sent.back());
+    ASSERT_TRUE(response && response->error);
+    EXPECT_EQ(response->id, rpc::Id{42});
+    EXPECT_EQ(response->error->code, -32602);
+    EXPECT_FALSE(client.permission());
+    EXPECT_TRUE(client.inbound_requests().empty());
+    EXPECT_FALSE(client.choose_permission(0));
+    EXPECT_TRUE(client.take_events().empty());
+  }
+
+  request_permission("43", std::string(prefix) + suffix);
+  ASSERT_TRUE(client.permission() && client.permission()->tool());
+  const auto& tool = *client.permission()->tool();
+  EXPECT_EQ(tool.title, "Cached title");
+  EXPECT_EQ(tool.status, "pending");
+  ASSERT_TRUE(tool.locations && tool.locations->size() == 1);
+  EXPECT_EQ(tool.locations->front().path, "/workspace/notes.txt");
+  EXPECT_FALSE(tool.raw_output);
 }
 
 TEST_F(AcpV2, RejectsAnOfferedCommandAndDismissesARequestWithoutRejectOptions) {
@@ -882,6 +943,45 @@ TEST_F(AcpV2Resume, ReestablishesPermissionsAfterReplayWithTheToolContextAtReque
   const auto events = client.take_events();
   ASSERT_EQ(events.size(), 3);
   EXPECT_EQ(std::get<acp_v1::ToolCall>(events.back()).title, "Later title");
+}
+
+TEST_F(AcpV2Resume, RejectsMalformedPermissionToolPatchesBeforeStaging) {
+  initialize(V2_INITIALIZE);
+  const auto resume = rpc::parse(sent.back());
+  ASSERT_TRUE(resume && resume->id);
+  update(R"({"sessionUpdate":"tool_call_update","toolCallId":"t","title":"Replayed title",)"
+         R"("locations":[{"path":"/workspace/replayed.txt"}]})",
+         "existing");
+  update(R"({"sessionUpdate":"replay_complete"})", "existing");
+  const auto sent_before = sent.size();
+  request_permission("42", R"({"sessionId":"existing","title":"Review operation",)"
+                           R"("subject":{"type":"tool_call","toolCall":{"toolCallId":"t",)"
+                           R"("title":"Wrong title","locations":{}}},)"
+                           R"("options":[{"optionId":"yes","name":"Allow","kind":"allow_once"}]})");
+  ASSERT_EQ(sent.size(), sent_before + 1);
+  const auto response = rpc::parse(sent.back());
+  ASSERT_TRUE(response && response->error);
+  EXPECT_EQ(response->id, rpc::Id{42});
+  EXPECT_EQ(response->error->code, -32602);
+  EXPECT_TRUE(client.inbound_requests().empty());
+
+  update(R"({"sessionUpdate":"state_update","state":"idle"})", "existing");
+  reply_to(*resume->id, "{}");
+  ASSERT_EQ(client.state(), State::Ready);
+  EXPECT_FALSE(client.permission());
+  EXPECT_FALSE(client.choose_permission(0));
+  const auto events = client.take_events();
+  ASSERT_EQ(events.size(), 1);
+  ASSERT_TRUE(std::holds_alternative<acp_v1::ToolCall>(events.front()));
+  EXPECT_EQ(std::get<acp_v1::ToolCall>(events.front()).title, "Replayed title");
+  request_permission("43", R"({"sessionId":"existing","title":"Review operation",)"
+                           R"("subject":{"type":"tool_call","toolCall":{"toolCallId":"t"}},)"
+                           R"("options":[{"optionId":"yes","name":"Allow","kind":"allow_once"}]})");
+  ASSERT_TRUE(client.permission() && client.permission()->tool());
+  const auto& tool = *client.permission()->tool();
+  EXPECT_EQ(tool.title, "Replayed title");
+  ASSERT_TRUE(tool.locations && tool.locations->size() == 1);
+  EXPECT_EQ(tool.locations->front().path, "/workspace/replayed.txt");
 }
 
 TEST_F(AcpV2Resume, DiscardsDeferredPermissionsWhenResumeFails) {

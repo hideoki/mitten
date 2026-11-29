@@ -203,6 +203,7 @@ private:
   void on_v2_session_setup(const rpc::Incoming& message);
   void on_v2_update(const SessionUpdate& update, bool replaying = false);
   const ToolCall* on_v2_tool_update(std::string_view kind, std::string_view payload);
+  const ToolCall& merge_v2_tool_patch(std::string tool_call_id, ActivityUpdate patch);
   void on_v2_permission_request(const rpc::Id& id, std::string_view params);
   void on_v2_terminal_update(std::string_view kind, std::string_view payload);
   void on_v2_subagent_update(std::string_view payload, bool replaying);

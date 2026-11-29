@@ -9,6 +9,7 @@ namespace mitten::acp_v2::wire {
 
 struct ToolUpdate {
   std::string tool_call_id;
+  rpc::Raw name;
   rpc::Raw title;
   rpc::Raw kind;
   rpc::Raw status;
@@ -17,6 +18,7 @@ struct ToolUpdate {
   rpc::Raw raw_input;
   rpc::Raw raw_output;
   rpc::Raw capabilities;
+  rpc::Raw _meta;
 };
 
 struct PermissionParams {
@@ -33,6 +35,7 @@ struct PermissionSubject {
 
 struct ToolPermissionSubject {
   rpc::Raw tool_call;
+  rpc::Raw _meta;
 };
 
 struct CommandPermissionSubject {
@@ -102,11 +105,18 @@ struct CancelTerminal {
 }  // namespace mitten::acp_v2::wire
 
 template <>
-struct glz::meta<mitten::acp_v2::wire::ToolUpdate> : glz::camel_case {};
+struct glz::meta<mitten::acp_v2::wire::ToolUpdate> {
+  static constexpr std::string rename_key(std::string_view key) {
+    return key == "_meta" ? std::string(key) : glz::to_camel_case(key);
+  }
+};
 template <>
 struct glz::meta<mitten::acp_v2::wire::PermissionParams> : glz::camel_case {};
 template <>
-struct glz::meta<mitten::acp_v2::wire::ToolPermissionSubject> : glz::camel_case {};
+struct glz::meta<mitten::acp_v2::wire::ToolPermissionSubject> {
+  using T = mitten::acp_v2::wire::ToolPermissionSubject;
+  static constexpr auto value = glz::object("toolCall", &T::tool_call, "_meta", &T::_meta);
+};
 template <>
 struct glz::meta<mitten::acp_v2::wire::CommandPermissionSubject> : glz::camel_case {};
 template <>
@@ -140,6 +150,56 @@ std::optional<bool> decode_cancel_capability(const rpc::Raw& patch) {
   if (patch.str == "null") return false;
   if (const auto caps = rpc::read<v2::CancelCapabilities>(patch.str)) return caps->cancel.has_value();
   return {};
+}
+
+ActivityUpdate decode_tool_patch(const v2::ToolUpdate& update) {
+  return {.title = decode_patch<std::string>(update.title),
+          .kind = decode_patch<std::string>(update.kind),
+          .status = decode_patch<std::string>(update.status),
+          .locations = decode_patch<std::vector<Location>>(update.locations),
+          .content = decode_patch<std::vector<ToolContent>>(update.content),
+          .raw_input = decode_patch<rpc::Raw>(update.raw_input),
+          .raw_output = decode_patch<rpc::Raw>(update.raw_output),
+          .cancellable = decode_cancel_capability(update.capabilities)};
+}
+
+template <class T>
+bool valid_patch_field(const rpc::Raw& raw, const std::optional<T>& decoded) {
+  return raw.str.empty() || decoded.has_value();
+}
+
+bool valid_metadata(const rpc::Raw& raw) { return raw.str.empty() || raw.str == "null" || raw.str.starts_with('{'); }
+
+bool valid_permission_content(const ToolContent& item) {
+  if (item.type == "content") {
+    return item.content && !item.content->type.empty() && (item.content->type != "text" || item.content->text);
+  }
+  if (item.type == "terminal") return item.terminal_reference().has_value();
+  if (item.type == "diff") {
+    if (item.patch && (item.patch->format.empty() || item.patch->text.empty())) return false;
+    if (!item.changes) return item.path && !item.path->empty();
+    return !item.changes->empty() && std::ranges::all_of(*item.changes, [](const FileChange& change) {
+      if (change.operation.empty() || change.path.empty()) return false;
+      return (change.operation != "move" && change.operation != "copy") ||
+             (change.old_path && !change.old_path->empty());
+    });
+  }
+  return !item.type.empty();
+}
+
+bool valid_permission_tool_patch(const v2::ToolUpdate& update, const ActivityUpdate& patch) {
+  if (!valid_patch_field(update.title, patch.title) || !valid_patch_field(update.kind, patch.kind) ||
+      !valid_patch_field(update.status, patch.status) || !valid_patch_field(update.locations, patch.locations) ||
+      !valid_patch_field(update.content, patch.content) || !valid_patch_field(update.capabilities, patch.cancellable) ||
+      !valid_patch_field(update.name, decode_patch<std::string>(update.name)) || !valid_metadata(update._meta)) {
+    return false;
+  }
+  if (patch.locations && *patch.locations && !std::ranges::all_of(**patch.locations, [](const Location& location) {
+        return !location.path.empty() && !location.path.contains('\0') && (!location.line || *location.line > 0);
+      })) {
+    return false;
+  }
+  return !patch.content || !*patch.content || std::ranges::all_of(**patch.content, valid_permission_content);
 }
 
 std::optional<std::string> terminal_bytes(std::string_view encoded) {
@@ -198,17 +258,13 @@ const ToolCall* Session::on_v2_tool_update(std::string_view kind, std::string_vi
     return nullptr;
   }
 
-  ActivityUpdate patch{.title = decode_patch<std::string>(update->title),
-                       .kind = decode_patch<std::string>(update->kind),
-                       .status = decode_patch<std::string>(update->status),
-                       .locations = decode_patch<std::vector<Location>>(update->locations),
-                       .content = decode_patch<std::vector<ToolContent>>(update->content),
-                       .raw_input = decode_patch<rpc::Raw>(update->raw_input),
-                       .raw_output = decode_patch<rpc::Raw>(update->raw_output),
-                       .cancellable = decode_cancel_capability(update->capabilities)};
-  const auto& tool = activities_.merge({ActivityKind::Tool, std::move(update->tool_call_id)}, std::move(patch));
+  return &merge_v2_tool_patch(std::move(update->tool_call_id), decode_tool_patch(*update));
+}
+
+const ToolCall& Session::merge_v2_tool_patch(std::string tool_call_id, ActivityUpdate patch) {
+  const auto& tool = activities_.merge({ActivityKind::Tool, std::move(tool_call_id)}, std::move(patch));
   emit(tool);
-  return &tool;
+  return tool;
 }
 
 void Session::on_v2_permission_request(const rpc::Id& id, std::string_view params) {
@@ -240,16 +296,20 @@ void Session::on_v2_permission_request(const rpc::Id& id, std::string_view param
     }
     if (subject->type == "tool_call") {
       auto details = rpc::read<v2::ToolPermissionSubject>(permission->subject->str);
-      const auto payload = details ? std::string_view(details->tool_call.str) : std::string_view{};
-      const auto update = rpc::read<v2::ToolUpdate>(payload);
-      if (!details || !update || update->tool_call_id.empty()) {
+      auto update = rpc::read<v2::ToolUpdate>(details ? std::string_view(details->tool_call.str) : std::string_view{});
+      if (!details || !valid_metadata(details->_meta) || !update || update->tool_call_id.empty()) {
+        respond_error(id, -32602, "Invalid permission tool call");
+        return;
+      }
+      auto patch = decode_tool_patch(*update);
+      if (!valid_permission_tool_patch(*update, patch)) {
         respond_error(id, -32602, "Invalid permission tool call");
         return;
       }
       if (resuming) {
         resume_tool = std::move(details->tool_call);
-      } else if (const auto* tool = on_v2_tool_update("tool_call_update", payload)) {
-        request.subject = *tool;
+      } else {
+        request.subject = merge_v2_tool_patch(std::move(update->tool_call_id), std::move(patch));
       }
     } else if (subject->type == "command") {
       auto command = rpc::read<v2::CommandPermissionSubject>(permission->subject->str);
