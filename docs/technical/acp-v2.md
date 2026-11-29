@@ -145,12 +145,20 @@ clear on explicit `null` where supported. Background work can remain
 visible while the foreground is idle.
 
 Each session owns an `ActivityTracker` keyed by activity kind and ID. It
-merges normalized patches, carries terminal escape state across chunks, and
-tracks cancellation candidates and pending replies. Terminal output is
-emitted to the transcript as events. The session decodes wire updates,
-controls replay and reset, and sends cancellation requests. A successful
-open clears tracking state before applying committed replay. A disconnect
-releases pending cancellations while retaining the activity records.
+merges normalized patches and tracks cancellation candidates and pending
+replies. Terminal output is emitted to the transcript as events. The
+session decodes wire updates, controls replay and reset, and sends
+cancellation requests. A successful open clears tracking state before
+applying committed replay. A disconnect releases pending cancellations
+while retaining the activity records.
+
+Each terminal activity has its own `TerminalTextFilter`, which carries
+escape parser state across chunks. A decoded replacement snapshot resets
+the filter before processing the replacement bytes. Empty data and
+`null` also reset the filter and clear the output. Omitted or malformed
+output fields leave the filter state intact.
+[Terminal text filter](../../src/terminal_text_filter.hpp) ·
+[Filter tests](../../tests/terminal_text_filter_test.cpp).
 
 Stopping a particular activity requires its advertised cancel capability.
 Mitten tracks `tool_call/cancel` and `terminal/cancel` as requests until

@@ -28,6 +28,13 @@ a handoff that fails to restore the terminal. Use bounded waits for fixture
 events and complete frames, and keep draining the PTY while waiting for an
 agent side effect.
 
+PTY scenarios share process startup, resizing, frame collection, and
+bounded waits through `pty_support.py`. The scripted agents share JSON-RPC
+message and session-update helpers in `acp_mock.py`. Keep protocol sequences
+and terminal assertions with the scenarios they exercise.
+[PTY support](../../tests/pty_support.py) ·
+[ACP mock helpers](../../tests/acp_mock.py).
+
 Assert visible text, the selected action, the destination of a reply, or
 the resulting terminal state. Check raw output when bytes are the
 interface, such as synchronization boundaries, cursor shape and

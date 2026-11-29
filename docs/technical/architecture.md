@@ -134,6 +134,14 @@ of its final stderr. See the [protocol log](diagnostics.md#protocol-log) for
 the timing and scope of recorded frames.
 [Stdio transport](../../src/stdio_transport.cpp).
 
+Each direction uses a byte-counted frame queue. The send total includes
+newline delimiters and counts frames until the worker takes them for
+writing. The receive total counts complete inbound message bodies. A
+bounded drain delivers pending disconnect and job-control reports once
+the receive queue is empty.
+[Frame queue](../../src/byte_frame_queue.hpp) ·
+[Queue tests](../../tests/byte_frame_queue_test.cpp).
+
 The worker spawns the agent with its argument vector and environment
 overrides, in a separate POSIX session with no controlling terminal.
 Session setup passes each buffer's working directory in ACP messages.
