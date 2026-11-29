@@ -875,7 +875,7 @@ def catalog_search(executable, version):
             tty.send(b"\x18\x06")
             first = watch(root, "session/list", lambda event: event["id"] > recent["id"])
             assert first["params"] == {"cwd": str(root / FIRST)}, first
-            frame = last_complete_frame(tty.wait("n more"))
+            frame = last_complete_frame(tty.wait("n more", strip_sgr=True))
             assert "Sessions · current directory".encode() in frame, frame[-3500:]
             assert os.fsencode(root / FIRST) in frame, frame[-3500:]
             assert b"Local Alpha" in frame and b"Local Keeper" in frame, frame[-3500:]
@@ -895,10 +895,10 @@ def catalog_search(executable, version):
             tty.wait("Remove this session from the session list?")
             tty.send(b"y")
             assert watch(root, "session/delete")["params"] == {"sessionId": "catalog-kept"}
-            tty.wait("C-x d remove")
+            tty.wait("C-x d remove", strip_sgr=True)
 
             tty.send(b"\x07")
-            tty.wait("C-s search")
+            tty.wait("C-s search", strip_sgr=True)
             tty.send(b"\x13PAGE-TWO-ID\r")
             reopen = "session/load" if version == 1 else "session/resume"
             saved = watch(root, reopen)
@@ -964,7 +964,7 @@ def combined_switcher(executable, version):
 
             (root / "switch-paged").touch()
             tty.send(b"\x18b")
-            frame = last_complete_frame(tty.wait("n more"))
+            frame = last_complete_frame(tty.wait("n more", strip_sgr=True))
             prompt_rows = ["› kept draft".encode(), b"  second draft"]
             assert [re.sub(SGR, b"", row).rstrip() for row in frame.split(b"\r\n")[-4:-2]] == prompt_rows, frame
             tty.send(b"\x13XSECOND FOLDER")
@@ -979,7 +979,7 @@ def combined_switcher(executable, version):
             tty.send(b"\t")
             tty.wait("Second workspace  Running", strip_sgr=True)
             tty.send(b"\x07")
-            tty.wait("n more")
+            tty.wait("n more", strip_sgr=True)
             tty.send(b"n")
             frame = last_complete_frame(tty.wait("Saved workspace"))
             assert frame.find(b"Open buffers") < frame.find(b"Saved sessions") < frame.find(b"Saved workspace"), frame
@@ -997,7 +997,7 @@ def combined_switcher(executable, version):
             tty.wait("Job B completed")
 
             tty.send(b"\x18b")
-            tty.wait("n more")
+            tty.wait("n more", strip_sgr=True)
             tty.send(b"\x13SAVED")
             tty.wait("No matches on loaded pages")
             tty.send(b"\t\x13")
