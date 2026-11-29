@@ -12,7 +12,8 @@ import time
 
 sys.dont_write_bytecode = True
 from acp_mock import send, send_update
-from pty_support import LEAVE_SCREEN, SGR, SHOW_CURSOR, SYNC_END, last_complete_frame, set_size, spawn_mitten
+from pty_support import (LEAVE_SCREEN, SGR, SHOW_CURSOR, SYNC_END, find_marker_end, highlighted_text,
+                         last_complete_frame, set_size, spawn_mitten)
 
 
 FIRST = "first"
@@ -393,19 +394,15 @@ class Terminal:
         os.write(self.fd, data)
 
     def wait(self, marker, *, strip_sgr=False):
-        needle = marker.encode()
         if strip_sgr:
             gap = rb"(?:" + SGR + rb")*"
-            pattern = re.compile(gap.join(re.escape(character.encode()) for character in marker))
+            needle = re.compile(gap.join(re.escape(character.encode()) for character in marker))
+        else:
+            needle = marker.encode() if isinstance(marker, str) else marker
         deadline = time.monotonic() + 6
         with self.changed:
             while True:
-                if strip_sgr:
-                    match = pattern.search(self.output)
-                    matched_end = match.end() if match else -1
-                else:
-                    start = self.output.find(needle)
-                    matched_end = start + len(needle) if start >= 0 else -1
+                matched_end = find_marker_end(self.output, needle)
                 end = self.output.find(b"\0", matched_end) if matched_end >= 0 else -1
                 if end >= 0:
                     frame = bytes(self.output[:end + 1])
@@ -1311,7 +1308,7 @@ def contextual_form(executable):
             tty.send(b"\x1b[9;2u")
             tty.wait("[x] Test")
             tty.send(b"\t\t")
-            tty.wait("\x1b[7mSubmit answer")
+            tty.wait(highlighted_text(b"Submit answer"))
             tty.send(b"\r")
             answer = watch(root, None, lambda e: e.get("id") == "question-a")
             assert answer["result"] == {"action": "accept", "content": {
@@ -1725,7 +1722,7 @@ def matrix(executable, version, mode):
                 tty.switch(b"\x1b[A")
                 tty.wait("Matrix answer")
                 tty.send(b"\t")
-                tty.wait("\x1b[7mSubmit answer")
+                tty.wait(highlighted_text(b"Submit answer"))
             tty.send(b"\x1b[13u")
             answer = eventually(lambda: next((e for e in records(root) if e.get("id") == "question-a"), None))
             assert answer["pid"] == first["pid"], answer

@@ -6,6 +6,7 @@ import fcntl
 import os
 from pathlib import Path
 import pty
+import re
 import select
 import signal
 import struct
@@ -22,6 +23,19 @@ WHITE_CURSOR = b"\x1b]12;#ffffff\x1b\\"
 RESET_CURSOR_COLOR = b"\x1b]112\x1b\\"
 SGR = rb"\x1b\[[0-9;]+m"
 ANSI_CSI = rb"\x1b\[[0-?]*[ -/]*[@-~]"
+
+
+def highlighted_text(label):
+    other_style = rb"(?:(?!\x1b\[(?:0|27)m)" + SGR + rb")*"
+    return re.compile(rb"\x1b\[7m" + other_style + re.escape(label))
+
+
+def find_marker_end(output, marker):
+    if isinstance(marker, re.Pattern):
+        match = marker.search(output)
+        return match.end() if match else -1
+    start = output.find(marker)
+    return start + len(marker) if start >= 0 else -1
 
 
 def set_size(fd, rows, columns):
@@ -78,10 +92,12 @@ def get_output(fd, duration, marker=None):
     deadline = time.monotonic() + duration
     while data := read_output(fd, deadline):
         output.extend(data)
-        if marker is not None and b"\0" in output.partition(marker)[2]:
-            break
+        if marker is not None:
+            end = find_marker_end(output, marker)
+            if end >= 0 and output.find(b"\0", end) >= 0:
+                return bytes(output)
     if marker is not None:
-        assert b"\0" in output.partition(marker)[2], f"Missing {marker!r} in {output[-3000:]!r}"
+        raise AssertionError(f"Missing {marker!r} in {output[-3000:]!r}")
     return bytes(output)
 
 

@@ -15,8 +15,8 @@ import time
 
 sys.dont_write_bytecode = True
 from acp_mock import send, send_update
-from pty_support import (LEAVE_SCREEN, SGR, SHOW_CURSOR, TerminalOutput, get_output, last_complete_frame, mitten_pty,
-                         set_size, wait_for_file)
+from pty_support import (LEAVE_SCREEN, SGR, SHOW_CURSOR, TerminalOutput, get_output, highlighted_text,
+                         last_complete_frame, mitten_pty, set_size, wait_for_file)
 
 
 def record_json(filename, value):
@@ -189,7 +189,7 @@ def test_text_inputs(executable):
             assert caret_column(get_output(fd, 4, "漢 tail".encode()), 36) == 2
             set_size(fd, 25, 108)
             get_output(fd, 4, inline_hint)
-            send(b"\t", b"\x1b[7mSubmit answer")
+            send(b"\t", highlighted_text(b"Submit answer"))
             os.write(fd, b"\r")
             wait_for_file(root / "answer.json")
             get_output(fd, 4, b"Ready")
