@@ -389,9 +389,10 @@ TEST(SessionManager, ProcessesCompletionAndQuestionWhileSubscriberIsPausedAndDra
   const auto resumed = manager.read();
   EXPECT_EQ(resumed.snapshot->revision(), paused->revision());
   EXPECT_EQ(resumed.snapshot->elicitation_sequence(), question);
-  ASSERT_EQ(resumed.events.size(), 2);
+  ASSERT_EQ(resumed.events.size(), 3);
   EXPECT_EQ(std::get<Message>(resumed.events[0]).text, "Input");
   EXPECT_EQ(std::get<Message>(resumed.events[1]).text, "While paused");
+  const auto id = std::get<acp_v1::InteractionStarted>(resumed.events[2]).id;
   EXPECT_TRUE(manager.read().events.empty());
 
   ASSERT_TRUE(
@@ -399,9 +400,10 @@ TEST(SessionManager, ProcessesCompletionAndQuestionWhileSubscriberIsPausedAndDra
   const auto failed = wait_for_snapshot(manager, [](const auto& s) { return s.state() == State::Failed; });
   ASSERT_TRUE(failed);
   const auto final = manager.read();
-  ASSERT_EQ(final.events.size(), 2);
-  EXPECT_EQ(std::get<Message>(final.events[0]).text, "Before EOF");
-  EXPECT_NE(std::get<Message>(final.events[1]).text.find("exit 0"), std::string::npos);
+  ASSERT_EQ(final.events.size(), 3);
+  EXPECT_EQ(std::get<acp_v1::InteractionResolved>(final.events[0]).id, id);
+  EXPECT_EQ(std::get<Message>(final.events[1]).text, "Before EOF");
+  EXPECT_NE(std::get<Message>(final.events[2]).text.find("exit 0"), std::string::npos);
   EXPECT_EQ(final.snapshot->form(), nullptr);
 }
 
@@ -513,8 +515,11 @@ TEST(SessionManager, RoutesConcurrentTurnsAndRequestsOnOneConnection) {
   ASSERT_TRUE(b_content.tool(activity));
   EXPECT_EQ(a_content.tool(activity)->title, "A activity");
   EXPECT_EQ(b_content.tool(activity)->title, "B activity");
-  ASSERT_EQ(a_content.entries().size(), 3u);
+  ASSERT_EQ(a_content.entries().size(), 4u);
   ASSERT_EQ(b_content.entries().size(), 3u);
+  const auto& approved = std::get<acp_v1::InteractionEntry>(a_content.entries()[2]);
+  ASSERT_TRUE(approved.response && approved.response->option);
+  EXPECT_EQ(approved.response->option->kind, "allow_once");
   EXPECT_EQ(std::get<Message>(a_content.entries().back()).text, "A complete");
   EXPECT_EQ(std::get<Message>(b_content.entries().front()).text, "Early B");
   EXPECT_EQ(std::get<Message>(b_content.entries()[1]).text, "Prompt B");
@@ -962,8 +967,9 @@ TEST(SessionManager, OpensV2ReplayWithItsRunningForegroundAndRoutesAQuestion) {
   EXPECT_EQ(manager.snapshot()->state(), State::Ready);
   EXPECT_EQ(manager.snapshot()->form(), nullptr);
   const auto resumed = manager.read(*b);
-  ASSERT_EQ(resumed.events.size(), 1u);
+  ASSERT_EQ(resumed.events.size(), 2u);
   EXPECT_EQ(std::get<Message>(resumed.events[0]).text, "History B");
+  EXPECT_EQ(std::get<std::string>(std::get<acp_v1::InteractionStarted>(resumed.events[1]).context), "Continue?");
   ASSERT_TRUE(manager.answer_elicitation(live->target(), *live->elicitation_sequence(), acp_v1::FormAction::Accept,
                                          acp_v1::FormValues{}));
   ASSERT_TRUE(wait_for_snapshot(manager, [](const auto& snapshot) { return snapshot.state() == State::Ready; }, *b));
@@ -1139,15 +1145,20 @@ TEST(SessionManager, BlocksDisruptiveActionsOnAWhileBIsBusyAndReopensOnlyAAfterR
   EXPECT_EQ(detached_b->cwd(), "/workspace/b");
   TranscriptContent transcript;
   read_transcript(transcript, manager, *b_handle);
-  ASSERT_EQ(transcript.entries().size(), 3u);
-  EXPECT_EQ(std::get<Message>(transcript.entries()[1]).text, "Local history B");
+  ASSERT_EQ(transcript.entries().size(), 5u);
+  EXPECT_EQ(std::get<Message>(transcript.entries()[2]).text, "Local history B");
   ASSERT_TRUE(manager.reopen(detached_b->target()));
   const auto reopened_b = wait_for_snapshot(manager, ready, *b_handle);
   ASSERT_TRUE(reopened_b);
   EXPECT_EQ(reopened_b->target().generation, reopened_a->target().generation);
   read_transcript(transcript, manager, *b_handle);
-  ASSERT_EQ(transcript.entries().size(), 3u);
-  EXPECT_EQ(std::get<Message>(transcript.entries()[1]).text, "Local history B");
+  ASSERT_EQ(transcript.entries().size(), 5u);
+  EXPECT_EQ(std::get<Message>(transcript.entries()[2]).text, "Local history B");
+  for (const auto index : {1, 3}) {
+    const auto& interaction = std::get<acp_v1::InteractionEntry>(transcript.entries()[index]);
+    ASSERT_TRUE(interaction.response);
+    EXPECT_EQ(interaction.response->outcome, acp_v1::InteractionResolved::Outcome::Answered);
+  }
 }
 
 TEST(SessionManager, ClosingAQueuedManualReopenCancelsItsReservation) {

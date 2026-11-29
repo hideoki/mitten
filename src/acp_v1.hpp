@@ -238,7 +238,9 @@ private:
     rpc::Id id;
     std::uint64_t sequence;
     PermissionRequest request;
+    bool recorded = false;
   };
+  void record_permission(PendingPermission& pending);
 
   const Elicitation* next_elicitation(bool catalog) const;
 
@@ -246,7 +248,13 @@ private:
     rpc::Id id;
     std::optional<rpc::Id> request_scope;
     Elicitation question;
+    bool recorded = false;
+
+    InteractionId history_id() const {
+      return {question.form() ? InteractionId::Kind::Form : InteractionId::Kind::Url, question.sequence};
+    }
   };
+  void record_elicitation(PendingElicitation& pending);
 
   struct EarlyUpdates {
     struct Entry {

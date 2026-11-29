@@ -19,7 +19,7 @@ struct PromptResult {
 
 struct PermissionParams {
   std::string session_id;
-  ToolCall tool_call;
+  rpc::Raw tool_call;
   std::vector<PermissionOption> options;
 };
 
@@ -62,6 +62,8 @@ struct glz::meta<mitten::acp_v1::wire::ElicitationRequest> : glz::camel_case {};
 
 namespace mitten::acp_v1 {
 namespace {
+
+using InteractionOutcome = InteractionResolved::Outcome;
 
 bool is_active(const ToolCall& tool) {
   return !tool.status || *tool.status == "pending" || *tool.status == "in_progress";
@@ -232,9 +234,23 @@ std::expected<void, std::string> Session::answer_elicitation(std::uint64_t seque
     if (auto valid = validate_form(*form, *values); !valid) return valid;
   }
   if (action != FormAction::Accept) values.reset();
+  const auto outcome = action == FormAction::Cancel    ? InteractionOutcome::Cancelled
+                       : action == FormAction::Decline ? InteractionOutcome::Declined
+                       : form                          ? InteractionOutcome::Answered
+                                                       : InteractionOutcome::OpenApproved;
+  InteractionResolved history{pending->history_id(), outcome};
+  if (pending->recorded && values && form) {
+    for (std::size_t index = 0; index < form->fields.size(); ++index) {
+      const auto& field = form->fields[index];
+      if (const auto value = values->find(field.name); value != values->end()) {
+        history.fields.push_back({index, sensitive_form_field(field) ? std::nullopt : std::optional{value->second}});
+      }
+    }
+  }
   if (!send_elicitation_answer(pending->id, action, std::move(values))) {
     return std::unexpected("Could not send the answer to the agent. " + std::string(*connection_->reply_failure()));
   }
+  if (pending->recorded) emit(std::move(history));
   if (const auto* url = pending->question.url(); url && action == FormAction::Accept) accepted_urls_.insert(url->id);
   elicitations_.erase(pending);
   return {};
@@ -261,8 +277,38 @@ std::expected<void, std::string> Session::choose_permission(std::optional<std::s
     return std::unexpected("Could not send the permission answer to the agent. " +
                            std::string(*connection_->reply_failure()));
   }
+  if (pending.recorded) {
+    InteractionResolved history{{InteractionId::Kind::Permission, pending.sequence},
+                                index ? InteractionOutcome::Selected : InteractionOutcome::Cancelled};
+    if (index) history.option = request->options[*index];
+    emit(std::move(history));
+  }
   permissions_.pop_front();
   return {};
+}
+
+void Session::record_permission(PendingPermission& pending) {
+  if (pending.recorded || opening() || session_id_.empty()) return;
+  PermissionRequest context{pending.request.title,       pending.request.description, pending.request.subject, {},
+                            pending.request.raw_subject, pending.request.raw_tool};
+  if (auto* tool = std::get_if<ToolCall>(&context.subject)) {
+    tool->raw_output.reset();
+    tool->terminal_output.reset();
+  }
+  emit(InteractionStarted{{InteractionId::Kind::Permission, pending.sequence}, std::move(context)});
+  pending.recorded = true;
+}
+
+void Session::record_elicitation(PendingElicitation& pending) {
+  if (pending.request_scope || opening() || session_id_.empty()) return;
+  const auto* form = pending.question.form();
+  InteractionStarted history{pending.history_id(), form ? form->message : pending.question.url()->host};
+  if (form) {
+    history.field_labels.reserve(form->fields.size());
+    for (const auto& field : form->fields) history.field_labels.push_back(field.title);
+  }
+  emit(std::move(history));
+  pending.recorded = true;
 }
 
 void Session::on_request(const rpc::Id& id, std::string_view method, std::string_view params) {
@@ -280,9 +326,11 @@ void Session::on_request(const rpc::Id& id, std::string_view method, std::string
   }
 
   auto permission = rpc::read<PermissionParams>(params);
+  const auto subject =
+      permission.and_then([](const PermissionParams& request) { return rpc::read<ToolCall>(request.tool_call.str); });
   if (!permission || permission->session_id.empty() ||
-      (permission->session_id != session_id_ && permission->session_id != opening_id()) ||
-      permission->tool_call.tool_call_id.empty() || permission->options.empty() ||
+      (permission->session_id != session_id_ && permission->session_id != opening_id()) || !subject ||
+      subject->tool_call_id.empty() || permission->options.empty() ||
       std::ranges::any_of(permission->options, [](const PermissionOption& option) {
         return option.option_id.empty() || option.name.empty() || option.kind.empty();
       })) {
@@ -296,10 +344,17 @@ void Session::on_request(const rpc::Id& id, std::string_view method, std::string
   if (std::ranges::any_of(permissions_, [&](const PendingPermission& entry) { return entry.id == id; })) {
     return;
   }
-  update_tool(permission->tool_call);
-  const auto& tool = turn_tools_.at(permission->tool_call.tool_call_id);
-  permissions_.push_back({id, ++permission_sequence_,
-                          {tool.title.value_or(tool.tool_call_id), {}, tool, std::move(permission->options)}});
+  update_tool(*subject);
+  const auto& tool = turn_tools_.at(subject->tool_call_id);
+  permissions_.push_back({id,
+                          ++permission_sequence_,
+                          {tool.title.value_or(tool.tool_call_id),
+                           {},
+                           tool,
+                           std::move(permission->options),
+                           {},
+                           std::move(permission->tool_call)}});
+  record_permission(permissions_.back());
 }
 
 void Session::on_elicitation_request(const rpc::Id& id, std::string_view params) {
@@ -341,6 +396,7 @@ void Session::on_elicitation_request(const rpc::Id& id, std::string_view params)
     UrlElicitation question{std::move(*request->elicitation_id), std::move(request->message), std::move(*request->url),
                            *host};
     elicitations_.push_back({id, std::move(request->request_id), {++next_elicitation_sequence_, std::move(question)}});
+    record_elicitation(elicitations_.back());
     return;
   }
   if (!request->requested_schema) {
@@ -354,6 +410,7 @@ void Session::on_elicitation_request(const rpc::Id& id, std::string_view params)
   }
   ElicitationForm question{std::move(request->message), std::move(*fields)};
   elicitations_.push_back({id, std::move(request->request_id), {++next_elicitation_sequence_, std::move(question)}});
+  record_elicitation(elicitations_.back());
 }
 
 std::vector<rpc::Id> Session::inbound_requests() const {
@@ -374,19 +431,25 @@ void Session::on_cancel_request(std::string_view params) {
   const auto found = std::ranges::find(permissions_, *cancel->request_id, &PendingPermission::id);
   if (found != permissions_.end()) {
     if (answer_permission(found->id, {})) {
+      if (found->recorded)
+        emit(InteractionResolved{{InteractionId::Kind::Permission, found->sequence}, InteractionOutcome::Withdrawn});
       permissions_.erase(found);
     }
     return;
   }
   const auto question = std::ranges::find(elicitations_, *cancel->request_id, &PendingElicitation::id);
   if (question != elicitations_.end() && send_elicitation_answer(question->id, FormAction::Cancel)) {
+    if (question->recorded) emit(InteractionResolved{question->history_id(), InteractionOutcome::Withdrawn});
     elicitations_.erase(question);
   }
 }
 
 bool Session::cancel_permissions() {
   while (!permissions_.empty()) {
-    if (!answer_permission(permissions_.front().id, {})) return false;
+    const auto& pending = permissions_.front();
+    if (!answer_permission(pending.id, {})) return false;
+    if (pending.recorded)
+      emit(InteractionResolved{{InteractionId::Kind::Permission, pending.sequence}, InteractionOutcome::Cancelled});
     permissions_.pop_front();
   }
   return true;
@@ -398,6 +461,7 @@ bool Session::cancel_elicitations(const std::optional<rpc::Id>& request_id, bool
     if (!matches) {
       ++question;
     } else if (send_elicitation_answer(question->id, FormAction::Cancel)) {
+      if (question->recorded) emit(InteractionResolved{question->history_id(), InteractionOutcome::Cancelled});
       question = elicitations_.erase(question);
     } else {
       return false;

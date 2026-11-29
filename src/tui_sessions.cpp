@@ -23,6 +23,7 @@ void Tui::select_buffer(SessionHandle handle) {
   active_view().cursor = std::exchange(cursor_, next.cursor);
   active_handle_ = handle;
   rendered_permission_.reset();
+  rendered_question_.reset();
   manager_.event_trace().record(EventTrace::Kind::BufferSelected, handle, active_session().target().generation);
   active_view().visited = ++visit_sequence_;
   active_view().seen_turns = active_session().completed_turns();
@@ -66,7 +67,7 @@ void Tui::InteractionView::apply_snapshot(std::shared_ptr<const SessionSnapshot>
     url_review = {};
     const auto* pending = question();
     if (const auto* form = pending ? pending->form() : nullptr) {
-      form_editor.emplace(*form);
+      form_editor.emplace(*form, true);
     } else {
       form_editor.reset();
     }
@@ -109,6 +110,7 @@ void Tui::apply_publication(BufferView& view, SessionManager::Publication& publi
     view.permission_choice.reset();
     view.permission_top = 0;
     view.reveal_choice = false;
+    view.permission_details = false;
   }
 }
 

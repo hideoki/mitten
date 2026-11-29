@@ -95,8 +95,9 @@ struct ViewLayers {
     return input_modal() || palette_open || searching() || selecting_details || welcome_selection;
   }
 
-  constexpr bool form_text_available() const {
-    return !close_confirmation && !buffer_picker_visible && !permission && !url;
+  constexpr bool below_transcript(ViewSurface surface) const {
+    return surface == ViewSurface::Permission ||
+           (!sessions && (surface == ViewSurface::Url || (surface == ViewSurface::Form && elicitation)));
   }
 
   constexpr ViewSurface pane() const {

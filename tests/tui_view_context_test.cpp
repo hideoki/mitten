@@ -37,7 +37,7 @@ TEST(TuiViewContext, RecoveryPaletteCoexistsWithPermissionPane) {
   EXPECT_EQ(layers.input_target(), Permission);
   EXPECT_TRUE(layers.open_recovery());
   EXPECT_FALSE(layers.palette_visible());
-  EXPECT_FALSE(layers.form_text_available());
+  EXPECT_TRUE(layers.below_transcript(layers.pane()));
 
   layers.palette_mode = PaletteMode::Recovery;
   EXPECT_EQ(layers.pane(), Permission);
@@ -64,17 +64,28 @@ TEST(TuiViewContext, CatalogInteractionCanOwnAnOpenBufferPicker) {
                     .palette_mode = PaletteMode::Recovery};
   EXPECT_EQ(layers.pane(), Form);
   EXPECT_EQ(layers.input_target(), Form);
-  EXPECT_TRUE(layers.form_text_available());
+  EXPECT_FALSE(layers.below_transcript(layers.pane()));
   EXPECT_FALSE(layers.palette_visible());
 
   layers.url = true;
   EXPECT_EQ(layers.pane(), Url);
   EXPECT_EQ(layers.input_target(), Url);
-  EXPECT_FALSE(layers.form_text_available());
+  EXPECT_FALSE(layers.below_transcript(layers.pane()));
 
   layers.buffer_picker_visible = true;
   EXPECT_EQ(layers.pane(), BufferControls);
   EXPECT_EQ(layers.input_target(), BufferControls);
+}
+
+TEST(TuiViewContext, SessionElicitationUsesTheAreaBelowTheTranscript) {
+  ViewLayers layers{.form = true};
+  EXPECT_FALSE(layers.below_transcript(layers.pane()));
+  layers.elicitation = true;
+  EXPECT_EQ(layers.input_target(), Form);
+  EXPECT_TRUE(layers.below_transcript(layers.pane()));
+  layers.url = true;
+  EXPECT_EQ(layers.input_target(), Url);
+  EXPECT_TRUE(layers.below_transcript(layers.pane()));
 }
 
 TEST(TuiViewContext, PreservesDistinctPaneAndInputPrecedence) {

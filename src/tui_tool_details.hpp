@@ -24,11 +24,10 @@ HeadingStatus tool_heading_status(const acp_v1::ToolCall& tool);
 Row describe_section_heading(std::string_view arrow, std::string_view title, std::string_view status, int width);
 Row describe_tool_heading(const acp_v1::ToolCall& tool, std::string_view arrow, HeadingStatus status, int width,
                           bool paired = false);
-enum class ToolDetailMode { Activity, Permission };
-
 std::string permission_value(std::string_view value, bool multiline = false);
-void describe_permission_command(std::vector<Row>& rows, std::string_view command, int width);
-void describe_tool(std::vector<Row>& rows, const acp_v1::ToolCall& tool, int width,
-                   ToolDetailMode mode = ToolDetailMode::Activity);
+std::string permission_label(std::string_view value);
+void describe_permission(std::vector<Row>& rows, const acp_v1::PermissionRequest& request, int width,
+                         bool raw_details = false);
+void describe_tool(std::vector<Row>& rows, const acp_v1::ToolCall& tool, int width);
 
 }  // namespace mitten::tui

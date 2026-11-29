@@ -40,6 +40,10 @@ Appearance resolve(StyleRole role, bool extended_palette) {
     case StyleRole::Warning:
     case StyleRole::ActivityRunning:
       return {.foreground = Color::YellowLight};
+    case StyleRole::Permission:
+      return {.foreground = Color::YellowLight, .bold = true};
+    case StyleRole::Elicitation:
+      return {.foreground = Color::MagentaLight, .bold = true};
     case StyleRole::Error:
     case StyleRole::DiffRemoved:
       return {.foreground = Color::RedLight};

@@ -54,25 +54,17 @@ std::string Tui::plan_summary() const {
   return std::format("Plan {}/{}{}", done, total, current ? "  " + display_text(current->content, false) : "");
 }
 
-Element Tui::render_permission(const acp_v1::PermissionRequest& request, int width) {
+Element Tui::render_permission(const acp_v1::PermissionRequest& request, int width, int& height) {
   constexpr std::string_view heading = "Permission request";
-  if (pane_height_ < 2 || width < string_width(heading)) {
-    return text(fit_head("Permission request · enlarge terminal", width)) | style(StyleRole::Warning, true);
+  if (height < 2 || width < string_width(heading)) {
+    height = 1;
+    return text(fit_head("Permission request · enlarge terminal", width)) | style(StyleRole::Permission);
   }
+  auto& view = active_view();
   std::vector<Row> rows;
-  wrap(rows, heading, width, StyleRole::Warning, {}, true);
-  wrap(rows, request.title, width);
-  if (request.description) wrap(rows, *request.description, width);
-  if (const auto* tool = request.tool()) {
-    const auto title = tool->title.value_or(tool->tool_call_id);
-    if (title != request.title) wrap(rows, "Tool  " + title, width, StyleRole::Secondary);
-    describe_tool(rows, *tool, width, ToolDetailMode::Permission);
-  } else if (const auto* command = std::get_if<acp_v1::PermissionCommand>(&request.subject)) {
-    describe_permission_command(rows, command->command, width);
-    wrap(rows, "Directory  " + permission_value(command->cwd), width);
-    if (command->tool_call_id) wrap(rows, "Tool call  " + *command->tool_call_id, width, StyleRole::Secondary);
-    if (command->terminal_id) wrap(rows, "Terminal  " + *command->terminal_id, width, StyleRole::Secondary);
-  }
+  wrap(rows, heading, width, StyleRole::Permission);
+  describe_permission(rows, request, width, view.permission_details);
+  const int subject_end = static_cast<int>(rows.size());
   rows.push_back({});
 
   int start = -1;
@@ -80,42 +72,54 @@ Element Tui::render_permission(const acp_v1::PermissionRequest& request, int wid
   for (auto index = 0; index < static_cast<int>(request.options.size()); ++index) {
     const auto& option = request.options[index];
     const int first = static_cast<int>(rows.size());
-    wrap(rows, "  " + option.name + " [" + option.kind + "]", width);
-    if (active_view().permission_choice == index) {
+    wrap(rows, "  " + permission_label(option.name) + " [" + permission_label(option.kind) + "]", width);
+    if (view.permission_choice == index) {
       start = first;
       end = static_cast<int>(rows.size());
     }
   }
 
-  active_view().permission_bottom = last_page(rows.size(), pane_height_);
-  if (std::exchange(active_view().reveal_choice, false) && start >= 0) {
-    if (start < active_view().permission_top || end - start > pane_height_) {
-      active_view().permission_top = start;
-    } else if (end > active_view().permission_top + pane_height_) {
-      active_view().permission_top = end - pane_height_;
-    }
+  height = std::min(height, static_cast<int>(rows.size()));
+  view.permission_bottom = last_page(rows.size(), height);
+  const bool reveal = std::exchange(view.reveal_choice, false);
+  auto& top = view.permission_top;
+  if (reveal && start >= 0) {
+    if (start < top || end - start > height)
+      top = start;
+    else if (end > top + height)
+      top = end - height;
   }
-  auto& top = active_view().permission_top;
-  top = std::clamp(top, 0, active_view().permission_bottom);
+  top = std::clamp(top, 0, view.permission_bottom);
   if (const auto sequence = active_session().permission_sequence()) {
     rendered_permission_ = RenderedPermission{
         .target = active_session().target(),
         .sequence = *sequence,
         .width = width,
-        .pane_height = pane_height_,
+        .pane_height = height,
         .top = top,
-        .choice = active_view().permission_choice,
+        .choice = view.permission_choice,
         .choice_start = start,
         .choice_end = end,
+        .subject_end = subject_end,
+        .raw_details = view.permission_details,
     };
   }
-  return render_rows(rows, top, pane_height_, start, end);
+  return render_rows(rows, top, height, start, end);
 }
 
 void Tui::review_permission_frame(std::optional<RenderedPermission>& previous, int height) {
   if (!rendered_permission_) return;
   auto& frame = *rendered_permission_;
   frame.height = height;
+  const bool same_layout = previous && previous->target == frame.target && previous->sequence == frame.sequence &&
+                           previous->width == frame.width && previous->height == frame.height &&
+                           previous->pane_height == frame.pane_height && previous->subject_end == frame.subject_end &&
+                           previous->raw_details == frame.raw_details;
+  if (same_layout) frame.reviewed_subject = previous->reviewed_subject;
+  if (frame.top <= frame.reviewed_subject) {
+    frame.reviewed_subject =
+        std::max(frame.reviewed_subject, std::min(frame.subject_end, frame.top + frame.pane_height));
+  }
   if (!frame.choice) return;
 
   const int rows = frame.choice_end - frame.choice_start;
@@ -123,22 +127,22 @@ void Tui::review_permission_frame(std::optional<RenderedPermission>& previous, i
   const int end = std::min(frame.top + frame.pane_height, frame.choice_end);
   if (rows <= frame.pane_height) {
     frame.confirmable = first == frame.choice_start && end == frame.choice_end;
-    return;
-  }
-
-  if (previous && previous->target == frame.target && previous->sequence == frame.sequence &&
-      previous->width == frame.width && previous->height == frame.height && previous->pane_height == frame.pane_height &&
-      previous->choice == frame.choice && previous->choice_start == frame.choice_start &&
-      previous->choice_end == frame.choice_end) {
-    frame.reviewed_rows = std::move(previous->reviewed_rows);
   } else {
-    frame.reviewed_rows.resize(rows);
+    if (same_layout && previous->choice == frame.choice && previous->choice_start == frame.choice_start &&
+        previous->choice_end == frame.choice_end) {
+      frame.reviewed_rows = std::move(previous->reviewed_rows);
+    } else {
+      frame.reviewed_rows.resize(rows);
+    }
+    if (first < end) {
+      auto visible = frame.reviewed_rows.begin() + (first - frame.choice_start);
+      std::fill_n(visible, end - first, true);
+      frame.confirmable = std::ranges::all_of(frame.reviewed_rows, std::identity{});
+    }
   }
-  if (first < end) {
-    auto visible = frame.reviewed_rows.begin() + (first - frame.choice_start);
-    std::fill_n(visible, end - first, true);
-    frame.confirmable = std::ranges::all_of(frame.reviewed_rows, std::identity{});
-  }
+  const auto& option = active_session().permission()->options[*frame.choice];
+  const bool denial = option.kind == "reject_once" || option.kind == "reject_always";
+  frame.confirmable = frame.confirmable && (denial || frame.reviewed_subject == frame.subject_end);
 }
 
 Element Tui::render_config() const {
@@ -283,12 +287,15 @@ Element Tui::render_pane(int width, bool working, const ViewContext& context) {
       return render_help(width);
     case BufferControls:
       return render_buffers(width);
-    case Permission:
-      return render_permission(*context.permission, width);
-    case Url:
-      return render_url(width, *context.url);
-    case Form:
-      return render_form(width, *context.editor);
+    case Url: {
+      const int allocated = pane_height_;
+      return render_url(width, *context.url, pane_height_) | size(HEIGHT, EQUAL, allocated);
+    }
+    case Form: {
+      if (!context.editor->inline_fields) return render_form(width, *context.editor);
+      const int allocated = pane_height_;
+      return render_inline_form(width, *context.editor, pane_height_) | size(HEIGHT, EQUAL, allocated);
+    }
     case AuthReview:
       return render_auth_review(width);
     case Sessions:
@@ -315,6 +322,7 @@ Element Tui::render_pane(int width, bool working, const ViewContext& context) {
 Element Tui::render() {
   update();
   auto previous_permission = std::exchange(rendered_permission_, std::nullopt);
+  rendered_question_.reset();
   const auto [columns, lines] = Terminal::Size();
   const int width = std::max(1, columns);
   const auto before_replay = view_context();
@@ -324,9 +332,13 @@ Element Tui::render() {
   const auto& layers = context.layers;
   const auto& session = *context.session;
   const bool modal = layers.pane_modal();
+  const auto pane = layers.pane();
+  const bool interaction = layers.below_transcript(pane);
+  const bool expanded = pane == ViewSurface::Permission && active_view().permission_details;
   const bool palette = layers.palette_visible();
   const bool mention = palette && layers.palette_mode == PaletteMode::FileMention;
-  const bool suggest_prompt_commands = !palette && !modal && !layers.history_searching && !layers.transcript_searching;
+  const bool suggest_prompt_commands =
+      !interaction && !palette && !modal && !layers.history_searching && !layers.transcript_searching;
   const auto matches = palette && !mention    ? local_suggestions()
                        : suggest_prompt_commands ? agent_suggestions()
                                                  : std::vector<CommandSuggestion>{};
@@ -339,7 +351,8 @@ Element Tui::render() {
   const int body_height = std::max(0, lines - footer_height - header_height - header_gap);
   const bool reserve_pane_row = body_height > 1 || (modal && !palette);
   const int input_limit = std::max(0, body_height - reserve_pane_row);
-  const int input_height = lines < 3 || debug_view ? 0 : std::min(palette ? 1 : draft_height, input_limit);
+  const int input_height =
+      lines < 3 || debug_view || (interaction && !palette) ? 0 : std::min(palette ? 1 : draft_height, input_limit);
   const int match_count = mention                      ? static_cast<int>(mention_matches_.size())
                           : palette && matches.empty() ? 1
                                                        : static_cast<int>(matches.size());
@@ -347,6 +360,7 @@ Element Tui::render() {
       std::min(match_count, std::clamp(body_height - input_height - 1, 0, std::min(lines / 6, 5)));
   const int pane_rows = body_height - input_height - matches_height;
   pane_height_ = std::max(1, pane_rows);
+  interaction_box_ = {.x_max = -1};
   const bool working =
       !layers.agent_stopped && (session.state() == State::Running || session.state() == State::Cancelling);
   const bool animate_separator = working && !session.cancel_timed_out() && !session.permission() && !layers.elicitation;
@@ -357,7 +371,25 @@ Element Tui::render() {
   const auto now = std::chrono::steady_clock::now();
 
   Elements layout;
-  if (pane_rows > 0) layout.push_back(render_pane(width, working, context));
+  Element interaction_body;
+  int interaction_height = 0;
+  if (interaction && pane_rows > 0) {
+    interaction_height = expanded ? pane_rows : std::max(1, pane_rows - std::max(1, pane_rows / 3));
+    if (pane == ViewSurface::Permission) {
+      interaction_body = render_permission(*context.permission, width, interaction_height);
+    } else if (pane == ViewSurface::Form) {
+      interaction_body = render_inline_form(width, *context.editor, interaction_height);
+    } else {
+      interaction_body = render_url(width, *context.url, interaction_height);
+    }
+    pane_height_ = interaction_height;
+    const int transcript_height = pane_rows - interaction_height;
+    if (transcript_height > 0) {
+      layout.push_back(active_view().transcript.render(width, transcript_height, false));
+    }
+  } else if (pane_rows > 0) {
+    layout.push_back(render_pane(width, working, context));
+  }
   if (layers.input_target() != ViewSurface::Permission) rendered_permission_.reset();
   if (matches_height > 0) {
     if (mention) {
@@ -397,6 +429,7 @@ Element Tui::render() {
   }
   if (header_gap) layout.push_back(text(""));
   if (header_height) layout.push_back(render_prompt_header(width, animate_separator, now));
+  if (interaction_body) layout.push_back(std::move(interaction_body) | reflect(interaction_box_));
   if (input_height) {
     if (palette) {
       layout.push_back(
@@ -417,6 +450,12 @@ Element Tui::render() {
     const int height = std::min(lines - bottom, std::max(2, lines / 2));
     prefix_hints = render_prefix_hints(width, height, context);
     if (prefix_hints) rendered_permission_.reset();
+  }
+  if (!prefix_hints && pane_rows > 0 && pane == layers.input_target() &&
+      (pane == ViewSurface::Url || (pane == ViewSurface::Form && context.editor->inline_fields))) {
+    if (const auto sequence = context.interaction->question_sequence()) {
+      rendered_question_ = RenderedQuestion{context.interaction->snapshot->target(), *sequence, width, lines};
+    }
   }
   review_permission_frame(previous_permission, lines);
   layout.push_back(render_echo(width, context, now));
@@ -507,19 +546,21 @@ std::string Tui::view_hint(const ViewContext& context) {
     return hint + " · Esc close";
   }
   if (pane == Permission) {
-    if (rendered_permission_ && !rendered_permission_->reviewed_rows.empty() && !rendered_permission_->confirmable) {
-      auto hint = std::string("PgUp/PgDn review choice · ↑/↓ select");
-      if (session.protocol_version() == 2) hint += " · Esc dismiss";
-      if (default_turn_cancel && session.can_cancel()) hint += " · C-c C-c stop turn";
-      return hint;
+    const auto* frame = rendered_permission_ ? &*rendered_permission_ : nullptr;
+    if (!frame)
+      return pane_height_ < 2 || Terminal::Size().dimx < string_width("Permission request") ? "Enlarge terminal" : "";
+    const auto& view = active_view();
+    auto hint = std::string(view.permission_details ? "d summary" : "d details");
+    if (frame->reviewed_subject < frame->subject_end) {
+      hint = "PgUp/PgDn review request · " + hint;
+    } else if (!frame->reviewed_rows.empty() && !frame->confirmable) {
+      hint = "PgUp/PgDn review choice · " + hint;
+    } else {
+      hint = "↑/↓ select · Enter confirm · " + hint + " · PgUp/PgDn scroll";
     }
-    if (session.protocol_version() == 2) {
-      return default_turn_cancel && session.can_cancel()
-                 ? "↑/↓ select · Enter confirm · Esc dismiss · C-c C-c stop turn"
-                 : "↑/↓ select · Enter confirm · Esc dismiss · PgUp/PgDn scroll";
-    }
-    return default_turn_cancel ? "↑/↓ select · Enter confirm · C-c C-c stop turn"
-                               : "↑/↓ select · Enter confirm · PgUp/PgDn scroll";
+    if (session.protocol_version() == 2) hint += " · Esc dismiss";
+    if (default_turn_cancel && session.can_cancel()) hint += " · C-c C-c stop turn";
+    return hint;
   }
   const auto escape = keybindings_.contains("C-g") ? "Esc / C-g" : "Esc";
   if (pane == Url) {
@@ -527,6 +568,8 @@ std::string Tui::view_hint(const ViewContext& context) {
                                                     : "PgDn review URL · d decline · Esc cancel";
   }
   if (pane == Form) {
+    if (context.editor->inline_fields)
+      return "Tab/↑/↓ field · ←/→ choice · Space toggle · PgUp/PgDn scroll · Esc cancel";
     switch (context.editor->mode) {
       case FormEditor::Mode::Review:
         return ((context.interaction && context.interaction->form_editor) || active_view().directory_editor ||

@@ -43,6 +43,7 @@ struct FormField {
   std::optional<std::size_t> max_count{};
   FormRange<double> numbers{};
   FormRange<std::int64_t> integers{};
+  bool write_only = false;
 };
 
 struct ElicitationForm {
@@ -71,5 +72,7 @@ std::expected<std::vector<FormField>, std::string> read_form_schema(std::string_
 std::optional<FormValue> read_form_value(FormField::Type type, std::string_view json);
 bool valid_form_value(const FormField& field, const FormValue& value);
 std::expected<void, std::string> validate_form(const ElicitationForm& form, const FormValues& values);
+std::string form_value_label(const FormField& field, const FormValue& value);
+bool sensitive_form_field(const FormField& field);
 
 }  // namespace mitten::acp_v1

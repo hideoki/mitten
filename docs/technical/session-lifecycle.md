@@ -215,20 +215,46 @@ both ACP versions.
 ### Permission confirmation
 
 Both ACP versions require the current permission request and highlighted
-choice to appear in the active buffer before Enter can confirm. The TUI
+choice to appear in the active buffer before Enter can confirm. Approval
+requires the entire request subject to have been displayed. The TUI
 checks the rendered buffer, generation, request sequence, terminal size,
-choice, and scroll position. The executor checks the target and sequence
-again before responding.
+detail mode, choice, and scroll position. The executor checks the target
+and sequence again before responding.
 
 A choice that fits in the pane must be highlighted in full. For a taller
 choice, Mitten tracks which highlighted rows have appeared while the same
 request, choice, and layout are visible. Enter requires every row to have
 appeared and part of the highlight to be in view. Resizing, switching
-buffers, changing the selection, or obscuring the permission view resets
-the review. The pane quotes structured commands, working directories, and
-paths, with visible escapes for control characters and literal backslashes.
+buffers, changing the detail view, or obscuring the permission view resets
+the review. Changing the selection resets the choice review. The pane quotes
+structured commands, working directories, and paths, with visible escapes
+for control characters and literal backslashes.
 [TUI input](../../src/tui_input.cpp) · [TUI permission rendering](../../src/tui_render.cpp) ·
 [ACP v2 permission subjects and outcomes](acp-v2.md#review-permission-requests)
+
+### Interaction history
+
+The session publishes a start event for a session-scoped permission, form, or
+URL request. A resolution updates the same entry using the interaction kind
+and sequence. Sequences survive connection changes within a buffer.
+An agent withdrawal, cancellation, and interruption have distinct outcomes.
+Validation failures leave the interaction pending. Mitten records a selected
+option or an answer after the transport accepts the required reply for
+delivery. Acceptance by the send queue does not confirm receipt by the agent.
+
+Buffer switches and reconnects that retain the transcript preserve these
+entries. A successful replay that replaces the transcript discards the
+previous local entries. ACP v1 load and ACP v2 replay currently provide no
+structured history of prior decisions or answers to reconstruct those entries.
+An agent can reissue a permission during reopen. In ACP v2, the client stages
+that request with surrounding updates and records it when the resume commits.
+Request-scoped elicitation stays with its parent operation, including setup
+and catalog queries.
+
+History redacts form values marked `writeOnly` or identified as sensitive
+by the field name, label, or format. URL entries retain the host only. The
+transcript adds no persistent store and uses the existing opt-in protocol log
+configuration. [Protocol log](diagnostics.md#protocol-log)
 
 ### Reply delivery failures
 

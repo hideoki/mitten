@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "agent_config.hpp"
+#include "elicitation.hpp"
 #include "rpc_types.hpp"
 
 namespace mitten::acp_v1 {
@@ -128,8 +129,36 @@ struct PermissionRequest {
   std::optional<std::string> description;
   std::variant<std::monostate, ToolCall, PermissionCommand> subject;
   std::vector<PermissionOption> options;
+  std::optional<rpc::Raw> raw_subject{};
+  std::optional<rpc::Raw> raw_tool{};
 
   const ToolCall* tool() const { return std::get_if<ToolCall>(&subject); }
+};
+
+struct InteractionId {
+  enum class Kind { Permission, Form, Url };
+  Kind kind;
+  std::uint64_t sequence;
+  auto operator<=>(const InteractionId&) const = default;
+};
+
+struct InteractionStarted {
+  InteractionId id;
+  std::variant<PermissionRequest, std::string> context;
+  std::vector<std::string> field_labels{};
+};
+
+struct InteractionFieldAnswer {
+  std::size_t field;
+  std::optional<FormValue> value;
+};
+
+struct InteractionResolved {
+  enum class Outcome { Answered, Declined, Cancelled, Withdrawn, Interrupted, Selected, OpenApproved };
+  InteractionId id;
+  Outcome outcome;
+  std::optional<PermissionOption> option{};
+  std::vector<InteractionFieldAnswer> fields{};
 };
 
 struct Message {
@@ -157,7 +186,8 @@ struct Compaction {
   void apply(Compaction update);
 };
 
-using Event = std::variant<Message, ToolCall, ToolContentChunk, TerminalOutputChunk, Notice, Compaction>;
+using Event = std::variant<Message, ToolCall, ToolContentChunk, TerminalOutputChunk, Notice, Compaction,
+                           InteractionStarted, InteractionResolved>;
 
 struct SessionInfo {
   std::string session_id;

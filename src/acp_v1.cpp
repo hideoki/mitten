@@ -687,6 +687,7 @@ void Session::session_ready(std::string session_id) {
   }
   state_ = State::Ready;
   status_ = "Ready";
+  for (auto& permission : permissions_) record_permission(permission);
 }
 
 bool Session::can_authenticate() const {
@@ -1073,7 +1074,9 @@ void Session::on_response(const rpc::Incoming& message) {
 void Session::transport_error() {
   if (!cancel_permissions()) return;
   while (!elicitations_.empty()) {
-    if (!send_elicitation_answer(elicitations_.front().id, FormAction::Cancel)) return;
+    const auto& pending = elicitations_.front();
+    if (!send_elicitation_answer(pending.id, FormAction::Cancel)) return;
+    if (pending.recorded) emit(InteractionResolved{pending.history_id(), InteractionResolved::Outcome::Cancelled});
     elicitations_.pop_front();
   }
   disconnected("Could not send a JSON-RPC message to the agent");
@@ -1095,6 +1098,14 @@ void Session::disconnected(std::string reason) {
   pending_catalog_.reset();
   catalog_reply_.reset();
   recent_sessions_.reset();
+  for (const auto& pending : permissions_) {
+    if (pending.recorded)
+      emit(InteractionResolved{{InteractionId::Kind::Permission, pending.sequence},
+                               InteractionResolved::Outcome::Interrupted});
+  }
+  for (const auto& pending : elicitations_) {
+    if (pending.recorded) emit(InteractionResolved{pending.history_id(), InteractionResolved::Outcome::Interrupted});
+  }
   permissions_.clear();
   elicitations_.clear();
   accepted_urls_.clear();

@@ -21,6 +21,8 @@ enum class StyleRole : std::uint8_t {
   ActivityRunning,
   ActivitySucceeded,
   ActivitySummaryLabel,
+  Permission,
+  Elicitation,
   DiffAdded,
   DiffRemoved,
   PromptMarker,

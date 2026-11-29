@@ -25,8 +25,9 @@ send Escape. `M-x help` or `?` from an empty prompt lists active shortcuts.
 
 Word cuts use the same word boundaries as M-b and M-f. The character, word,
 and line-boundary shortcuts also work in form fields, session searches, and
-the command and file palettes. These inputs share one cut buffer. In palettes,
-Up and Down or C-p and C-n select suggestions.
+the command and file palettes. These inputs share one cut buffer. A masked
+field keeps cuts within that field until focus moves. In palettes, Up and
+Down or C-p and C-n select suggestions.
 
 ## Sessions and conversation
 
@@ -51,6 +52,11 @@ Up and Down or C-p and C-n select suggestions.
 | Clear the transcript selection | C-g or Escape |
 | Follow new output | M-> or scroll to the end |
 | Exit and stop the agent processes | C-x C-c or `M-x quit` |
+
+During an agent interaction, use M-v and C-v to scroll the transcript and
+Page Up and Page Down to scroll the request. Use Tab and Shift-Tab to move
+between form fields. Up and Down or C-p and C-n also work.
+[Respond to the agent](usage.md#respond-to-the-agent)
 
 ## Agent settings and execution
 

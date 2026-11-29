@@ -40,7 +40,7 @@ for interaction safety, and the [usage guide](../user/usage.md) and
   permission-specific guards. Input and rendering derive a short-lived
   view context from the active buffer, current interaction, and overlays.
   Its pane and input target have separate precedence. For example, a
-  permission pane can remain visible while the recovery palette takes
+  permission review can remain visible while the recovery palette takes
   input. Prefix hints use the same binding availability as key dispatch.
   Input and rendering derive the context again after replaying deferred
   file-picker input.
@@ -63,8 +63,9 @@ for interaction safety, and the [usage guide](../user/usage.md) and
   keeps the transcript for each buffer. `TranscriptContent` merges message
   chunks and updates activities by identity. The TUI transcript owns cached
   rows, detail expansion, scroll position, search, and link discovery.
-  The transcript, permission pane, and tool browser share the activity
-  presentation helpers for headings, tool and terminal output, and diffs.
+  The transcript, permission review, and tool browser share the activity
+  presentation helpers for headings and diffs. Permission review prioritizes
+  command arguments, directories, and paths and can show the full raw input.
   The agent reply layout reuses stable rows and reflows the tail as Markdown
   arrives.
   Inactive views keep consuming their own events. Each session records its
@@ -113,8 +114,14 @@ The prompt header shows the buffer's directory, Git branch, and reported
 context usage. The prompt marker occupies the first visible input row and
 continuation text uses the same indentation. The active buffer's draft stays
 visible below pickers and dialogs when the terminal has room, while those
-views handle input. The settings and echo lines stay at the bottom as the
-draft grows. The settings line uses the selected preset or agent name and
+views handle input. A session interaction replaces the prompt with a
+content-sized permission review, form, or URL review. The transcript keeps its
+own viewport. Permission details can expand to use the body of the screen.
+Keyboard input goes to the active interaction. The mouse wheel scrolls the
+region under the pointer. In a form, Tab moves focus between fields and
+explicit actions. Session options and prompt snippets use the existing
+review and edit controls. The settings and echo lines stay at the bottom as
+the draft grows. The settings line uses the selected preset or agent name and
 resolves setting labels from the reported categories and current choices.
 Available width determines which optional fields fit.
 The echo line keeps the duration of the last measured turn for the buffer.

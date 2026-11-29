@@ -1,8 +1,10 @@
 #include "elicitation.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <cmath>
+#include <format>
 #include <set>
 #include <span>
 
@@ -35,6 +37,7 @@ struct Field {
   std::optional<std::vector<std::string>> values;
   std::optional<std::vector<Choice>> one_of;
   std::optional<Choices> items;
+  bool write_only = false;
 };
 
 struct Schema {
@@ -61,10 +64,10 @@ struct glz::meta<mitten::acp_v1::form_wire::Choices> {
 template <>
 struct glz::meta<mitten::acp_v1::form_wire::Field> {
   using T = mitten::acp_v1::form_wire::Field;
-  static constexpr auto value = glz::object("type", &T::type, "title", &T::title, "description", &T::description,
-                                            "default", &T::initial, "format", &T::format, "minLength", &T::min_length,
-                                            "maxLength", &T::max_length, "minItems", &T::min_items, "maxItems",
-                                            &T::max_items, "enum", &T::values, "oneOf", &T::one_of, "items", &T::items);
+  static constexpr auto value = glz::object(
+      "type", &T::type, "title", &T::title, "description", &T::description, "default", &T::initial, "format",
+      &T::format, "minLength", &T::min_length, "maxLength", &T::max_length, "minItems", &T::min_items, "maxItems",
+      &T::max_items, "enum", &T::values, "oneOf", &T::one_of, "items", &T::items, "writeOnly", &T::write_only);
 };
 
 namespace mitten::acp_v1 {
@@ -174,6 +177,7 @@ std::optional<FormField> read_field(const std::string& name, const rpc::Raw& val
   const auto field = rpc::read<form_wire::Field>(value.str);
   if (!field) return {};
   FormField result{name, field->title.value_or(name), field->description.value_or(""), Type::Text, required, {}};
+  result.write_only = field->write_only;
   if (field->type == "string") {
     result.format = field->format;
     result.min_count = field->min_length;
@@ -212,6 +216,33 @@ std::optional<FormField> read_field(const std::string& name, const rpc::Raw& val
 }
 
 }  // namespace
+
+std::string form_value_label(const FormField& field, const FormValue& value) {
+  const auto choice_label = [&](const std::string& item) {
+    const auto found = std::ranges::find(field.choices, item, &acp_v1::FormChoice::value);
+    return found == field.choices.end() ? item : found->title;
+  };
+  if (const auto* text = std::get_if<std::string>(&value)) return choice_label(*text);
+  if (const auto* integer = std::get_if<std::int64_t>(&value)) return std::to_string(*integer);
+  if (const auto* number = std::get_if<double>(&value)) return std::format("{}", *number);
+  if (const auto* boolean = std::get_if<bool>(&value)) return *boolean ? "Yes" : "No";
+  std::string result;
+  for (const auto& choice : std::get<std::vector<std::string>>(value)) {
+    if (!result.empty()) result += ", ";
+    result += choice_label(choice);
+  }
+  return result.empty() ? "None" : result;
+}
+
+bool sensitive_form_field(const FormField& field) {
+  if (field.write_only || field.format == "password" || field.format == "uri" || field.format == "url") return true;
+  std::string name = field.name + " " + field.title;
+  std::erase_if(name, [](unsigned char c) { return !std::isalnum(c); });
+  std::ranges::transform(name, name.begin(), [](unsigned char c) { return std::tolower(c); });
+  return name.contains("password") || name.contains("passphrase") || name.contains("secret") ||
+         name.contains("token") || name.contains("apikey") || name.contains("privatekey") ||
+         name.contains("credential") || name.contains("authorization") || name.contains("verificationcode");
+}
 
 std::optional<FormValue> read_form_value(FormField::Type type, std::string_view json) {
   switch (type) {

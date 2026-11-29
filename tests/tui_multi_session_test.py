@@ -302,8 +302,8 @@ def agent():
         if pending_permissions.exists():
             messages = json.loads(pending_permissions.read_text())
             pending_permissions.unlink()
-            for message in messages:
-                send(message)
+            for incoming in messages:
+                send(incoming)
         if permission_fixture and (root / "request-permissions").exists():
             (root / "request-permissions").unlink()
             send_update("A", "tool_call_update", toolCallId="read", title="Read A notes",
@@ -1068,11 +1068,12 @@ def v2_permissions(executable):
             assert frame.count(b"Action required") >= 2, frame
             tty.send(b"\x1b[A\r")
             frame = last_complete_frame(tty.wait("Review first A permission"))
-            assert b"Tool  Read A notes" in frame and b"a-notes.txt" in frame, frame
+            assert b'Tool  "Read A notes"' in frame and b'a-notes.txt' in frame, frame
             tty.send(b"\x1b[B")
             tty.wait("\x1b[7m  Allow once")
             (root / "withdraw-a-permission").touch()
-            tty.wait("Review replacement A permission")
+            frame = last_complete_frame(tty.wait("Review replacement A permission"))
+            assert "Permission request · Withdrawn".encode() in frame, frame
             assert answer("a-first")["result"] == {"outcome": {"outcome": "cancelled"}}
 
             tty.send(b"\r")
@@ -1122,10 +1123,12 @@ def permission_review(executable, version):
         tall_name = "".join(f"Review row {row} ".ljust(106 if row == 1 else 108, "-") for row in range(1, 8))
         tall_name += "Review row 8"
 
-        def request(request_id, title, names):
+        def request(request_id, title, names, raw_input=None):
             options = [{"optionId": f"{request_id}-{index}", "name": name, "kind": "allow_once"}
                        for index, name in enumerate(names)]
             tool = {"toolCallId": request_id, "title": title}
+            if raw_input is not None:
+                tool["rawInput"] = raw_input
             params = {"sessionId": "A", "options": options}
             if version == 1:
                 params["toolCall"] = tool
@@ -1154,18 +1157,47 @@ def permission_review(executable, version):
             tty.send(b"Trigger review requests\r")
             tty.wait("Job A started")
 
-            deliver(request("short", "Review a short choice", ("First choice", "Second choice")))
-            tty.wait("Review a short choice")
+            deliver(request("short", "Review a short choice", ("First choice", "Second choice"),
+                            {"command": "printf fixture", "cwd": "/fixture", "sandbox": "workspace"}))
+            frame = re.sub(SGR, b"", last_complete_frame(tty.wait("Review a short choice")))
+            assert frame.find(b"Job A started") < frame.find(b"Permission request"), frame
+            assert b'Command  "printf fixture"' in frame and b'"sandbox"  "workspace"' in frame, frame
+            assert b"Raw input" not in frame, frame
             tty.send(down + enter)
             tty.wait("\x1b[7m  First choice")
             expect_pending("short")
             tty.send(down + enter)
             tty.wait("\x1b[7m  Second choice")
             expect_pending("short")
+            tty.send(b"d" + enter)
+            frame = last_complete_frame(tty.wait("Raw input"))
+            assert b'{"command": "printf fixture"' in frame, frame
+            expect_pending("short")
+            tty.send(b"d" + enter)
+            tty.wait("\x1b[7m  Second choice")
+            expect_pending("short")
             tty.send(enter)
             assert answer("short") == {"outcome": {"outcome": "selected", "optionId": "short-1"}}
+            tty.wait("Permission request · Allow once")
 
             set_size(tty.fd, 6, 108)
+            deliver(request("subject", "Review a long subject", ("Allow long subject",),
+                            {f"scope-{index}": index for index in range(4)}))
+            tty.wait("Review a long subject")
+            tty.send(down + forward * 3 + enter)
+            tty.wait("\x1b[7m  Allow long subject")
+            expect_pending("subject")
+            tty.send(homeward * 3)
+            tty.wait("Review a long subject")
+            tty.send(forward)
+            tty.wait('"scope-1"')
+            tty.send(forward)
+            tty.wait('"scope-3"')
+            tty.send(forward)
+            tty.wait("\x1b[7m  Allow long subject")
+            tty.send(enter)
+            assert answer("subject") == {"outcome": {"outcome": "selected", "optionId": "subject-0"}}
+
             deliver(request("tall", "Review a tall choice", (tall_name, "Alternative")))
             tty.wait("Review a tall choice")
             frame = page(down + enter, 1)
@@ -1222,6 +1254,86 @@ def permission_review(executable, version):
                 assert b"\x1b]0;injected-title\x07" not in frame, frame
                 tty.send(b"\x1b")
                 assert answer("command-controls") == {"outcome": {"outcome": "cancelled"}}
+            tty.close()
+        finally:
+            tty.cleanup()
+
+
+def contextual_form(executable):
+    with TemporaryDirectory(prefix="mitten-contextual-form-") as temporary:
+        root = Path(temporary).resolve()
+        setup(root)
+        (root / FIRST / "data with spaces.txt").write_text("Attachment data", encoding="utf-8")
+        tty = Terminal(executable, root, version=2)
+        try:
+            tty.wait("Ready")
+            tty.send(b"Start form turn\r")
+            tty.wait("Job A started")
+            tty.cmd("attach data with spaces.txt")
+            tty.wait("Queued data with spaces.txt")
+            tty.send(b"draft-tail\x01")
+            tty.wait("draft-tail")
+
+            question = {"id": "question-a", "method": "elicitation/create", "params": {
+                "mode": "form", "sessionId": "A", "message": "Review run settings",
+                "requestedSchema": {"type": "object", "required": ["a_count", "c_target"], "properties": {
+                    "a_count": {"type": "integer", "title": "Count", "minimum": 1},
+                    "b_enabled": {"type": "boolean", "title": "Enabled", "default": False},
+                    "c_target": {"type": "string", "title": "Target", "enum": ["macOS", "Linux"], "default": "macOS"},
+                    "d_steps": {"type": "array", "title": "Steps",
+                                "items": {"type": "string", "enum": ["Build", "Test"]}},
+                    "e_login": {"type": "string", "title": "Login", "writeOnly": True},
+                }}}}
+            progress = {"method": "session/update", "params": {"sessionId": "A", "update": {
+                "sessionUpdate": "agent_message", "messageId": "form-progress",
+                "content": [{"type": "text", "text": "\n".join(f"Run progress {line:02}" for line in range(30))}],
+            }}}
+            (root / "permissions-staging.json").write_text(json.dumps([progress, question]))
+            (root / "permissions-staging.json").rename(root / "send-permissions.json")
+            frame = last_complete_frame(tty.wait("Review run settings"))
+            assert 0 <= frame.find(b"Run progress 29") < frame.find(b"Review run settings"), frame
+            assert b"Run progress 00" not in frame, frame
+            assert b"draft-tail" not in frame, frame
+            tty.send(b"\x1bv\x1bv")
+            frame = last_complete_frame(tty.wait("Run progress 00"))
+            assert b"Review run settings" in frame and b"Run progress 29" not in frame, frame
+            tty.send(b"\x1b>")
+            tty.wait("Run progress 29")
+
+            tty.send(b"0\t")
+            tty.wait("Check the value for Count")
+            tty.send(b"\x01\x0b3\r")
+            tty.wait("Count (required)")
+            assert not any(e.get("id") == "question-a" for e in records(root))
+            tty.send(b"\t \t\x1b[C\t \x1b[C \t" + b"fixture-credential")
+            frame = last_complete_frame(tty.wait("•" * len("fixture-credential"), strip_sgr=True))
+            assert b"fixture-credential" not in frame and b"Linux" in frame, frame
+            tty.send(b"\x1b[9;2u")
+            tty.wait("[x] Test")
+            tty.send(b"\t\t")
+            tty.wait("\x1b[7mSubmit answer")
+            tty.send(b"\r")
+            answer = watch(root, None, lambda e: e.get("id") == "question-a")
+            assert answer["result"] == {"action": "accept", "content": {
+                "a_count": 3, "b_enabled": True, "c_target": "Linux",
+                "d_steps": ["Build", "Test"], "e_login": "fixture-credential",
+            }}, answer
+
+            frame = last_complete_frame(tty.wait("Elicitation · Answered"))
+            assert b"draft-tail" in frame and b"fixture-credential" not in frame, frame
+            tty.cmd("toggle-details")
+            tty.wait("Space toggle")
+            tty.send(b" \x1b>")
+            frame = last_complete_frame(tty.wait("[redacted]"))
+            assert b'Count  3' in frame and b'Target  "Linux"' in frame and b"fixture-credential" not in frame, frame
+            (root / "complete-a").touch()
+            tty.wait("Ready")
+            tty.send(b"kept ")
+            tty.wait("kept draft-tail")
+            tty.send(b"\r")
+            followup = watch(root, "session/prompt", lambda e: e["params"]["prompt"][0]["text"] != "Start form turn")
+            assert followup["params"]["prompt"][0]["text"] == "kept draft-tail", followup
+            assert followup["params"]["prompt"][1]["uri"] == (root / FIRST / "data with spaces.txt").as_uri()
             tty.close()
         finally:
             tty.cleanup()
@@ -1287,7 +1399,7 @@ def catalog_during_turn_form(executable):
             tty.wait("Job A started")
             (root / "request-a").touch()
             tty.wait("Approve job A")
-            tty.send(b"\x1b[13uUnfinished turn value")
+            tty.send(b"Unfinished turn value")
             tty.wait("Unfinished turn value")
 
             (root / "catalog-with-turn").touch()
@@ -1303,7 +1415,7 @@ def catalog_during_turn_form(executable):
 
             tty.send(b"\x07")
             tty.wait("Unfinished turn value")
-            tty.send(b" finished\x1b[13u\x0e\x1b[13u")
+            tty.send(b" finished\t\x1b[13u")
             answer = eventually(lambda: next((e for e in records(root) if e.get("id") == "question-a"), None))
             assert answer["pid"] == query["pid"], answer
             assert answer["result"] == {"action": "accept",
@@ -1606,16 +1718,14 @@ def matrix(executable, version, mode):
                 tty.send(b"\t")
                 tty.wait("Allow once")
             else:
-                tty.send(b"\x1b[13u")
                 tty.send(b"Matrix answer")
                 tty.wait("Matrix answer")
                 tty.switch(b"\x1b[B")
                 tty.wait("Job B started")
                 tty.switch(b"\x1b[A")
                 tty.wait("Matrix answer")
-                tty.send(b"\x1b[13u")
-                tty.wait("Submit answer")
-                tty.send(b"\x0e")
+                tty.send(b"\t")
+                tty.wait("\x1b[7mSubmit answer")
             tty.send(b"\x1b[13u")
             answer = eventually(lambda: next((e for e in records(root) if e.get("id") == "question-a"), None))
             assert answer["pid"] == first["pid"], answer
@@ -1664,6 +1774,8 @@ if __name__ == "__main__":
         v2_permissions(sys.argv[1])
     elif len(sys.argv) > 2 and sys.argv[2] == "permission-review":
         permission_review(sys.argv[1], int(sys.argv[3]))
+    elif len(sys.argv) > 2 and sys.argv[2] == "contextual-form":
+        contextual_form(sys.argv[1])
     elif len(sys.argv) > 2 and sys.argv[2] == "combined-catalog-interactions":
         catalog_interactions(sys.argv[1], combined=True)
     elif len(sys.argv) > 2 and sys.argv[2] == "catalog-during-turn-form":

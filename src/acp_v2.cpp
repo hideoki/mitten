@@ -291,9 +291,12 @@ void Session::on_v2_session_setup(const rpc::Incoming& message) {
   for (std::size_t index = 0; index < updates.updates.size(); ++index) {
     const auto& [update, permission_tool] = updates.updates[index];
     if (permission_tool) {
-      const auto* tool = on_v2_tool_update("tool_call_update", update.update.str);
+      const auto* tool = update.update.str.empty() ? nullptr : on_v2_tool_update("tool_call_update", update.update.str);
       const auto pending = std::ranges::find(permissions_, *permission_tool, &PendingPermission::sequence);
-      if (tool && pending != permissions_.end()) pending->request.subject = *tool;
+      if (pending != permissions_.end()) {
+        if (tool) pending->request.subject = *tool;
+        record_permission(*pending);
+      }
     } else {
       on_v2_update(update, index < boundary);
     }

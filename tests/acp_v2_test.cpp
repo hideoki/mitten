@@ -972,8 +972,10 @@ TEST_F(AcpV2Resume, ReestablishesPermissionsAfterReplayWithTheToolContextAtReque
   EXPECT_EQ(client.permission()->tool()->title, "Live title");
   EXPECT_EQ(client.permission()->tool()->kind, "read");
   const auto events = client.take_events();
-  ASSERT_EQ(events.size(), 3);
+  ASSERT_EQ(events.size(), 4);
   EXPECT_EQ(std::get<acp_v1::ToolCall>(events.back()).title, "Later title");
+  const auto& history = std::get<acp_v1::InteractionStarted>(events[2]);
+  EXPECT_EQ(std::get<acp_v1::PermissionRequest>(history.context).tool()->title, "Live title");
 }
 
 TEST_F(AcpV2Resume, RejectsMalformedPermissionToolPatchesBeforeStaging) {

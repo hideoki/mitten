@@ -185,6 +185,9 @@ accepted. Malformed recognized fields return JSON-RPC error `-32602`
 before the request is shown or the tool state is changed.
 A `command` subject shows the command, absolute working directory, and
 any supplied activity IDs. The adapter runs an approved operation.
+The permission summary presents recognized input fields and any additional
+input fields with their values. The expanded review shows the full raw input
+and the raw subject when available.
 
 The view starts with no option selected. It shows the offered names and
 kinds, including custom kinds. The active request must be visible at the

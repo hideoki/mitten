@@ -459,16 +459,25 @@ configured file types can open in external applications.
 
 ## Respond to the agent
 
+Session permission requests and questions appear below the transcript in place
+of the prompt. The draft, cursor, and queued attachments return after the
+interaction. Switch buffers as usual to answer another session's request.
+Use `M-v` and `C-v` or the mouse wheel over the transcript to scroll it
+independently. Use Page Up and Page Down to scroll the interaction.
+
 ### Tool permission requests
 
-Read the request and any command details or diff the agent provides. Use
-Page Up and Page Down to scroll. Nothing is selected when the request opens.
-Use Up or Down to choose an option. Wait for the highlighted choice to
-appear before pressing Enter. If the choice spans several pages, scroll
-through all its highlighted lines while it is selected, then press Enter
-with part of the highlight still visible. Resizing the terminal or
-switching buffers restarts that review. Enlarge the terminal if it is too
-small to display the permission pane.
+Read the request and any command arguments, working directory, paths,
+or diff the agent provides. Mitten lists additional input fields with their
+values. Press `d` to expand the review and see the complete raw input when
+available. Press `d` again to return to the summary.
+
+Use Up or Down to choose one of the agent's options. Approval requires
+viewing the entire request. Wait for the highlighted option to appear
+before pressing Enter. For a tall option, scroll through all of its
+highlighted lines while it is selected and confirm with part of the
+highlight still visible. Changing the detail view, resizing, or switching
+buffers restarts the review. Enlarge the terminal if the request cannot fit.
 
 Escape or `C-g` dismisses a visible v2 request. In v1, these keys clear the
 selection and keep the request open. `C-c C-c` requests cancellation of the
@@ -483,21 +492,32 @@ hunk ranges provide source line numbers when the terminal has room.
 
 ### Answer a form or open a URL
 
-For a form, select a field with Up or Down and press Enter to edit it.
-Enter toggles booleans directly. For text and single-choice fields, Enter
-keeps the value and Escape returns to the review screen. Enter integers
-as signed 64-bit decimal numbers. In multiple-choice fields, use Space to
-toggle a choice and Enter to keep the selection.
+Type directly into the focused text or numeric field. The usual Emacs
+editing keys work here. Enter integers as signed 64-bit decimal numbers.
+Use Tab or Shift-Tab to move between fields and actions. Up and Down or
+`C-p` and `C-n` also move between fields. Enter keeps focus in the current
+field and validates text or numeric input.
 
-From the review screen, use Delete or Backspace to clear the selected field.
-Choose **Submit answer** or **Decline** to respond. To cancel, press Escape
-from the review screen or `C-c` from anywhere in the form.
+Use Left and Right to select a single-choice value or move among multiple
+choices. Use Space to toggle a boolean or the focused choice. Clear a text
+field by erasing its contents. Use Delete to clear a boolean or choice field.
+Press Enter on **Submit answer** or **Decline** to respond. Escape or
+`C-c` cancels the form.
 
 For a URL request, review the agent name, host, and full URL. Use Page Up
 and Page Down to scroll if needed, then press `o` to open it, `d` to
 decline, or Escape to cancel. The agent may report completion after you
 finish in the browser. The default on Debian requires `xdg-open` and a
 graphical browser session. [Configure the opener](configuration.md#external-commands).
+
+### Review interaction history
+
+Permission and elicitation entries stay at their original position in the
+live transcript and show the outcome. Expand an entry like a tool detail to
+review the request and its selected option or submitted values. Permission
+outcomes describe the authorization decision. Tool entries show execution
+results. Sensitive form fields appear redacted, and URL entries retain the
+host. A new or replaced transcript depends on what the agent replays.
 
 ## Sign in and recover connections
 

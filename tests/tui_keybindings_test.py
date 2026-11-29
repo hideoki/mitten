@@ -174,23 +174,23 @@ def test_text_inputs(executable):
                 return get_output(fd, 4, marker)
 
             send(b"\x1bxXstatus\x01\x04\r", b"Session  keybindings-form")
-            send(b"open form\r", b"Edit existing value")
-            assert caret_column(send(b"\r", b"Enter keep value"), 108) > 4
-            assert caret_column(send(b"\x01", b"Enter keep value"), 108) == 2
-            assert caret_column(send(b"\x06", b"Enter keep value"), 108) == 4
-            send(b"\x08" + "漢".encode() + b"\x0b\x19\x05", b"Enter keep value")
+            inline_hint = b"Tab/"
+            assert caret_column(send(b"open form\r", b"Edit existing value"), 108) > 4
+            assert caret_column(send(b"\x01", inline_hint), 108) == 2
+            assert caret_column(send(b"\x06", inline_hint), 108) == 4
+            send(b"\x08" + "漢".encode() + b"\x0b\x19\x05", inline_hint)
 
             set_size(fd, 15, 36)
-            resized = get_output(fd, 4, b"Enter keep value")
+            resized = get_output(fd, 4, inline_hint)
             assert caret_column(resized, 36) > 4
             assert b"zzzzzzzz" in resized
-            assert caret_column(send(b"\x01", b"Enter keep value"), 36) == 2
+            assert caret_column(send(b"\x01", inline_hint), 36) == 2
             set_size(fd, 2, 36)
             assert caret_column(get_output(fd, 4, "漢 tail".encode()), 36) == 2
             set_size(fd, 25, 108)
-            get_output(fd, 4, b"Enter keep value")
-            send(b"\r", b"Submit answer")
-            os.write(fd, b"\x1b[B\r")
+            get_output(fd, 4, inline_hint)
+            send(b"\t", b"\x1b[7mSubmit answer")
+            os.write(fd, b"\r")
             wait_for_file(root / "answer.json")
             get_output(fd, 4, b"Ready")
             assert json.loads((root / "answer.json").read_text()) == {
@@ -199,9 +199,6 @@ def test_text_inputs(executable):
 
             (root / "answer.json").unlink()
             send(b"open another form\r", b"Edit existing value")
-            send(b"\r", b"Enter keep value")
-            send(b"\x1b", b"Submit answer")
-            send(b"\r", b"Enter keep value")
             os.write(fd, b"\x03")
             wait_for_file(root / "answer.json")
             get_output(fd, 4, b"Ready")

@@ -81,8 +81,8 @@ TEST(PermissionToolDetails, EscapesControlsAndKeepsLiteralEscapeSequencesDistinc
   EXPECT_EQ(permission_value(std::string_view{"\0\xff", 2}), R"("\u{0}\x{ff}")");
 
   std::vector<Row> rows;
-  describe_permission_command(rows, "long\tcmd\nnext", 12);
-  ASSERT_EQ(rows.size(), 3u);
+  describe_permission(rows, {.subject = acp_v1::PermissionCommand{"long\tcmd\nnext", "/tmp", {}, {}}}, 12);
+  ASSERT_GE(rows.size(), 3u);
   EXPECT_EQ(rows[0].text, R"(Command  "lo)");
   EXPECT_EQ(rows[1].text, R"(ng\tcmd\n)");
   EXPECT_EQ(rows[2].text, R"(next")");
@@ -94,28 +94,63 @@ TEST(PermissionToolDetails, EscapesToolCommandsAndStructuredPathsOnlyForApproval
       .kind = "execute",
       .locations = {{acp_v1::Location{.path = "/dir/location\tname", .line = 5}}},
       .content = {{acp_v1::ToolContent{.type = "content", .path = "/dir/entry\\tname"},
-                   acp_v1::ToolContent{.type = "diff", .path = "/dir/diff\rname", .new_text = "added\n"},
-                   acp_v1::ToolContent{.type = "diff",
-                                       .changes = {{acp_v1::FileChange{.operation = "move",
-                                                                      .path = "/dir/new\nname",
-                                                                      .old_path = "/dir/old\x1b[31mname"}}}}}},
-      .raw_input = rpc::Raw{R"({"cmd":"printf\tvalue\r\u001b[31m\nnext\\t"})"},
+                   acp_v1::ToolContent{.type = "diff", .path = "/dir/diff\rname", .new_text = "added\t\\t\n"},
+                   acp_v1::ToolContent{
+                       .type = "diff",
+                       .changes = {{acp_v1::FileChange{
+                           .operation = "move", .path = "/dir/new\nname", .old_path = "/dir/old\x1b[31mname"}}}}}},
+      .raw_input = rpc::Raw{R"({"cmd":"printf\tvalue\r\u001b[31m\nnext\\t","unrecognized":true})"},
   };
 
   std::vector<Row> rows;
-  describe_tool(rows, tool, 80, ToolDetailMode::Permission);
-  EXPECT_TRUE(std::ranges::contains(rows, R"("/dir/location\tname":5)", &Row::text));
+  describe_permission(rows, {.title = "Review", .subject = tool}, 80);
+  EXPECT_TRUE(std::ranges::contains(rows, R"(Path  "/dir/location\tname":5)", &Row::text));
   EXPECT_TRUE(std::ranges::contains(rows, R"(Command  "printf\tvalue\r\u{1b}[31m\n)", &Row::text));
   EXPECT_TRUE(std::ranges::contains(rows, R"(next\\t")", &Row::text));
   EXPECT_TRUE(std::ranges::contains(rows, R"("/dir/entry\\tname")", &Row::text));
   EXPECT_TRUE(std::ranges::contains(rows, R"("/dir/diff\rname"  +1 -0)", &Row::text));
+  EXPECT_TRUE(std::ranges::contains(rows, R"(+ added\t\\t)", &Row::text));
   EXPECT_TRUE(std::ranges::contains(rows, R"(move  "/dir/old\u{1b}[31mname" →  "/dir/new\nname")", &Row::text));
+  EXPECT_TRUE(std::ranges::contains(rows, R"("unrecognized"  true)", &Row::text));
+  EXPECT_FALSE(std::ranges::contains(rows, "Raw input", &Row::text));
+
+  rows.clear();
+  describe_permission(rows, {.title = "Review", .subject = tool}, 80, true);
+  EXPECT_TRUE(std::ranges::contains(rows, "Raw input", &Row::text));
 
   rows.clear();
   describe_tool(rows, tool, 80);
   EXPECT_TRUE(std::ranges::contains(rows, "/dir/location    name:5", &Row::text));
   EXPECT_TRUE(std::ranges::contains(rows, "/dir/diffname  +1 -0", &Row::text));
   EXPECT_FALSE(std::ranges::any_of(rows, [](const auto& row) { return row.text.starts_with("Command  "); }));
+}
+
+TEST(Transcript, ResolvesInteractionsInPlaceAcrossDetailLevels) {
+  using namespace acp_v1;
+  const InteractionId id{InteractionId::Kind::Permission, 1};
+  const InteractionStarted request{id, PermissionRequest{.title = "Review example"}};
+  Transcript transcript(TranscriptDetailLevel::Compact);
+  transcript.add(Message{Role::Agent, "Before request"});
+  transcript.add(request);
+  transcript.add(Message{Role::Agent, "After request"});
+  transcript.add(request);
+  ASSERT_EQ(transcript.content().entries().size(), 3);
+  EXPECT_TRUE(draw(transcript, 70).contains("Permission request · Pending"));
+  transcript.add(InteractionResolved{id, InteractionResolved::Outcome::Selected,
+                                     PermissionOption{"allow-id", "Allow for this project", "allow_always"}});
+  const auto collapsed = draw(transcript, 70);
+  const auto heading = collapsed.find("Permission request · Allow always");
+  ASSERT_NE(heading, std::string::npos);
+  EXPECT_LT(collapsed.find("Before request"), heading);
+  EXPECT_LT(heading, collapsed.find("After request"));
+  EXPECT_FALSE(collapsed.contains("Review example"));
+  ASSERT_TRUE(transcript.select_details());
+  transcript.toggle_selected_details();
+  const auto expanded = draw(transcript, 70);
+  EXPECT_TRUE(expanded.contains("Review example"));
+  EXPECT_TRUE(expanded.contains(R"(Choice  "Allow for this project" [allow_always])"));
+  transcript.add(InteractionResolved{{InteractionId::Kind::Permission, 3}, InteractionResolved::Outcome::Withdrawn});
+  EXPECT_EQ(transcript.content().entries().size(), 3);
 }
 
 TEST(Transcript, ShowsColoredLineCountsWhenAnEditCompletes) {

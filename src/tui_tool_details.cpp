@@ -7,6 +7,7 @@
 #include <ftxui/screen/string_internal.hpp>
 #include <iterator>
 #include <limits>
+#include <map>
 #include <ranges>
 #include <utility>
 
@@ -45,6 +46,8 @@ struct ChangeCount {
   std::size_t added = 0;
   std::size_t removed = 0;
 };
+
+enum class ToolDetailMode { Activity, Permission };
 
 HeadingStatus section_status(std::string_view status) {
   if (status == "pending") return {"· pending", StyleRole::Secondary};
@@ -178,7 +181,7 @@ void wrap_diff_line(std::vector<Row>& rows, std::string_view line, std::string p
 }
 
 void describe_diff(std::vector<Row>& rows, std::string_view path, std::string_view before, std::string_view after,
-                   int width) {
+                   int width, ToolDetailMode mode) {
   const auto diff = line_diff(before, after);
   const auto mark_unterminated = [&](std::string_view text) {
     if (!text.empty() && !text.ends_with('\n')) {
@@ -188,10 +191,16 @@ void describe_diff(std::vector<Row>& rows, std::string_view path, std::string_vi
   if (!diff) {
     if (!path.empty()) wrap(rows, path, width, StyleRole::Heading);
     wrap(rows, "Before", width, StyleRole::Warning, {}, true);
-    wrap(rows, before, width);
+    if (mode == ToolDetailMode::Permission)
+      wrap(rows, permission_value(before, true), width);
+    else
+      wrap(rows, before, width);
     mark_unterminated(before);
     wrap(rows, "After", width, StyleRole::Heading);
-    wrap(rows, after, width);
+    if (mode == ToolDetailMode::Permission)
+      wrap(rows, permission_value(after, true), width);
+    else
+      wrap(rows, after, width);
     mark_unterminated(after);
     return;
   }
@@ -201,7 +210,8 @@ void describe_diff(std::vector<Row>& rows, std::string_view path, std::string_vi
     auto text = line;
     if (text.ends_with('\n')) text.remove_suffix(1);
     const char marker = kind == DiffLine::Kind::Added ? '+' : kind == DiffLine::Kind::Removed ? '-' : ' ';
-    wrap_diff_line(rows, text, {}, marker, width);
+    const auto escaped = mode == ToolDetailMode::Permission ? permission_label(text) : std::string{};
+    wrap_diff_line(rows, escaped.empty() ? text : std::string_view(escaped), {}, marker, width);
     mark_unterminated(line);
   }
 }
@@ -284,17 +294,19 @@ std::optional<ChangeCount> visit_patch(std::string_view patch, Visitor visit) {
   return {};
 }
 
-void describe_patch(std::vector<Row>& rows, std::string_view patch, int width) {
+void describe_patch(std::vector<Row>& rows, std::string_view patch, int width, ToolDetailMode mode) {
   const auto first_row = rows.size();
   const auto count =
       visit_patch(patch, [&](std::string_view line, unsigned before, unsigned after, std::size_t digits) {
+        const auto escaped = mode == ToolDetailMode::Permission ? permission_label(line) : std::string{};
+        const auto display = escaped.empty() ? line : std::string_view(escaped);
         if (before || after) {
           const auto old_number = before ? std::to_string(before) : "";
           const auto new_number = after ? std::to_string(after) : "";
           auto prefix = std::format("{:>{}} {:>{}} ", old_number, digits, new_number, digits);
-          wrap_diff_line(rows, line.substr(1), std::move(prefix), line.front(), width);
+          wrap_diff_line(rows, display.substr(1), std::move(prefix), line.front(), width);
         } else {
-          wrap(rows, line, width, StyleRole::Secondary);
+          wrap(rows, display, width, StyleRole::Secondary);
         }
       });
   if (count) {
@@ -333,12 +345,20 @@ std::string detail_path(std::string_view path, ToolDetailMode mode) {
 
 void describe_file_changes(std::vector<Row>& rows, const acp_v1::ToolContent& diff, int width, ToolDetailMode mode) {
   for (const auto& change : *diff.changes) {
-    auto label = change.operation;
-    if (change.file_type) label += " (" + *change.file_type + ")";
+    auto label = mode == ToolDetailMode::Permission ? permission_label(change.operation) : change.operation;
+    if (change.file_type) {
+      label +=
+          " (" + (mode == ToolDetailMode::Permission ? permission_label(*change.file_type) : *change.file_type) + ")";
+    }
     if (change.old_path) label += "  " + detail_path(*change.old_path, mode) + " →";
     wrap(rows, label + "  " + detail_path(change.path, mode), width, StyleRole::Warning);
   }
-  if (diff.patch && diff.patch->format == "git_patch") describe_patch(rows, diff.patch->text, width);
+  if (diff.patch && diff.patch->format == "git_patch")
+    describe_patch(rows, diff.patch->text, width, mode);
+  else if (diff.patch && mode == ToolDetailMode::Permission) {
+    wrap(rows, "Patch  " + permission_value(diff.patch->format), width, StyleRole::Heading);
+    wrap(rows, permission_value(diff.patch->text, true), width);
+  }
 }
 
 bool invisible_permission_character(std::uint32_t codepoint) {
@@ -350,10 +370,8 @@ bool invisible_permission_character(std::uint32_t codepoint) {
          codepoint == 0x205f || (codepoint >= 0x2060 && codepoint <= 0x206f) || codepoint == 0x3000;
 }
 
-}  // namespace
-
-std::string permission_value(std::string_view value, bool multiline) {
-  std::string output(1, '"');
+std::string escape_permission(std::string_view value, bool multiline, bool preserve_json = false) {
+  std::string output;
   for (std::size_t position = 0; position < value.size();) {
     std::size_t end = position;
     std::uint32_t codepoint{};
@@ -375,7 +393,7 @@ std::string permission_value(std::string_view value, bool multiline) {
         break;
       case '\\':
       case '"':
-        output += '\\';
+        if (!preserve_json) output += '\\';
         output += static_cast<char>(codepoint);
         break;
       default:
@@ -386,13 +404,16 @@ std::string permission_value(std::string_view value, bool multiline) {
     }
     position = end;
   }
-  output += '"';
   return output;
 }
 
-void describe_permission_command(std::vector<Row>& rows, std::string_view command, int width) {
-  wrap(rows, "Command  " + permission_value(command, true), width);
+}  // namespace
+
+std::string permission_value(std::string_view value, bool multiline) {
+  return '"' + escape_permission(value, multiline) + '"';
 }
+
+std::string permission_label(std::string_view value) { return escape_permission(value, false); }
 
 std::string_view activity_label(ActivityKind kind) {
   switch (kind) {
@@ -470,7 +491,170 @@ Row describe_tool_heading(const ToolCall& tool, std::string_view arrow, HeadingS
   return section_heading(arrow, title, std::move(status), width, label.verb, changes);
 }
 
-void describe_tool(std::vector<Row>& rows, const ToolCall& tool, int width, ToolDetailMode mode) {
+namespace {
+
+void describe_tool_content(std::vector<Row>& rows, const ToolCall& tool, int width, ToolDetailMode mode) {
+  if (tool.content) {
+    for (auto next = tool.content->begin(); next != tool.content->end();) {
+      const auto& item = *next++;
+      if (item.path && !(item.type == "diff" && item.new_text && !item.changes)) {
+        wrap(rows, detail_path(*item.path, mode), width);
+      }
+      if (item.type == "terminal" && item.terminal_id)
+        wrap(rows, "Terminal  " + detail_path(*item.terminal_id, mode), width, StyleRole::Secondary);
+      if (item.content && item.content->text) {
+        auto text = *item.content->text;
+        while (tool.join_content_text && next != tool.content->end() && next->type == "content" && next->content &&
+               next->content->type == "text" && next->content->text) {
+          text += *next++->content->text;
+        }
+        wrap(rows, mode == ToolDetailMode::Permission ? permission_value(text, true) : text, width);
+      }
+      if (item.type == "diff" && item.changes) {
+        describe_file_changes(rows, item, width, mode);
+      } else if (item.type == "diff" && item.new_text) {
+        const std::string_view before = item.old_text ? *item.old_text : std::string_view{};
+        const auto path = item.path ? detail_path(*item.path, mode) : std::string{};
+        describe_diff(rows, path, before, *item.new_text, width, mode);
+      }
+    }
+  }
+}
+
+using PermissionFields = std::map<std::string, rpc::Raw, std::less<>>;
+
+std::optional<PermissionFields> read_permission_fields(std::string_view raw) {
+  auto fields = rpc::read<PermissionFields>(raw);
+  if (!fields) return std::nullopt;
+  // Check for duplicate top-level names before presenting a map of the fields.
+  bool quoted = false;
+  bool escaped = false;
+  int depth = 0;
+  std::size_t count = 0;
+  for (const char ch : raw) {
+    if (quoted) {
+      if (escaped)
+        escaped = false;
+      else if (ch == '\\')
+        escaped = true;
+      else if (ch == '"')
+        quoted = false;
+    } else if (ch == '"') {
+      quoted = true;
+    } else if (ch == '{' || ch == '[') {
+      ++depth;
+    } else if (ch == '}' || ch == ']') {
+      --depth;
+    } else if (ch == ':' && depth == 1) {
+      ++count;
+    }
+  }
+  if (count != fields->size()) return std::nullopt;
+  return std::move(*fields);
+}
+
+void describe_permission_field(std::vector<Row>& rows, std::string_view name, const rpc::Raw& raw, int width) {
+  const auto string = rpc::read<std::string>(raw.str);
+  wrap(rows,
+       std::string(name) + "  " + (string ? permission_value(*string, true) : escape_permission(raw.str, true, true)),
+       width);
+}
+
+void describe_permission_input(std::vector<Row>& rows, const rpc::Raw& input, int width, bool raw_details) {
+  if (auto fields = read_permission_fields(input.str)) {
+    const bool has_command = fields->contains("command");
+    for (const auto& [key, label] : {std::pair{"command", "Command"},
+                                     {"cmd", has_command ? "Command (cmd)" : "Command"},
+                                     {"cwd", "Directory"},
+                                     {"workingDirectory", "Working directory"},
+                                     {"toolName", "Tool"},
+                                     {"serverName", "MCP server"},
+                                     {"arguments", "Arguments"},
+                                     {"args", "Arguments (args)"},
+                                     {"argv", "Argument vector"},
+                                     {"env", "Environment"}}) {
+      if (const auto found = fields->find(key); found != fields->end()) {
+        describe_permission_field(rows, label, found->second, width);
+        fields->erase(found);
+      }
+    }
+    for (const auto& [key, value] : *fields) describe_permission_field(rows, permission_value(key), value, width);
+    if (!raw_details) return;
+  }
+  wrap(rows, "Raw input", width, StyleRole::Secondary, {}, true);
+  wrap(rows, escape_permission(input.str, true, true), width);
+}
+
+void describe_tool_fields(std::vector<Row>& rows, const rpc::Raw& raw, int width) {
+  if (const auto tool = read_permission_fields(raw.str)) {
+    for (const auto& [name, value] : *tool) {
+      constexpr std::string_view represented[] = {"toolCallId", "title",    "kind",      "locations",
+                                                  "content",    "rawInput", "rawOutput", "status"};
+      if (!std::ranges::contains(represented, name))
+        describe_permission_field(rows, "Tool " + permission_value(name), value, width);
+    }
+  } else {
+    describe_permission_field(rows, "Tool subject", raw, width);
+  }
+}
+
+void describe_subject_fields(std::vector<Row>& rows, const rpc::Raw& subject, bool command, int width,
+                             bool raw_details) {
+  const auto fields = read_permission_fields(subject.str);
+  if (fields) {
+    for (const auto& [key, raw] : *fields) {
+      if (key == "toolCall" && !command) {
+        describe_tool_fields(rows, raw, width);
+      } else if (key != "type" &&
+                 !(command && (key == "command" || key == "cwd" || key == "toolCallId" || key == "terminalId"))) {
+        describe_permission_field(rows, permission_value(key), raw, width);
+      }
+    }
+    if (!raw_details) return;
+  }
+  wrap(rows, "Raw subject", width, StyleRole::Secondary, {}, true);
+  wrap(rows, escape_permission(subject.str, true, true), width);
+}
+
+}  // namespace
+
+void describe_permission(std::vector<Row>& rows, const acp_v1::PermissionRequest& request, int width,
+                         bool raw_details) {
+  wrap(rows, permission_label(request.title), width);
+  if (request.description) wrap(rows, permission_value(*request.description, true), width);
+  if (const auto* tool = request.tool()) {
+    if (tool->title && *tool->title != request.title) wrap(rows, "Tool  " + permission_value(*tool->title), width);
+    wrap(rows, "Tool call  " + permission_value(tool->tool_call_id), width, StyleRole::Secondary);
+    if (tool->kind) wrap(rows, "Kind  " + permission_value(*tool->kind), width, StyleRole::Secondary);
+    if (tool->raw_input) describe_permission_input(rows, *tool->raw_input, width, raw_details);
+    if (tool->locations) {
+      for (const auto& location : *tool->locations) {
+        const auto suffix = location.line ? ":" + std::to_string(*location.line) : "";
+        wrap(rows, "Path  " + permission_value(location.path) + suffix, width);
+      }
+    }
+    describe_tool_content(rows, *tool, width, ToolDetailMode::Permission);
+    if (raw_details && tool->raw_output) describe_permission_field(rows, "Output", *tool->raw_output, width);
+  } else if (const auto* command = std::get_if<acp_v1::PermissionCommand>(&request.subject)) {
+    wrap(rows, "Command  " + permission_value(command->command, true), width);
+    wrap(rows, "Directory  " + permission_value(command->cwd), width);
+    if (command->tool_call_id)
+      wrap(rows, "Tool call  " + permission_value(*command->tool_call_id), width, StyleRole::Secondary);
+    if (command->terminal_id)
+      wrap(rows, "Terminal  " + permission_value(*command->terminal_id), width, StyleRole::Secondary);
+  }
+  if (request.raw_subject) describe_subject_fields(rows, *request.raw_subject, !request.tool(), width, raw_details);
+  if (request.raw_tool) {
+    describe_tool_fields(rows, *request.raw_tool, width);
+    if (raw_details) {
+      wrap(rows, "Raw tool call", width, StyleRole::Secondary, {}, true);
+      wrap(rows, escape_permission(request.raw_tool->str, true, true), width);
+    }
+  }
+}
+
+void describe_tool(std::vector<Row>& rows, const ToolCall& tool, int width) {
+  constexpr auto mode = ToolDetailMode::Activity;
   if (tool.kind) {
     wrap(rows, "Kind  " + *tool.kind, width, StyleRole::Secondary);
   }
@@ -481,9 +665,6 @@ void describe_tool(std::vector<Row>& rows, const ToolCall& tool, int width, Tool
     }
   }
   if (tool.raw_input) {
-    if (mode == ToolDetailMode::Permission) {
-      if (const auto command = tool_command(tool)) describe_permission_command(rows, *command, width);
-    }
     wrap(rows, tool.raw_input->str, width);
   }
   if (tool.raw_output) {
@@ -492,31 +673,7 @@ void describe_tool(std::vector<Row>& rows, const ToolCall& tool, int width, Tool
     wrap(rows, text ? *text : tool.raw_output->str, width);
   }
   if (tool.terminal_output && !tool.terminal_output->empty()) wrap(rows, *tool.terminal_output, width);
-  if (tool.content) {
-    for (auto next = tool.content->begin(); next != tool.content->end();) {
-      const auto& item = *next++;
-      if (item.path && !(item.type == "diff" && item.new_text && !item.changes)) {
-        wrap(rows, detail_path(*item.path, mode), width);
-      }
-      if (item.type == "terminal" && item.terminal_id)
-        wrap(rows, "Terminal  " + *item.terminal_id, width, StyleRole::Secondary);
-      if (item.content && item.content->text) {
-        auto text = *item.content->text;
-        while (tool.join_content_text && next != tool.content->end() && next->type == "content" && next->content &&
-               next->content->type == "text" && next->content->text) {
-          text += *next++->content->text;
-        }
-        wrap(rows, text, width);
-      }
-      if (item.type == "diff" && item.changes) {
-        describe_file_changes(rows, item, width, mode);
-      } else if (item.type == "diff" && item.new_text) {
-        const std::string_view before = item.old_text ? *item.old_text : std::string_view{};
-        const auto path = item.path ? detail_path(*item.path, mode) : std::string{};
-        describe_diff(rows, path, before, *item.new_text, width);
-      }
-    }
-  }
+  describe_tool_content(rows, tool, width, mode);
 }
 
 }  // namespace mitten::tui

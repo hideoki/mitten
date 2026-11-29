@@ -104,7 +104,7 @@ private:
   };
 
   struct FormEditor {
-    explicit FormEditor(const ElicitationForm& form);
+    explicit FormEditor(const ElicitationForm& form, bool inline_fields = false);
 
     FormEditor(FormEditor&&) = delete;
 
@@ -118,6 +118,15 @@ private:
     std::string text;
     int cursor = 0;
     ftxui::Component input;
+    bool inline_fields;
+    bool sensitive = false;
+    std::string private_cut;
+    int top = 0;
+    int bottom = 0;
+    bool reveal_field = true;
+    int visible_height = 0;
+
+    void focus(const ElicitationForm& form);
   };
 
   struct SnippetEditor {
@@ -156,6 +165,10 @@ private:
     int top = 0;
     int bottom = 0;
     bool reviewed = false;
+    int reviewed_rows = 0;
+    int width = 0;
+    int terminal_height = 0;
+    int visible_height = 0;
     std::string error;
   };
 
@@ -217,6 +230,7 @@ private:
     std::optional<std::uint64_t> permission_sequence;
     std::optional<int> permission_choice;
     bool reveal_choice = false;
+    bool permission_details = false;
   };
 
   struct RenderedPermission {
@@ -229,8 +243,18 @@ private:
     std::optional<int> choice;
     int choice_start;
     int choice_end;
+    int subject_end;
+    bool raw_details;
+    int reviewed_subject = 0;
     bool confirmable = false;
     std::vector<bool> reviewed_rows{};
+  };
+
+  struct RenderedQuestion {
+    SessionTarget target;
+    std::uint64_t sequence;
+    int width;
+    int height;
   };
 
   struct CatalogSearch {
@@ -384,6 +408,7 @@ private:
     int& cursor;
     const ftxui::Component& component;
     bool multiline = false;
+    std::string* private_cut = nullptr;
   };
   struct ViewContext {
     const SessionSnapshot* session;
@@ -430,7 +455,8 @@ private:
   void handle_form_edit(const ftxui::Event& event, FormEditor& editor, const FormField& field);
   void finish_form(FormEditor& editor, FormAction action);
   void handle_form(const ftxui::Event& event, FormEditor& editor);
-  void handle_url(const ftxui::Event& event, const acp_v1::UrlElicitation& request);
+  void handle_inline_form(const ftxui::Event& event, FormEditor& editor, int scroll);
+  void handle_url(const ftxui::Event& event, const acp_v1::UrlElicitation& request, int scroll);
 
   ftxui::Element render();
   ftxui::Element render_pane(int width, bool working, const ViewContext& context);
@@ -453,7 +479,7 @@ private:
   enum class ExternalScreen { Restore, KeepVisible };
   void with_external_terminal(const ftxui::Closure& command, ExternalScreen mode = ExternalScreen::Restore);
   std::string view_hint(const ViewContext& context);
-  ftxui::Element render_permission(const acp_v1::PermissionRequest& request, int width);
+  ftxui::Element render_permission(const acp_v1::PermissionRequest& request, int width, int& height);
   void review_permission_frame(std::optional<RenderedPermission>& previous, int height);
   ftxui::Element render_sessions(int width) const;
   ftxui::Element render_config() const;
@@ -467,7 +493,8 @@ private:
   void dump_event_trace(std::string_view path);
   void poll_event_trace_export();
   ftxui::Element render_form(int width, const FormEditor& editor);
-  ftxui::Element render_url(int width, const acp_v1::UrlElicitation& request);
+  ftxui::Element render_inline_form(int width, FormEditor& editor, int& height);
+  ftxui::Element render_url(int width, const acp_v1::UrlElicitation& request, int& height);
 
   ftxui::App screen_ = ftxui::App::Fullscreen();
   LoadAgentCommand load_command_;
@@ -492,6 +519,8 @@ private:
   std::optional<Navigation> navigation_;
   std::optional<BufferPicker> buffer_picker_;
   std::optional<RenderedPermission> rendered_permission_;
+  std::optional<RenderedQuestion> rendered_question_;
+  ftxui::Box interaction_box_{.x_max = -1};
   std::optional<SessionTarget> close_confirmation_;
   std::optional<RestartConfirmation> restart_confirmation_;
   std::optional<CatalogFilter> catalog_filter_;

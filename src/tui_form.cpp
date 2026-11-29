@@ -2,6 +2,7 @@
 #include <cctype>
 #include <format>
 #include <ftxui/component/component.hpp>
+#include <ftxui/screen/terminal.hpp>
 #include <ranges>
 #include <utility>
 
@@ -11,31 +12,39 @@ namespace mitten::tui {
 
 using namespace ftxui;
 
-namespace {
+using acp_v1::form_value_label;
 
-std::string form_value_label(const FormField& field, const FormValue& value) {
-  const auto choice_label = [&](const std::string& item) {
-    const auto found = std::ranges::find(field.choices, item, &acp_v1::FormChoice::value);
-    return found == field.choices.end() ? item : found->title;
-  };
-  if (const auto* text = std::get_if<std::string>(&value)) return choice_label(*text);
-  if (const auto* integer = std::get_if<std::int64_t>(&value)) return std::to_string(*integer);
-  if (const auto* number = std::get_if<double>(&value)) return std::format("{}", *number);
-  if (const auto* boolean = std::get_if<bool>(&value)) return *boolean ? "Yes" : "No";
-  std::string result;
-  for (const auto& choice : std::get<std::vector<std::string>>(value)) {
-    if (!result.empty()) result += ", ";
-    result += choice_label(choice);
-  }
-  return result.empty() ? "None" : result;
-}
-
-}  // namespace
-
-Tui::FormEditor::FormEditor(const ElicitationForm& form) {
+Tui::FormEditor::FormEditor(const ElicitationForm& form, bool inline_fields) : inline_fields(inline_fields) {
   input = Input(&text, "Enter a value", text_input_options(cursor));
   for (const auto& field : form.fields) {
     if (field.initial) values.emplace(field.name, *field.initial);
+  }
+  if (inline_fields) focus(form);
+}
+
+void Tui::FormEditor::focus(const ElicitationForm& form) {
+  mode = Mode::Review;
+  choice = 0;
+  reveal_field = true;
+  sensitive = false;
+  private_cut.clear();
+  if (selected >= std::ssize(form.fields)) return;
+  const auto& field = form.fields[selected];
+  const auto value = values.find(field.name);
+  if (field.type == FormField::Type::Select && value != values.end()) {
+    choice = static_cast<int>(
+        std::ranges::find(field.choices, std::get<std::string>(value->second), &acp_v1::FormChoice::value) -
+        field.choices.begin());
+  }
+  if (field.type == FormField::Type::Text || field.type == FormField::Type::Number ||
+      field.type == FormField::Type::Integer) {
+    mode = Mode::Text;
+    text = value == values.end() ? "" : form_value_label(field, value->second);
+    cursor = static_cast<int>(text.size());
+    auto options = text_input_options(cursor);
+    sensitive = acp_v1::sensitive_form_field(field);
+    options.password = sensitive;
+    input = Input(&text, "Enter a value", std::move(options));
   }
 }
 
@@ -192,17 +201,102 @@ void Tui::handle_form(const Event& event, FormEditor& editor) {
   }
 }
 
-void Tui::handle_url(const Event& event, const acp_v1::UrlElicitation& request) {
-  const auto page = std::max(1, pane_height_ - 1);
+void Tui::handle_inline_form(const Event& event, FormEditor& editor, int scroll) {
+  const auto& form = active_form();
+  const auto count = static_cast<int>(form.fields.size());
+  if (event == Event::Escape || event == Event::CtrlC) {
+    finish_form(editor, FormAction::Cancel);
+    return;
+  }
+  if (scroll) {
+    editor.top = std::clamp(editor.top + scroll, 0, editor.bottom);
+    return;
+  }
+  const auto& bytes = event.input();
+  const bool backward = event == Event::ArrowUp || event == Event::CtrlP || event == Event::TabReverse ||
+                        bytes == "\x1b[9;2u" || bytes == "\x1b[27;2;9~";
+  const bool forward = event == Event::ArrowDown || event == Event::CtrlN || event == Event::Tab ||
+                       bytes == "\x1b[9u" || bytes == "\x1b[9;1u";
+  if (event == Event::Return && editor.selected >= count) {
+    finish_form(editor, editor.selected == count ? FormAction::Accept : FormAction::Decline);
+    return;
+  }
+  if (backward || forward || event == Event::Return) {
+    editor.error.clear();
+    if (editor.mode == FormEditor::Mode::Text) {
+      const auto& field = form.fields[editor.selected];
+      if (editor.text.empty()) {
+        const auto previous = editor.values.find(field.name);
+        if (previous != editor.values.end() && previous->second != FormValue{std::string{}})
+          editor.values.erase(previous);
+      } else {
+        const auto value = field.type == FormField::Type::Text ? std::optional<FormValue>{editor.text}
+                                                               : acp_v1::read_form_value(field.type, editor.text);
+        if (!value || !acp_v1::valid_form_value(field, *value)) {
+          editor.error = "Check the value for " + field.title;
+          editor.reveal_field = true;
+          return;
+        }
+        editor.values.insert_or_assign(field.name, *value);
+      }
+    }
+    if (event == Event::Return) {
+      editor.reveal_field = true;
+      return;
+    }
+    editor.selected = (editor.selected + (backward ? count + 1 : 1)) % (count + 2);
+    editor.focus(form);
+    return;
+  }
+  if (editor.selected >= count) return;
+  const auto& field = form.fields[editor.selected];
+  if (editor.mode == FormEditor::Mode::Text) {
+    if (handle_text_editing(event, {editor.text, editor.cursor, editor.input, false,
+                                    editor.sensitive ? &editor.private_cut : nullptr}) ||
+        editor.input->OnEvent(event)) {
+      editor.error.clear();
+      editor.reveal_field = true;
+    }
+  } else if (event == Event::Delete) {
+    editor.values.erase(field.name);
+    editor.error.clear();
+    editor.reveal_field = true;
+  } else if (field.type == FormField::Type::Boolean && event == Event::Character(' ')) {
+    const auto value = editor.values.find(field.name);
+    editor.values.insert_or_assign(field.name, value == editor.values.end() || !std::get<bool>(value->second));
+    editor.error.clear();
+    editor.reveal_field = true;
+  } else if (!field.choices.empty()) {
+    const bool left = event == Event::ArrowLeft;
+    const bool right = event == Event::ArrowRight;
+    const bool toggle = event == Event::Character(' ');
+    if (!left && !right && !toggle) return;
+    const int choices = static_cast<int>(field.choices.size());
+    editor.choice = (editor.choice + (right ? 1 : left ? choices - 1 : 0)) % choices;
+    const auto& value = field.choices[editor.choice].value;
+    if (field.type == FormField::Type::Select) {
+      editor.values.insert_or_assign(field.name, value);
+    } else if (toggle) {
+      auto [selected, _] = editor.values.try_emplace(field.name, std::vector<std::string>{});
+      auto& checked = std::get<std::vector<std::string>>(selected->second);
+      if (std::erase(checked, value) == 0) checked.push_back(value);
+    }
+    editor.error.clear();
+    editor.reveal_field = true;
+  }
+}
+
+void Tui::handle_url(const Event& event, const acp_v1::UrlElicitation& request, int scroll) {
   auto& review = interaction_view()->url_review;
-  if (event == Event::PageUp) review.top = std::max(0, review.top - page);
-  if (event == Event::PageDown) review.top = std::min(review.bottom, review.top + page);
+  if (scroll) review.top = std::clamp(review.top + scroll, 0, review.bottom);
+  const auto [width, height] = Terminal::Size();
   std::optional<FormAction> action;
   if (event == Event::Escape || event == Event::CtrlC) {
     action = FormAction::Cancel;
   } else if (event == Event::Character('d')) {
     action = FormAction::Decline;
-  } else if (event == Event::Character('o') && review.reviewed) {
+  } else if (event == Event::Character('o') && review.reviewed && width == review.width &&
+             height == review.terminal_height) {
     AgentCommand command{.argv = desktop_open_command(settings_.open_url_command, request.url), .env = {}};
     if (const auto result = link_openers_.open(std::move(command), {}, 0); !result) {
       review.error = result.error();
@@ -215,26 +309,36 @@ void Tui::handle_url(const Event& event, const acp_v1::UrlElicitation& request) 
   }
 }
 
-Element Tui::render_url(int width, const acp_v1::UrlElicitation& request) {
+Element Tui::render_url(int width, const acp_v1::UrlElicitation& request, int& height) {
   auto& interaction = *interaction_view();
   std::vector<Row> rows;
   wrap(rows, "Browser request from " + agent_name(*interaction.snapshot), width, StyleRole::Heading);
   wrap(rows, request.message, width);
   wrap(rows, request.host, width, StyleRole::Heading, "Host  ");
   wrap(rows, request.url, width, StyleRole::Plain, "URL   ");
-  if (request.url.starts_with("http://")) wrap(rows, "This URL uses unencrypted HTTP.", width, StyleRole::Warning);
+  if (request.url.find(':') == 4) wrap(rows, "This URL uses unencrypted HTTP.", width, StyleRole::Warning);
   auto host = request.host;
   std::ranges::transform(host, host.begin(), [](unsigned char c) { return std::tolower(c); });
   if (host.starts_with("xn--") || host.contains(".xn--")) {
     wrap(rows, "This hostname contains Punycode. Check the destination carefully.", width, StyleRole::Warning);
   }
   auto& review = interaction.url_review;
-  const auto height = std::max(1, pane_height_ - !review.error.empty());
-  review.bottom = last_page(rows.size(), height);
+  const bool error = !review.error.empty() && height > 1;
+  height = std::min(height, static_cast<int>(rows.size()) + error);
+  const int visible = height - error;
+  const int terminal_height = Terminal::Size().dimy;
+  if (review.width != width || review.terminal_height != terminal_height || review.visible_height != visible) {
+    review.width = width;
+    review.terminal_height = terminal_height;
+    review.visible_height = visible;
+    review.reviewed_rows = 0;
+  }
+  review.bottom = last_page(rows.size(), visible);
   review.top = std::clamp(review.top, 0, review.bottom);
-  review.reviewed = review.reviewed || review.top == review.bottom;
-  Elements layout{render_rows(rows, review.top, height)};
-  if (!review.error.empty()) layout.push_back(text(display_text(review.error, false)) | style(StyleRole::Warning));
+  if (review.top <= review.reviewed_rows) review.reviewed_rows = std::max(review.reviewed_rows, review.top + visible);
+  review.reviewed = review.reviewed_rows >= std::ssize(rows);
+  Elements layout{render_rows(rows, review.top, visible)};
+  if (error) layout.push_back(text(fit_head(display_text(review.error, false), width)) | style(StyleRole::Warning));
   return vbox(std::move(layout));
 }
 
@@ -287,6 +391,72 @@ Element Tui::render_form(int width, const FormEditor& editor) {
                      size(HEIGHT, EQUAL, 1));
   }
   if (error) layout.push_back(text(display_text(editor.error, false)) | style(StyleRole::Warning));
+  return vbox(std::move(layout));
+}
+
+Element Tui::render_inline_form(int width, FormEditor& editor, int& height) {
+  const auto& form = active_form();
+  std::vector<Row> rows;
+  wrap(rows, "Question from " + agent_name(*interaction_view()->snapshot), width, StyleRole::Elicitation);
+  wrap(rows, form.message, width);
+  int focus = 0;
+  int first = 0;
+  std::vector<RowSuffix> suffixes;
+  for (int index = 0; index < std::ssize(form.fields); ++index) {
+    const auto& field = form.fields[index];
+    const auto value = editor.values.find(field.name);
+    const bool sensitive = acp_v1::sensitive_form_field(field);
+    const auto label = field.title + (field.required ? " (required)" : "");
+    const bool selected = index == editor.selected;
+    if (selected) first = focus = static_cast<int>(rows.size());
+    if (selected && (editor.mode == FormEditor::Mode::Text || !field.choices.empty())) {
+      wrap(rows, label, width, StyleRole::Heading);
+      if (!field.description.empty()) wrap(rows, field.description, width, StyleRole::Secondary);
+      if (field.format) wrap(rows, "Format  " + *field.format, width, StyleRole::Secondary);
+      if (editor.mode == FormEditor::Mode::Text) {
+        focus = static_cast<int>(rows.size());
+        rows.push_back({width >= 4 ? "› " : "", StyleRole::Action});
+        suffixes.push_back({focus, editor.input->Render() | flex});
+      } else {
+        const auto* multi =
+            value == editor.values.end() ? nullptr : std::get_if<std::vector<std::string>>(&value->second);
+        const auto* single = value == editor.values.end() ? nullptr : std::get_if<std::string>(&value->second);
+        for (int choice = 0; choice < std::ssize(field.choices); ++choice) {
+          if (choice == editor.choice) focus = static_cast<int>(rows.size());
+          const auto& item = field.choices[choice];
+          const bool checked =
+              (single && *single == item.value) || (multi && std::ranges::contains(*multi, item.value));
+          const auto marker =
+              field.type == FormField::Type::Select ? (checked ? "(*) " : "( ) ") : (checked ? "[x] " : "[ ] ");
+          wrap(rows, marker + item.title, width);
+        }
+      }
+    } else {
+      const auto answer = value == editor.values.end() ? "—"
+                          : sensitive                  ? "[hidden]"
+                                                       : form_value_label(field, value->second);
+      wrap(rows, label + "  " + answer, width);
+      if (selected && !field.description.empty()) wrap(rows, field.description, width, StyleRole::Secondary);
+    }
+  }
+  if (editor.selected >= std::ssize(form.fields)) {
+    first = focus = static_cast<int>(rows.size()) + (editor.selected > std::ssize(form.fields));
+  }
+  rows.push_back({"Submit answer", StyleRole::Action});
+  rows.push_back({"Decline", StyleRole::Warning});
+  const bool error = !editor.error.empty() && height > 1;
+  height = std::min(height, static_cast<int>(rows.size()) + error);
+  const int visible = height - error;
+  editor.bottom = last_page(rows.size(), visible);
+  const bool height_changed = editor.visible_height != visible;
+  editor.visible_height = visible;
+  if (std::exchange(editor.reveal_field, false) || height_changed) {
+    editor.top = std::clamp(editor.top, std::min(first, std::max(0, focus - visible + 1)), first);
+    if (focus >= editor.top + visible) editor.top = focus - visible + 1;
+  }
+  editor.top = std::clamp(editor.top, 0, editor.bottom);
+  Elements layout{render_rows(rows, editor.top, visible, focus, focus + 1, std::nullopt, suffixes)};
+  if (error) layout.push_back(text(fit_head(display_text(editor.error, false), width)) | style(StyleRole::Warning));
   return vbox(std::move(layout));
 }
 

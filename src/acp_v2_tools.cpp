@@ -324,11 +324,13 @@ void Session::on_v2_permission_request(const rpc::Id& id, std::string_view param
       answer_permission(id, {});
       return;
     }
+    request.raw_subject = std::move(permission->subject);
   }
 
   permissions_.push_back({id, ++permission_sequence_, std::move(request)});
-  if (!resume_tool.str.empty()) {
-    // Apply the subject alongside staged notifications in wire order, after the resume succeeds.
+  record_permission(permissions_.back());
+  if (resuming) {
+    // Place live permission requests alongside staged notifications after the resume succeeds.
     stage_open_update({std::move(permission->session_id), std::move(resume_tool)}, permission_sequence_);
   }
 }

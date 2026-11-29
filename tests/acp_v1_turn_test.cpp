@@ -78,9 +78,12 @@ TEST_F(AcpV1, PublishesTranscriptEventsAndSettlesPermissionState) {
   acp_v1::TranscriptContent transcript;
   drain_transcript_events(transcript);
   const auto& entries = transcript.entries();
-  ASSERT_EQ(entries.size(), 3);
+  ASSERT_EQ(entries.size(), 4);
   EXPECT_EQ(std::get<Message>(entries[0]).text, "Input");
   EXPECT_EQ(std::get<Message>(entries[1]).text, "First reply");
+  const auto& history = std::get<acp_v1::InteractionEntry>(entries[3]);
+  ASSERT_TRUE(history.response && history.response->option);
+  EXPECT_EQ(history.response->option->option_id, "allow");
   EXPECT_EQ(client.permission(), nullptr);
   EXPECT_EQ(client.status(), "Ready");
 }
@@ -134,8 +137,12 @@ TEST_F(AcpV1, FailedFormCancellationPreservesInteractionsUntilDisconnect) {
   EXPECT_EQ(client.form(), nullptr);
   EXPECT_EQ(client.permission(), nullptr);
   const auto events = client.take_events();
-  ASSERT_EQ(events.size(), 1);
-  EXPECT_EQ(std::get<Message>(events.front()).text, "The agent transport is closed.");
+  ASSERT_EQ(events.size(), 3);
+  EXPECT_EQ(std::get<acp_v1::InteractionResolved>(events[0]).outcome,
+            acp_v1::InteractionResolved::Outcome::Interrupted);
+  EXPECT_EQ(std::get<acp_v1::InteractionResolved>(events[1]).outcome,
+            acp_v1::InteractionResolved::Outcome::Interrupted);
+  EXPECT_EQ(std::get<Message>(events.back()).text, "The agent transport is closed.");
   EXPECT_TRUE(client.unanswered_prompts().empty());
 
   reply(R"({"stopReason":"end_turn"})");
@@ -317,6 +324,56 @@ TEST_F(AcpV1, ScopesQuestionsAndClearsThemOnCancellation) {
   EXPECT_EQ(client.form(), nullptr);
   client.receive(R"({"jsonrpc":"2.0","id":2,"result":{"sessionId":"session"}})");
   EXPECT_EQ(client.state(), State::Ready);
+  EXPECT_TRUE(client.take_events().empty());
+}
+
+TEST_F(AcpV1, RecordsAnswersOnlyAfterValidationAndQueueAcceptance) {
+  using acp_v1::InteractionResolved;
+  using acp_v1::InteractionStarted;
+  ready();
+  const auto question = R"({"jsonrpc":"2.0","id":51,"method":"elicitation/create","params":{
+    "mode":"form","sessionId":"session","message":"Supply values","requestedSchema":{"type":"object","properties":{
+      "description":{"type":"string","title":"Description"},
+      "login":{"type":"string","writeOnly":true}},"required":["description"]}}})";
+  client.receive(question);
+  client.receive(question);
+  const auto pending = client.take_events();
+  ASSERT_EQ(pending.size(), 1);
+  const auto& request = std::get<InteractionStarted>(pending.front());
+  const auto id = request.id;
+  EXPECT_EQ(request.field_labels, (std::vector<std::string>{"Description", "login"}));
+  EXPECT_FALSE(client.answer_form(acp_v1::FormAction::Accept, {}));
+  EXPECT_TRUE(client.take_events().empty());
+
+  const acp_v1::FormValues values{{"description", "Visible answer"}, {"login", "Fixture secret"}};
+  ASSERT_TRUE(client.answer_form(acp_v1::FormAction::Accept, values));
+  ASSERT_NE(sent.back().find("Fixture secret"), std::string::npos);
+  const auto accepted = client.take_events();
+  ASSERT_EQ(accepted.size(), 1);
+  const auto& answer = std::get<InteractionResolved>(accepted.front());
+  EXPECT_EQ(answer.id, id);
+  EXPECT_EQ(answer.outcome, InteractionResolved::Outcome::Answered);
+  ASSERT_EQ(answer.fields.size(), 2);
+  EXPECT_EQ(answer.fields[0].field, 0);
+  EXPECT_EQ(answer.fields[0].value, acp_v1::FormValue{std::string{"Visible answer"}});
+  EXPECT_EQ(answer.fields[1].field, 1);
+  EXPECT_FALSE(answer.fields[1].value);
+
+  client.receive(question);
+  const auto replacement = client.take_events();
+  ASSERT_EQ(replacement.size(), 1);
+  const auto replacement_id = std::get<InteractionStarted>(replacement.front()).id;
+  EXPECT_NE(replacement_id, id);
+  accepting_sends = false;
+  EXPECT_FALSE(client.answer_form(acp_v1::FormAction::Accept, values));
+  EXPECT_TRUE(client.take_events().empty());
+  client.disconnected("Fixture disconnected");
+  const auto interrupted = client.take_events();
+  ASSERT_EQ(interrupted.size(), 2);
+  const auto& failed = std::get<InteractionResolved>(interrupted.front());
+  EXPECT_EQ(failed.id, replacement_id);
+  EXPECT_EQ(failed.outcome, InteractionResolved::Outcome::Interrupted);
+  EXPECT_TRUE(failed.fields.empty());
 }
 
 TEST_F(AcpV1, CancelsQuestionsArrivingWhileTheTurnIsCancelling) {
@@ -341,6 +398,9 @@ TEST_F(AcpV1, QueuesUrlElicitationsWithFormsAndTracksCompletionAfterConsent) {
   client.receive(R"({"jsonrpc":"2.0","id":52,"method":"elicitation/create","params":{
     "mode":"form","sessionId":"session","message":"Continue?",
     "requestedSchema":{"type":"object","properties":{}}}})");
+  const auto opened = client.take_events();
+  ASSERT_EQ(opened.size(), 2);
+  EXPECT_EQ(std::get<std::string>(std::get<acp_v1::InteractionStarted>(opened.front()).context), "login.example.test");
   ASSERT_TRUE(client.url_elicitation());
   EXPECT_EQ(client.url_elicitation()->host, "login.example.test");
   EXPECT_EQ(client.url_elicitation()->url, "https://login.example.test:8443/oauth?state=one");
@@ -358,8 +418,10 @@ TEST_F(AcpV1, QueuesUrlElicitationsWithFormsAndTracksCompletionAfterConsent) {
   client.receive(complete);
   client.receive(complete);
   const auto events = client.take_events();
-  ASSERT_EQ(events.size(), 1);
-  EXPECT_TRUE(std::get<Message>(events.front()).text.contains("browser interaction completed"));
+  ASSERT_EQ(events.size(), 2);
+  EXPECT_EQ(std::get<acp_v1::InteractionResolved>(events.front()).outcome,
+            acp_v1::InteractionResolved::Outcome::OpenApproved);
+  EXPECT_TRUE(std::get<Message>(events.back()).text.contains("browser interaction completed"));
 }
 
 TEST_F(AcpV1, RejectsUnsafeBrowserDestinationsAndDuplicateElicitationIds) {
@@ -441,8 +503,12 @@ TEST_F(AcpV1, CancelsAllPendingPermissionsAndStillAcceptsToolUpdates) {
   ASSERT_EQ(client.permission(), nullptr);
 
   const auto cancelled = client.take_events();
-  ASSERT_EQ(cancelled.size(), 1);
+  ASSERT_EQ(cancelled.size(), 3);
   EXPECT_EQ(std::get<ToolCall>(cancelled[0]).status, "cancelled");
+  EXPECT_EQ(std::get<acp_v1::InteractionResolved>(cancelled[1]).outcome,
+            acp_v1::InteractionResolved::Outcome::Cancelled);
+  EXPECT_EQ(std::get<acp_v1::InteractionResolved>(cancelled[2]).outcome,
+            acp_v1::InteractionResolved::Outcome::Cancelled);
   update(R"({"sessionUpdate":"tool_call_update","toolCallId":"tool","status":"failed"})");
   const auto updated = client.take_events();
   ASSERT_EQ(updated.size(), 1);

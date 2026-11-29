@@ -110,7 +110,7 @@ ftxui::InputOption Tui::text_input_options(int& cursor, bool multiline) {
 
 void Tui::kill_text(TextInput input, std::size_t begin, std::size_t end) {
   if (begin == end) return;
-  kill_buffer_ = input.text.substr(begin, end - begin);
+  (input.private_cut ? *input.private_cut : kill_buffer_) = input.text.substr(begin, end - begin);
   input.text.erase(begin, end - begin);
   input.cursor = static_cast<int>(begin);
 }
@@ -130,7 +130,7 @@ bool Tui::handle_text_editing(const Event& event, TextInput input) {
     return true;
   }
   if (event == Event::CtrlY) {
-    auto text = kill_buffer_;
+    auto text = input.private_cut ? *input.private_cut : kill_buffer_;
     if (!input.multiline) std::ranges::replace_if(text, [](char ch) { return ch == '\r' || ch == '\n'; }, ' ');
     input.text.insert(static_cast<std::size_t>(input.cursor), text);
     input.cursor += static_cast<int>(text.size());
@@ -176,7 +176,10 @@ void Tui::move_choice(int step) {
       view.permission_choice = choice;
       rendered_permission_->choice.reset();
     }
-    view.reveal_choice = true;
+    const auto& option = request->options[choice];
+    const auto& frame = *rendered_permission_;
+    view.reveal_choice =
+        option.kind == "reject_once" || option.kind == "reject_always" || frame.reviewed_subject == frame.subject_end;
   }
 }
 
@@ -515,12 +518,14 @@ Tui::ViewContext Tui::view_context() {
       .text_input = std::nullopt,
   };
   const auto& layers = context.layers;
-  if (editor && editor->mode == FormEditor::Mode::Text && layers.form_text_available()) {
-    context.text_input.emplace(editor->text, editor->cursor, editor->input);
+  const auto target = layers.input_target();
+  if (target == ViewSurface::Form && editor->mode == FormEditor::Mode::Text) {
+    context.text_input.emplace(editor->text, editor->cursor, editor->input, false,
+                               editor->sensitive ? &editor->private_cut : nullptr);
   } else if (context.catalog_search && catalog_filter_->search) {
     auto& search = *catalog_filter_->search;
     context.text_input.emplace(search.text, search.cursor, search.input);
-  } else if (layers.palette_open && !layers.input_modal()) {
+  } else if (target == ViewSurface::Palette) {
     context.text_input.emplace(palette_query_, palette_cursor_, palette_input_);
   } else if (layers.prompt() && !layers.searching()) {
     context.text_input.emplace(draft_, cursor_, input_, true);
@@ -656,13 +661,12 @@ bool Tui::handle(Event event) {
   if (drawn->target().handle != active_session().target().handle) return true;
   const auto before_replay = view_context();
   const auto* next = before_replay.interaction ? before_replay.interaction->snapshot.get() : nullptr;
-  if (drawn_interaction && (drawn_permission || drawn_question)) {
-    if (!next || drawn_interaction->target() != next->target() ||
-        drawn_permission != (before_replay.layers.sessions ? std::nullopt : next->permission_sequence()) ||
-        drawn_question != before_replay.interaction->question_sequence()) {
-      return true;
-    }
-  }
+  const auto next_permission = before_replay.layers.sessions ? std::nullopt : active_session().permission_sequence();
+  const auto next_question = before_replay.interaction ? before_replay.interaction->question_sequence() : std::nullopt;
+  if (drawn_permission != next_permission || drawn_question != next_question ||
+      ((drawn_permission || drawn_question) &&
+       (!drawn_interaction || !next || drawn_interaction->target() != next->target())))
+    return true;
   const auto& input = event.input();
   const bool shift_enter = is_shift_enter(event);
   const bool newline = event == Event::CtrlJ || shift_enter || input == "\x1b[106;5u";
@@ -696,6 +700,22 @@ bool Tui::handle(Event event) {
   if (event == Event::PageDown || event == Event::CtrlV) scroll = page;
   if (event.is_mouse() && event.mouse().button == Mouse::WheelUp) scroll = -3;
   if (event.is_mouse() && event.mouse().button == Mouse::WheelDown) scroll = 3;
+  const bool interaction = layers.below_transcript(target);
+  if (interaction && interaction_box_.x_max >= 0 && !(target == Permission && active_view().permission_details)) {
+    const int transcript_page = std::max(1, transcript.viewport_height() - 1);
+    if (event == Event::AltV || event == Event::CtrlV) {
+      transcript.scroll(event == Event::AltV ? -transcript_page : transcript_page);
+      return true;
+    }
+    if (event == Event::Special("\x1b>")) {
+      transcript.follow();
+      return true;
+    }
+    if (event.is_mouse() && event.mouse().y < interaction_box_.y_min && scroll) {
+      transcript.scroll(scroll);
+      return true;
+    }
+  }
   if (target == Debug) {
     handle_help(event, scroll);
     return true;
@@ -740,15 +760,26 @@ bool Tui::handle(Event event) {
     }
     return true;
   }
+  if (target == Url || (target == Form && context.editor->inline_fields)) {
+    const auto [width, height] = Terminal::Size();
+    const auto& question = rendered_question_;
+    if (!question || question->target != context.interaction->snapshot->target() ||
+        context.interaction->question_sequence() != question->sequence || question->width != width ||
+        question->height != height)
+      return true;
+  }
   switch (target) {
     case HistorySearch:
       handle_history_search(event);
       return true;
     case Url:
-      handle_url(event, *context.url);
+      handle_url(event, *context.url, scroll);
       return true;
     case Form:
-      handle_form(event, *context.editor);
+      if (context.editor->inline_fields)
+        handle_inline_form(event, *context.editor, scroll);
+      else
+        handle_form(event, *context.editor);
       return true;
     case AuthReview:
       handle_auth_review(event);
@@ -805,6 +836,13 @@ bool Tui::handle(Event event) {
       view.permission_choice.reset();
       view.reveal_choice = false;
       if (rendered_permission_) rendered_permission_->choice.reset();
+      return true;
+    }
+    if (event == Event::Character('d')) {
+      view.permission_details = !view.permission_details;
+      view.permission_top = 0;
+      view.reveal_choice = false;
+      rendered_permission_.reset();
       return true;
     }
     if (!request_rendered) return true;

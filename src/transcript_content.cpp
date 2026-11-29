@@ -16,6 +16,17 @@ void keep_terminal_tail(std::string& text) {
 }  // namespace
 
 TranscriptContent::Change TranscriptContent::add(acp_v1::Event event) {
+  if (auto* request = std::get_if<InteractionStarted>(&event)) {
+    const auto [entry, inserted] = interactions_.try_emplace(request->id, entries_.size());
+    if (inserted) return add_entry(InteractionEntry{std::move(*request)});
+    return {entry->second};
+  }
+  if (auto* response = std::get_if<InteractionResolved>(&event)) {
+    const auto entry = interactions_.find(response->id);
+    if (entry == interactions_.end()) return {entries_.size()};
+    std::get<InteractionEntry>(entries_[entry->second]).response = std::move(*response);
+    return {entry->second};
+  }
   if (auto* message = std::get_if<Message>(&event)) {
     if (message->role == Message::Role::Thought) {
       return add_thought(std::move(*message));

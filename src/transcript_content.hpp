@@ -10,9 +10,14 @@ struct ThoughtGroup {
   std::vector<Message> messages;
 };
 
+struct InteractionEntry {
+  InteractionStarted request;
+  std::optional<InteractionResolved> response{};
+};
+
 class TranscriptContent {
 public:
-  using Entry = std::variant<Message, ThoughtGroup, ToolCall, Notice, Compaction>;
+  using Entry = std::variant<Message, ThoughtGroup, ToolCall, Notice, Compaction, InteractionEntry>;
 
   struct Change {
     std::size_t entry;
@@ -48,6 +53,7 @@ private:
   std::map<std::string, std::size_t, std::less<>> compactions_;
   std::map<std::pair<Message::Role, std::string>, std::size_t> messages_;
   std::map<std::string, ThoughtPosition, std::less<>> thoughts_;
+  std::map<InteractionId, std::size_t> interactions_;
   std::vector<std::size_t> detail_entries_;
 };
 

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <format>
 #include <ftxui/screen/string.hpp>
 #include <iterator>
 #include <ranges>
@@ -18,6 +19,54 @@ using acp_v1::Message;
 using acp_v1::ToolCall;
 
 namespace {
+
+std::string interaction_outcome(const acp_v1::InteractionEntry& entry) {
+  using enum acp_v1::InteractionResolved::Outcome;
+  if (!entry.response) return "Pending";
+  switch (entry.response->outcome) {
+    case Answered:
+      return "Answered";
+    case Declined:
+      return "Declined";
+    case Cancelled:
+      return "Cancelled";
+    case Withdrawn:
+      return "Withdrawn";
+    case Interrupted:
+      return "Interrupted";
+    case OpenApproved:
+      return "Open approved";
+    case Selected: {
+      const auto& option = *entry.response->option;
+      if (option.kind == "allow_once") return "Allow once";
+      if (option.kind == "allow_always") return "Allow always";
+      if (option.kind == "reject_once") return "Reject once";
+      if (option.kind == "reject_always") return "Reject always";
+      return "Selected " + permission_label(option.name);
+    }
+  }
+  std::unreachable();
+}
+
+std::string interaction_value(const acp_v1::FormValue& value) {
+  return std::visit(
+      [](const auto& item) -> std::string {
+        using T = std::remove_cvref_t<decltype(item)>;
+        if constexpr (std::same_as<T, std::string>) {
+          return permission_value(item, true);
+        } else if constexpr (std::same_as<T, std::vector<std::string>>) {
+          std::string result = "[";
+          for (const auto& choice : item) {
+            if (result.size() > 1) result += ", ";
+            result += permission_value(choice);
+          }
+          return result + "]";
+        } else {
+          return std::format("{}", item);
+        }
+      },
+      value);
+}
 
 constexpr std::size_t INLINE_TOOL_LINES = 12;
 
@@ -76,6 +125,7 @@ void Transcript::add(acp_v1::Event event) {
   const bool output_chunk = std::holds_alternative<acp_v1::TerminalOutputChunk>(event) ||
                             std::holds_alternative<acp_v1::ToolContentChunk>(event);
   const auto [index, append, related_activity] = content_.add(std::move(event));
+  if (index == entries.size()) return;
   const bool added = entries.size() != previous_size;
   if (detail_level_ == TranscriptDetailLevel::Compact) {
     if (added) {
@@ -231,6 +281,9 @@ void Transcript::set_detail_level(TranscriptDetailLevel level) {
 
 bool Transcript::details_expanded(std::size_t entry) const {
   if (compact_thought_heading_ == entry) return compact_thought_expanded_;
+  if (const auto* interaction = std::get_if<acp_v1::InteractionEntry>(&content_.entries()[entry]);
+      interaction && !interaction->response)
+    return detail_overrides_.contains(entry);
   return (detail_level_ == TranscriptDetailLevel::Expanded) != detail_overrides_.contains(entry);
 }
 
@@ -699,7 +752,8 @@ void Transcript::render_message(const Message& message, int width) {
 void Transcript::render_details(std::size_t index, int width, bool expanded, bool nested) {
   const auto& entry = content_.entries()[index];
   const bool compact = detail_level_ == TranscriptDetailLevel::Compact;
-  const bool toggleable = !compact || compact_thought_heading_ == index;
+  const auto* interaction = std::get_if<acp_v1::InteractionEntry>(&entry);
+  const bool toggleable = !compact || interaction || compact_thought_heading_ == index;
   const std::string_view arrow = toggleable ? (expanded ? "▾" : "▸") : "·";
   const int heading_indent = nested ? std::min(2, std::max(0, width - 4)) : 0;
   width -= heading_indent;
@@ -726,6 +780,39 @@ void Transcript::render_details(std::size_t index, int width, bool expanded, boo
         rows_.erase(rows_.begin() + body, rows_.begin() + body + omitted - 1);
         rows_[body] = {fit_head("… " + std::to_string(omitted) + " earlier lines · M-x tools", inner_width),
                        StyleRole::Secondary};
+      }
+    }
+  } else if (interaction) {
+    if (compact) compact_headings_.push_back(index);
+    using enum acp_v1::InteractionId::Kind;
+    const auto kind = interaction->request.id.kind;
+    const auto title = kind == Permission ? "Permission request" : kind == Form ? "Elicitation" : "URL elicitation";
+    const auto role = kind == Permission ? StyleRole::Permission : StyleRole::Elicitation;
+    const auto outcome = interaction_outcome(*interaction);
+    rows_.push_back({fit_head(std::string(arrow) + " " + title + " · " + outcome, width), role});
+    if (expanded) {
+      if (const auto* permission = std::get_if<acp_v1::PermissionRequest>(&interaction->request.context)) {
+        describe_permission(rows_, *permission, inner_width);
+      } else {
+        const auto& context = std::get<std::string>(interaction->request.context);
+        wrap(rows_, kind == Url ? "Host  " + context : context, inner_width);
+      }
+      if (interaction->response) {
+        if (const auto& option = interaction->response->option) {
+          wrap(rows_, "Choice  " + permission_value(option->name) + " [" + permission_label(option->kind) + "]",
+               inner_width);
+        }
+      }
+      const auto* response = interaction->response ? &*interaction->response : nullptr;
+      const auto& labels = interaction->request.field_labels;
+      std::size_t answer = 0;
+      for (std::size_t field = 0; field < labels.size(); ++field) {
+        auto label = permission_label(labels[field]);
+        if (response && answer < response->fields.size() && response->fields[answer].field == field) {
+          const auto& value = response->fields[answer++].value;
+          label += "  " + (value ? interaction_value(*value) : "[redacted]");
+        }
+        wrap(rows_, label, inner_width);
       }
     }
   } else {
