@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.31)
 
 project(mitten
-    VERSION 0.1.0
+    VERSION 1.0.0
     DESCRIPTION "Terminal Frontend for Agents"
     LANGUAGES CXX
 )

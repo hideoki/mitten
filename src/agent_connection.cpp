@@ -4,7 +4,7 @@
 #include <utility>
 
 #ifndef MITTEN_VERSION
-#define MITTEN_VERSION "0.1.0"
+#define MITTEN_VERSION "1.0.0"
 #endif
 
 namespace mitten::acp_v1::wire {
