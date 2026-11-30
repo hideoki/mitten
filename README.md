@@ -55,6 +55,10 @@ Discover other ACP-compatible agents in the
 
 ### Build and install
 
+Mitten is developed and used on macOS. Builds and automated tests on Debian 13
+are part of the development process, but everyday interactive use on Linux
+has not been validated. Other platforms have not been tested.
+
 Install Git, CMake 3.31 or later, and a C++23 toolchain. CMake fetches the
 required dependencies during configuration.
 
@@ -72,9 +76,6 @@ export PATH="$HOME/.local/bin:$PATH"
 
 The executable is installed at `~/.local/bin/mitten`. Add the `export` line
 to your shell startup file if `~/.local/bin` is missing from your `PATH`.
-
-Mitten has been built and tested only on macOS and Debian 13. The maintainer
-uses Mitten only on macOS.
 
 ### Launch an agent
 
