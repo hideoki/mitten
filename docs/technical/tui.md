@@ -7,6 +7,48 @@ and ownership constraints, [session lifecycle](session-lifecycle.md#interaction-
 for interaction safety, and the [usage guide](../user/usage.md) and
 [keybindings](../user/keybindings.md) for user-facing operations.
 
+## UI structure
+
+Use these component names when describing changes to the TUI. The tree
+shows the main regions of the normal conversation view.
+
+```text
+TUI
+├── Transcript area
+└── Prompt area
+    ├── Prompt header
+    │   ├── Working directory
+    │   ├── Git branch
+    │   ├── Separator
+    │   │   └── Activity indicator
+    │   └── Context usage
+    ├── Prompt input
+    │   ├── Prompt marker
+    │   └── Draft
+    └── Prompt footer
+        ├── Settings line
+        └── Echo line
+```
+
+- **Transcript area** is the scrollable conversation and agent activity
+  for the active buffer.
+- **Prompt header** shows the primary working directory, Git branch when
+  available, a separator, and reported context usage as space permits.
+  The **Activity indicator** is the segment that animates along the
+  separator during active work. The session switcher uses spinners beside
+  its running session labels.
+- **Prompt input** contains the **Prompt marker**, the glyph at the start
+  of the first visible input row, and the **Draft**, the text being edited.
+- **Prompt footer** groups the **Settings line**, which shows the agent or
+  preset and session settings, and the **Echo line**, which can show
+  session status, key hints, temporary messages, and elapsed turn time.
+
+Permission reviews, forms, and URL reviews can take the place of the
+prompt input below the header, with the transcript above when space allows.
+Pickers and dialogs can fill the transcript area and take keyboard input
+while the draft remains visible below. The command palette can replace
+the prompt input. Short terminals can omit parts of the prompt area.
+
 ## Components and data flow
 
 - **Commands.** The TUI calls named `SessionManager` operations with a
@@ -81,7 +123,7 @@ for interaction safety, and the [usage guide](../user/usage.md) and
   and layout metadata. Row rendering applies those roles and overlays for
   selection and search matches. The style mapping resolves terminal colors
   and attributes at draw time, so the same cached rows serve each color
-  depth. The prompt marker, separator activity, session status, prefix hints,
+  depth. The prompt marker, activity indicator, echo line, prefix hints,
   and menus also use the shared mapping.
   [Row rendering](../../src/tui_rows.cpp), [Style mapping](../../src/tui_style.cpp).
 - **External commands.** The TUI unsubscribes and restores terminal I/O
@@ -110,21 +152,17 @@ for interaction safety, and the [usage guide](../user/usage.md) and
 
 ## Presentation rules
 
-The prompt header shows the buffer's directory, Git branch, and reported
-context usage. The prompt marker occupies the first visible input row and
-continuation text uses the same indentation. The active buffer's draft stays
-visible below pickers and dialogs when the terminal has room, while those
-views handle input. A session interaction replaces the prompt with a
-content-sized permission review, form, or URL review. The transcript keeps its
-own viewport. Permission details can expand to use the body of the screen.
-Keyboard input goes to the active interaction. The mouse wheel scrolls the
-region under the pointer. In a form, Tab moves focus between fields and
-explicit actions. Session options and prompt snippets use the existing
-review and edit controls. The settings and echo lines stay at the bottom as
-the draft grows. The settings line uses the selected preset or agent name and
-resolves setting labels from the reported categories and current choices.
-Available width determines which optional fields fit.
-The echo line keeps the duration of the last measured turn for the buffer.
+Continuation lines align with the draft text on the first visible input row.
+During a session interaction the transcript keeps its own viewport, and
+permission details can expand to use the body of the screen. Keyboard input
+goes to the active interaction. The mouse wheel scrolls the region under the
+pointer. In a form, Tab moves focus between fields and explicit actions.
+Session options and prompt snippets use the existing review and edit controls.
+
+The prompt footer stays at the bottom as the draft grows. The settings line
+resolves labels from the reported categories and current choices. Available
+width determines which optional fields fit. The echo line keeps the duration
+of the last measured turn for the buffer.
 
 Ordinary reply text and bold tool action labels use the terminal's default
 foreground. Settings and echo lines use the default background; the agent
