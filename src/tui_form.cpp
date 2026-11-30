@@ -2,11 +2,13 @@
 #include <cctype>
 #include <format>
 #include <ftxui/component/component.hpp>
+#include <ftxui/screen/string.hpp>
 #include <ftxui/screen/terminal.hpp>
 #include <ranges>
 #include <utility>
 
 #include "tui_app.hpp"
+#include "tui_glyphs.hpp"
 
 namespace mitten::tui {
 
@@ -364,7 +366,8 @@ Element Tui::render_form(int width, const FormEditor& editor) {
     for (const auto& field : form.fields) {
       const auto value = editor.values.find(field.name);
       const auto label = display_text(field.title, false) + (field.required ? " (required)" : "");
-      const auto response = value == editor.values.end() ? "—" : form_value_label(field, value->second);
+      const auto response =
+          value == editor.values.end() ? std::string(glyph::UNANSWERED_FIELD) : form_value_label(field, value->second);
       rows.push_back({label + "  " + display_text(response, false)});
     }
     rows.push_back({workspace ? "Submit" : snippet ? "Insert into prompt" : "Submit answer", StyleRole::Action});
@@ -376,9 +379,11 @@ Element Tui::render_form(int width, const FormEditor& editor) {
     if (field.format) wrap(rows, "Format  " + *field.format, width, StyleRole::Secondary);
     selection = static_cast<int>(rows.size()) + editor.choice;
     for (const auto& choice : field.choices) {
-      const auto prefix = field.type == FormField::Type::MultiSelect
-                              ? (std::ranges::contains(editor.checked, choice.value) ? "[x] " : "[ ] ")
-                              : "";
+      const auto prefix =
+          field.type == FormField::Type::MultiSelect
+              ? std::format("{} ", std::ranges::contains(editor.checked, choice.value) ? glyph::CHECKBOX_CHECKED
+                                                                                       : glyph::CHECKBOX_UNCHECKED)
+              : std::string{};
       rows.push_back({prefix + display_text(choice.title, false)});
     }
   }
@@ -387,7 +392,8 @@ Element Tui::render_form(int width, const FormEditor& editor) {
   Elements layout;
   if (height > 0) layout.push_back(render_menu(rows, height, selection));
   if (editing_text) {
-    layout.push_back(hbox({text("› ") | style(StyleRole::Action), editor.input->Render() | flex}) |
+    layout.push_back(hbox({text(std::format("{} ", glyph::FORM_INPUT_MARKER)) | style(StyleRole::Action),
+                           editor.input->Render() | flex}) |
                      size(HEIGHT, EQUAL, 1));
   }
   if (error) layout.push_back(text(display_text(editor.error, false)) | style(StyleRole::Warning));
@@ -415,7 +421,9 @@ Element Tui::render_inline_form(int width, FormEditor& editor, int& height) {
       if (field.format) wrap(rows, "Format  " + *field.format, width, StyleRole::Secondary);
       if (editor.mode == FormEditor::Mode::Text) {
         focus = static_cast<int>(rows.size());
-        rows.push_back({width >= 4 ? "› " : "", StyleRole::Action});
+        auto prefix = std::format("{} ", glyph::FORM_INPUT_MARKER);
+        if (width < string_width(prefix) + 2) prefix.clear();
+        rows.push_back({std::move(prefix), StyleRole::Action});
         suffixes.push_back({focus, editor.input->Render() | flex});
       } else {
         const auto* multi =
@@ -426,13 +434,14 @@ Element Tui::render_inline_form(int width, FormEditor& editor, int& height) {
           const auto& item = field.choices[choice];
           const bool checked =
               (single && *single == item.value) || (multi && std::ranges::contains(*multi, item.value));
-          const auto marker =
-              field.type == FormField::Type::Select ? (checked ? "(*) " : "( ) ") : (checked ? "[x] " : "[ ] ");
-          wrap(rows, marker + item.title, width);
+          const auto marker = field.type == FormField::Type::Select
+                                  ? (checked ? glyph::RADIO_SELECTED : glyph::RADIO_UNSELECTED)
+                                  : (checked ? glyph::CHECKBOX_CHECKED : glyph::CHECKBOX_UNCHECKED);
+          wrap(rows, std::format("{} {}", marker, item.title), width);
         }
       }
     } else {
-      const auto answer = value == editor.values.end() ? "—"
+      const auto answer = value == editor.values.end() ? std::string(glyph::UNANSWERED_FIELD)
                           : sensitive                  ? "[hidden]"
                                                        : form_value_label(field, value->second);
       wrap(rows, label + "  " + answer, width);

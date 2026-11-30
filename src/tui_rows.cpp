@@ -1,9 +1,10 @@
-#include "tui_view.hpp"
-
 #include <algorithm>
 #include <ftxui/screen/string.hpp>
 #include <ranges>
 #include <utility>
+
+#include "tui_glyphs.hpp"
+#include "tui_view.hpp"
 
 namespace mitten::tui {
 
@@ -27,14 +28,16 @@ std::string fit_head(std::string text, int width) {
   if (width <= 0) return {};
   if (string_width(text) <= width) return text;
   std::string shortened;
-  int remaining = width - 1;
+  int remaining = width - string_width(glyph::TRUNCATION);
+  if (remaining < 0) return {};
   for (const auto& glyph : Utf8ToGlyphs(text)) {
     const int glyph_width = string_width(glyph);
     if (glyph_width > remaining) break;
     remaining -= glyph_width;
     shortened += glyph;
   }
-  return shortened + "…";
+  shortened += glyph::TRUNCATION;
+  return shortened;
 }
 
 std::string fit_tail(std::string text, int width) {
@@ -45,9 +48,10 @@ std::string fit_tail(std::string text, int width) {
     return text;
   }
 
+  int remaining = width - string_width(glyph::TRUNCATION);
+  if (remaining < 0) return {};
   const auto glyphs = Utf8ToGlyphs(text);
   auto first = glyphs.size();
-  int remaining = width - 1;
   while (first > 0) {
     const int glyph_width = string_width(glyphs[first - 1]);
     if (glyph_width > remaining) {
@@ -57,7 +61,7 @@ std::string fit_tail(std::string text, int width) {
     --first;
   }
 
-  std::string shortened = "…";
+  std::string shortened(glyph::TRUNCATION);
   for (const auto& glyph : glyphs | std::views::drop(first)) {
     shortened += glyph;
   }

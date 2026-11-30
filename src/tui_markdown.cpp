@@ -1,8 +1,11 @@
 #include "tui_markdown.hpp"
 
 #include <algorithm>
+#include <format>
 #include <ftxui/screen/string.hpp>
 #include <utility>
+
+#include "tui_glyphs.hpp"
 
 namespace mitten::tui {
 namespace {
@@ -72,7 +75,8 @@ void ReplyLayout::render_table_row(std::vector<Row>& rows, const Table& table, c
   if (table.widths.empty()) {
     if (heading) {
       std::string text = table.headings.front();
-      for (std::size_t i = 1; i < count; ++i) text += " / " + table.headings[i];
+      for (std::size_t i = 1; i < count; ++i)
+        text += std::format(" {} {}", glyph::MARKDOWN_STACKED_TABLE_SEPARATOR, table.headings[i]);
       wrap(rows, text, width, StyleRole::Heading, prefix);
     } else {
       for (std::size_t i = 0; i < std::min(count, cells.size()); ++i) {
@@ -89,24 +93,29 @@ void ReplyLayout::render_table_row(std::vector<Row>& rows, const Table& table, c
     wrap(columns[i], cells[i], table.widths[i]);
     height = std::max(height, columns[i].size());
   }
+  const auto separator = std::format(" {} ", glyph::MARKDOWN_TABLE_SEPARATOR);
+  const std::string indent(string_width(glyph::AGENT_REPLY_MARKER) + 1, ' ');
   for (std::size_t y = 0; y < height; ++y) {
     std::string text(prefix);
     for (std::size_t x = 0; x < count; ++x) {
-      if (x != 0) text += " │ ";
+      if (x != 0) text += separator;
       const auto value = y < columns[x].size() ? std::string_view(columns[x][y].text) : std::string_view{};
       text += value;
       if (x + 1 < count) text.append(table.widths[x] - string_width(value), ' ');
     }
     rows.push_back(
         {.text = std::move(text), .role = heading ? StyleRole::Heading : StyleRole::AgentReply, .copy_text = false});
-    prefix = "  ";
+    prefix = indent;
   }
 }
 
 void ReplyLayout::render_line(std::vector<Row>& rows, std::string_view reply, std::size_t offset, std::string_view line,
                               int width, State& state) {
   if (line.ends_with('\r')) line.remove_suffix(1);
-  const auto prefix = offset == 0 ? "* " : width >= 4 ? "  " : "";
+  const int reply_prefix_width = string_width(glyph::AGENT_REPLY_MARKER) + 1;
+  const auto prefix = offset == 0                       ? std::format("{} ", glyph::AGENT_REPLY_MARKER)
+                      : width >= reply_prefix_width + 2 ? std::string(reply_prefix_width, ' ')
+                                                        : std::string{};
   const auto indent = leading_run(line, ' ');
   const auto block = line.substr(indent);
   const char fence_char = !block.empty() && (block.front() == '`' || block.front() == '~') ? block.front() : '\0';
@@ -117,7 +126,8 @@ void ReplyLayout::render_line(std::vector<Row>& rows, std::string_view reply, st
         trim(block.substr(fence_length)).empty()) {
       state.fence.reset();
     } else {
-      wrap(rows, line, width, StyleRole::AgentReply, width >= 8 ? "  │ " : prefix);
+      const auto code_prefix = std::format("  {} ", glyph::MARKDOWN_CODE_MARKER);
+      wrap(rows, line, width, StyleRole::AgentReply, width >= string_width(code_prefix) + 4 ? code_prefix : prefix);
     }
     return;
   }
@@ -145,7 +155,8 @@ void ReplyLayout::render_line(std::vector<Row>& rows, std::string_view reply, st
   if (cells.size() >= 2 && next != reply.npos && table_rule(table_cells(read_line(reply, next + 1)), cells.size())) {
     auto table = std::make_shared<Table>(Table{.headings = std::move(cells), .rule_offset = next + 1});
     const int count = static_cast<int>(table->headings.size());
-    const int content_width = width - 2 - (count - 1) * 3;
+    const int separator_width = string_width(glyph::MARKDOWN_TABLE_SEPARATOR) + 2;
+    const int content_width = width - reply_prefix_width - (count - 1) * separator_width;
     if (content_width / count >= 4) {
       table->widths.assign(count, content_width / count);
       for (int i = 0; i < content_width % count; ++i) ++table->widths[i];
@@ -166,9 +177,9 @@ void ReplyLayout::render_line(std::vector<Row>& rows, std::string_view reply, st
     return;
   }
   if (const auto marker = list_marker(block); marker > 0) {
-    const auto label = marker == 1 ? std::string("• ") : std::string(block.substr(0, marker + 1));
-    const auto bullet =
-        std::string(prefix) + std::string(std::min<std::size_t>(indent, std::max(0, width - 8)), ' ') + label;
+    const auto label =
+        marker == 1 ? std::format("{} ", glyph::MARKDOWN_LIST_BULLET) : std::string(block.substr(0, marker + 1));
+    const auto bullet = prefix + std::string(std::min<std::size_t>(indent, std::max(0, width - 8)), ' ') + label;
     if (string_width(bullet) + 2 <= width) {
       wrap(rows, block.substr(marker + 1), width, StyleRole::AgentReply, bullet);
       return;

@@ -11,6 +11,7 @@
 #include <utility>
 
 #include "tui_app.hpp"
+#include "tui_glyphs.hpp"
 
 namespace mitten::tui {
 namespace {
@@ -55,18 +56,15 @@ FittedDirectory fit_directory(std::string directory, const std::string& branch, 
 }
 
 std::span<const std::string_view> spinner_frames(SpinnerType type) {
-  static constexpr std::array<std::string_view, 10> BRAILLE{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"};
-  static constexpr std::array<std::string_view, 4> LINE{"|", "/", "-", "\\"};
-  static constexpr std::array<std::string_view, 4> CIRCLE{"◐", "◓", "◑", "◒"};
   switch (type) {
     case SpinnerType::Braille:
-      return BRAILLE;
+      return glyph::SPINNER_BRAILLE;
     case SpinnerType::Line:
-      return LINE;
+      return glyph::SPINNER_LINE;
     case SpinnerType::Circle:
-      return CIRCLE;
+      return glyph::SPINNER_CIRCLE;
   }
-  return BRAILLE;
+  return glyph::SPINNER_BRAILLE;
 }
 
 std::string_view spinner_frame(SpinnerType type, Clock::time_point now) {
@@ -85,8 +83,8 @@ int activity_position(int width, Clock::time_point now) {
 
 Element rule(int width, StyleRole role) {
   std::string line;
-  line.reserve(3 * width);
-  for (int column = 0; column < width; ++column) line += "─";
+  line.reserve(glyph::PROMPT_HEADER_SEPARATOR.size() * width);
+  for (int column = 0; column < width; ++column) line += glyph::PROMPT_HEADER_SEPARATOR;
   return text(std::move(line)) | style(role);
 }
 
@@ -108,16 +106,15 @@ std::string elapsed_label(const std::optional<acp_v1::TurnTiming>& timing, Clock
   return std::format("{}s", seconds);
 }
 
-Element render_hint_text(std::string_view hint, bool keyed) {
+Element render_hint_text(std::string_view hint, bool keyed, std::string_view separator) {
   if (!keyed || hint.empty()) return text(std::string(hint));
-  constexpr std::string_view SEPARATOR = " · ";
   Elements parts;
-  if (hint.starts_with(SEPARATOR)) {
-    parts.push_back(text(std::string(SEPARATOR)) | style(StyleRole::HintDescription));
-    hint.remove_prefix(SEPARATOR.size());
+  if (hint.starts_with(separator)) {
+    parts.push_back(text(std::string(separator)) | style(StyleRole::HintDescription));
+    hint.remove_prefix(separator.size());
   }
   while (!hint.empty()) {
-    const auto sep = hint.find(SEPARATOR);
+    const auto sep = hint.find(separator);
     const auto item = hint.substr(0, sep);
     const auto space = item.find(' ');
     if (space == std::string_view::npos) {
@@ -127,8 +124,8 @@ Element render_hint_text(std::string_view hint, bool keyed) {
       parts.push_back(text(std::string(item.substr(space))) | style(StyleRole::HintDescription));
     }
     if (sep == std::string_view::npos) break;
-    parts.push_back(text(std::string(SEPARATOR)) | style(StyleRole::HintDescription));
-    hint.remove_prefix(sep + SEPARATOR.size());
+    parts.push_back(text(std::string(separator)) | style(StyleRole::HintDescription));
+    hint.remove_prefix(sep + separator.size());
   }
   return hbox(std::move(parts));
 }
@@ -254,11 +251,11 @@ Element Tui::render_settings_line(int width) const {
     auto label = config_label(option);
     if (label.empty()) continue;
     if (role == StyleRole::SettingsSpeed) label = display_text(option->name, false) + " " + label;
-    const std::string_view separator = have_setting ? " " : " : ";
-    const int field_width = static_cast<int>(separator.size()) + string_width(label);
+    const auto separator = have_setting ? " " : std::format(" {} ", glyph::SETTINGS_SEPARATOR);
+    const int field_width = string_width(separator) + string_width(label);
     if (left_width + field_width > left_limit) continue;
     left_width += field_width;
-    row.push_back(text(std::string(separator)));
+    row.push_back(text(separator));
     row.push_back(text(std::move(label)) | style(role));
     have_setting = true;
   }
@@ -286,14 +283,17 @@ Element Tui::render_echo_line(int width, std::string_view elapsed) const {
   const int elapsed_width = string_width(std::string(elapsed));
   const bool show_elapsed = elapsed_width > 0 && width >= elapsed_width + 3;
   const int available = width - (show_elapsed ? elapsed_width + 2 : 0);
+  const auto separator = std::format(" {} ", glyph::ECHO_SEPARATOR);
+  const int separator_width = string_width(separator);
   const bool show_status = echo_hint_.empty() || echo_status_priority_ ||
-                           string_width(echo_status_) + 3 + string_width(echo_hint_) <= available;
+                           string_width(echo_status_) + separator_width + string_width(echo_hint_) <= available;
   auto status = show_status ? fit_head(echo_status_, available) : std::string{};
-  const int hint_width = available - string_width(status) - (status.empty() ? 0 : 3);
+  const int hint_width = available - string_width(status) - (status.empty() ? 0 : separator_width);
   auto hint = fit_head(echo_hint_, hint_width);
-  if (!hint.empty() && !status.empty()) hint = " · " + hint;
-  return hbox({text(std::move(status)) | style(StyleRole::EchoStatus), render_hint_text(hint, echo_hint_keyed_),
-               filler(), text(show_elapsed ? std::string(elapsed) : "") | style(StyleRole::Secondary)});
+  if (!hint.empty() && !status.empty()) hint.insert(0, separator);
+  return hbox({text(std::move(status)) | style(StyleRole::EchoStatus),
+               render_hint_text(hint, echo_hint_keyed_, separator), filler(),
+               text(show_elapsed ? std::string(elapsed) : "") | style(StyleRole::Secondary)});
 }
 
 }  // namespace mitten::tui

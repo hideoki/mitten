@@ -8,6 +8,7 @@
 #include <ranges>
 #include <utility>
 
+#include "tui_glyphs.hpp"
 #include "tui_tool_details.hpp"
 
 namespace mitten::tui {
@@ -106,7 +107,7 @@ std::optional<ActivityKind> command_counterpart(ActivityKind source) {
 }
 
 Row thought_heading(const acp_v1::ThoughtGroup& group, std::string_view arrow, int width, bool expanded) {
-  if (width == 1) return {std::string(arrow), StyleRole::Thinking, true};
+  if (width == string_width(arrow)) return {std::string(arrow), StyleRole::Thinking, true};
   std::string title = std::string(arrow) + " Thinking(" + std::to_string(group.messages.size()) + ")";
   if (!expanded && width - string_width(title) > 2) {
     const auto preview = display_text(group.messages.back().text, false);
@@ -468,7 +469,7 @@ std::vector<Row> Transcript::prompt_preview(int width, int height, int top) cons
   const auto limit = static_cast<std::size_t>(std::min(2, height - 1));
   const auto last = std::min(first + limit, end);
   std::vector<Row> preview(rows_.begin() + first, rows_.begin() + last);
-  if (last < end) preview.back().text += "…";
+  if (last < end) preview.back().text += glyph::PROMPT_PREVIEW_OMISSION;
   for (auto& row : preview) {
     row.text = fit_head(std::move(row.text), width);
     row.role = StyleRole::PromptPreview;
@@ -629,9 +630,9 @@ void Transcript::render_entry(std::size_t index, int width) {
   } else if (const auto* notice = std::get_if<acp_v1::Notice>(&entry)) {
     const bool error = notice->severity == "error";
     const bool warning = notice->severity == "warning";
-    const auto prefix = error ? "Error · " : warning ? "Warning · " : "Notice · ";
+    const auto label = error ? "Error" : warning ? "Warning" : "Notice";
     const auto role = error ? StyleRole::Error : warning ? StyleRole::Warning : StyleRole::Heading;
-    wrap(rows_, prefix + notice->title, width, role, {}, true);
+    wrap(rows_, std::format("{} {} {}", label, glyph::DETAIL_SEPARATOR, notice->title), width, role, {}, true);
     if (notice->description) wrap(rows_, *notice->description, width);
   } else {
     render_details(index, width, details_expanded(index));
@@ -679,11 +680,14 @@ void Transcript::render_compact_activity(std::size_t first, int width) {
   if (has_heading) {
     start_entry(first);
     compact_headings_.push_back(first);
-    std::string_view prefix = expanded ? "▾ " : "▸ ";
+    const auto marker = std::format("{} ", expanded ? glyph::EXPANDED : glyph::COLLAPSED);
+    const std::string indent(string_width(marker), ' ');
+    const auto separator = std::format(" {}", glyph::ACTIVITY_SUMMARY_SEPARATOR);
+    std::string_view prefix = marker;
     if (!has_summary) wrap(rows_, "Activity", width, StyleRole::Secondary, prefix);
     for (const auto& [outcome, label, role, counts] : summaries) {
       if (counts.empty()) continue;
-      std::string text = std::string(label) + " -";
+      std::string text = std::string(label) + separator;
       for (const auto& [verb, count] : counts) {
         text += ' ';
         text += verb;
@@ -700,14 +704,13 @@ void Transcript::render_compact_activity(std::size_t first, int width) {
         if (label_end > label_start) {
           heading_row.spans.push_back({label_start, label_end - label_start, StyleRole::ActivitySummaryLabel});
         }
-        constexpr std::size_t separator_length = 3;  // " - "
-        const auto counts_start = label_start + label.size() + separator_length;
+        const auto counts_start = label_end + separator.size() + 1;
         if (counts_start < heading_row.text.size()) {
           heading_row.spans.push_back({counts_start, heading_row.text.size() - counts_start, role});
         }
         for (auto row = first_row + 1; row < rows_.size(); ++row) rows_[row].role = role;
       }
-      prefix = "  ";
+      prefix = indent;
     }
     auto& layout = entry_rows_.back();
     layout.heading_height = static_cast<int>(rows_.size() - layout.heading);
@@ -720,8 +723,8 @@ void Transcript::render_compact_activity(std::size_t first, int width) {
       render_details(index, width, true, true);
     } else if (running != active.end() && running->first == index) {
       if (!heading_started) start_entry(index);
-      rows_.push_back(
-          describe_tool_heading(std::get<ToolCall>(entries[index]), "·", std::move(running->second), width));
+      rows_.push_back(describe_tool_heading(std::get<ToolCall>(entries[index]), glyph::ACTIVITY_HEADING,
+                                            std::move(running->second), width));
       ++running;
     } else if (index + 1 == entries.size() && std::holds_alternative<acp_v1::ThoughtGroup>(entries[index])) {
       if (!heading_started) start_entry(index);
@@ -737,14 +740,14 @@ void Transcript::render_compact_activity(std::size_t first, int width) {
 void Transcript::render_message(const Message& message, int width) {
   switch (message.role) {
     case Message::Role::User:
-      wrap(rows_, message.text, width, StyleRole::UserMessage, "> ");
+      wrap(rows_, message.text, width, StyleRole::UserMessage, std::format("{} ", glyph::USER_MESSAGE_MARKER));
       rows_.push_back({.text = {}, .role = StyleRole::UserMessage});
       break;
     case Message::Role::Agent:
     case Message::Role::Thought:
       std::unreachable();
     case Message::Role::System:
-      wrap(rows_, message.text, width, StyleRole::Warning, "! ");
+      wrap(rows_, message.text, width, StyleRole::Warning, std::format("{} ", glyph::SYSTEM_MESSAGE_MARKER));
       break;
   }
 }
@@ -754,7 +757,7 @@ void Transcript::render_details(std::size_t index, int width, bool expanded, boo
   const bool compact = detail_level_ == TranscriptDetailLevel::Compact;
   const auto* interaction = std::get_if<acp_v1::InteractionEntry>(&entry);
   const bool toggleable = !compact || interaction || compact_thought_heading_ == index;
-  const std::string_view arrow = toggleable ? (expanded ? "▾" : "▸") : "·";
+  const auto arrow = toggleable ? (expanded ? glyph::EXPANDED : glyph::COLLAPSED) : glyph::ACTIVITY_HEADING;
   const int heading_indent = nested ? std::min(2, std::max(0, width - 4)) : 0;
   width -= heading_indent;
   const int indent = std::min(4, std::max(0, width - 4));
@@ -763,8 +766,10 @@ void Transcript::render_details(std::size_t index, int width, bool expanded, boo
   if (const auto* group = std::get_if<acp_v1::ThoughtGroup>(&entry)) {
     rows_.push_back(thought_heading(*group, arrow, width, expanded));
     if (expanded) {
+      const auto bullet = std::format("{} ", glyph::THINKING_BULLET);
+      const auto prefix = inner_width >= string_width(bullet) + 2 ? std::string_view(bullet) : std::string_view{};
       for (const auto& message : group->messages) {
-        wrap(rows_, message.text, inner_width, StyleRole::Thinking, inner_width >= 4 ? "• " : "");
+        wrap(rows_, message.text, inner_width, StyleRole::Thinking, prefix);
       }
     }
   } else if (const auto* tool = std::get_if<ToolCall>(&entry)) {
@@ -778,7 +783,9 @@ void Transcript::render_details(std::size_t index, int width, bool expanded, boo
       if (count > INLINE_TOOL_LINES) {
         const auto omitted = count - INLINE_TOOL_LINES + 1;
         rows_.erase(rows_.begin() + body, rows_.begin() + body + omitted - 1);
-        rows_[body] = {fit_head("… " + std::to_string(omitted) + " earlier lines · M-x tools", inner_width),
+        rows_[body] = {fit_head(std::format("{} {} earlier lines {} M-x tools", glyph::TOOL_OUTPUT_OMISSION, omitted,
+                                            glyph::DETAIL_SEPARATOR),
+                                inner_width),
                        StyleRole::Secondary};
       }
     }
@@ -789,7 +796,8 @@ void Transcript::render_details(std::size_t index, int width, bool expanded, boo
     const auto title = kind == Permission ? "Permission request" : kind == Form ? "Elicitation" : "URL elicitation";
     const auto role = kind == Permission ? StyleRole::Permission : StyleRole::Elicitation;
     const auto outcome = interaction_outcome(*interaction);
-    rows_.push_back({fit_head(std::string(arrow) + " " + title + " · " + outcome, width), role});
+    rows_.push_back(
+        {fit_head(std::format("{} {} {} {}", arrow, title, glyph::DETAIL_SEPARATOR, outcome), width), role});
     if (expanded) {
       if (const auto* permission = std::get_if<acp_v1::PermissionRequest>(&interaction->request.context)) {
         describe_permission(rows_, *permission, inner_width);

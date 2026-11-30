@@ -632,11 +632,14 @@ ftxui::Element Tui::render_buffers(int width) {
                                  : snapshot.status();
     const auto label = fit_head(display_text(status, false), std::max(1, width / 2));
     const int label_width = string_width(label);
+    constexpr int LABEL_GAP = 2;
+    constexpr int SPINNER_WIDTH = 1;  // Session switcher frames in tui_glyphs.hpp occupy one column.
+    constexpr int SPINNER_GAP = 1;
     const bool animate = running && !question && !snapshot.agent_stopped() && !snapshot.cancel_timed_out() &&
-                         width > label_width + 4;
-    const auto name_width = std::max(0, width - label_width - 2 - (animate ? 2 : 0));
+                         width > label_width + LABEL_GAP + SPINNER_GAP + SPINNER_WIDTH;
+    const auto name_width = std::max(0, width - label_width - LABEL_GAP - (animate ? SPINNER_GAP + SPINNER_WIDTH : 0));
     Row heading{.text = fit_head(display_text(name, false), name_width), .emphasized = handle == active_handle_};
-    if (!heading.text.empty()) heading.text += "  ";
+    if (!heading.text.empty()) heading.text.append(LABEL_GAP, ' ');
     const auto role = question || unseen                  ? StyleRole::Warning
                       : running                           ? StyleRole::RunningBuffer
                       : snapshot.state() == State::Ready  ? StyleRole::ReadyBuffer
@@ -645,7 +648,7 @@ ftxui::Element Tui::render_buffers(int width) {
     heading.spans.push_back({heading.text.size(), label.size(), role});
     heading.text += label;
     if (animate) {
-      heading.text += ' ';
+      heading.text.append(SPINNER_GAP, ' ');
       spinners.push_back({static_cast<int>(rows.size()), render_spinner({.selected = index == selected_choice})});
     }
     rows.push_back(std::move(heading));

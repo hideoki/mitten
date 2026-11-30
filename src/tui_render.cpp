@@ -4,12 +4,14 @@
 #include <ftxui/dom/node_decorator.hpp>
 #include <ftxui/screen/string.hpp>
 #include <ftxui/screen/terminal.hpp>
+#include <initializer_list>
 #include <memory>
 #include <ranges>
 #include <utility>
 
 #include "file_uri.hpp"
 #include "tui_app.hpp"
+#include "tui_glyphs.hpp"
 #include "tui_tool_details.hpp"
 
 namespace mitten::tui {
@@ -17,6 +19,18 @@ namespace mitten::tui {
 using namespace ftxui;
 
 namespace {
+
+void append_echo_hint(std::string& hint, std::string_view detail) {
+  if (detail.empty()) return;
+  if (!hint.empty()) hint.append(" ").append(glyph::ECHO_SEPARATOR).append(" ");
+  hint += detail;
+}
+
+std::string key_hints(std::initializer_list<std::string_view> details) {
+  std::string hint;
+  for (auto detail : details) append_echo_hint(hint, detail);
+  return hint;
+}
 
 class UnfocusedElement : public NodeDecorator {
  public:
@@ -200,10 +214,8 @@ Element Tui::render_tools(int width) {
     for (const auto& id : tools) {
       const auto* entry = active_view().transcript.tool(id);
       auto label = std::string(activity_label(id.kind));
-      if (entry)
-        label += " · " + activity_status(*entry) + " · " + entry->title.value_or(id.id);
-      else
-        label += " · " + id.id;
+      if (entry) label += std::format(" {} {}", glyph::DETAIL_SEPARATOR, activity_status(*entry));
+      label += std::format(" {} {}", glyph::DETAIL_SEPARATOR, entry ? entry->title.value_or(id.id) : id.id);
       rows.push_back({display_text(label, false)});
     }
     return render_menu(rows, pane_height_, browser.selected + 1);
@@ -253,7 +265,7 @@ Element Tui::render_prefix_hints(int width, int height, const ViewContext& conte
     if (!keybinding_available(*binding, context)) continue;
     const auto key = std::string_view(binding->first).substr(prefix.size());
     hints.emplace_back(key, binding->second);
-    widest = std::max(widest, static_cast<int>(key.size() + 2 + binding->second.size()));
+    widest = std::max(widest, string_width(key) + 2 + string_width(binding->second));
   }
   if (hints.empty()) return {};
 
@@ -261,7 +273,8 @@ Element Tui::render_prefix_hints(int width, int height, const ViewContext& conte
   const int columns = inner_width / cell_width;
   const int count = std::min(static_cast<int>(hints.size()), (height - 2) * columns);
   auto title = pending_key_ + " bindings";
-  if (count < static_cast<int>(hints.size())) title += std::format(" · {} more", hints.size() - count);
+  if (count < static_cast<int>(hints.size()))
+    title += std::format(" {} {} more", glyph::DETAIL_SEPARATOR, hints.size() - count);
   Elements rows;
   for (int index = 0; index < count;) {
     Elements row;
@@ -443,7 +456,8 @@ Element Tui::render() {
       auto draft = input_->Render();
       // Keep the draft scrolled to its caret while the pane owns terminal focus.
       if (modal) draft = std::make_shared<UnfocusedElement>(std::move(draft));
-      layout.push_back(hbox({text("› ") | style(StyleRole::PromptMarker), std::move(draft) | flex}) |
+      layout.push_back(hbox({text(std::format("{} ", glyph::PROMPT_MARKER)) | style(StyleRole::PromptMarker),
+                             std::move(draft) | flex}) |
                        size(HEIGHT, EQUAL, input_height));
     }
   }
@@ -486,7 +500,7 @@ std::string Tui::view_hint(const ViewContext& context) {
   const bool default_turn_cancel =
       stop != keybindings_.end() && stop->second == local_command(LocalCommandId::Cancel).name;
   if (!pending_key_.empty() && prefix_hint_at_.load() == std::chrono::steady_clock::time_point{}) {
-    return pending_key_ + " …";
+    return std::format("{} {}", pending_key_, glyph::PENDING_KEY);
   }
   if (!binding_notice_.empty()) return display_text(binding_notice_, false);
   if (layers.restart_confirmation) return "y restart · n/Esc keep running · PgUp/PgDn scroll";
@@ -507,7 +521,7 @@ std::string Tui::view_hint(const ViewContext& context) {
     if (!picker) {
       if (browser->confirm_delete) {
         echo_hint_keyed_ = true;
-        return "y remove · n/Esc keep";
+        return key_hints({"y remove", "n/Esc keep"});
       }
       if (browser->deleting) return "Removing session…";
       if (browser->snapshot() && browser->snapshot()->catalog_only()) {
@@ -518,7 +532,7 @@ std::string Tui::view_hint(const ViewContext& context) {
         }
         if (state == State::AuthenticationRequired) {
           echo_hint_keyed_ = true;
-          return catalog_auth_methods().empty() ? "Esc close" : "↑/↓ select · Enter sign in · Esc close";
+          return catalog_auth_methods().empty() ? "Esc close" : key_hints({"↑/↓ select", "Enter sign in", "Esc close"});
         }
       }
     }
@@ -534,22 +548,16 @@ std::string Tui::view_hint(const ViewContext& context) {
     const bool more = browser && browser->next_cursor;
     const bool can_delete = !picker && !browser->entries.empty() && browser->can_delete();
     const bool edit_options = picker && buffer_picker_->edit_options;
+    const auto open = edit_options ? "Enter review options" : "Enter open";
     if (catalog_filter_->search) {
-      auto hint = std::string("Tab scope");
-      if (more && !search_key.empty()) hint += " · " + search_key + " more";
-      hint += keybindings_.contains("C-g") ? " · Esc/C-g clear" : " · Esc clear";
-      hint +=
-          edit_options ? " · Enter review options · ↑/↓ select" : " · Enter open · Shift-Enter options · ↑/↓ select";
-      if (can_delete && !delete_key.empty()) hint += " · " + delete_key + " remove";
-      return hint;
+      return key_hints({"Tab scope", more && !search_key.empty() ? search_key + " more" : "",
+                        keybindings_.contains("C-g") ? "Esc/C-g clear" : "Esc clear", open,
+                        edit_options ? "" : "Shift-Enter options", "↑/↓ select",
+                        can_delete && !delete_key.empty() ? delete_key + " remove" : ""});
     }
-    auto hint = std::string("Tab scope");
-    if (!search_key.empty()) hint += " · " + search_key + " search";
-    if (more) hint += " · n more";
-    hint +=
-        edit_options ? " · Enter review options · ↑/↓ select" : " · Enter open · Shift-Enter/e options · ↑/↓ select";
-    if (can_delete) hint += " · d remove";
-    return hint + " · Esc close";
+    return key_hints({"Tab scope", !search_key.empty() ? search_key + " search" : "", more ? "n more" : "", open,
+                      edit_options ? "" : "Shift-Enter/e options", "↑/↓ select", can_delete ? "d remove" : "",
+                      "Esc close"});
   }
   if (pane == Permission) {
     const auto* frame = rendered_permission_ ? &*rendered_permission_ : nullptr;
@@ -649,26 +657,24 @@ std::string Tui::view_hint(const ViewContext& context) {
   if (active_view().welcome && !active_view().welcome->sessions.empty() && session.awaiting_first_prompt() &&
       session.state() == State::Ready && draft_.empty() && active_view().attachments.empty()) {
     echo_hint_keyed_ = true;
-    return "↑/↓ select session · Enter reopen · Esc back to prompt";
+    return key_hints({"↑/↓ select session", "Enter reopen", "Esc back to prompt"});
   }
 
   auto hint = plan_summary();
-  const auto append = [&hint](std::string_view detail) {
-    if (!hint.empty()) hint += " · ";
-    hint += detail;
-  };
   if (const auto pending = session.pending_prompt_count(); pending > 0) {
-    append(std::format("{} awaiting acceptance", pending));
+    append_echo_hint(hint, std::format("{} awaiting acceptance", pending));
   }
   if (const auto& work = session.background(); work && !work->empty()) {
-    append(std::format("{} background · M-x background", work->size()));
+    append_echo_hint(hint, std::format("{} background", work->size()));
+    append_echo_hint(hint, "M-x background");
   }
   const auto& files = active_view().attachments;
   const auto links = std::ranges::count(files, "resource_link", &acp_v1::Content::type);
-  if (links > 0) append(std::format("{} linked", links));
-  if (const auto images = std::ssize(files) - links; images > 0) append(std::format("{} attached", images));
-  if (!files.empty()) append("M-x attachments");
-  if (!active_view().transcript.following()) append("M-> follow new output");
+  if (links > 0) append_echo_hint(hint, std::format("{} linked", links));
+  if (const auto images = std::ssize(files) - links; images > 0)
+    append_echo_hint(hint, std::format("{} attached", images));
+  if (!files.empty()) append_echo_hint(hint, "M-x attachments");
+  if (!active_view().transcript.following()) append_echo_hint(hint, "M-> follow new output");
   return hint;
 }
 

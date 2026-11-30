@@ -129,6 +129,12 @@ the prompt input. Short terminals can omit parts of the prompt area.
   depth. The prompt marker, activity indicator, echo line, prefix hints,
   and menus also use the shared mapping.
   [Row rendering](../../src/tui_rows.cpp), [Style mapping](../../src/tui_style.cpp).
+- **Presentation glyphs.** [`tui_glyphs.hpp`](../../src/tui_glyphs.hpp)
+  defines the named marks and spinner frames rendered by the TUI.
+  Renderers control spacing and measure display width in terminal columns.
+  Row style spans and copied-text offsets use UTF-8 byte offsets. The
+  prompt header separator and every spinner frame must occupy one column
+  so animation can redraw the same cells in place.
 - **External commands.** The TUI unsubscribes and restores terminal I/O
   before invoking an editor, pager, foreground opener, or reviewed terminal
   sign-in command in the foreground process group. Prompt editing captures a TUI

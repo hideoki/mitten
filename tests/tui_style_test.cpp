@@ -3,12 +3,25 @@
 #include <gtest/gtest.h>
 
 #include <ftxui/screen/screen.hpp>
+#include <ftxui/screen/string.hpp>
 #include <ftxui/screen/terminal.hpp>
+#include <span>
+
+#include "tui_glyphs.hpp"
 
 namespace mitten::tui {
 namespace {
 
 using namespace ftxui;
+
+TEST(TuiGlyphs, AnimationGlyphsOccupyOneColumn) {
+  EXPECT_EQ(string_width(glyph::PROMPT_HEADER_SEPARATOR), 1);
+  for (const auto frames : {std::span<const std::string_view>{glyph::SPINNER_BRAILLE},
+                            std::span<const std::string_view>{glyph::SPINNER_LINE},
+                            std::span<const std::string_view>{glyph::SPINNER_CIRCLE}}) {
+    for (const auto frame : frames) EXPECT_EQ(string_width(frame), 1) << frame;
+  }
+}
 
 TEST(TuiStyle, EchoUsesDefaultColors) {
   const auto previous_palette = Terminal::ColorSupport();

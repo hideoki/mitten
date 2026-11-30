@@ -13,6 +13,7 @@
 
 #include "json_rpc.hpp"
 #include "line_diff.hpp"
+#include "tui_glyphs.hpp"
 
 namespace mitten::tui::tool_detail {
 
@@ -50,18 +51,24 @@ struct ChangeCount {
 enum class ToolDetailMode { Activity, Permission };
 
 HeadingStatus section_status(std::string_view status) {
-  if (status == "pending") return {"· pending", StyleRole::Secondary};
-  if (status == "in_progress" || status == "running") return {"… running", StyleRole::ActivityRunning};
-  if (status == "completed") return {"✓ completed", StyleRole::ActivitySucceeded, ToolOutcome::Succeeded};
-  if (status == "failed") return {"✗ failed", StyleRole::Error, ToolOutcome::Failed};
-  if (status == "cancelled") return {"× cancelled", StyleRole::Secondary, ToolOutcome::Cancelled};
+  if (status == "pending") return {std::format("{} pending", glyph::ACTIVITY_PENDING), StyleRole::Secondary};
+  if (status == "in_progress" || status == "running")
+    return {std::format("{} running", glyph::ACTIVITY_RUNNING), StyleRole::ActivityRunning};
+  if (status == "completed")
+    return {std::format("{} completed", glyph::ACTIVITY_SUCCEEDED), StyleRole::ActivitySucceeded,
+            ToolOutcome::Succeeded};
+  if (status == "failed")
+    return {std::format("{} failed", glyph::ACTIVITY_FAILED), StyleRole::Error, ToolOutcome::Failed};
+  if (status == "cancelled")
+    return {std::format("{} cancelled", glyph::ACTIVITY_CANCELLED), StyleRole::Secondary, ToolOutcome::Cancelled};
   return {display_text(status, false), StyleRole::Secondary};
 }
 
 HeadingStatus exit_status(int code, bool failed = false) {
-  if (failed && code == 0) return {"✗ failed (exit 0)", StyleRole::Error, ToolOutcome::Failed};
+  if (failed && code == 0)
+    return {std::format("{} failed (exit 0)", glyph::ACTIVITY_FAILED), StyleRole::Error, ToolOutcome::Failed};
   const bool success = code == 0;
-  return {(success ? "✓ exit " : "✗ exit ") + std::to_string(code),
+  return {std::format("{} exit {}", success ? glyph::ACTIVITY_SUCCEEDED : glyph::ACTIVITY_FAILED, code),
           success ? StyleRole::ActivitySucceeded : StyleRole::Error,
           success ? ToolOutcome::Succeeded : ToolOutcome::Failed};
 }
@@ -106,13 +113,13 @@ ToolHeading tool_heading(const ToolCall& tool, bool paired) {
 Row section_heading(std::string_view arrow, std::string_view title, HeadingStatus status, int width,
                     std::string_view verb = {}, std::optional<ChangeCount> changes = {}) {
   Row heading{.text = std::string(arrow), .role = status.role, .emphasized = true};
-  if (width <= 2) return heading;
+  const int available = width - string_width(arrow) - 1;
+  if (available <= 0) return heading;
   heading.text += ' ';
   const auto append_status = [&](std::string_view label) {
     if (!verb.empty()) heading.spans.push_back({heading.text.size(), label.size(), StyleRole::ToolStatus});
     heading.text += label;
   };
-  const int available = width - 2;
   const int verb_width = string_width(verb);
   const int min_title_width = std::max(2, verb_width);
   if (available < min_title_width + 3) {
@@ -350,7 +357,7 @@ void describe_file_changes(std::vector<Row>& rows, const acp_v1::ToolContent& di
       label +=
           " (" + (mode == ToolDetailMode::Permission ? permission_label(*change.file_type) : *change.file_type) + ")";
     }
-    if (change.old_path) label += "  " + detail_path(*change.old_path, mode) + " →";
+    if (change.old_path) label += std::format("  {} {}", detail_path(*change.old_path, mode), glyph::RENAME_ARROW);
     wrap(rows, label + "  " + detail_path(change.path, mode), width, StyleRole::Warning);
   }
   if (diff.patch && diff.patch->format == "git_patch")
@@ -464,10 +471,12 @@ HeadingStatus tool_heading_status(const ToolCall& tool) {
       if (error == std::errc{} && end == number.data() + number.size()) {
         const auto suffix = value.substr(close + 1);
         if (suffix.empty()) return exit_status(code);
-        return {"✗ exit " + std::to_string(code) + display_text(suffix, false), StyleRole::Error, ToolOutcome::Failed};
+        return {std::format("{} exit {}{}", glyph::ACTIVITY_FAILED, code, display_text(suffix, false)),
+                StyleRole::Error, ToolOutcome::Failed};
       }
     } else if (value.starts_with("exited ") && !value.starts_with("exited (")) {
-      return {"✗ " + display_text(value.substr(7), false), StyleRole::Error, ToolOutcome::Failed};
+      return {std::format("{} {}", glyph::ACTIVITY_FAILED, display_text(value.substr(7), false)), StyleRole::Error,
+              ToolOutcome::Failed};
     }
     if (value == "exited") return {"exited", StyleRole::Secondary, ToolOutcome::Finished};
   }

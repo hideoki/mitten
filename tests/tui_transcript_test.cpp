@@ -40,6 +40,23 @@ std::string draw(Transcript& transcript, int width, int height = 25) {
   return screen_text(screen_for(transcript, width, height));
 }
 
+TEST(TuiRows, ClipsWideTextUsingTerminalColumns) {
+  EXPECT_EQ(fit_head("猫犬鳥", 4), "猫…");
+  EXPECT_EQ(fit_tail("猫犬鳥", 4), "…鳥");
+  EXPECT_EQ(fit_head("猫犬鳥", 5), "猫犬…");
+  EXPECT_EQ(fit_tail("猫犬鳥", 5), "…犬鳥");
+}
+
+TEST(TuiRows, AlignsContinuationAndTracksPrefixBytesSeparately) {
+  std::vector<Row> rows;
+  wrap(rows, "猫犬", 5, StyleRole::Plain, "界 ");
+  ASSERT_EQ(rows.size(), 2);
+  EXPECT_EQ(rows[0].text, "界 猫");
+  EXPECT_EQ(rows[0].copy_prefix, std::string_view("界 ").size());
+  EXPECT_EQ(rows[1].text, "   犬");
+  EXPECT_EQ(rows[1].copy_prefix, 3);
+}
+
 TEST(Transcript, SummarizesPartialDiffsAndAlignsWrappedChanges) {
   ToolCall tool{.tool_call_id = "edit", .content = {{acp_v1::ToolContent{
       .type = "diff", .path = "a.cc", .old_text = "context\n    old\n",
