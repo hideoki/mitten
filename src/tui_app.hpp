@@ -385,6 +385,7 @@ private:
   std::vector<CommandSuggestion> local_suggestions();
   void attach(std::string_view file);
   void retry_prompt(std::string_view argument);
+  void request_quit();
   void run_local_command(LocalCommandId command, std::string_view argument);
   void open_snippet(const std::filesystem::path& path);
   PromptSnippetContext snippet_context() const;
@@ -521,6 +522,7 @@ private:
   std::optional<RenderedPermission> rendered_permission_;
   std::optional<RenderedQuestion> rendered_question_;
   ftxui::Box interaction_box_{.x_max = -1};
+  bool quit_confirmation_ = false;
   std::optional<SessionTarget> close_confirmation_;
   std::optional<RestartConfirmation> restart_confirmation_;
   std::optional<CatalogFilter> catalog_filter_;

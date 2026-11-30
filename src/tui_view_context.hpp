@@ -8,6 +8,7 @@ enum class ViewSurface {
   Transcript,
   SessionIntro,
   Prompt,
+  QuitConfirmation,
   BufferControls,
   Permission,
   Url,
@@ -27,6 +28,7 @@ enum class ViewSurface {
 };
 
 struct ViewLayers {
+  bool quit_confirmation = false;
   bool restart_confirmation = false;
   bool close_confirmation = false;
   bool buffer_picker_open = false;
@@ -56,8 +58,8 @@ struct ViewLayers {
   constexpr bool buffer_controls() const { return restart_confirmation || close_confirmation || buffer_picker_visible; }
 
   constexpr bool pane_modal() const {
-    return buffer_controls() || permission || url || form || auth_review || sessions || closing || config || tools ||
-           links || attachments || help;
+    return quit_confirmation || buffer_controls() || permission || url || form || auth_review || sessions || closing ||
+           config || tools || links || attachments || help;
   }
 
   constexpr bool input_modal() const { return pane_modal() || buffer_picker_open; }
@@ -65,6 +67,7 @@ struct ViewLayers {
   constexpr bool stopped_display() const { return agent_stopped && !sessions && !buffer_controls(); }
 
   constexpr bool palette_visible() const {
+    if (quit_confirmation) return false;
     const bool recovery = palette_mode == PaletteMode::Recovery && !sessions && !buffer_controls();
     return palette_open && (!pane_modal() || stopped_display() || recovery);
   }
@@ -102,6 +105,7 @@ struct ViewLayers {
 
   constexpr ViewSurface pane() const {
     using enum ViewSurface;
+    if (quit_confirmation) return QuitConfirmation;
     if (debug) return Debug;
     if (buffer_controls()) return BufferControls;
     if (permission) return Permission;
@@ -121,7 +125,7 @@ struct ViewLayers {
   constexpr ViewSurface input_target() const {
     using enum ViewSurface;
     const auto visible = pane();
-    if (visible == Debug || visible == BufferControls) return visible;
+    if (visible == QuitConfirmation || visible == Debug || visible == BufferControls) return visible;
     if (transcript_search()) return TranscriptSearch;
     if (recovery_palette() || (palette_open && stopped_input())) return Palette;
     if (prompt() && history_searching) return HistorySearch;

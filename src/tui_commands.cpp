@@ -175,17 +175,25 @@ void Tui::retry_prompt(std::string_view argument) {
   say(std::move(text));
 }
 
+void Tui::request_quit() {
+  quit_confirmation_ = std::ranges::any_of(views_, [](const auto& entry) {
+    const auto state = entry.second.snapshot->state();
+    return state == State::Running || state == State::Cancelling;
+  });
+  if (!quit_confirmation_) screen_.Exit();
+}
+
 void Tui::run_local_command(LocalCommandId command, std::string_view argument) {
   using enum LocalCommandId;
   auto& transcript = active_view().transcript;
-  if (command != ToggleDetails) transcript.leave_details();
+  if (command != ToggleDetails && command != Quit) transcript.leave_details();
   const auto set_detail_level = [&](TranscriptDetailLevel level, std::string_view label) {
     transcript.set_detail_level(level);
     binding_notice_ = "Transcript details · " + std::string(label);
   };
   switch (command) {
     case Quit:
-      screen_.Exit();
+      request_quit();
       break;
     case Help:
     case AgentCommands:

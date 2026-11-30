@@ -273,8 +273,9 @@ Element Tui::render_echo(int width, const ViewContext& context, Clock::time_poin
   const bool action_required = session.permission() || context.layers.elicitation;
   echo_hint_ = view_hint(context);
   echo_status_ = action_required && !stopped ? "Action required" : display_text(session.status(), false);
-  echo_status_priority_ = stopped || session.state() == State::Cancelling || session.state() == State::Failed ||
-                          session.status().starts_with("Ready · ");
+  echo_status_priority_ = !context.layers.quit_confirmation &&
+                          (stopped || session.state() == State::Cancelling || session.state() == State::Failed ||
+                           session.status().starts_with("Ready · "));
   drawn_elapsed_ = elapsed_label(session.turn_timing(), now);
   auto echo = render_echo_line(width, drawn_elapsed_);
   if (!drawn_elapsed_.empty()) echo |= reflect(echo_box_);

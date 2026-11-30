@@ -488,6 +488,7 @@ Tui::ViewContext Tui::view_context() {
       .editor = editor,
       .layers =
           {
+              .quit_confirmation = quit_confirmation_,
               .restart_confirmation = restart_confirmation_.has_value(),
               .close_confirmation = close_confirmation_.has_value(),
               .buffer_picker_open = buffer_picker_.has_value(),
@@ -536,6 +537,7 @@ Tui::ViewContext Tui::view_context() {
 bool Tui::keybinding_available(const NamedValues::value_type& binding, const ViewContext& context) const {
   const auto& [sequence, command] = binding;
   const auto& layers = context.layers;
+  if (layers.quit_confirmation) return command == ESCAPE_BINDING || command == REDRAW_BINDING;
   if (const auto* local = find_local_command(command)) {
     using enum LocalCommandBinding;
     switch (local->binding) {
@@ -658,6 +660,15 @@ bool Tui::handle(Event event) {
   const auto drawn_permission = session_browser_ ? std::nullopt : drawn->permission_sequence();
   update();
   if (event == Event::Custom) return false;
+  if (quit_confirmation_) {
+    if (handle_keybinding(event, view_context())) return true;
+    if (event == Event::Character('y')) {
+      screen_.Exit();
+    } else if (event == Event::Character('n') || event == Event::Escape) {
+      quit_confirmation_ = false;
+    }
+    return true;
+  }
   if (drawn->target().handle != active_session().target().handle) return true;
   const auto before_replay = view_context();
   const auto* next = before_replay.interaction ? before_replay.interaction->snapshot.get() : nullptr;

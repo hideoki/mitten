@@ -20,6 +20,7 @@ FIRST = "first"
 SECOND = "second folder"
 SAVED = "saved folder"
 TEST_PATH = str(Path(__file__).resolve())
+QUIT_WARNING = b"Quit Mitten and interrupt unfinished session work?"
 
 
 def record(root, entry):
@@ -442,9 +443,12 @@ class Terminal:
         self.wait("Open buffers")
         self.send(key + b"\r")
 
-    def close(self):
+    def close(self, *, confirm_running=False):
         self.send(b"\x18\x03")
-        self.wait(LEAVE_SCREEN.decode())
+        if confirm_running:
+            self.wait(QUIT_WARNING)
+            self.send(b"y")
+        self.wait(LEAVE_SCREEN)
         self.check_exit()
 
     def check_exit(self):
@@ -666,7 +670,7 @@ def attachment_queue(executable):
             tty.cmd("attachments")
             tty.wait("No queued attachments")
             tty.send(b"\x07")
-            tty.close()
+            tty.close(confirm_running=True)
         finally:
             tty.cleanup()
 
@@ -854,7 +858,7 @@ def catalog_isolation(executable):
             latest = watch(root, "session/list", lambda e: e["id"] > second["id"])
             assert latest["params"] == {}, latest
             tty.send(b"\x07")
-            tty.close()
+            tty.close(confirm_running=True)
         finally:
             tty.cleanup()
 
@@ -1251,7 +1255,7 @@ def permission_review(executable, version):
                 assert b"\x1b]0;injected-title\x07" not in frame, frame
                 tty.send(b"\x1b")
                 assert answer("command-controls") == {"outcome": {"outcome": "cancelled"}}
-            tty.close()
+            tty.close(confirm_running=True)
         finally:
             tty.cleanup()
 
@@ -1325,13 +1329,14 @@ def contextual_form(executable):
             assert b'Count  3' in frame and b'Target  "Linux"' in frame and b"fixture-credential" not in frame, frame
             (root / "complete-a").touch()
             tty.wait("Ready")
+            (root / "complete-a").unlink()
             tty.send(b"kept ")
             tty.wait("kept draft-tail")
             tty.send(b"\r")
             followup = watch(root, "session/prompt", lambda e: e["params"]["prompt"][0]["text"] != "Start form turn")
             assert followup["params"]["prompt"][0]["text"] == "kept draft-tail", followup
             assert followup["params"]["prompt"][1]["uri"] == (root / FIRST / "data with spaces.txt").as_uri()
-            tty.close()
+            tty.close(confirm_running=True)
         finally:
             tty.cleanup()
 
@@ -1484,7 +1489,7 @@ def welcome_views(executable, version):
             assert reopened["params"]["sessionId"] == "C", reopened
             frame = last_complete_frame(tty.wait("/saved folder"))
             assert b"New session" not in frame and b"mitten v" not in frame, frame
-            tty.close()
+            tty.close(confirm_running=True)
         finally:
             tty.cleanup()
 
@@ -1639,7 +1644,58 @@ def pending_close(executable):
             prompt = watch(root, "session/prompt")
             assert prompt["params"]["sessionId"] == "B", prompt
             assert prompt["params"]["prompt"] == [{"type": "text", "text": "Editable B draft"}], prompt
-            tty.close()
+            tty.close(confirm_running=True)
+        finally:
+            tty.cleanup()
+
+
+def quit_confirmation(executable):
+    with TemporaryDirectory(prefix="mitten-quit-") as temporary:
+        root = Path(temporary).resolve()
+        setup(root)
+        write_preset(root, "per-session")
+        (root / "mitten" / "keybindings.yml").write_text('bindings: {"F2": quit}\n', encoding="utf-8")
+        tty = Terminal(executable, root, preset=True, mode="per-session")
+        try:
+            tty.wait("Ready")
+            first = watch(root, "session/new")
+            tty.cmd("new-session ../second folder")
+            tty.wait("/second folder")
+            tty.send(b"Start job B\r")
+            tty.wait("Job B started")
+            tty.switch(b"\x1b[A")
+            tty.wait("/first")
+            tty.send(b"Unsent draft in A")
+            tty.wait("Unsent draft in A")
+
+            tty.send(b"\x18\x03")
+            frame = last_complete_frame(tty.wait(QUIT_WARNING))
+            assert b"y quit" in frame and b"Unsent draft in A" in frame, frame
+            tty.send(b"\r\x18\x03n")
+            frame = last_complete_frame(tty.wait("Unsent draft in A"))
+            assert QUIT_WARNING not in frame, frame
+            assert not any(e.get("method") == "session/cancel" for e in records(root))
+
+            tty.cmd("quit")
+            tty.wait(QUIT_WARNING)
+            tty.send(b"\x1b")
+            frame = last_complete_frame(tty.wait("Unsent draft in A"))
+            assert QUIT_WARNING not in frame, frame
+            tty.switch(b"\x1b[B")
+            running = tty.wait("Job B started")
+            assert b"Running" in running, running
+            tty.send(b"\x03\x03")
+            tty.wait("Cancelling")
+            cancellation = watch(root, "session/cancel")
+            assert cancellation["params"]["sessionId"] == "B", cancellation
+
+            tty.send(b"\x1bOQ")
+            tty.wait(QUIT_WARNING)
+            tty.send(b"y")
+            tty.wait(LEAVE_SCREEN)
+            tty.check_exit()
+            eventually(lambda: exited(first["pid"]))
+            eventually(lambda: exited(cancellation["pid"]))
         finally:
             tty.cleanup()
 
@@ -1789,6 +1845,8 @@ if __name__ == "__main__":
         forced_restart(sys.argv[1])
     elif len(sys.argv) > 2 and sys.argv[2] == "pending-close":
         pending_close(sys.argv[1])
+    elif len(sys.argv) > 2 and sys.argv[2] == "quit-confirmation":
+        quit_confirmation(sys.argv[1])
     elif len(sys.argv) > 2 and sys.argv[2] == "attachment-queue":
         attachment_queue(sys.argv[1])
     else:

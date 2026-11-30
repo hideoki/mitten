@@ -282,6 +282,11 @@ Element Tui::render_prefix_hints(int width, int height, const ViewContext& conte
 Element Tui::render_pane(int width, bool working, const ViewContext& context) {
   using enum ViewSurface;
   switch (context.layers.pane()) {
+    case QuitConfirmation: {
+      std::vector<Row> rows;
+      wrap(rows, "Quit Mitten and interrupt unfinished session work?", width, StyleRole::Warning, {}, true);
+      return render_rows(rows, 0, pane_height_);
+    }
     case Debug:
     case Help:
       return render_help(width);
@@ -345,7 +350,7 @@ Element Tui::render() {
   const int draft_height =
       std::clamp(static_cast<int>(std::ranges::count(draft_, '\n')) + 1, 1, std::clamp(lines / 4, 1, 5));
   const int footer_height = lines >= 3 ? 2 : 1;
-  const bool debug_view = layers.debug;
+  const bool debug_view = pane == ViewSurface::Debug;
   const int header_height = !debug_view && lines >= (modal ? 8 : 4) ? 1 : 0;
   const int header_gap = header_height && lines >= (modal ? 9 : 6) ? 1 : 0;
   const int body_height = std::max(0, lines - footer_height - header_height - header_gap);
@@ -475,6 +480,7 @@ std::string Tui::view_hint(const ViewContext& context) {
   const auto& layers = context.layers;
   const auto& session = *context.session;
   const auto pane = layers.pane();
+  if (pane == QuitConfirmation) return "y quit · n/Esc back";
   const bool palette = layers.palette_visible();
   const auto stop = keybindings_.find(TURN_CANCEL_SEQUENCE);
   const bool default_turn_cancel =
