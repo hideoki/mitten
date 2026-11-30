@@ -8,19 +8,22 @@ ACP v1 is the default. You can opt in to the draft ACP v2 protocol.
 
 ## Features
 
-- **Sessions and workspaces** — Use `C-x b` to switch between open
-  conversations or reopen a saved session. Each open buffer keeps its own
-  draft and scroll position. Buffers can use different working directories.
-- **Agent connections** — Share one agent process across buffers or use a
-  separate process per buffer. On a shared connection, the agent determines
-  whether turns can run concurrently.
+- **Multi-agent support** — Use the same terminal interface with Codex,
+  Claude, Gemini, or another ACP-compatible agent. Choose an agent command
+  or preset when you launch Mitten.
+- **Sessions and workspaces** — Keep several conversations open across
+  projects, switch between them, and reopen saved sessions. Each open
+  conversation keeps its own draft and scroll position.
+- **Agent connections** — Share one agent process across sessions or use a
+  separate process for each session. On a shared connection, the agent
+  determines whether turns can run concurrently.
 - **Conversation view** — Follow streaming Markdown replies, agent plans, and
   reported context usage. Search the transcript, change the level of detail,
   and inspect tool output and file diffs.
 - **Agent controls** — Review tool permission requests, answer agent
   questions, and change session settings such as the model and reasoning effort.
 - **Prompt editing** — Search prompt history, insert snippets with fill-in
-  fields, use `@` to mention files, and queue attachments.
+  fields, mention workspace files inline, and queue attachments.
 - **Agent presets** — Configure the agent command, environment, initial
   settings, and system prompt. ACP v1 also supports preset MCP servers.
 - **Terminal controls** — Customize keybindings, use the mouse to navigate
