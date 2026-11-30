@@ -21,7 +21,7 @@ protocol.
   conversations, and resume previous sessions while keeping drafts and scroll
   positions independent.
 - **Flexible agent connections** — Share an agent process across sessions or
-  run each session in an independent process.
+  run each session in its own agent process.
 - **Multiple workspaces** — Work across different projects and directories
   within a single Mitten instance.
 - **Rich terminal interface** — Streaming Markdown, plans, tool output, file

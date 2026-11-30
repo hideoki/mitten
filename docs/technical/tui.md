@@ -30,8 +30,8 @@ TUI
         └── Echo line
 ```
 
-- **Transcript area** is the scrollable conversation and agent activity
-  for the active buffer.
+- **Transcript area** shows the active buffer's conversation and agent
+  activity in a scrollable view.
 - **Prompt header** shows the primary working directory, Git branch when
   available, a separator, and reported context usage as space permits.
   The **Activity indicator** is the segment that animates along the
@@ -43,8 +43,8 @@ TUI
   preset and session settings, and the **Echo line**, which can show
   session status, key hints, temporary messages, and elapsed turn time.
 
-Permission reviews, forms, and URL reviews can take the place of the
-prompt input below the header, with the transcript above when space allows.
+Permission reviews, forms, and URL reviews can replace the prompt input
+below the header. When space allows, the transcript stays visible above them.
 Pickers and dialogs can fill the transcript area and take keyboard input
 while the draft remains visible below. The command palette can replace
 the prompt input. Short terminals can omit parts of the prompt area.
