@@ -30,24 +30,28 @@ TUI
         └── Echo line
 ```
 
-- **Transcript area** is the scrollable conversation and agent activity
-  for the active buffer.
-- **Prompt header** shows the primary working directory, Git branch when
-  available, a separator, and reported context usage as space permits.
-  The **Activity indicator** is the segment that animates along the
-  separator during active work. The session switcher uses spinners beside
-  its running session labels.
-- **Prompt input** contains the **Prompt marker**, the glyph at the start
-  of the first visible input row, and the **Draft**, the text being edited.
-- **Prompt footer** groups the **Settings line**, which shows the agent or
-  preset and session settings, and the **Echo line**, which can show
-  session status, key hints, temporary messages, and elapsed turn time.
+- **Transcript area** shows the active buffer's scrollable conversation and
+  agent activity.
+- **Prompt header** shows the primary working directory, Git branch, separator,
+  and reported context usage when available and space permits. The **activity
+  indicator** moves along the separator while the agent processes or cancels a
+  turn. It is hidden while a permission request or question awaits a response.
+  The session switcher uses a **spinner** beside the buffer status when a turn
+  is running or cancelling and there is room for the spinner. Both animations
+  are hidden if cancellation times out.
+- **Prompt input** contains the **prompt marker**, the glyph on the first
+  visible input row, and the **draft**, the text being edited.
+- **Prompt footer** contains the **settings line** and the **echo line**. The
+  settings line shows the agent name, or the preset or command name when the
+  agent does not report a name, along with available session settings. The echo
+  line can show session status, key hints, temporary messages, and turn duration.
 
-Permission reviews, forms, and URL reviews can take the place of the
-prompt input below the header, with the transcript above when space allows.
-Pickers and dialogs can fill the transcript area and take keyboard input
-while the draft remains visible below. The command palette can replace
-the prompt input. Short terminals can omit parts of the prompt area.
+Permission reviews, inline question forms, and URL reviews can replace the
+prompt input below the header. The transcript stays above them when space
+permits. Views such as the session switcher and the tool browser can occupy the
+transcript area and handle input while the draft remains visible below. The
+command palette replaces the prompt input while it is open. In short terminals
+the layout can omit the header, settings line, or prompt input.
 
 ## Components and data flow
 
@@ -153,16 +157,18 @@ the prompt input. Short terminals can omit parts of the prompt area.
 ## Presentation rules
 
 Continuation lines align with the draft text on the first visible input row.
-During a session interaction the transcript keeps its own viewport, and
-permission details can expand to use the body of the screen. Keyboard input
+During a session interaction, the transcript keeps its own viewport when
+visible. Expanded permission details can use the space otherwise allocated
+to the transcript. Keyboard input
 goes to the active interaction. The mouse wheel scrolls the region under the
 pointer. In a form, Tab moves focus between fields and explicit actions.
 Session options and prompt snippets use the existing review and edit controls.
 
 The prompt footer stays at the bottom as the draft grows. The settings line
 resolves labels from the reported categories and current choices. Available
-width determines which optional fields fit. The echo line keeps the duration
-of the last measured turn for the buffer.
+width determines which optional fields fit. The echo line shows elapsed time
+for the current measured turn or the duration of the latest measured turn
+after it ends.
 
 Ordinary reply text and bold tool action labels use the terminal's default
 foreground. Settings and echo lines use the default background; the agent
