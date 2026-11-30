@@ -43,6 +43,30 @@ save/restore, alternate-screen transitions, and encoded keys. Check
 test. Specify exact coordinates only when placement is the contract and
 derive them from the viewport or captured screen where practical.
 
+## Local verification
+
+Reuse a build directory configured for this checkout. Build the affected
+target and select the smallest test set that observes the changed behavior.
+
+| Change | Local checks |
+| --- | --- |
+| Terminal layout, colors, focus, or modal navigation | Use the [TUI screen tool](tui-check.md) with the relevant scenario. Add a focused PTY test when the behavior depends on terminal input, drawing, or process handoff. |
+| Text formatting or transcript grouping observable without a terminal | Run the component tests for the relevant renderer, style, or editor. |
+| ACP messages, state, or request handling | Run the relevant protocol and session tests. Use PTY tests when the change also affects input routing or what the user can see. |
+| Shared infrastructure or platform-sensitive changes | Run the affected layers and relevant PTY scenarios on the affected hosts. Expand to the full suite when risk warrants it. |
+
+`tools/verify.sh` passes trailing arguments to CMake or CTest, prints a
+one-line result with the log path, and returns the wrapped command's exit
+status. The complete log stays at that path for inspection.
+
+```sh
+tools/verify.sh build build --target mitten
+tools/verify.sh test build -R '^Mitten\.MultiSession\.PermissionReview\.v2$'
+```
+
+Build the corresponding test targets before running component or protocol
+tests. CI runs routine full regressions on both supported platforms.
+
 ## Audit findings
 
 | Current coverage | Proposed consolidation and coverage to preserve |

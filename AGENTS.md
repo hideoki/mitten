@@ -36,9 +36,9 @@ Use the [documentation index](docs/README.md) to find the references for the tas
 
 - Use CMake and the existing dependency management configuration.
 - Add or update tests for changed behavior and meaningful edge cases.
-- Build and run relevant tests before completing implementation work. Verify actual application behavior when practical.
-- Report checks actually performed, failures and remaining limitations. Do not claim unverified behavior works.
-- See the [test strategy and CI policy](docs/technical/test-strategy.md) for test layer selection, verification commands, and the proposed CI matrix.
+- Build incrementally and run the smallest relevant test set. Use component and protocol tests first, and use the [TUI screen tool](docs/technical/tui-check.md) with its deterministic agent for visual checks.
+- Keep successful output concise with [`tools/verify.sh`](tools/verify.sh). Inspect retained logs as needed. Leave routine full regressions to CI and broaden local checks for shared infrastructure or platform-sensitive changes.
+- Report checks performed and any remaining limitations. See the [test strategy](docs/technical/test-strategy.md#local-verification) for test selection.
 
 GitHub Actions runs the [Tests workflow](.github/workflows/tests.yml) on pushes to `main`,
 pull requests, and manual dispatches.

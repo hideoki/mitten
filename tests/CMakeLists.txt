@@ -47,6 +47,14 @@ add_test(NAME Mitten.BuildInfo
 
 find_package(Python3 QUIET COMPONENTS Interpreter)
 if(Python3_Interpreter_FOUND)
+    execute_process(COMMAND "${Python3_EXECUTABLE}" -c "import pyte"
+        RESULT_VARIABLE MITTEN_PYTE_IMPORT OUTPUT_QUIET ERROR_QUIET)
+    if(MITTEN_PYTE_IMPORT EQUAL 0)
+        add_test(NAME Mitten.TuiCheck
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_check_test.py" "$<TARGET_FILE:mitten>")
+        set_tests_properties(Mitten.TuiCheck PROPERTIES TIMEOUT 40)
+    endif()
+
     add_test(NAME Mitten.PromptKeybindings
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_keybindings_test.py" "$<TARGET_FILE:mitten>")
     set_tests_properties(Mitten.PromptKeybindings PROPERTIES TIMEOUT 30)

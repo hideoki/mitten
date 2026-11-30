@@ -33,6 +33,7 @@ find more detail.
 | Startup, configuration, preset changes | [Startup](technical/specification.md#startup-and-configuration), [configuration](user/configuration.md) | [CLI](../src/main.cpp), [preset loader](../src/agent_config.cpp), [configuration tests](../tests/agent_config_test.cpp) |
 | Protocol logging | [Protocol log](technical/diagnostics.md#protocol-log) | [Transport](../src/stdio_transport.cpp), [protocol log tests](../tests/stdio_transport_test.cpp) |
 | Debug snapshots and event traces | [Diagnostic snapshots and events](technical/diagnostics.md#diagnostic-snapshots-and-events) | [Debug views](../src/tui_debug.cpp), [event trace](../src/event_trace.cpp), [trace tests](../tests/event_trace_test.cpp), [diagnostics PTY tests](../tests/tui_keybindings_test.py) |
+| Interactive UI verification with a mock agent | [TUI screen tool](technical/tui-check.md) | [Screen tool](../tools/tui_check.py), [mock scenarios](../tools/tui_check_agent.py), [focused tests](../tests/tui_check_test.py) |
 | Tests, CMake test discovery, CI | [Test strategy](technical/test-strategy.md) | [Test registration](../tests/CMakeLists.txt), [PTY support](../tests/pty_support.py), [current workflow](../.github/workflows/tests.yml) |
 | Performance and resource retention | [Transcript resource usage](technical/architecture.md#transcript-resource-usage), [limits](technical/specification.md#timeouts-and-resource-limits), [benchmark records](#benchmark-records) | [Benchmark driver](../benchmarks/transcript_bench.cpp) |
 
