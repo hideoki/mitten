@@ -55,9 +55,10 @@ All prompted runs showed the adapter's model and mode categories in the
 session setup reply. Codex also returned reasoning effort, speed, and
 collaboration mode. Claude returned reasoning effort, speed, and model
 configuration. The November 26 runs did not test changing settings, images,
-audio, embedded content, MCP servers, additional workspace roots, permissions,
-elicitation, cancellation, background work, close, delete, or fork. See the
-[permission observations](#acp-v2-permission-requests) for subsequent checks.
+audio, embedded content, MCP servers, additional workspace roots, permission
+requests, agent questions, cancellation, background work, close, delete, or
+fork. See the [permission observations](#acp-v2-permission-requests) for
+subsequent checks.
 
 Claude v1 additionally advertises the adapter-specific
 `_meta.claudeCode.promptQueueing` extension. Treat it as adapter metadata.
@@ -70,7 +71,7 @@ and the [ACP v1 session setup specification](https://agentclientprotocol.com/pro
 ### ACP v2 permission requests
 
 The [permission tests](../technical/acp-v2.md#verification) use mock agents
-to check approval, rejection, withdrawal, and routing across buffers.
+to check approval, rejection, withdrawal, and routing across sessions.
 In a Linux check on 2026-11-28, Claude Agent ACP 0.113.0 negotiated v2 and
 opened a session. Its prompt ended with authentication required before it
 sent a permission request. Codex ACP 2.12.1 stopped during initialization
@@ -113,7 +114,7 @@ mitten --acp-version 2 --protocol-log=gemini.log -- gemini --acp
    prompt. Check the `resource_link` block, the reply, and the turn's final
    status. For v1 check the `session/prompt` reply. For v2 also check the
    idle `state_update`.
-3. Open the saved session catalog with `C-x C-f`. Check for a successful
+3. Open the saved session list with `C-x C-f`. Check for a successful
    `session/list` response if the agent supports listing.
 4. To test replay across processes, note the session ID in `session/new`,
    quit with `C-x C-c`, and relaunch from the same directory with the same

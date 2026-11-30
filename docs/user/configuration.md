@@ -15,9 +15,9 @@ application settings before applying command-line overrides.
 
 | Setting | Values |
 | --- | --- |
-| `spinner-type` | Spinner in the buffer switcher. Use `braille` (default), `line` (ASCII), or `circle` (rotating half-filled circles). |
+| `spinner-type` | Spinner in the session switcher. Use `braille` (default), `line` (ASCII), or `circle` (rotating half-filled circles). |
 | `acp-version` | `1` (default) or `2` (preview). `--acp-version 1`, `--acp-version 2`, or `--acp-v2` overrides the file for a single launch. |
-| `transcript-detail-level` | Initial display for each buffer. Use `collapsed` (default), `compact`, or `expanded`. See [Change transcript detail](usage.md#change-transcript-detail). |
+| `transcript-detail-level` | Initial display for each session. Use `collapsed` (default), `compact`, or `expanded`. See [Change transcript detail](usage.md#change-transcript-detail). |
 | `prompt-history` | `true` (default) saves sent prompt text across launches. `false` keeps prompt recall in memory. |
 | `editor`, `pager`, `open-url-cmnd`, `file-openers`, `directory-opener` | Executables for editing drafts and opening links. See [External commands](#external-commands). |
 | `clipboard-command` | Executable or argument list that reads transcript text on standard input. The default on macOS is `/usr/bin/pbcopy`. On Wayland, for example, set `clipboard-command: [wl-copy]`. |
@@ -27,7 +27,7 @@ application settings before applying command-line overrides.
 Mitten saves prompt text in `~/.local/state/mitten/prompt-history.json`, or
 `$XDG_STATE_HOME/mitten/prompt-history.json` when `XDG_STATE_HOME` is absolute.
 The archive keeps up to 500 prompts and 256 KiB of prompt text. Prompts over
-32 KiB stay available through in-memory recall in their buffer. Mitten creates
+32 KiB stay available through in-memory recall in their session. Mitten creates
 the history directory and files with owner-only permissions.
 
 For sensitive prompts, launch with `--no-prompt-history` or set
@@ -91,7 +91,7 @@ settings. A parse error or a missing preset in the selected file stops lookup.
 
 ### Connection mode
 
-With `connection-mode: shared` (the default), open buffers use the same
+With `connection-mode: shared` (the default), open sessions use the same
 agent process and the agent decides whether turns can run concurrently.
 An explicit command after `--` also uses shared mode.
 
@@ -102,7 +102,7 @@ agents:
     connection-mode: per-session
 ```
 
-With `per-session`, each buffer has its own agent process. Each process
+With `per-session`, each session has its own agent process. Each process
 initializes independently and may require sign-in. To open saved history,
 the agent must support reopening it from a fresh process.
 

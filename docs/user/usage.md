@@ -66,43 +66,45 @@ adapter versions and features.
 
 ## Work with sessions
 
-### Open and switch buffers
+### Open and switch sessions
 
-Use `M-x new-session` to start a conversation in the active buffer's directory,
-or in the startup directory from the welcome screen. To work in a different
-directory, run a command such as `M-x new-session ../another project`. Mitten
-treats the entire argument as a path and resolves it from the invoking buffer.
+Use `M-x new-session` to start a conversation in the current session's
+directory or, from the welcome screen, in the startup directory. To work in a
+different directory, run a command such as `M-x new-session ../another project`.
+Mitten treats the entire argument as a path and resolves it from the session
+where you ran the command.
 
-Press `C-x b` or run `M-x switch-session` to see open buffers and saved sessions.
+Press `C-x b` or run `M-x switch-session` to see open sessions and saved
+sessions. The switcher lists open sessions under **Open buffers**.
 The switcher starts with all directories. Press Tab to restrict both lists to
 the current directory. Press `C-s` and type to filter by title, working
 directory, or session ID. Press `C-s` again while searching, or `n` outside
 search, to fetch the next page of saved sessions. Escape or `C-g` clears the
 search. Use Up and Down to select an entry and Enter to switch or open it.
-Each open buffer keeps its draft, attachments, scroll position, and unfinished
+Each open session keeps its draft, attachments, scroll position, and unfinished
 answers. The current draft stays visible below the switcher while the switcher
 handles input.
 
-The switcher shows which buffers are working or waiting for an answer. A
-spinner appears beside the status of each visible buffer processing a turn.
+The switcher shows which sessions are working or waiting for an answer. A
+spinner appears beside the status of each visible session processing a turn.
 `(new session)` identifies a conversation before its first prompt.
-`Ready · unseen` means a turn finished while another buffer was selected.
-Visiting the buffer clears the marker.
+`Ready · unseen` means a turn finished while another session was selected.
+Visiting the session clears the marker.
 
 ### Set session options
 
 Run `M-x new-session-with-options`, optionally followed by the primary
 directory, to review the system prompt and additional workspace roots before
-starting a session. In the buffer switcher or saved-session catalog, press
+starting a session. In the session switcher or saved session list, press
 Shift-Enter on a saved session to review its options before opening it. Use
 `e` outside the search field, or run `M-x switch-session-with-options` and
-select the saved session with Enter. For the current disconnected buffer,
+select the saved session with Enter. For the current disconnected session,
 use `M-x reopen-session-with-options`.
 
 Select **System prompt** to use the preset default, send no system prompt,
 or choose a named snippet. Choosing a snippet adds fields for its editable
 placeholders. Select **Submit** to open the session. A choice applies to that
-operation. When Mitten restarts the connection for an open buffer, it reuses
+operation. When Mitten restarts the connection for an open session, it reuses
 the effective prompt held in memory. When explicitly reopening a saved
 session, it uses the current preset unless you choose an override. The agent
 may keep previously stored instructions when you send no prompt.
@@ -129,38 +131,38 @@ in the form are relative to the session's primary working directory. The
 previous `new-session-with-roots` and `reopen-session-with-roots` commands
 also open this form.
 
-An open buffer remembers its roots for reconnects. After restarting Mitten,
+An open session remembers its roots for reconnects. After restarting Mitten,
 saved sessions use roots reported by the agent. If the list is unavailable,
-opening from the switcher or catalog uses an empty list unless you review
-the options. Startup with `--resume` can ask you to confirm the roots when
-a compatible agent omits the list.
-Mitten sends the complete list on resume. The agent still applies its own
-access and permission rules.
+opening from the switcher or saved session list uses an empty list of roots
+unless you review the options. Startup with `--resume` can ask you to confirm
+the roots when a compatible agent omits the list. Mitten sends the complete
+list when reopening the session. The agent still applies its own access and
+permission rules.
 
-### Browse and resume saved sessions
+### Browse and reopen saved sessions
 
 Press `C-x C-f` or `C-x C-b`, or run `M-x sessions`, to open the saved session
-catalog. It starts in the active buffer's directory, which is shown in the
-catalog. Tab switches between that directory and all directories. Mitten
-compares normalized paths, including local symlink targets. Sessions with
+list. It shows the current session's directory and initially lists sessions
+from that directory. Tab switches between that directory and all directories.
+Mitten compares normalized paths, including local symlink targets. Sessions with
 an unknown working directory appear only in all-directory results. Mitten
 asks for the directory when needed to reopen one of those sessions.
 
 Press `C-s` and type to filter by title, working directory, or session ID.
 The search ignores case for ASCII letters. Up and Down or `C-p` and `C-n`
-select a result. Enter opens it or switches to its buffer if already open.
+select a result. Enter opens the session or switches to it if it is already open.
 Tab keeps the query when you switch scopes. Escape or `C-g` clears the
-search and returns to the catalog.
+search and returns to the list.
 
 Search covers the pages already loaded. When more pages are available,
 press `C-s` again while searching, or `n` outside search, to fetch the next
 page. This also works when the loaded pages have no matches. Escape leaves
-the catalog when the search field is closed, including during a request.
+the list when the search field is closed, including during a request.
 
-The catalog displays its own agent questions and keeps unfinished answers
+The list displays its own agent questions and keeps unfinished answers
 in your conversation. From the welcome screen it uses a temporary agent
-process that stops when you leave the catalog. You can also sign in from
-the catalog if that agent asks you to.
+process that stops when you leave the list. You can also sign in from
+the list if that agent asks you to.
 
 The startup screen shows the Mitten version, agent, ACP version, and working
 directory. It can show up to five recent sessions from that directory if the
@@ -169,8 +171,8 @@ available. With an empty prompt, select a session with Up or Down and press
 Enter. A new session shows the agent's current settings until you send the
 first prompt. A reopened session returns to the conversation view after setup.
 
-For a specific session ID, run `M-x status` in its buffer. Start Mitten from
-that session's working directory with the same agent and the ID.
+To find a session's ID, run `M-x status` while viewing that session. Start
+Mitten from that session's working directory with the same agent and the ID.
 
 ```sh
 mitten --resume SESSION_ID codex
@@ -178,20 +180,21 @@ mitten --resume SESSION_ID -- codex-acp
 mitten --acp-v2 --resume SESSION_ID -- codex-acp
 ```
 
-### Close a buffer or remove saved history
+### Close a session or remove saved history
 
-Press `C-x k` or run `M-x close-session` to close an idle buffer. To close
-another buffer, highlight it in the switcher and press `C-x k`. Confirm if
-the buffer has an unsent draft or attachments. Mitten locks the draft while
+Press `C-x k` or run `M-x close-session` to close an idle session. To close
+another session, highlight it in the switcher and press `C-x k`. Confirm if
+the session has an unsent draft or attachments. Mitten locks the draft while
 waiting for an agent that supports remote close. Otherwise Mitten detaches
-the buffer locally. Closing a dedicated buffer also stops its agent process.
+the session locally. Closing a session with a dedicated connection also
+stops its agent process.
 
-After closing the active buffer, Mitten selects the most recently visited
-remaining buffer or returns to the welcome screen. You can reopen saved
+After closing the active session, Mitten selects the most recently visited
+remaining session or returns to the welcome screen. You can reopen saved
 history if the agent supports it.
 
-To remove a saved entry, close its buffer first, then highlight it in the
-saved session catalog, press `d` (or `C-x d` while searching), and confirm
+To remove a saved entry, close the session if it is open. Highlight it in the
+saved session list, press `d` (or `C-x d` while searching), and confirm
 with `y`. The agent must support `session/delete` and decides what data to
 retain.
 
@@ -211,7 +214,7 @@ when the agent provides the corresponding settings. `M-x cycle-mode` and
 ### Edit a draft or recall a prompt
 
 Press `C-x C-e` or run `M-x edit-prompt` to open the draft in an external
-editor from the active buffer's directory. Save and exit to bring the edited
+editor from the active session's directory. Save and exit to bring the edited
 text back, then press Enter to send. Mitten keeps the original draft if the
 editor fails or Mitten cannot read the file.
 
@@ -224,17 +227,17 @@ ends.
 [Configure the editor](configuration.md#external-commands).
 
 From the first line of the prompt, press `C-p` to recall the latest prompt
-sent in this buffer. Use `C-p` and `C-n` to move through the in-memory history
+sent in this session. Use `C-p` and `C-n` to move through the in-memory history
 and past the newest entry to recover your draft and cursor position.
 
 Press `C-r` to search sent prompts by case-sensitive substring. By default,
-the search includes prompts saved from other buffers and previous launches.
+the search includes prompts saved from other sessions and previous launches.
 Type or use Backspace to edit the query, and press `C-r` again for an older
 match. Enter or Tab puts the match in the draft. Escape, `C-g`, or `C-c`
 restores the original draft and cursor.
 
 Use `M-x clear-prompt-history` to delete the saved prompt archive and clear
-prompt recall in all buffers of the current Mitten process. Archive reads,
+prompt recall in all sessions of the current Mitten process. Archive reads,
 writes, and clearing run in the background. The prompt displays a notice if
 the operation fails. Prompts sent after requesting a clear remain in history.
 [Configure prompt history](configuration.md#prompt-history).
@@ -270,7 +273,7 @@ use the session's working directory.
 Use `M-x attach PATH` to supply an explicit attachment at the end of the
 prompt. Mitten embeds PNG, JPEG, GIF, or WebP when the agent supports image
 prompts and uses resource links for other attachments. Enter paths as written,
-including spaces. Use `M-x attachments` to open the current buffer's queue.
+including spaces. Use `M-x attachments` to open the current session's queue.
 Select a file with Up or Down and press Delete or `d` to remove it. Escape
 returns to the draft. `M-x detach` clears the queue. To remove an inline mention,
 delete it from the draft.
@@ -305,7 +308,7 @@ unavailable built-ins stop expansion and identify the placeholder in the error.
 Model and thought-level values use the selected choice's name when supplied
 by the agent, and use its value otherwise. A new session has no reported
 model or thought level before setup. Opening saved history has those values
-only when reconnecting an existing buffer that already knows them.
+only when reconnecting an existing session that already knows them.
 
 ### Follow up or stop a turn
 
@@ -335,7 +338,7 @@ shorten the directory and make room by dropping optional details.
 
 The echo line shows session status, key hints, and temporary messages. Once
 you send a prompt, elapsed time appears on the right. It includes tool
-execution and permission waits, and keeps advancing when you switch buffers.
+execution and permission waits, and keeps advancing when you switch sessions.
 The final duration stays visible until you start the next turn. ACP v2
 follow-ups sent during a turn share its timer.
 
@@ -350,7 +353,7 @@ or the turn ends.
 Agent checklists show completed steps and the current step. Use `M-x plan`
 to read the plan. Agent notices show their severity, and context compaction
 adds a transcript entry while keeping earlier messages visible. The transcript
-stays in memory while its buffer is open.
+stays in memory while its session is open.
 
 Agent replies format Markdown headings written with `#`, ordered and
 unordered lists, fenced code blocks, and pipe tables as they stream. Table
@@ -383,11 +386,12 @@ stays visible in the rendered text, the search keeps it selected.
 
 ### Change transcript detail
 
-Press Shift-Tab to cycle the current buffer through `collapsed`, `compact`,
-and `expanded`. The corresponding commands are `M-x collapse-all-details`,
-`M-x compact-all-details`, and `M-x expand-all-details`. Use `M-x cycle-all-details`
-to cycle from the command palette. Each buffer keeps its own level when you
-switch sessions. Set the starting level with
+Press Shift-Tab to cycle the current session's transcript detail through
+`collapsed`, `compact`, and `expanded`. The corresponding commands are
+`M-x collapse-all-details`, `M-x compact-all-details`, and
+`M-x expand-all-details`. Use `M-x cycle-all-details` to cycle from the
+command palette. Each session keeps its own level when you switch sessions.
+Set the starting level with
 [`transcript-detail-level`](configuration.md#mitten-settings).
 
 In collapsed view, thinking, tool calls, terminals, and context compaction
@@ -461,7 +465,7 @@ configured file types can open in external applications.
 
 Session permission requests and questions appear below the transcript in place
 of the prompt. The draft, cursor, and queued attachments return after the
-interaction. Switch buffers as usual to answer another session's request.
+interaction. Switch sessions as usual to answer another session's request.
 Use `M-v` and `C-v` or the mouse wheel over the transcript to scroll it
 independently. Use Page Up and Page Down to scroll the interaction.
 
@@ -477,7 +481,7 @@ viewing the entire request. Wait for the highlighted option to appear
 before pressing Enter. For a tall option, scroll through all of its
 highlighted lines while it is selected and confirm with part of the
 highlight still visible. Changing the detail view, resizing, or switching
-buffers restarts the review. Enlarge the terminal if the request cannot fit.
+sessions restarts the review. Enlarge the terminal if the request cannot fit.
 
 Escape or `C-g` dismisses a visible v2 request. In v1, these keys clear the
 selection and keep the request open. `C-c C-c` requests cancellation of the
@@ -512,9 +516,9 @@ graphical browser session. [Configure the opener](configuration.md#external-comm
 
 ### Review interaction history
 
-Permission and elicitation entries stay at their original position in the
-live transcript and show the outcome. Expand an entry like a tool detail to
-review the request and its selected option or submitted values. Permission
+Entries for permission requests and agent questions stay at their original
+position in the live transcript and show the outcome. Expand an entry like a
+tool detail to review the request and its selected option or submitted values. Permission
 outcomes describe the authorization decision. Tool entries show execution
 results. Sensitive form fields appear redacted, and URL entries retain the
 host. A new or replaced transcript depends on what the agent replays.
@@ -537,7 +541,7 @@ session creation or reopening. For an already open session, Mitten reopens
 it when supported and starts a new session otherwise.
 
 Run `M-x logout` if the agent supports sign-out. Both logout and terminal
-sign-in require every buffer on that connection to be idle and free of
+sign-in require every session on that connection to be idle and free of
 pending questions. Other dedicated connections can keep working. The agent
 decides whether its open sessions stay usable after logout. Sign in again
 with `M-x auth ID`. Mitten retries any new or reopened session that was
@@ -545,30 +549,33 @@ waiting for sign-in. You can repeat other operations after signing in.
 
 ### Restart or reconnect
 
-Use `M-x reopen-session` in a disconnected buffer to keep its draft and
+Use `M-x reopen-session` in a disconnected session to keep its draft and
 attachments while reconnecting. A successful replay replaces the transcript.
-ACP v1 resume without replay keeps the local transcript.
+When Mitten reopens an ACP v1 session with `session/resume` and the agent
+sends no replay, Mitten keeps the local transcript.
 
 If Mitten cannot send a required reply such as a permission answer, every
-buffer on that connection disconnects. Reopening lets the agent request
+session on that connection disconnects. Reopening lets the agent request
 any approvals it still needs.
 
-To restart the child that serves the current buffer, run `M-x restart-agent`.
-The child must be idle across its attached sessions, or stopped by a signal.
-When stopped, Mitten shows the signal and keeps the connection open. The
-restart command can replace the stopped child even during a pending turn.
+To restart the agent process for the current session, run `M-x restart-agent`.
+All sessions on that process must be idle unless a signal has stopped the
+process. If a signal stops the process, Mitten shows the signal and keeps the
+connection open.
+The restart command can replace a stopped process even during a pending turn.
 Mitten reloads the preset or reuses the original explicit arguments. If the
-preset fails to load, the existing child keeps running.
+preset fails to load, the existing process keeps running.
 
-On a shared connection, Mitten reopens the invoking buffer and leaves the
-others readable and disconnected. On a dedicated connection, other children
-keep running. Restarting a buffer that failed to open retries the saved
-session or creates the requested new session in its original directory.
+On a shared connection, Mitten reopens the session where you ran the command
+and leaves the others readable and disconnected. On a dedicated connection,
+other agent processes keep running. Restarting a session that failed to open
+retries the saved session or creates the requested new session in its original
+directory.
 
-Run `M-x restart-agent new` to restart into a fresh buffer and keep the
-previous buffers readable. Changes to `connection-mode` apply to newly
-started children. From the empty welcome screen, either restart command
-starts a fresh session in the startup directory.
+Run `M-x restart-agent new` to restart into a new session and keep the
+previous sessions readable. Changes to `connection-mode` apply to newly
+started agent processes. From the empty welcome screen, either restart
+command starts a fresh session in the startup directory.
 
 Mitten waits up to 30 seconds for control replies such as initialization,
 listing and closing, and up to 2 minutes for session creation, reopening and
@@ -578,10 +585,10 @@ can run indefinitely. If cancellation is still pending after 10 seconds,
 Mitten shows a recovery message.
 
 Use `M-x restart-agent force` to recover a running, cancelling, or otherwise
-unresponsive connection. Mitten lists the affected buffers before asking
+unresponsive connection. Mitten lists the affected sessions before asking
 you to confirm with `y`. Use `M-x restart-agent force new` to start a new
-session. Unsent drafts and attachments stay in their buffers. Other shared
-buffers can be reopened with `M-x reopen-session`.
+session. Each session keeps its unsent drafts and attachments. Use
+`M-x reopen-session` to reopen other sessions on the shared connection.
 
 ### Retry a prompt after a disconnect
 
@@ -596,8 +603,8 @@ idempotency key. The agent may run a resent prompt again.
 Run `mitten --build-info` or `M-x build-info` to see the build type, version,
 Git branch and commit, UTC build time, and compiler.
 
-Run `M-x debug-info` for a read-only snapshot of the active buffer and agent
-connection. It shows build identifiers, uptime, peak memory, buffer states,
+Run `M-x debug-info` for a read-only snapshot of the current session and agent
+connection. It shows build identifiers, uptime, peak memory, session states,
 pending RPCs, queue counts, and the current transcript layout. Scroll with
 the arrow keys or Page Up and Page Down, and close with Escape. Run the
 command again to take a fresh snapshot. The view marks manager or transport
@@ -627,8 +634,8 @@ mitten --protocol-log=acp.jsonl -- codex-acp
 ```
 
 The log contains JSON Lines records for complete ACP frames. Use `generation`
-to select a child and `direction` to select sends or receives. Generation
-numbers are unique within one Mitten launch. See the
+to select an agent process and `direction` to select sends or receives.
+Generation numbers are unique within one Mitten launch. See the
 [protocol log format](../technical/diagnostics.md#protocol-log) for field definitions.
 
 ```sh
