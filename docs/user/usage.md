@@ -422,7 +422,7 @@ The command or title is yellow while running, green on success, and red on
 failure. The status text at the end is cyan when colors are enabled.
 Monochrome terminals and a nonempty `NO_COLOR` use terminal defaults.
 
-In collapsed or expanded view, click a heading marked `▸` or `▾` to toggle it.
+In collapsed or expanded view, click a heading marked `+` or `-` to toggle it.
 To use the keyboard, press `C-x t` or run `M-x toggle-details`. Select a
 heading with Up or Down and toggle it with Enter or Space. Escape returns
 to the prompt. Applying a detail level clears individual heading overrides.
@@ -433,7 +433,7 @@ notices visible. It counts finished calls by action on separate lines for
 each outcome.
 
 ```text
-▸ Succeeded - Read(2) Run(1)
++ Succeeded - Read(2) Run(1)
   Failed - Run(1)
 ```
 
@@ -442,10 +442,10 @@ exit without a result. A terminal explicitly referenced by a tool call counts
 with that call, and a reported terminal failure can determine its outcome.
 
 Click an activity summary, or select it with `C-x t` and press Enter or Space,
-to open that group and see its thinking and tool output. Toggle the `▾`
+to open that group and see its thinking and tool output. Toggle the `-`
 heading to close the group. Use `M-x tools` to inspect retained tool output.
 
-When the transcript ends with thinking, Mitten shows a `▸ Thinking(n)` heading
+When the transcript ends with thinking, Mitten shows a `+ Thinking(n)` heading
 with a preview of the latest thought. Toggle that heading to read the full
 thoughts in the group.
 

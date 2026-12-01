@@ -119,33 +119,33 @@ def test(executable):
             assert "─" in lines[-4] and "Context" not in lines[-4], frame
             assert lines[-1].strip() == "", frame
             os.write(fd, b"probe\r")
-            frame = frame_with(terminal, "▾ Run ctest")
+            frame = frame_with(terminal, "- Run ctest")
             assert "• Check the build" in frame, frame
             os.write(fd, b"\x1bxcollapse-all-details\r")
-            frame = frame_with(terminal, "▸ Run ctest")
-            assert "▸ Thinking(2)  Inspect tests" in frame and "Check the build" not in frame, frame
+            frame = frame_with(terminal, "+ Run ctest")
+            assert "+ Thinking(2)  Inspect tests" in frame and "Check the build" not in frame, frame
 
             os.write(fd, b"next draft")
             frame_with(terminal, "next draft")
             os.write(fd, b"\x18t")
             frame_with(terminal, "Enter/Space toggle")
             os.write(fd, b"\x1b[A\r")
-            frame = frame_with(terminal, "▾ Thinking(2)")
-            assert "• Check the build" in frame and "▸ Run ctest" in frame, frame
+            frame = frame_with(terminal, "- Thinking(2)")
+            assert "• Check the build" in frame and "+ Run ctest" in frame, frame
             os.write(fd, b"\x07")
             frame = frame_with(terminal, "next draft")
             assert "Enter/Space toggle" not in frame, frame
 
-            click_heading(fd, frame, "▸ Run ctest")
-            frame_with(terminal, "▾ Run ctest")
+            click_heading(fd, frame, "+ Run ctest")
+            frame_with(terminal, "- Run ctest")
             Path(directory, "finish").touch()
             frame = frame_with(terminal, "✓ exit 0")
-            assert "▾ Run ctest  ✓ exit 0" in frame and "0 tests failed" in frame, frame
+            assert "- Run ctest  ✓ exit 0" in frame and "0 tests failed" in frame, frame
             assert "First output line" not in frame, frame
             assert not frame.strip("\r\n").split("\n")[-5].strip(), frame
-            click_heading(fd, frame, "▾ Run ctest")
-            frame = frame_with(terminal, "▸ Run ctest")
-            assert "▾ Thinking(2)" in frame and "0 tests failed" not in frame, frame
+            click_heading(fd, frame, "- Run ctest")
+            frame = frame_with(terminal, "+ Run ctest")
+            assert "- Thinking(2)" in frame and "0 tests failed" not in frame, frame
 
             os.write(fd, b"\x13Check the build")
             frame_with(terminal, "Forward transcript search · Check the build")
@@ -164,14 +164,14 @@ def test(executable):
 
             os.write(fd, b"\x1b[Z")
             frame = frame_with(terminal, "Transcript details · compact")
-            assert "▸ Succeeded - Run(1)" in frame and "  Failed - Run(1)" in frame and "next draft" in frame, frame
+            assert "+ Succeeded - Run(1)" in frame and "  Failed - Run(1)" in frame and "next draft" in frame, frame
             assert "Thinking" not in frame and "Try an invalid argument" not in frame, frame
             os.write(fd, b"\x1b[9;2u")
             frame = frame_with(terminal, "Transcript details · expanded")
-            assert "▾ Run ctest" in frame and "Try an invalid argument" in frame and "next draft" in frame, frame
+            assert "- Run ctest" in frame and "Try an invalid argument" in frame and "next draft" in frame, frame
             os.write(fd, b"\x1b[27;2;9~")
             frame = frame_with(terminal, "Transcript details · collapsed")
-            assert "▸ Run ctest" in frame and "0 tests failed" not in frame, frame
+            assert "+ Run ctest" in frame and "0 tests failed" not in frame, frame
 
             os.write(fd, b"\x1bxexpand-all-details\r")
             frame_with(terminal, "Transcript details · expanded")
@@ -182,10 +182,10 @@ def test(executable):
             os.write(fd, b"\x18t")
             frame_with(terminal, "Enter/Space toggle")
             os.write(fd, b"\r")
-            frame = frame_with(terminal, "▾ Succeeded - Run(1)")
+            frame = frame_with(terminal, "- Succeeded - Run(1)")
             assert "• Check the build" in frame and "· Run ctest" in frame, frame
-            click_heading(fd, frame, "▾ Succeeded")
-            frame = frame_with(terminal, "▸ Succeeded - Run(1)")
+            click_heading(fd, frame, "- Succeeded")
+            frame = frame_with(terminal, "+ Succeeded - Run(1)")
             assert "• Check the build" not in frame, frame
             os.write(fd, b"\x07")
             frame_with(terminal, "next draft")

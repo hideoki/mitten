@@ -11,8 +11,8 @@ inline constexpr std::string_view USER_MESSAGE_MARKER = ">";
 inline constexpr std::string_view AGENT_REPLY_MARKER = "*";
 inline constexpr std::string_view SYSTEM_MESSAGE_MARKER = "!";
 inline constexpr std::string_view THINKING_BULLET = "•";
-inline constexpr std::string_view EXPANDED = "▾";
-inline constexpr std::string_view COLLAPSED = "▸";
+inline constexpr std::string_view EXPANDED = "-";
+inline constexpr std::string_view COLLAPSED = "+";
 inline constexpr std::string_view ACTIVITY_HEADING = "·";
 
 inline constexpr std::string_view ACTIVITY_PENDING = "·";
