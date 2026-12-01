@@ -120,7 +120,7 @@ key enter
 wait Review fixture settings
 send Café
 wait Café
-key tab right
+key tab down
 wait (*) Linux
 key tab enter
 wait Fixture form: accept (Café, Linux)

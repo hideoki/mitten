@@ -583,7 +583,7 @@ std::string Tui::view_hint(const ViewContext& context) {
   }
   if (pane == Form) {
     if (context.editor->inline_fields)
-      return "Tab/↑/↓ field · ←/→ choice · Space toggle · PgUp/PgDn scroll · Esc cancel";
+      return "Tab field · ↑/↓ choice · Space toggle · PgUp/PgDn scroll · Esc cancel";
     switch (context.editor->mode) {
       case FormEditor::Mode::Review:
         return ((context.interaction && context.interaction->form_editor) || active_view().directory_editor ||

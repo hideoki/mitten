@@ -126,7 +126,7 @@ private:
     bool reveal_field = true;
     int visible_height = 0;
 
-    void focus(const ElicitationForm& form);
+    void focus(const ElicitationForm& form, bool from_below = false);
   };
 
   struct SnippetEditor {

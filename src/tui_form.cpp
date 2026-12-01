@@ -24,7 +24,7 @@ Tui::FormEditor::FormEditor(const ElicitationForm& form, bool inline_fields) : i
   if (inline_fields) focus(form);
 }
 
-void Tui::FormEditor::focus(const ElicitationForm& form) {
+void Tui::FormEditor::focus(const ElicitationForm& form, bool from_below) {
   mode = Mode::Review;
   choice = 0;
   reveal_field = true;
@@ -33,6 +33,8 @@ void Tui::FormEditor::focus(const ElicitationForm& form) {
   if (selected >= std::ssize(form.fields)) return;
   const auto& field = form.fields[selected];
   const auto value = values.find(field.name);
+  // Entering a stacked choice list from below starts at its last row, so Up keeps moving upward through it.
+  if (from_below && !field.choices.empty()) choice = static_cast<int>(field.choices.size()) - 1;
   if (field.type == FormField::Type::Select && value != values.end()) {
     choice = static_cast<int>(
         std::ranges::find(field.choices, std::get<std::string>(value->second), &acp_v1::FormChoice::value) -
@@ -214,6 +216,20 @@ void Tui::handle_inline_form(const Event& event, FormEditor& editor, int scroll)
     editor.top = std::clamp(editor.top + scroll, 0, editor.bottom);
     return;
   }
+  const auto* focused = editor.selected < count ? &form.fields[editor.selected] : nullptr;
+  if (focused && editor.mode != FormEditor::Mode::Text && !focused->choices.empty() &&
+      (event == Event::ArrowUp || event == Event::ArrowDown)) {
+    const int next = editor.choice + (event == Event::ArrowDown ? 1 : -1);
+    if (next >= 0 && next < std::ssize(focused->choices)) {
+      editor.choice = next;
+      if (focused->type == FormField::Type::Select) {
+        editor.values.insert_or_assign(focused->name, focused->choices[next].value);
+      }
+      editor.error.clear();
+      editor.reveal_field = true;
+      return;
+    }
+  }
   const auto& bytes = event.input();
   const bool backward = event == Event::ArrowUp || event == Event::CtrlP || event == Event::TabReverse ||
                         bytes == "\x1b[9;2u" || bytes == "\x1b[27;2;9~";
@@ -247,7 +263,7 @@ void Tui::handle_inline_form(const Event& event, FormEditor& editor, int scroll)
       return;
     }
     editor.selected = (editor.selected + (backward ? count + 1 : 1)) % (count + 2);
-    editor.focus(form);
+    editor.focus(form, backward);
     return;
   }
   if (editor.selected >= count) return;
@@ -268,17 +284,11 @@ void Tui::handle_inline_form(const Event& event, FormEditor& editor, int scroll)
     editor.values.insert_or_assign(field.name, value == editor.values.end() || !std::get<bool>(value->second));
     editor.error.clear();
     editor.reveal_field = true;
-  } else if (!field.choices.empty()) {
-    const bool left = event == Event::ArrowLeft;
-    const bool right = event == Event::ArrowRight;
-    const bool toggle = event == Event::Character(' ');
-    if (!left && !right && !toggle) return;
-    const int choices = static_cast<int>(field.choices.size());
-    editor.choice = (editor.choice + (right ? 1 : left ? choices - 1 : 0)) % choices;
+  } else if (!field.choices.empty() && event == Event::Character(' ')) {
     const auto& value = field.choices[editor.choice].value;
     if (field.type == FormField::Type::Select) {
       editor.values.insert_or_assign(field.name, value);
-    } else if (toggle) {
+    } else {
       auto [selected, _] = editor.values.try_emplace(field.name, std::vector<std::string>{});
       auto& checked = std::get<std::vector<std::string>>(selected->second);
       if (std::erase(checked, value) == 0) checked.push_back(value);

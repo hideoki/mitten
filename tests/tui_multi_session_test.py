@@ -1374,12 +1374,16 @@ def contextual_form(executable):
             tty.send(b"\x01\x0b3\r")
             tty.wait("Count (required)")
             assert not any(e.get("id") == "question-a" for e in records(root))
-            tty.send(b"\t \t\x1b[C\t \x1b[C \t" + b"fixture-credential")
+            # Down selects the next stacked choice and leaves the list after its last choice.
+            tty.send(b"\t \t\x1b[B\t \x1b[B \x1b[B" + b"fixture-credential")
             frame = last_complete_frame(tty.wait("•" * len("fixture-credential"), strip_sgr=True))
             assert b"fixture-credential" not in frame and b"Linux" in frame, frame
             tty.send(b"\x1b[9;2u")
             tty.wait("[x] Test")
-            tty.send(b"\t\t")
+            # Up leaves the list above its first choice; Left and Right no longer change a choice.
+            tty.send(b"\x1b[A\x1b[A\x1b[D")
+            tty.wait("(*) Linux")
+            tty.send(b"\t\t\t")
             tty.wait(highlighted_text(b"Submit answer"))
             tty.send(b"\r")
             answer = watch(root, None, lambda e: e.get("id") == "question-a")

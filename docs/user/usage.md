@@ -512,13 +512,16 @@ hunk ranges provide source line numbers when the terminal has room.
 
 Type directly into the focused text or numeric field. The usual Emacs
 editing keys work here. Enter integers as signed 64-bit decimal numbers.
-Use Tab or Shift-Tab to move between fields and actions. Up and Down or
-`C-p` and `C-n` also move between fields. Enter keeps focus in the current
-field and validates text or numeric input.
+Use Tab or Shift-Tab to move between fields and actions. `C-p` and `C-n`
+also move between fields. Up and Down move between fields too, except in a
+choice list. Enter keeps focus in the current field and validates text or
+numeric input.
 
-Use Left and Right to select a single-choice value or move among multiple
-choices. Use Space to toggle a boolean or the focused choice. Clear a text
-field by erasing its contents. Use Delete to clear a boolean or choice field.
+In a choice list, Up and Down move through the choices and continue to the
+previous or next field at either end. Moving selects a single-choice value.
+Use Space to select the focused single choice, toggle the focused multiple
+choice, or toggle a boolean. Clear a text field by erasing its contents. Use
+Delete to clear a boolean or choice field.
 Press Enter on **Submit answer** or **Decline** to respond. Escape or
 `C-c` cancels the form.
 
