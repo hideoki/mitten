@@ -89,7 +89,7 @@ bool Tui::handle_welcome(const ftxui::Event& event) {
     return false;
   }
   auto& view = *active_view().welcome;
-  if (event == Event::ArrowUp || event == Event::ArrowDown) {
+  if (event == Event::ArrowUp || event == Event::ArrowDown || event == Event::CtrlP || event == Event::CtrlN) {
     view.selected =
         view.selected ? move_selection(event, *view.selected, static_cast<int>(view.sessions.size()), 1) : 0;
     return true;

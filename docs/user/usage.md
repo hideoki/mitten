@@ -171,8 +171,8 @@ the list if that agent asks you to.
 The startup screen shows the Mitten version, agent, ACP version, and working
 directory. It can show up to five recent sessions from that directory if the
 agent supports listing and reopening. It shows the last activity in UTC when
-available. With an empty prompt, select a session with Up or Down and press
-Enter. A new session shows the agent's current settings until you send the
+available. With an empty prompt, select a session with Up and Down or C-p and C-n and
+press Enter. A new session shows the agent's current settings until you send the
 first prompt. A reopened session returns to the conversation view after setup.
 
 To find a session's ID, run `M-x status` while viewing that session. Start

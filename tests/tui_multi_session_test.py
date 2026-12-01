@@ -1451,6 +1451,14 @@ def welcome_views(executable, version):
             heading = next(index for index, line in enumerate(lines) if b"New session" in line)
             assert not lines[heading - 1].strip(), frame
 
+            tty.send(b"\x0e")
+            tty.wait(highlighted_text(b"Dated workspace"))
+            tty.send(b"\x0e")
+            tty.wait(highlighted_text(b"Past session without a date"))
+            tty.send(b"\x10")
+            tty.wait(highlighted_text(b"Dated workspace"))
+            tty.send(b"\x1b")
+
             set_size(tty.fd, 27, 7)
             tty.send(b"\x0c")
             tty.wait("M-x he…", strip_sgr=True)
