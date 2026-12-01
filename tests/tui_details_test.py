@@ -57,13 +57,18 @@ def agent():
         send({"id": request["id"], "result": result})
 
 
+def idle(frame):
+    rows = frame.strip("\r\n").split("\n")
+    return len(rows) > 1 and bool(rows[-2].strip()) and not rows[-1].strip()
+
+
 def frame_with(terminal, marker):
     deadline = time.monotonic() + 4
     while time.monotonic() < deadline:
         output = terminal.read_through(b"\0", deadline)
         frame = last_complete_frame(output).rpartition(SYNC_BEGIN)[2]
         plain = re.sub(ANSI_CSI, b"", frame).decode()
-        if marker in plain:
+        if marker(plain) if callable(marker) else marker in plain:
             return plain
     raise AssertionError(f"Missing {marker!r} in terminal output")
 
@@ -109,10 +114,10 @@ def test(executable):
         command = [executable, "--acp-version", "1", "--", sys.executable, __file__, "--agent"]
         with mitten_pty(command, cwd=directory, size=(25, columns), XDG_STATE_HOME=str(Path(directory, "state"))) as fd:
             terminal = TerminalOutput(fd)
-            frame = frame_with(terminal, "Ready")
+            frame = frame_with(terminal, idle)
             lines = frame.strip("\r\n").split("\n")
             assert "─" in lines[-4] and "Context" not in lines[-4], frame
-            assert lines[-1].strip() == "Ready", frame
+            assert lines[-1].strip() == "", frame
             os.write(fd, b"probe\r")
             frame = frame_with(terminal, "▾ Run ctest")
             assert "• Check the build" in frame, frame

@@ -269,7 +269,8 @@ Element Tui::render_echo(int width, const ViewContext& context, Clock::time_poin
   const bool stopped = context.layers.agent_stopped || session.cancel_timed_out();
   const bool action_required = session.permission() || context.layers.elicitation;
   echo_hint_ = view_hint(context);
-  echo_status_ = action_required && !stopped ? "Action required" : display_text(session.status(), false);
+  const bool idle = !stopped && session.status() == "Ready";
+  echo_status_ = action_required && !stopped ? "Action required" : idle ? std::string{} : display_text(session.status(), false);
   echo_status_priority_ = !context.layers.quit_confirmation &&
                           (stopped || session.state() == State::Cancelling || session.state() == State::Failed ||
                            session.status().starts_with("Ready · "));
@@ -282,18 +283,24 @@ Element Tui::render_echo(int width, const ViewContext& context, Clock::time_poin
 Element Tui::render_echo_line(int width, std::string_view elapsed) const {
   const int elapsed_width = string_width(std::string(elapsed));
   const bool show_elapsed = elapsed_width > 0 && width >= elapsed_width + 3;
-  const int available = width - (show_elapsed ? elapsed_width + 2 : 0);
+  const int row_width = width - (show_elapsed ? elapsed_width + 2 : 0);
   const auto separator = std::format(" {} ", glyph::ECHO_SEPARATOR);
   const int separator_width = string_width(separator);
+  constexpr int NOTICE_GAP = 2;
   const bool show_status = echo_hint_.empty() || echo_status_priority_ ||
-                           string_width(echo_status_) + separator_width + string_width(echo_hint_) <= available;
-  auto status = show_status ? fit_head(echo_status_, available) : std::string{};
-  const int hint_width = available - string_width(status) - (status.empty() ? 0 : separator_width);
+                           string_width(echo_status_) + separator_width + string_width(echo_hint_) <= row_width;
+  auto status = show_status ? fit_head(echo_status_, row_width) : std::string{};
+  const int hint_width = row_width - string_width(status) - (status.empty() ? 0 : separator_width);
   auto hint = fit_head(echo_hint_, hint_width);
   if (!hint.empty() && !status.empty()) hint.insert(0, separator);
+  // The active buffer's status and hint keep their space. The notice only uses what remains.
+  const auto notice = background_notice(row_width - string_width(status) - string_width(hint) - NOTICE_GAP);
   return hbox({text(std::move(status)) | style(StyleRole::EchoStatus),
                render_hint_text(hint, echo_hint_keyed_, separator), filler(),
-               text(show_elapsed ? std::string(elapsed) : "") | style(StyleRole::Secondary)});
+               text(notice.text.empty() ? std::string{} : std::string(NOTICE_GAP, ' ') + notice.text) |
+                   style(notice.waiting ? StyleRole::Warning : StyleRole::Secondary),
+               text(show_elapsed ? std::string(NOTICE_GAP, ' ') + std::string(elapsed) : std::string{}) |
+                   style(StyleRole::Secondary)});
 }
 
 }  // namespace mitten::tui

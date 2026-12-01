@@ -23,6 +23,10 @@ WHITE_CURSOR = b"\x1b]12;#ffffff\x1b\\"
 RESET_CURSOR_COLOR = b"\x1b]112\x1b\\"
 SGR = rb"\x1b\[[0-9;]+m"
 ANSI_CSI = rb"\x1b\[[0-?]*[ -/]*[@-~]"
+# An idle session leaves the status at the start of the Echo line blank. The Echo line is the last row, so it is the
+# only one followed by the cursor-up sequence that returns to the input. Statuses such as "Ready · cancelled" and the
+# session switcher still spell out "Ready".
+READY = re.compile(rb"Ready|\r\r\n(?:" + SGR + rb")* (?:[^\r\n\x1b]|" + SGR + rb")*\x1b\[\d+A")
 
 
 def highlighted_text(label):
@@ -120,9 +124,9 @@ class TerminalOutput:
 
     def read_through(self, delimiter, deadline, *, after=b""):
         while True:
-            start = self.pending.find(after)
+            start = find_marker_end(self.pending, after) if after else 0
             if start != -1:
-                end = self.pending.find(delimiter, start + len(after))
+                end = self.pending.find(delimiter, start)
                 if end != -1:
                     end += len(delimiter)
                     output = bytes(self.pending[:end])

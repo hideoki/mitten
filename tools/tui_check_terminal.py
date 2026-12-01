@@ -53,7 +53,7 @@ class Screen(pyte.Screen):
         return "\n".join(line.rstrip(" ") for line in self.display)
 
     def ready(self):
-        return self.display[-1].strip().startswith("Ready")
+        return self.frames > 0 and not self.synchronized and self.buffer[self.lines - 1][0].data == " "
 
     def highlighted(self, marker):
         for row in range(self.lines):

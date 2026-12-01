@@ -47,22 +47,47 @@ class DecoderTest(unittest.TestCase):
         self.assertEqual(screen.text().strip(), "shell")
 
 
+class ReadyTest(unittest.TestCase):
+    def test_ready_needs_complete_redraw_and_blank_echo_start(self):
+        # ready() only checks that a redraw finished and the last row starts blank. On a very small screen such as
+        # two rows, the welcome title can satisfy that before the session is ready. Use a taller screen for checks.
+        screen = Screen(1, 16)
+        stream = TerminalStream(screen)
+        self.assertFalse(screen.ready())
+        stream.feed(b"\x1b[?2026h\x1b[?25lRunning\x1b[?2026l")
+        self.assertFalse(screen.ready())
+        stream.feed(b"\x1b[?2026h\x1b[?25l\x1b[1;1H\x1b[K    1s")
+        self.assertFalse(screen.ready())
+        stream.feed(b"\x1b[?2026l")
+        self.assertTrue(screen.ready())
+
+
 class InteractionTest(unittest.TestCase):
     def command(self, scenario, version=2):
         return [sys.executable, str(TOOLS / "tui_check.py"), MITTEN, "--scenario", scenario,
                 "--acp-version", str(version), "--timeout", "4"]
 
-    def play(self, scenario, commands, version=2):
+    def play(self, scenario, commands, version=2, *, rows=27):
         with tempfile.TemporaryDirectory(prefix="mitten-check-test-") as directory:
             raw = Path(directory, "raw")
-            result = subprocess.run(self.command(scenario, version) + ["--raw-log", str(raw)],
-                                    input=commands, capture_output=True, text=True, timeout=12)
+            command = self.command(scenario, version) + ["--rows", str(rows), "--raw-log", str(raw)]
+            result = subprocess.run(command, input=commands, capture_output=True, text=True, timeout=12)
             self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
             self.assertNotIn("\x1b", result.stdout)
             data = raw.read_bytes()
             self.assertIn(b"\x1b[?1049h", data)
             self.assertIn(b"\x1b[?1049l", data)
             return result.stdout
+
+    def test_starts_in_single_row(self):
+        result = self.play("message", """resize 22 85
+send Probe
+key enter
+wait Fixture reply: Probe
+screen
+stop
+""", rows=1)
+        self.assertIn("Fixture reply: Probe", result)
 
     def test_permission_navigation(self):
         for version in (1, 2):

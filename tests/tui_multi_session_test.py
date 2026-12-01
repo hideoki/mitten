@@ -12,7 +12,7 @@ import time
 
 sys.dont_write_bytecode = True
 from acp_mock import send, send_update
-from pty_support import (LEAVE_SCREEN, SGR, SHOW_CURSOR, SYNC_END, find_marker_end, highlighted_text,
+from pty_support import (ANSI_CSI, LEAVE_SCREEN, READY, SGR, SHOW_CURSOR, SYNC_END, find_marker_end, highlighted_text,
                          last_complete_frame, set_size, spawn_mitten)
 
 
@@ -357,7 +357,8 @@ def edit(file):
 
 
 class Terminal:
-    def __init__(self, executable, root, *, preset=False, resume=False, version=1, mode="shared", log=False, home=None):
+    def __init__(self, executable, root, *, preset=False, resume=False, version=1, mode="shared", log=False, home=None,
+                 size=(27, 108)):
         self.root = root
         config = root / "mitten"
         config.mkdir(exist_ok=True)
@@ -370,7 +371,7 @@ class Terminal:
         if log:
             argv += ["--protocol-log", str(root / "protocol.log")]
         argv += ["fixture"] if preset else ["--", sys.executable, TEST_PATH, "--agent"]
-        self.pid, self.fd = spawn_mitten(argv, cwd=root / FIRST, size=(27, 108), config_home=root, **env)
+        self.pid, self.fd = spawn_mitten(argv, cwd=root / FIRST, size=size, config_home=root, **env)
         self.changed = threading.Condition()
         self.output = bytearray()
         self.eof = False
@@ -482,7 +483,7 @@ def forced_restart(executable):
         setup(root)
         tty = Terminal(executable, root)
         try:
-            tty.wait("Ready")
+            tty.wait(READY)
             tty.send(b"Hold A\r")
             tty.wait("Job A started")
             original = watch(root, "session/prompt", lambda event: event["params"]["sessionId"] == "A")
@@ -536,7 +537,7 @@ def shared_tui(executable):
         setup(root)
         tty = Terminal(executable, root)
         try:
-            tty.wait("Ready")
+            tty.wait(READY)
             tty.send(b"Start A\r")
             tty.wait("Job A started")
             tty.cmd("new-session ../second folder")
@@ -630,7 +631,7 @@ def attachment_queue(executable):
             (root / FIRST / name).touch()
         tty = Terminal(executable, root)
         try:
-            tty.wait("Ready")
+            tty.wait(READY)
             tty.cmd("attach keep.txt")
             tty.wait("Queued keep.txt")
             tty.cmd("attach remove me.txt")
@@ -639,7 +640,7 @@ def attachment_queue(executable):
             tty.wait("A unsent draft")
             tty.cmd("new-session ../second folder")
             watch(root, "session/new", lambda e: e["params"]["cwd"] == str(root / SECOND))
-            tty.wait("Ready")
+            tty.wait(READY)
             tty.cmd("attach data with spaces.txt")
             tty.wait("Queued data with spaces.txt")
 
@@ -683,7 +684,7 @@ def overrides_and_empty(executable):
             'bindings:\n  "C-x b": sessions\n  "C-x C-b": ""\n  "C-x t": switch-session\n', encoding="utf-8")
         tty = Terminal(executable, root)
         try:
-            tty.wait("Ready")
+            tty.wait(READY)
             tty.send(b"\x18b")
             tty.wait("Sessions · current directory")
             tty.send(b"\x07\x18\x02")
@@ -726,7 +727,7 @@ def dedicated_tui(executable):
         write_preset(root, "per-session")
         tty = Terminal(executable, root, preset=True, mode="per-session", log=True)
         try:
-            tty.wait("Ready")
+            tty.wait(READY)
             tty.send(b"Start A\r")
             tty.wait("Job A started")
             first = watch(root, "session/prompt", lambda e: e["params"]["sessionId"] == "A")
@@ -794,7 +795,7 @@ def dedicated_tui(executable):
             eventually(lambda: exited(catalog["pid"]))
             previous_pids = {e["pid"] for e in records(root) if e.get("method") == "initialize"}
             tty.cmd("new-session")
-            tty.wait("Ready")
+            tty.wait(READY)
             final_child = watch(root, "session/new", lambda e: e["pid"] not in previous_pids)
             tty.close()
             eventually(lambda: exited(final_child["pid"]))
@@ -820,7 +821,7 @@ def shared_rejection(executable):
         write_preset(root, "shared")
         tty = Terminal(executable, root, preset=True, mode="per-session")
         try:
-            tty.wait("Ready")
+            tty.wait(READY)
             tty.cmd("new-session ../second folder")
             tty.wait("Could not open the session")
             opens = [e for e in records(root) if e.get("method") == "session/new"]
@@ -837,7 +838,7 @@ def catalog_isolation(executable):
         setup(root)
         tty = Terminal(executable, root)
         try:
-            tty.wait("Ready")
+            tty.wait(READY)
             recent = watch(root, "session/list")
             (root / "hold-catalog").touch()
             tty.send(b"\x18\x06")
@@ -871,7 +872,7 @@ def catalog_search(executable, version):
         (root / "first alias").symlink_to(root / FIRST, target_is_directory=True)
         tty = Terminal(executable, root, version=version)
         try:
-            tty.wait("Ready")
+            tty.wait(READY)
             recent = watch(root, "session/list")
             tty.send(b"\x18\x06")
             first = watch(root, "session/list", lambda event: event["id"] > recent["id"])
@@ -940,7 +941,7 @@ def combined_switcher(executable, version):
         setup(root)
         tty = Terminal(executable, root, version=version, home=root)
         try:
-            tty.wait("Ready")
+            tty.wait(READY)
             tty.cmd("new-session ../second folder")
             tty.wait("/second folder")
             tty.send(b"\x18b")
@@ -1027,6 +1028,73 @@ def combined_switcher(executable, version):
             tty.cleanup()
 
 
+def echo_row(frame):
+    return re.sub(ANSI_CSI, b"", frame.split(b"\r\r\n")[-1]).strip()
+
+
+def background_notices(executable, version):
+    with TemporaryDirectory(prefix="mitten-background-notices-") as temporary:
+        root = Path(temporary).resolve()
+        setup(root)
+        tty = Terminal(executable, root, version=version)
+        try:
+            tty.wait(READY)
+            tty.cmd("new-session ../second folder")
+            tty.wait("/second folder")
+            tty.send(b"Hold B\r")
+            tty.wait("Job B started")
+            tty.switch(b"\x1b[A")
+            tty.wait("/first")
+
+            (root / "complete-b").touch()
+            frame = last_complete_frame(tty.wait("1 completed"))
+            assert b"1 completed" in echo_row(frame), frame
+
+            tty.switch(b"\x1b[B")
+            frame = last_complete_frame(tty.wait("Job B completed"))
+            assert b"1 completed" not in frame, frame
+            tty.switch(b"\x1b[A")
+            tty.send(b"Hold A\r")
+            tty.wait("Job A started")
+            tty.switch(b"\x1b[B")
+            (root / "request-a").touch()
+            frame = last_complete_frame(tty.wait("1 waiting"))
+            assert b"1 waiting" in echo_row(frame), frame
+
+            tty.switch(b"\x1b[A")
+            frame = last_complete_frame(tty.wait("Approve job A"))
+            assert b"1 waiting" not in frame, frame
+            tty.close(confirm_running=True)
+        finally:
+            tty.cleanup()
+
+
+def echo_line_priority(executable, columns, shows_notice):
+    with TemporaryDirectory(prefix="mitten-echo-priority-") as temporary:
+        root = Path(temporary).resolve()
+        setup(root)
+        tty = Terminal(executable, root, size=(27, columns))
+        try:
+            tty.wait(READY)
+            # Keep the welcome hint from taking the space needed for the initial notice.
+            tty.send(b"Priority draft")
+            tty.wait("Priority draft")
+            tty.cmd("new-session ../second folder")
+            tty.wait("/second folder")
+            tty.send(b"Hold B\r")
+            tty.wait("Job B started")
+            tty.switch(b"\x1b[A")
+            tty.wait("Priority draft")
+            (root / "complete-b").touch()
+            tty.wait("1 completed")
+            tty.cmd("start-event-trace")
+            row = echo_row(last_complete_frame(tty.wait("Event tracing enabled")))
+            assert (b"1 completed" in row) == shows_notice, row
+            tty.close()
+        finally:
+            tty.cleanup()
+
+
 def v2_permissions(executable):
     with TemporaryDirectory(prefix="mitten-v2-permissions-") as temporary:
         root = Path(temporary).resolve()
@@ -1038,7 +1106,7 @@ def v2_permissions(executable):
             return watch(root, None, lambda event: event.get("id") == request_id)
 
         try:
-            tty.wait("Ready")
+            tty.wait(READY)
             tty.cmd("new-session ../second folder")
             tty.wait("/second folder")
             tty.send(b"Trigger approvals\r")
@@ -1154,7 +1222,7 @@ def permission_review(executable, version):
             return last_complete_frame(tty.wait(f"\x1b[7m{prefix}Review row {row}"))
 
         try:
-            tty.wait("Ready")
+            tty.wait(READY)
             tty.send(b"Trigger review requests\r")
             tty.wait("Job A started")
 
@@ -1267,7 +1335,7 @@ def contextual_form(executable):
         (root / FIRST / "data with spaces.txt").write_text("Attachment data", encoding="utf-8")
         tty = Terminal(executable, root, version=2)
         try:
-            tty.wait("Ready")
+            tty.wait(READY)
             tty.send(b"Start form turn\r")
             tty.wait("Job A started")
             tty.cmd("attach data with spaces.txt")
@@ -1328,7 +1396,7 @@ def contextual_form(executable):
             frame = last_complete_frame(tty.wait("[redacted]"))
             assert b'Count  3' in frame and b'Target  "Linux"' in frame and b"fixture-credential" not in frame, frame
             (root / "complete-a").touch()
-            tty.wait("Ready")
+            tty.wait("Job A completed")
             (root / "complete-a").unlink()
             tty.send(b"kept ")
             tty.wait("kept draft-tail")
@@ -1347,7 +1415,7 @@ def catalog_interactions(executable, combined=False):
         setup(root)
         tty = Terminal(executable, root)
         try:
-            tty.wait("Ready")
+            tty.wait(READY)
             original = watch(root, "session/new")
             tty.send(b"\x18k")
             tty.wait("No open sessions")
@@ -1395,7 +1463,7 @@ def catalog_during_turn_form(executable):
         setup(root)
         tty = Terminal(executable, root, version=2)
         try:
-            tty.wait("Ready")
+            tty.wait(READY)
             recent = watch(root, "session/list")
             tty.send(b"Start turn\r")
             tty.wait("Job A started")
@@ -1518,11 +1586,11 @@ def welcome_restart(executable):
                     tty.send(b"\x18k")
                     tty.wait("No open sessions")
                     tty.cmd("new-session")
-                    tty.wait("Ready")
+                    tty.wait(READY)
                     reopened = watch(root, "session/new", lambda e: e["id"] > original["id"])
                     assert reopened["pid"] == original["pid"], reopened
                 else:
-                    tty.wait("Ready")
+                    tty.wait(READY)
                 tty.send(b"\x18k")
                 tty.wait("No open sessions")
 
@@ -1532,7 +1600,7 @@ def welcome_restart(executable):
                 assert len([e for e in records(root) if e.get("method") == "initialize"]) == 1
                 write_preset(root, mode)
                 tty.cmd(restart)
-                tty.wait("Ready")
+                tty.wait(READY)
                 fresh = watch(root, "session/new", lambda e: e["pid"] != original["pid"])
                 assert fresh["params"]["cwd"] == str(root / FIRST), fresh
                 eventually(lambda: exited(original["pid"]))
@@ -1563,7 +1631,7 @@ def restart_owns_saved_target(executable):
             tty.switch(b"\x1b[B")
             tty.wait("New B refused")
             tty.cmd("restart-agent")
-            tty.wait("Ready")
+            tty.wait(READY)
             new_b = watch(root, "session/new", lambda e: e["pid"] != failed["pid"])
             assert new_b["params"]["cwd"] == str(root / SECOND), new_b
             assert not any(e.get("method") == "session/load" and e["pid"] == new_b["pid"] for e in records(root))
@@ -1593,7 +1661,7 @@ def close_rejected_startup_load(executable):
             tty.send(b"\x18k")
             tty.wait("No open sessions")
             tty.cmd("new-session")
-            tty.wait("Ready")
+            tty.wait(READY)
             opened = watch(root, "session/new")
             assert opened["pid"] == initial["pid"], opened
             assert opened["params"]["cwd"] == str(root / FIRST), opened
@@ -1614,7 +1682,7 @@ def pending_close(executable):
         (root / "reject-close").touch()
         tty = Terminal(executable, root)
         try:
-            tty.wait("Ready")
+            tty.wait(READY)
             tty.cmd("new-session ../second folder")
             tty.wait("/second folder")
             tty.switch(b"\x1b[A")
@@ -1665,7 +1733,7 @@ def quit_confirmation(executable):
         (root / "mitten" / "keybindings.yml").write_text('bindings: {"F2": quit}\n', encoding="utf-8")
         tty = Terminal(executable, root, preset=True, mode="per-session")
         try:
-            tty.wait("Ready")
+            tty.wait(READY)
             first = watch(root, "session/new")
             tty.cmd("new-session ../second folder")
             tty.wait("/second folder")
@@ -1717,7 +1785,7 @@ def matrix(executable, version, mode):
         resume = version == 2
         tty = Terminal(executable, root, version=version, mode=mode, preset=preset, resume=resume)
         try:
-            startup = tty.wait("Ready")
+            startup = tty.wait(READY)
             initialized = watch(root, "initialize")
             assert initialized["params"]["protocolVersion"] == version, initialized
             if resume:
@@ -1800,12 +1868,12 @@ def matrix(executable, version, mode):
             assert not any(e.get("method") == "mock/finished" and e["session"] == "A" for e in records(root))
             tty.switch(b"\x1b[B")
             result = tty.wait("Job B completed")
-            assert b"Ready" in result and b"Job A completed" not in result[-3500:], result[-3500:]
+            assert READY.search(result) and b"Job A completed" not in result[-3500:], result[-3500:]
             (root / "complete-a").touch()
             watch(root, "mock/finished", lambda e: e["session"] == "A")
             tty.switch(b"\x1b[A")
             result = tty.wait("Job A completed")
-            assert b"Ready" in result and b"Job B completed" not in result[-3500:], result[-3500:]
+            assert READY.search(result) and b"Job B completed" not in result[-3500:], result[-3500:]
             tty.close()
             for pid in {first["pid"], second["pid"]}:
                 eventually(lambda: exited(pid))
@@ -1833,6 +1901,10 @@ if __name__ == "__main__":
         combined_switcher(sys.argv[1], int(sys.argv[3]))
     elif len(sys.argv) > 2 and sys.argv[2] == "v2-permissions":
         v2_permissions(sys.argv[1])
+    elif len(sys.argv) > 2 and sys.argv[2] == "background-notices":
+        background_notices(sys.argv[1], int(sys.argv[3]))
+    elif len(sys.argv) > 2 and sys.argv[2] == "echo-line-priority":
+        echo_line_priority(sys.argv[1], int(sys.argv[3]), sys.argv[4] == "notice")
     elif len(sys.argv) > 2 and sys.argv[2] == "permission-review":
         permission_review(sys.argv[1], int(sys.argv[3]))
     elif len(sys.argv) > 2 and sys.argv[2] == "contextual-form":

@@ -7,9 +7,9 @@ from tempfile import TemporaryDirectory
 import time
 
 sys.dont_write_bytecode = True
-from pty_support import (ANSI_CSI, ENTER_SCREEN, HIDE_CURSOR, LEAVE_SCREEN, RESET_CURSOR_COLOR, SGR, SHOW_CURSOR,
-                         SYNC_BEGIN, SYNC_END, WHITE_CURSOR, TerminalOutput, get_output, last_complete_frame,
-                         mitten_pty, read_output, set_size, wait_for_file)
+from pty_support import (ANSI_CSI, ENTER_SCREEN, HIDE_CURSOR, LEAVE_SCREEN, READY, RESET_CURSOR_COLOR, SGR,
+                         SHOW_CURSOR, SYNC_BEGIN, SYNC_END, WHITE_CURSOR, TerminalOutput, find_marker_end, get_output,
+                         last_complete_frame, mitten_pty, read_output, set_size, wait_for_file)
 
 PROMPT_STYLE = b"\x1b[1m\x1b[92m\x1b[49m"
 MONOCHROME_PROMPT_STYLE = b"\x1b[1m"
@@ -77,13 +77,14 @@ def check_frame(terminal, marker, *, cursor=True):
     prefix, begin, payload = frame.rpartition(SYNC_BEGIN)
     assert begin and prefix.count(SYNC_BEGIN) == prefix.count(SYNC_END), frame
     assert payload.startswith(HIDE_CURSOR) and payload.endswith(SYNC_END), frame
-    assert marker in payload and (SHOW_CURSOR in payload) == cursor, frame
+    assert find_marker_end(payload, marker) >= 0 and (SHOW_CURSOR in payload) == cursor, frame
     assert re.findall(rb"\x1b\[(\d+) q", payload) == ([b"2"] if cursor else []), frame
     assert payload.count(SYNC_END) == 1, frame
     return payload
 
 
-def check_prompt_frame(terminal, marker, prompt_style, *, input_height=1, working=False, cursor=True, keyed_hint=False):
+def check_prompt_frame(terminal, marker, prompt_style, *, input_height=1, working=False, cursor=True, keyed_hint=False,
+                       notice=False):
     frame = check_frame(terminal, marker, cursor=cursor)
     rows = frame.split(b"\r\n")
     header = rows[-3 - input_height]
@@ -97,7 +98,7 @@ def check_prompt_frame(terminal, marker, prompt_style, *, input_height=1, workin
     assert not re.search(BACKGROUND_SGR, rows[-1]) and b"\x1b[7m" not in rows[-1], rows[-1]
     if keyed_hint and prompt_style != MONOCHROME_PROMPT_STYLE:
         assert b"Tab\x1b[38;5;248m\x1b[49m scope" in rows[-1], rows[-1]
-    else:
+    elif not notice:
         assert not re.search(COLOR_SGR, rows[-1]), rows[-1]
     if prompt_style == MONOCHROME_PROMPT_STYLE:
         assert not re.search(COLOR_SGR, frame), frame
@@ -148,9 +149,9 @@ def test(executable, spinner, palette="color"):
             terminal = TerminalOutput(fd)
             terminal.read_through(WHITE_CURSOR, time.monotonic() + 4, after=ENTER_SCREEN)
             rows = check_prompt_frame(terminal, b"[layout-probe]", prompt_style)
-            if rows[-1] != "Ready":
-                rows = check_prompt_frame(terminal, b"Ready", prompt_style)
-            assert "Context" not in rows[-4] and rows[-2:] == [f"{agent_name} : Jade", "Ready"], rows[-4:]
+            if rows[-1]:
+                rows = check_prompt_frame(terminal, READY, prompt_style)
+            assert "Context" not in rows[-4] and rows[-2:] == [f"{agent_name} : Jade", ""], rows[-4:]
             os.write(fd, b"probe\r")
             rows = check_prompt_frame(terminal, b"Context 18%", prompt_style, working=True)
             assert rows[-4].endswith("Context 18%"), rows[-4:]
@@ -218,7 +219,7 @@ def check_session_timing(fd, terminal, directory, prompt_style, cancelled_status
     Path(directory, "other").mkdir()
     os.write(fd, b"\x1bxnew-session other\r")
     rows = check_prompt_frame(terminal, other_header, prompt_style)
-    assert rows[-2:] == ["Fixture", "Ready"], rows[-4:]
+    assert rows[-2:] == ["Fixture", ""], rows[-4:]
     switch(b"\x1b[A")
     rows = check_prompt_frame(terminal, b"second line", prompt_style, input_height=2)
     assert rows[-1] == cancelled_status, rows[-1]
@@ -231,8 +232,8 @@ def check_session_timing(fd, terminal, directory, prompt_style, cancelled_status
     assert b"1s" in tick and b"\x1b[14;" not in tick, tick
 
     switch(b"\x1b[B")
-    rows = check_prompt_frame(terminal, other_header, prompt_style)
-    assert rows[-2:] == ["Fixture", "Ready"], rows[-4:]
+    rows = check_prompt_frame(terminal, other_header, prompt_style, notice=True)
+    assert rows[-2][:7] == "Fixture" and rows[-1].strip() == "1 waiting", rows[-4:]
     assert b"\x1b7" not in get_output(fd, 1.2), "Idle buffer received activity updates"
     switch(b"\x1b[A")
     rows = plain_rows(check_frame(terminal, b"Wait for approval", cursor=False))
@@ -242,7 +243,7 @@ def check_session_timing(fd, terminal, directory, prompt_style, cancelled_status
     os.write(fd, b"\t")
     check_frame(terminal, b"\x1b[7m  Allow once", cursor=False)
     os.write(fd, b"\r")
-    rows = check_prompt_frame(terminal, b"Ready", prompt_style)
+    rows = check_prompt_frame(terminal, READY, prompt_style)
     assert int(re.search(r"(\d+)s$", rows[-1])[1]) >= running_seconds, rows[-1]
     os.write(fd, b"fail\r")
     rows = check_prompt_frame(terminal, b"prompt failed", prompt_style)

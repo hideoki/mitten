@@ -15,7 +15,7 @@ import time
 
 sys.dont_write_bytecode = True
 from acp_mock import send, send_update
-from pty_support import (LEAVE_SCREEN, SGR, SHOW_CURSOR, TerminalOutput, get_output, highlighted_text,
+from pty_support import (LEAVE_SCREEN, READY, SGR, SHOW_CURSOR, TerminalOutput, get_output, highlighted_text,
                          last_complete_frame, mitten_pty, set_size, wait_for_file)
 
 
@@ -192,7 +192,7 @@ def test_text_inputs(executable):
             send(b"\t", highlighted_text(b"Submit answer"))
             os.write(fd, b"\r")
             wait_for_file(root / "answer.json")
-            get_output(fd, 4, b"Ready")
+            get_output(fd, 4, READY)
             assert json.loads((root / "answer.json").read_text()) == {
                 "action": "accept", "content": {"value": "漢" + FORM_VALUE[1:]},
             }
@@ -201,7 +201,7 @@ def test_text_inputs(executable):
             send(b"open another form\r", b"Edit existing value")
             os.write(fd, b"\x03")
             wait_for_file(root / "answer.json")
-            get_output(fd, 4, b"Ready")
+            get_output(fd, 4, READY)
             assert json.loads((root / "answer.json").read_text()) == {"action": "cancel"}
 
             send(b"\x1bxsnippet edit\r", b"Insert into prompt")
@@ -213,7 +213,7 @@ def test_text_inputs(executable):
             send(b"\x1b[B\r", b"Enter the directory")
             send(b"\r", b"Enter keep value")
             send(b"X" + os.fsencode(root) + b"\x01\x04\r", b"Insert into prompt")
-            send(b"\x1b[B\r", b"Ready")
+            send(b"\x1b[B\r", READY)
             wait_for_file(root / "load.json")
             assert json.loads((root / "load.json").read_text())["cwd"] == str(root)
 
@@ -304,7 +304,7 @@ def settings_agent(version):
 
 @contextmanager
 def running_mitten(executable, directory, version=1, agent_args=("--agent",), options=(), path=None,
-                   first_screen=b"Ready", preset=None):
+                   first_screen=READY, preset=None):
     agent_command = [preset] if preset else ["--", sys.executable, __file__, *agent_args]
     command = [executable, "--acp-version", str(version), *options, *agent_command]
     env = dict(XDG_STATE_HOME=str(Path(directory, "state")))
@@ -814,7 +814,7 @@ def test_workspace_roots(executable):
             assert not (workspace / "load-external.json").exists()
             os.write(fd, b"\x0e\r")
             assert read("load-external.json")["additionalDirectories"] == []
-            wait_for_frame(b"Ready")
+            wait_for_frame(READY)
 
         for picker, select in ((b"\x1bxsessions\r", b""), (b"\x18b", b"\x13external")):
             (workspace / "load-external.json").unlink()
@@ -824,7 +824,7 @@ def test_workspace_roots(executable):
                 show_external(picker)
                 os.write(fd, select + b"\r")
                 assert read("load-external.json")["additionalDirectories"] == []
-                output = wait_for_frame(b"Ready")
+                output = wait_for_frame(READY)
                 assert b"Review additional workspace roots" not in output, output
 
         (workspace / "reported-roots.json").write_text(json.dumps([str(first)]), encoding="utf-8")
@@ -904,12 +904,12 @@ def test_system_prompts(executable, version):
             send(b"\r\x0e\r", b"Send no system prompt")
             send(b"\x0e\x0e\r", b"New session")
             expect_prompt("roots-3.json", None)
-            send(b"\x1bxrestart-agent\r", b"Ready")
+            send(b"\x1bxrestart-agent\r", READY)
             expect_prompt("load-roots-3.json", None)
             send(b"return-to-roots-3", b"return-to-roots-3")
 
             send(b"\x18b", b"external")
-            frame = send(b"\x13external\r", b"Ready")
+            frame = send(b"\x13external\r", READY)
             assert b"Session options for reopening" not in frame, frame
             expect_prompt("load-external.json", automatic)
             send(b"\x1bxclose-session\r", b"return-to-roots-3")
@@ -923,14 +923,14 @@ def test_system_prompts(executable, version):
             assert not (root / "load-external.json").exists()
             send(b"\x10\x10\r", b"Enter a value")
             send(b"changes\r", b"topic (required)")
-            send(b"\x0e\x0e\r", b"Ready")
+            send(b"\x0e\x0e\r", READY)
             expect_prompt("load-external.json", f"Review changes in {root}.")
             send(b"\x1bxclose-session\r", b"return-to-roots-3")
             (root / "load-external.json").unlink()
 
             send(b"\x1bxswitch-session-with-options\r", b"external")
             send(b"\x13external\r", b"Session options for reopening")
-            send(b"\x0e\x0e\r", b"Ready")
+            send(b"\x0e\x0e\r", READY)
             expect_prompt("load-external.json", automatic)
 
             before_failures = open_requests()
@@ -952,7 +952,7 @@ def test_system_prompts(executable, version):
             send(b"\x1bxswitch-session-with-options\r", b"external")
             send(b"\x13external\r", b"Session options for reopening")
             send(b"\r\x0e\r", b"Send no system prompt")
-            send(b"\x0e\x0e\r", b"Ready")
+            send(b"\x0e\x0e\r", READY)
             expect_prompt("load-external.json", None)
 
 
@@ -973,7 +973,7 @@ def test_settings(executable, version):
                     send(b"\x03" + key, busy)
                 assert not Path(directory, "changes.json").exists()
                 send(b"\x07", b"Running")
-                send(b"\x03\x03", b"Ready")
+                send(b"\x03\x03", READY)
 
                 send(b"hold permission\r", b"Permission request")
                 send(b"\x1b[B\x07\r", b"Permission request")
@@ -982,7 +982,7 @@ def test_settings(executable, version):
                 assert b"C-c  cancel" in hint, hint
                 assert all(entry not in hint for entry in (b"session-settings", b"cycle-mode", b"select-model")), hint
                 send(b"\x1b", b"Permission request")
-                send(b"\x03\x03", b"Ready")
+                send(b"\x03\x03", READY)
 
             send(b"saved draft", b"saved draft")
             send(b"\x03m", b"Assist")

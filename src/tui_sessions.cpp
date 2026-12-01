@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <array>
 #include <format>
 #include <iterator>
 #include <ranges>
@@ -6,6 +7,7 @@
 
 #include "event_trace.hpp"
 #include "tui_app.hpp"
+#include "tui_glyphs.hpp"
 #include "tui_view.hpp"
 
 namespace mitten::tui {
@@ -15,6 +17,40 @@ constexpr std::string_view SNIPPET_FIELD_PREFIX = "snippet:";
 constexpr std::string_view DIRECTORY_FIELD_PREFIX = "directory:";
 
 }  // namespace
+
+bool Tui::BufferView::waiting() const {
+  return snapshot->permission() || snapshot->form() || snapshot->url_elicitation() ||
+         snapshot->state() == State::AuthenticationRequired;
+}
+
+bool Tui::BufferView::unseen_completion() const {
+  return snapshot->state() == State::Ready && snapshot->completed_turns() > seen_turns;
+}
+
+Tui::BackgroundNotice Tui::background_notice(int width) const {
+  int waiting = 0;
+  int completed = 0;
+  for (const auto& [handle, view] : views_) {
+    if (!handle || handle == active_handle_ || !view.snapshot) continue;
+    if (view.waiting()) {
+      ++waiting;
+    } else if (view.unseen_completion()) {
+      ++completed;
+    }
+  }
+  const auto waiting_text = std::format("{} waiting", waiting);
+  const auto completed_text = std::format("{} completed", completed);
+  const std::array candidates{
+      BackgroundNotice{std::format("{} {} {}", waiting_text, glyph::ECHO_SEPARATOR, completed_text), true},
+      BackgroundNotice{waiting_text, true},
+      BackgroundNotice{completed_text, false},
+  };
+  const std::array present{waiting && completed, waiting > 0, completed > 0};
+  for (std::size_t index = 0; index < candidates.size(); ++index) {
+    if (present[index] && ftxui::string_width(candidates[index].text) <= width) return candidates[index];
+  }
+  return {};
+}
 
 void Tui::select_buffer(SessionHandle handle) {
   if (active_handle_ == handle) return;
@@ -623,9 +659,8 @@ ftxui::Element Tui::render_buffers(int width) {
                       : title && !title->empty()       ? std::string_view(*title)
                       : snapshot.session_id().empty()  ? std::string_view("(opening session)")
                                                        : snapshot.session_id();
-    const bool question = snapshot.permission() || snapshot.form() || snapshot.url_elicitation() ||
-                          snapshot.state() == State::AuthenticationRequired;
-    const bool unseen = snapshot.state() == State::Ready && snapshot.completed_turns() > view.seen_turns;
+    const bool question = view.waiting();
+    const bool unseen = view.unseen_completion();
     const bool running = snapshot.state() == State::Running || snapshot.state() == State::Cancelling;
     const auto status = question ? std::string_view("Action required")
                         : unseen ? std::string_view("Ready · unseen")
