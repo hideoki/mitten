@@ -539,9 +539,10 @@ Use Tab or Shift-Tab to move between fields and actions. In a choice list,
 Up and Down or `C-p` and `C-n` move through the choices and continue to the
 previous or next field at either end. In other fields, Up and Down or `C-p`
 and `C-n` move between fields. Enter keeps focus in the current field and
-validates text or numeric input. Moving selects a single-choice value. Use
-Space to select the focused single choice, toggle the focused multiple
-choice, or toggle a boolean. Clear a text field by erasing its contents. Use
+validates text or numeric input. Moving selects a single-choice value. Space
+(or the ideographic space your input method sends) selects the focused single
+choice and moves to the next question. It toggles the focused multiple choice
+or a boolean without moving. Clear a text field by erasing its contents. Use
 Delete to clear a boolean or choice field.
 
 Press Enter on **Submit answer** or **Decline** to respond. Escape or

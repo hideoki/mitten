@@ -136,8 +136,12 @@ key C-p
 wait (*) macOS
 key C-n
 wait (*) Linux
-key tab enter
-wait Fixture form: accept (Café, Linux)
+key C-p
+wait (*) macOS
+send 　
+wait-highlight > Submit answer
+key enter
+wait Fixture form: accept (Café, macOS)
 screen
 stop
 """)

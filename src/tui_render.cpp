@@ -611,7 +611,7 @@ std::string Tui::view_hint(const ViewContext& context) {
   if (pane == Form) {
     if (context.editor->inline_fields) {
       echo_hint_keyed_ = true;
-      return key_hints({"Tab field", "↑/↓ choice", "Space toggle", "PgUp/PgDn scroll", "Esc cancel"});
+      return key_hints({"Tab field", "↑/↓ choice", "Space select", "PgUp/PgDn scroll", "Esc cancel"});
     }
     switch (context.editor->mode) {
       case FormEditor::Mode::Review:

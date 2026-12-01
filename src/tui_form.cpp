@@ -20,6 +20,9 @@ namespace {
 
 constexpr int FORM_BODY_INDENT = 4;
 
+// Japanese input methods commonly send the ideographic space (U+3000) for the space bar.
+bool is_space(const Event& event) { return event == Event::Character(' ') || event == Event::Character("\u3000"); }
+
 }  // namespace
 
 Tui::FormEditor::FormEditor(const ElicitationForm& form, bool inline_fields) : inline_fields(inline_fields) {
@@ -98,7 +101,7 @@ void Tui::handle_form_edit(const Event& event, FormEditor& editor, const FormFie
   if (field.type == FormField::Type::Select && event == Event::Return) {
     store_form_value(editor, field, choice.value);
   } else if (field.type == FormField::Type::MultiSelect) {
-    if (event == Event::Character(' ')) {
+    if (is_space(event)) {
       if (std::erase(editor.checked, choice.value) == 0) editor.checked.push_back(choice.value);
     } else if (event == Event::Return) {
       store_form_value(editor, field, editor.checked);
@@ -285,15 +288,20 @@ void Tui::handle_inline_form(const Event& event, FormEditor& editor, int scroll)
     editor.values.erase(field.name);
     editor.error.clear();
     editor.reveal_field = true;
-  } else if (field.type == FormField::Type::Boolean && event == Event::Character(' ')) {
+  } else if (field.type == FormField::Type::Boolean && is_space(event)) {
     const auto value = editor.values.find(field.name);
     editor.values.insert_or_assign(field.name, value == editor.values.end() || !std::get<bool>(value->second));
     editor.error.clear();
     editor.reveal_field = true;
-  } else if (!field.choices.empty() && event == Event::Character(' ')) {
+  } else if (!field.choices.empty() && is_space(event)) {
     const auto& value = field.choices[editor.choice].value;
     if (field.type == FormField::Type::Select) {
       editor.values.insert_or_assign(field.name, value);
+      // A single choice is settled, so continue with the next question.
+      editor.error.clear();
+      editor.selected = (editor.selected + 1) % (count + 2);
+      editor.focus(form);
+      return;
     } else {
       auto [selected, _] = editor.values.try_emplace(field.name, std::vector<std::string>{});
       auto& checked = std::get<std::vector<std::string>>(selected->second);
