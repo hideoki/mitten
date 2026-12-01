@@ -48,8 +48,8 @@ described in each record.
 - The [header dependency benchmark](benchmarks/header-dependencies.md)
   records clean and incremental build times and affected compile units.
 
-The [test strategy](technical/test-strategy.md) records CI measurements and
-the consolidation proposals from [#44](https://github.com/hideoki/mitten/issues/44).
+- The [CI performance record](benchmarks/ci-performance.md) records runner
+  timings and a local parallelism check for the serial CI configuration.
 
 ## Archive
 
@@ -57,6 +57,7 @@ Archived material is historical and non-authoritative.
 
 - [Multi-session review history](archive/multi-session-implementation-issues.md)
 - [Component boundary review](archive/component-boundary-review.md)
+- [Test consolidation and CI proposals](archive/test-ci-proposals.md)
 
 Use [GitHub Issues](https://github.com/hideoki/mitten/issues) for outstanding
 work, [AGENTS.md](../AGENTS.md) for development rules, and
