@@ -29,9 +29,10 @@ The third uses a named [agent preset](configuration.md#agent-presets).
 
 Press Enter to send a prompt and `C-j` or `C-o` to insert a newline. `C-x C-c`
 or `M-x quit` exits Mitten and stops its agent processes. If any open session
-has a running turn or is still cancelling a turn, Mitten asks for
-confirmation even if you are viewing a different session. Press `y` to quit
-or `n` or Escape to return to the current view.
+has a running turn, is still cancelling a turn, or is waiting for a
+permission or question answer, Mitten asks for confirmation even if you are
+viewing a different session. The confirmation lists those sessions and their
+status. Press `y` to quit or `n` or Escape to return to the current view.
 
 In shortcuts, `C-` means Control and `M-` means Meta, typically Alt or Option
 configured to send Escape.

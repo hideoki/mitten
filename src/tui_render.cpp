@@ -295,11 +295,8 @@ Element Tui::render_prefix_hints(int width, int height, const ViewContext& conte
 Element Tui::render_pane(int width, bool working, const ViewContext& context) {
   using enum ViewSurface;
   switch (context.layers.pane()) {
-    case QuitConfirmation: {
-      std::vector<Row> rows;
-      wrap(rows, "Quit Mitten and interrupt unfinished session work?", width, StyleRole::Warning, {}, true);
-      return render_rows(rows, 0, pane_height_);
-    }
+    case QuitConfirmation:
+      return render_quit_confirmation(width);
     case Debug:
     case Help:
       return render_help(width);

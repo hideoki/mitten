@@ -214,6 +214,8 @@ private:
     std::uint64_t visited = 0;
     std::uint64_t seen_turns = 0;
     bool waiting() const;
+    // A running turn or pending agent request that quitting would interrupt.
+    bool unfinished_work() const;
     bool unseen_completion() const;
     Transcript transcript;
     std::optional<WelcomeView> welcome;
@@ -339,6 +341,7 @@ private:
   void show_buffers(bool edit_options = false);
   bool handle_buffers(const ftxui::Event& event);
   ftxui::Element render_buffers(int width);
+  ftxui::Element render_quit_confirmation(int width) const;
   std::vector<BufferChoice> buffer_choices() const;
   struct BackgroundNotice {
     std::string text;

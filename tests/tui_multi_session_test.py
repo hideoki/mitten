@@ -20,7 +20,7 @@ FIRST = "first"
 SECOND = "second folder"
 SAVED = "saved folder"
 TEST_PATH = str(Path(__file__).resolve())
-QUIT_WARNING = b"Quit Mitten and interrupt unfinished session work?"
+QUIT_WARNING = b"Quit Mitten and interrupt unfinished work in"
 
 
 def record(root, entry):
@@ -1751,6 +1751,7 @@ def quit_confirmation(executable):
             tty.send(b"\x18\x03")
             frame = last_complete_frame(tty.wait(QUIT_WARNING))
             assert b"y quit" in frame and b"Unsent draft in A" in frame, frame
+            assert QUIT_WARNING + b" 1 session?" in frame and re.search(rb"  Second workspace +Running", re.sub(ANSI_CSI, b"", frame)), frame
             tty.send(b"\r\x18\x03n")
             frame = last_complete_frame(tty.wait("Unsent draft in A"))
             assert QUIT_WARNING not in frame, frame
@@ -1776,6 +1777,30 @@ def quit_confirmation(executable):
             tty.check_exit()
             eventually(lambda: exited(first["pid"]))
             eventually(lambda: exited(cancellation["pid"]))
+        finally:
+            tty.cleanup()
+
+
+def quit_waiting_confirmation(executable):
+    with TemporaryDirectory(prefix="mitten-quit-waiting-") as temporary:
+        root = Path(temporary).resolve()
+        setup(root)
+        tty = Terminal(executable, root, version=2)
+        try:
+            tty.wait(READY)
+            question = {"id": "idle-question", "method": "elicitation/create", "params": {
+                "mode": "form", "sessionId": "A", "message": "Pick an idle option",
+                "requestedSchema": {"type": "object", "properties": {"choice": {"type": "boolean", "title": "Choice"}}}}}
+            (root / "permissions-staging.json").write_text(json.dumps([question]))
+            (root / "permissions-staging.json").rename(root / "send-permissions.json")
+            tty.wait("Pick an idle option")
+            tty.send(b"\x18\x03")
+            frame = re.sub(ANSI_CSI, b"", last_complete_frame(tty.wait(QUIT_WARNING)))
+            assert QUIT_WARNING + b" 1 session?" in frame and b"Action required" in frame, frame
+            tty.send(b"\x07")
+            frame = last_complete_frame(tty.wait("Pick an idle option"))
+            assert QUIT_WARNING not in frame, frame
+            tty.close(confirm_running=True)
         finally:
             tty.cleanup()
 
@@ -1931,6 +1956,8 @@ if __name__ == "__main__":
         pending_close(sys.argv[1])
     elif len(sys.argv) > 2 and sys.argv[2] == "quit-confirmation":
         quit_confirmation(sys.argv[1])
+    elif len(sys.argv) > 2 and sys.argv[2] == "quit-waiting-confirmation":
+        quit_waiting_confirmation(sys.argv[1])
     elif len(sys.argv) > 2 and sys.argv[2] == "attachment-queue":
         attachment_queue(sys.argv[1])
     else:

@@ -91,9 +91,11 @@ the prompt input. Short terminals can omit parts of the prompt area.
   `C-x` prefix groups buffer, session lifecycle, and view shortcuts.
   `C-c` groups agent settings and turn cancellation. `C-g` or Escape clears
   a pending prefix.
-  The quit command checks all open buffer snapshots for `Running` or
-  `Cancelling`. When it opens a confirmation, that view takes input
-  precedence while the TUI continues to apply publications.
+  The quit command checks all open buffer snapshots for `Running`,
+  `Cancelling`, or a pending permission request or elicitation. When it
+  opens a confirmation, that view takes input precedence while the TUI
+  continues to apply publications. The confirmation lists the affected
+  sessions from the current snapshots on each render.
   Activity and timer ticks redraw only the changed rows or cells outside
   the overlay, with the input cursor preserved.
   [View context rules](../../src/tui_view_context.hpp), [Dispatch](../../src/tui_input.cpp),
