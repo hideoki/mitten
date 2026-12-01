@@ -174,7 +174,7 @@ def test_text_inputs(executable):
                 return get_output(fd, 4, marker)
 
             send(b"\x1bxXstatus\x01\x04\r", b"Session  keybindings-form")
-            inline_hint = b"Tab/"
+            inline_hint = b"Tab field"
             assert caret_column(send(b"open form\r", b"Edit existing value"), 108) > 4
             assert caret_column(send(b"\x01", inline_hint), 108) == 2
             assert caret_column(send(b"\x06", inline_hint), 108) == 4

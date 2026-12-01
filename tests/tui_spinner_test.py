@@ -232,7 +232,7 @@ def check_session_timing(fd, terminal, directory, prompt_style, cancelled_status
 
     switch(b"\x1b[B")
     rows = check_prompt_frame(terminal, other_header, prompt_style, notice=True)
-    assert rows[-2][:7] == "Fixture" and rows[-1].strip() == "1 waiting", rows[-4:]
+    assert rows[-2][:7] == "Fixture" and rows[-1].strip() == "! 1 waiting", rows[-4:]
     assert b"\x1b7" not in get_output(fd, 1.2), "Idle buffer received activity updates"
     switch(b"\x1b[A")
     rows = plain_rows(check_frame(terminal, b"Wait for approval", cursor=False))
