@@ -24,7 +24,7 @@ case runs only on macOS.
 Before accepting a full run, confirm that CMake found Python 3 and Git and
 that CTest lists the expected PTY cases. CTest registers the optional
 `Mitten.TuiCheck` case only when the configured Python interpreter can
-import `pyte`. See the [TUI screen tool guide](tui-check.md) for setup and the
+import `pyte`. The CI jobs do not install `pyte`, so they skip that case. See the [TUI screen tool guide](tui-check.md) for setup and the
 focused CTest command.
 
 ## Test responsibilities
