@@ -16,6 +16,12 @@ using namespace ftxui;
 
 using acp_v1::form_value_label;
 
+namespace {
+
+constexpr int FORM_BODY_INDENT = 4;
+
+}  // namespace
+
 Tui::FormEditor::FormEditor(const ElicitationForm& form, bool inline_fields) : inline_fields(inline_fields) {
   input = Input(&text, "Enter a value", text_input_options(cursor));
   for (const auto& field : form.fields) {
@@ -218,8 +224,8 @@ void Tui::handle_inline_form(const Event& event, FormEditor& editor, int scroll)
   }
   const auto* focused = editor.selected < count ? &form.fields[editor.selected] : nullptr;
   if (focused && editor.mode != FormEditor::Mode::Text && !focused->choices.empty() &&
-      (event == Event::ArrowUp || event == Event::ArrowDown)) {
-    const int next = editor.choice + (event == Event::ArrowDown ? 1 : -1);
+      (event == Event::ArrowUp || event == Event::ArrowDown || event == Event::CtrlP || event == Event::CtrlN)) {
+    const int next = editor.choice + (event == Event::ArrowDown || event == Event::CtrlN ? 1 : -1);
     if (next >= 0 && next < std::ssize(focused->choices)) {
       editor.choice = next;
       if (focused->type == FormField::Type::Select) {
@@ -421,54 +427,64 @@ Element Tui::render_inline_form(int width, FormEditor& editor, int& height, bool
     wrap(rows, heading.text, width, heading.role);
   }
   wrap(rows, form.message, width);
+  // Every field is always fully laid out, so moving the focus never changes the number of rows.
+  const std::string body_indent(FORM_BODY_INDENT, ' ');
+  const auto count = static_cast<int>(form.fields.size());
   int focus = 0;
   int first = 0;
   std::vector<RowSuffix> suffixes;
-  for (int index = 0; index < std::ssize(form.fields); ++index) {
+  for (int index = 0; index < count; ++index) {
     const auto& field = form.fields[index];
     const auto value = editor.values.find(field.name);
-    const bool sensitive = acp_v1::sensitive_form_field(field);
-    const auto label = field.title + (field.required ? " (required)" : "");
     const bool selected = index == editor.selected;
-    if (selected) first = focus = static_cast<int>(rows.size());
-    if (selected && (editor.mode == FormEditor::Mode::Text || !field.choices.empty())) {
-      wrap(rows, label, width, StyleRole::Heading);
-      if (!field.description.empty()) wrap(rows, field.description, width, StyleRole::Secondary);
-      if (field.format) wrap(rows, "Format  " + *field.format, width, StyleRole::Secondary);
-      if (editor.mode == FormEditor::Mode::Text) {
-        focus = static_cast<int>(rows.size());
-        auto prefix = std::format("{} ", glyph::FORM_INPUT_MARKER);
-        if (width < string_width(prefix) + 2) prefix.clear();
-        rows.push_back({std::move(prefix), StyleRole::Action});
-        suffixes.push_back({focus, editor.input->Render() | flex});
-      } else {
-        const auto* multi =
-            value == editor.values.end() ? nullptr : std::get_if<std::vector<std::string>>(&value->second);
-        const auto* single = value == editor.values.end() ? nullptr : std::get_if<std::string>(&value->second);
-        for (int choice = 0; choice < std::ssize(field.choices); ++choice) {
-          if (choice == editor.choice) focus = static_cast<int>(rows.size());
-          const auto& item = field.choices[choice];
-          const bool checked =
-              (single && *single == item.value) || (multi && std::ranges::contains(*multi, item.value));
-          const auto marker = field.type == FormField::Type::Select
-                                  ? (checked ? glyph::RADIO_SELECTED : glyph::RADIO_UNSELECTED)
-                                  : (checked ? glyph::CHECKBOX_CHECKED : glyph::CHECKBOX_UNCHECKED);
-          wrap(rows, std::format("{} {}", marker, item.title), width);
-        }
+    const bool text_input = selected && editor.mode == FormEditor::Mode::Text;
+    const auto marker = selected ? glyph::FORM_FOCUS_MARKER : " ";
+    const auto label_row = rows.size();
+    if (selected) first = focus = static_cast<int>(label_row);
+    wrap(rows, field.title + (field.required ? " (required)" : ""), width, selected ? StyleRole::Heading : StyleRole::Plain,
+         std::format("{} ", marker), selected);
+    const auto counter = std::format("{}/{}", index + 1, count);
+    if (rows[label_row].text.size() + 2 + counter.size() <= static_cast<std::size_t>(width)) {
+      rows[label_row].spans.push_back({rows[label_row].text.size() + 2, counter.size(), StyleRole::Secondary});
+      rows[label_row].text += "  " + counter;
+    }
+    if (!field.description.empty()) wrap(rows, field.description, width, StyleRole::Secondary, body_indent);
+    if (field.format) wrap(rows, "Format  " + *field.format, width, StyleRole::Secondary, body_indent);
+    if (!field.choices.empty()) {
+      const auto* multi = value == editor.values.end() ? nullptr : std::get_if<std::vector<std::string>>(&value->second);
+      const auto* single = value == editor.values.end() ? nullptr : std::get_if<std::string>(&value->second);
+      for (int choice = 0; choice < std::ssize(field.choices); ++choice) {
+        if (selected && choice == editor.choice) focus = static_cast<int>(rows.size());
+        const auto& item = field.choices[choice];
+        const bool checked = (single && *single == item.value) || (multi && std::ranges::contains(*multi, item.value));
+        const auto box = field.type == FormField::Type::Select
+                             ? (checked ? glyph::RADIO_SELECTED : glyph::RADIO_UNSELECTED)
+                             : (checked ? glyph::CHECKBOX_CHECKED : glyph::CHECKBOX_UNCHECKED);
+        wrap(rows, std::format("{} {}", box, item.title), width, StyleRole::Plain, body_indent);
       }
+      continue;
+    }
+    if (selected) focus = static_cast<int>(rows.size());
+    if (text_input) {
+      auto prefix = std::format("{}{} ", body_indent, glyph::FORM_INPUT_MARKER);
+      if (width < string_width(prefix) + 2) prefix.clear();
+      rows.push_back({std::move(prefix), StyleRole::Action});
+      suffixes.push_back({focus, editor.input->Render() | flex});
+    } else if (value == editor.values.end()) {
+      wrap(rows, std::string(glyph::UNANSWERED_FIELD), width, StyleRole::Secondary, body_indent);
     } else {
-      const auto answer = value == editor.values.end() ? std::string(glyph::UNANSWERED_FIELD)
-                          : sensitive                  ? "[hidden]"
-                                                       : form_value_label(field, value->second);
-      wrap(rows, label + "  " + answer, width);
-      if (selected && !field.description.empty()) wrap(rows, field.description, width, StyleRole::Secondary);
+      const auto answer = acp_v1::sensitive_form_field(field) ? std::string("[hidden]")
+                                                              : form_value_label(field, value->second);
+      wrap(rows, answer, width, StyleRole::Plain, body_indent);
     }
   }
-  if (editor.selected >= std::ssize(form.fields)) {
-    first = focus = static_cast<int>(rows.size()) + (editor.selected > std::ssize(form.fields));
+  if (editor.selected >= count) {
+    first = focus = static_cast<int>(rows.size()) + (editor.selected > count);
   }
-  rows.push_back({"Submit answer", StyleRole::Action});
-  rows.push_back({"Decline", StyleRole::Warning});
+  rows.push_back({std::format("{} Submit answer", editor.selected == count ? glyph::FORM_FOCUS_MARKER : " "),
+                  StyleRole::Action});
+  rows.push_back({std::format("{} Decline", editor.selected == count + 1 ? glyph::FORM_FOCUS_MARKER : " "),
+                  StyleRole::Warning});
   const bool error = !editor.error.empty() && height > 1;
   height = std::min(height, static_cast<int>(rows.size()) + error);
   const int visible = height - error;

@@ -1364,8 +1364,9 @@ def contextual_form(executable):
             assert 0 <= frame.find(b"Run progress 29") < frame.find(b"Review run settings"), frame
             assert b"Run progress 00" not in frame, frame
             assert b"draft-tail" not in frame, frame
-            tty.send(b"\x1bv\x1bv")
-            frame = last_complete_frame(tty.wait("Run progress 00"))
+            # The fully laid out form leaves the transcript few rows, so scroll to the top of the conversation.
+            tty.send(b"\x1bv" * 10)
+            frame = last_complete_frame(tty.wait("Start form turn"))
             assert b"Review run settings" in frame and b"Run progress 29" not in frame, frame
             tty.send(b"\x1b>")
             tty.wait("Run progress 29")
@@ -1385,7 +1386,7 @@ def contextual_form(executable):
             tty.send(b"\x1b[A\x1b[A\x1b[D")
             tty.wait("(*) Linux")
             tty.send(b"\t\t\t")
-            tty.wait(highlighted_text(b"Submit answer"))
+            tty.wait(highlighted_text(b"> Submit answer"))
             tty.send(b"\r")
             answer = watch(root, None, lambda e: e.get("id") == "question-a")
             assert answer["result"] == {"action": "accept", "content": {
@@ -1884,7 +1885,7 @@ def matrix(executable, version, mode):
                 tty.switch(b"\x1b[A")
                 tty.wait("Matrix answer")
                 tty.send(b"\t")
-                tty.wait(highlighted_text(b"Submit answer"))
+                tty.wait(highlighted_text(b"> Submit answer"))
             tty.send(b"\x1b[13u")
             answer = eventually(lambda: next((e for e in records(root) if e.get("id") == "question-a"), None))
             assert answer["pid"] == first["pid"], answer

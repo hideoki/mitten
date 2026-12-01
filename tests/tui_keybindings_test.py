@@ -175,23 +175,24 @@ def test_text_inputs(executable):
 
             send(b"\x1bxXstatus\x01\x04\r", b"keybindings-form")
             send(b"\x07", b"Type a prompt")
-            inline_hint = b"Tab field"
+            inline_hint = b"Tab"
             assert caret_column(send(b"open form\r", b"Edit existing value"), 108) > 4
-            # The interaction frame adds a border and padding column before the input marker.
-            assert caret_column(send(b"\x01", inline_hint), 108) == 4
-            assert caret_column(send(b"\x06", inline_hint), 108) == 6
+            # The frame border and padding, then the field indent and input marker, precede the text.
+            assert caret_column(send(b"\x01", inline_hint), 108) == 8
+            assert caret_column(send(b"\x06", inline_hint), 108) == 10
             send(b"\x08" + "漢".encode() + b"\x0b\x19\x05", inline_hint)
 
             set_size(fd, 15, 36)
             resized = get_output(fd, 4, inline_hint)
             assert caret_column(resized, 36) > 4
             assert b"zzzzzzzz" in resized
-            assert caret_column(send(b"\x01", inline_hint), 36) == 4
+            assert caret_column(send(b"\x01", inline_hint), 36) == 8
             set_size(fd, 2, 36)
-            assert caret_column(get_output(fd, 4, "漢 tail".encode()), 36) == 2
+            # Terminals this short omit the frame but keep the field indent.
+            assert caret_column(get_output(fd, 4, "漢 tail".encode()), 36) == 6
             set_size(fd, 25, 108)
             get_output(fd, 4, inline_hint)
-            send(b"\t", highlighted_text(b"Submit answer"))
+            send(b"\t", highlighted_text(b"> Submit answer"))
             os.write(fd, b"\r")
             wait_for_file(root / "answer.json")
             get_output(fd, 4, READY)

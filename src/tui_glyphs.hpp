@@ -7,6 +7,7 @@ namespace mitten::tui::glyph {
 
 inline constexpr std::string_view PROMPT_MARKER = "›";
 inline constexpr std::string_view FORM_INPUT_MARKER = "›";
+inline constexpr std::string_view FORM_FOCUS_MARKER = ">";
 inline constexpr std::string_view USER_MESSAGE_MARKER = ">";
 inline constexpr std::string_view AGENT_REPLY_MARKER = "*";
 inline constexpr std::string_view SYSTEM_MESSAGE_MARKER = "!";

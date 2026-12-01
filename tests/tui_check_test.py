@@ -132,6 +132,10 @@ send Café
 wait Café
 key tab down
 wait (*) Linux
+key C-p
+wait (*) macOS
+key C-n
+wait (*) Linux
 key tab enter
 wait Fixture form: accept (Café, Linux)
 screen
