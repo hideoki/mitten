@@ -27,7 +27,7 @@ Use the [documentation index](docs/README.md) to find the references for the tas
 
 - Use C++23 and follow existing interfaces and conventions.
 - Use `PascalCase` for classes, `snake_case` for functions and variables, and `SCREAMING_SNAKE_CASE` for constants.
-- Use 2-space indentation and follow `.clang-format` when present (Google style, 120-column limit by default).
+- Use 2-space indentation and follow `.clang-format`.
 - Prefer `const`, `constexpr`, immutability and generics where they improve clarity.
 - Make ownership and error handling explicit. Reuse existing utilities and remove obsolete code.
 - Write all documentation, source comments and agent instructions in English. Comment non-obvious constraints and design decisions rather than obvious behavior.
@@ -50,5 +50,8 @@ Its two jobs build with CMake on Debian 13 and macOS 26 and run label-selected C
 - Check the current branch and `git status` before making changes. Preserve unrelated work and its staged state.
 - Commit coherent increments using English Conventional Commits: `<type>(<scope>): <Description>`. Start the description with a capitalized verb.
 - Record AI contributions with `Co-authored-by`, `AI-Model` and `AI-Agent` commit trailers. Do not add generated-by signatures to the message body.
+- Use the actual model name in the `Co-authored-by` trailer when it is known. Do not omit the trailer when the model name is unknown. Do not invent model names.
+  - Codex: `Codex <noreply@openai.com>`
+  - Claude: `Claude <noreply@anthropic.com>`
 - Do not push, merge or create release tags unless explicitly requested.
 - Keep build artifacts and temporary files out of commits.
