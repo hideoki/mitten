@@ -8,16 +8,22 @@ separate records, listed under [Not implemented](#not-implemented).
 
 The [Tests workflow](../../.github/workflows/tests.yml) runs on pushes to
 `main`, pull requests, and manual dispatches. Each of its two jobs
-configures with CMake and Ninja, builds with `--parallel 2`, and runs the
-registered tests serially with `ctest --output-on-failure --no-tests=error`.
+configures with CMake and Ninja and builds with `--parallel 2`. It runs
+the registered tests serially with `ctest --output-on-failure --no-tests=error`,
+selecting them by [label](#ctest-labels) as follows.
+
+| Trigger | Debian 13 | macOS 26 |
+| --- | --- | --- |
+| Pull request | Build, then `core` and `smoke` tests. | Build only. |
+| Push to `main` | Build, then the full suite. | Build, then `core` and `platform-sensitive` tests. |
+| Manual dispatch | Build, then the full suite. | Build, then the full suite. |
 
 | Job | Runner | Notes |
 | --- | --- | --- |
 | Debian 13 | `ubuntu-24.04` with a `debian:13-slim` container | Installs CMake, g++, Git, Ninja, and Python 3. |
 | macOS 26 | `macos-26` | Builds with `/usr/bin/clang++`. |
 
-Both jobs time out after 15 minutes. The workflow does not select tests by
-label. See [CTest labels](#ctest-labels) for local selection. Python 3 enables the PTY registrations and Git
+Both jobs time out after 15 minutes. Python 3 enables the PTY registrations and Git
 enables `Mitten.WorkspaceFileSearch`. The macOS-specific protocol log ACL
 case runs only on macOS.
 
@@ -29,6 +35,24 @@ CMake warns and registers no PTY tests. CTest registers the optional
 `Mitten.TuiCheck` case only when the configured Python interpreter can
 import `pyte`. The CI jobs do not install `pyte`, so they skip that case. See the [TUI screen tool guide](tui-check.md) for setup and the
 focused CTest command.
+
+### Merge rules and trade-offs
+
+A pull request gets no automatic macOS test run, and Debian skips the PTY
+tests outside `smoke`. Before merging a pull request, run the workflow
+manually on the candidate branch and confirm that the run's commit SHA equals
+the pull request head when it changes any of these areas:
+
+- terminal I/O, key decoding, process or filesystem handling;
+- build or toolchain configuration, test discovery, PTY fixtures, or the
+  workflow's test selection;
+- macOS-specific code;
+- behavior whose regression test sits outside the default selection.
+
+If the workflow cannot run on the revision, reproduce the full suite for it on
+both supported platforms. The remaining pull requests rely on the Debian
+`core` and `smoke` result. A regression outside that selection surfaces after
+the merge, on the `main` push run.
 
 ## CTest labels
 

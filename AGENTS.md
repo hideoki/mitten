@@ -43,7 +43,7 @@ Use the [documentation index](docs/README.md) to find the references for the tas
 
 GitHub Actions runs the [Tests workflow](.github/workflows/tests.yml) on pushes to `main`,
 pull requests, and manual dispatches.
-Its two jobs build with CMake and run CTest on Debian 13 and macOS 26.
+Its two jobs build with CMake on Debian 13 and macOS 26 and run label-selected CTest subsets. See the [test strategy](docs/technical/test-strategy.md#current-ci) for the selections and the manual-check rule.
 
 ## Git
 

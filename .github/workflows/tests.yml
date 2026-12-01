@@ -32,7 +32,10 @@ jobs:
         run: cmake --build build --parallel 2
 
       - name: Test
-        run: ctest --test-dir build --output-on-failure --no-tests=error
+        env:
+          # Pull requests run the core and smoke selections. Pushes to main and manual runs run everything.
+          LABELS: ${{ github.event_name == 'pull_request' && 'core|smoke' || '' }}
+        run: ctest --test-dir build --output-on-failure --no-tests=error ${LABELS:+-L "$LABELS"}
 
   macos:
     name: macOS 26
@@ -49,5 +52,11 @@ jobs:
       - name: Build
         run: cmake --build build --parallel 2
 
+      # Pull requests only build here. Run the workflow manually on the candidate revision when the policy in
+      # docs/technical/test-strategy.md requires a macOS check before merging.
       - name: Test
-        run: ctest --test-dir build --output-on-failure --no-tests=error
+        if: github.event_name != 'pull_request'
+        env:
+          # Pushes to main run the core and platform-sensitive selections. Manual runs run everything.
+          LABELS: ${{ github.event_name == 'push' && 'core|platform-sensitive' || '' }}
+        run: ctest --test-dir build --output-on-failure --no-tests=error ${LABELS:+-L "$LABELS"}
