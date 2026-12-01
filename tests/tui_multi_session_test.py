@@ -357,7 +357,8 @@ def edit(file):
 
 
 class Terminal:
-    def __init__(self, executable, root, *, preset=False, resume=False, version=1, mode="shared", log=False, home=None):
+    def __init__(self, executable, root, *, preset=False, resume=False, version=1, mode="shared", log=False, home=None,
+                 size=(27, 108)):
         self.root = root
         config = root / "mitten"
         config.mkdir(exist_ok=True)
@@ -370,7 +371,7 @@ class Terminal:
         if log:
             argv += ["--protocol-log", str(root / "protocol.log")]
         argv += ["fixture"] if preset else ["--", sys.executable, TEST_PATH, "--agent"]
-        self.pid, self.fd = spawn_mitten(argv, cwd=root / FIRST, size=(27, 108), config_home=root, **env)
+        self.pid, self.fd = spawn_mitten(argv, cwd=root / FIRST, size=size, config_home=root, **env)
         self.changed = threading.Condition()
         self.output = bytearray()
         self.eof = False
@@ -1064,6 +1065,29 @@ def background_notices(executable, version):
             frame = last_complete_frame(tty.wait("Approve job A"))
             assert b"1 waiting" not in frame, frame
             tty.close(confirm_running=True)
+        finally:
+            tty.cleanup()
+
+
+def echo_line_priority(executable, columns, shows_notice):
+    with TemporaryDirectory(prefix="mitten-echo-priority-") as temporary:
+        root = Path(temporary).resolve()
+        setup(root)
+        tty = Terminal(executable, root, size=(27, columns))
+        try:
+            tty.wait(READY)
+            tty.cmd("new-session ../second folder")
+            tty.wait("/second folder")
+            tty.send(b"Hold B\r")
+            tty.wait("Job B started")
+            tty.switch(b"\x1b[A")
+            tty.wait("/first")
+            (root / "complete-b").touch()
+            watch(root, "mock/finished", lambda e: e["session"] == "B")
+            tty.cmd("start-event-trace")
+            row = echo_row(last_complete_frame(tty.wait("Event tracing enabled")))
+            assert (b"1 completed" in row) == shows_notice, row
+            tty.close()
         finally:
             tty.cleanup()
 
@@ -1876,6 +1900,8 @@ if __name__ == "__main__":
         v2_permissions(sys.argv[1])
     elif len(sys.argv) > 2 and sys.argv[2] == "background-notices":
         background_notices(sys.argv[1], int(sys.argv[3]))
+    elif len(sys.argv) > 2 and sys.argv[2] == "echo-line-priority":
+        echo_line_priority(sys.argv[1], int(sys.argv[3]), sys.argv[4] == "notice")
     elif len(sys.argv) > 2 and sys.argv[2] == "permission-review":
         permission_review(sys.argv[1], int(sys.argv[3]))
     elif len(sys.argv) > 2 and sys.argv[2] == "contextual-form":

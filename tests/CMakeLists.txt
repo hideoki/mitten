@@ -189,6 +189,15 @@ if(Python3_Interpreter_FOUND)
             "$<TARGET_FILE:mitten>" pending-close)
     set_tests_properties(Mitten.MultiSession.PendingClose PROPERTIES TIMEOUT 30)
 
+    foreach(echo_case IN ITEMS "28;hidden" "60;notice")
+        list(GET echo_case 0 echo_columns)
+        list(GET echo_case 1 echo_notice)
+        add_test(NAME Mitten.MultiSession.EchoLinePriority.${echo_columns}
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_multi_session_test.py"
+                "$<TARGET_FILE:mitten>" echo-line-priority "${echo_columns}" "${echo_notice}")
+        set_tests_properties(Mitten.MultiSession.EchoLinePriority.${echo_columns} PROPERTIES TIMEOUT 30)
+    endforeach()
+
     add_test(NAME Mitten.MultiSession.QuitConfirmation
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_multi_session_test.py"
             "$<TARGET_FILE:mitten>" quit-confirmation)

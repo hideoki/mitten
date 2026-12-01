@@ -181,9 +181,9 @@ counts inactive buffers that are waiting (pending permission, question, or
 sign-in) and buffers with an unseen turn completion. The notice reuses the
 switcher's per-buffer state: a view records the completed-turn count it has
 shown, and visiting the buffer updates it. A waiting buffer is not also
-counted as completed. The notice yields to the status, then claims space
-before the hint. When both counts do not fit, the waiting count is kept in
-preference to the completed count. The waiting count uses the warning style.
+counted as completed. The active buffer's status and hint keep their
+space, and the notice uses only the width that remains. When both counts do
+not fit, the waiting count is kept in preference to the completed count. The waiting count uses the warning style.
 [Notice](../../src/tui_sessions.cpp),
 [Echo line](../../src/tui_prompt.cpp).
 

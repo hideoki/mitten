@@ -287,17 +287,14 @@ Element Tui::render_echo_line(int width, std::string_view elapsed) const {
   const auto separator = std::format(" {} ", glyph::ECHO_SEPARATOR);
   const int separator_width = string_width(separator);
   constexpr int NOTICE_GAP = 2;
-  // The status is kept whole before the notice claims space, and the notice before the hint.
-  const int status_width = string_width(echo_status_);
-  const auto notice = background_notice(row_width - status_width - NOTICE_GAP);
-  const int notice_width = notice.text.empty() ? 0 : string_width(notice.text) + NOTICE_GAP;
-  const int available = row_width - notice_width;
   const bool show_status = echo_hint_.empty() || echo_status_priority_ ||
-                           string_width(echo_status_) + separator_width + string_width(echo_hint_) <= available;
-  auto status = show_status ? fit_head(echo_status_, available) : std::string{};
-  const int hint_width = available - string_width(status) - (status.empty() ? 0 : separator_width);
+                           string_width(echo_status_) + separator_width + string_width(echo_hint_) <= row_width;
+  auto status = show_status ? fit_head(echo_status_, row_width) : std::string{};
+  const int hint_width = row_width - string_width(status) - (status.empty() ? 0 : separator_width);
   auto hint = fit_head(echo_hint_, hint_width);
   if (!hint.empty() && !status.empty()) hint.insert(0, separator);
+  // The active buffer's status and hint keep their space. The notice only uses what remains.
+  const auto notice = background_notice(row_width - string_width(status) - string_width(hint) - NOTICE_GAP);
   return hbox({text(std::move(status)) | style(StyleRole::EchoStatus),
                render_hint_text(hint, echo_hint_keyed_, separator), filler(),
                text(notice.text.empty() ? std::string{} : std::string(NOTICE_GAP, ' ') + notice.text) |

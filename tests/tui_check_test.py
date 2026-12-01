@@ -47,6 +47,22 @@ class DecoderTest(unittest.TestCase):
         self.assertEqual(screen.text().strip(), "shell")
 
 
+class ReadyTest(unittest.TestCase):
+    def test_ready_needs_settings_line_and_blank_echo_line(self):
+        screen = Screen(3, 16)
+        stream = TerminalStream(screen)
+        self.assertFalse(screen.ready())
+        stream.feed(b"\x1b[2;1Hfixture\x1b[3;1HRunning")
+        self.assertFalse(screen.ready())
+        stream.feed(b"\x1b[3;1H\x1b[K    1s")
+        self.assertTrue(screen.ready())
+
+    def test_ready_tolerates_single_row_screen(self):
+        screen = Screen(1, 16)
+        TerminalStream(screen).feed(b"mitten")
+        self.assertFalse(screen.ready())
+
+
 class InteractionTest(unittest.TestCase):
     def command(self, scenario, version=2):
         return [sys.executable, str(TOOLS / "tui_check.py"), MITTEN, "--scenario", scenario,

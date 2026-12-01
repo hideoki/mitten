@@ -55,7 +55,7 @@ class Screen(pyte.Screen):
     def ready(self):
         # An idle session leaves the status at the start of the Echo line blank. The settings line above it
         # distinguishes that from a screen that has not been drawn yet.
-        return self.display[-2].strip() != "" and self.display[-1][:1] == " "
+        return self.lines > 1 and self.display[-2].strip() != "" and self.display[-1][:1] == " "
 
     def highlighted(self, marker):
         for row in range(self.lines):
