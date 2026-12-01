@@ -53,9 +53,7 @@ class Screen(pyte.Screen):
         return "\n".join(line.rstrip(" ") for line in self.display)
 
     def ready(self):
-        # An idle session leaves the status at the start of the Echo line blank. The settings line above it
-        # distinguishes that from a screen that has not been drawn yet.
-        return self.lines > 1 and self.display[-2].strip() != "" and self.display[-1][:1] == " "
+        return self.frames > 0 and not self.synchronized and self.buffer[self.lines - 1][0].data == " "
 
     def highlighted(self, marker):
         for row in range(self.lines):

@@ -1076,14 +1076,17 @@ def echo_line_priority(executable, columns, shows_notice):
         tty = Terminal(executable, root, size=(27, columns))
         try:
             tty.wait(READY)
+            # Keep the welcome hint from taking the space needed for the initial notice.
+            tty.send(b"Priority draft")
+            tty.wait("Priority draft")
             tty.cmd("new-session ../second folder")
             tty.wait("/second folder")
             tty.send(b"Hold B\r")
             tty.wait("Job B started")
             tty.switch(b"\x1b[A")
-            tty.wait("/first")
+            tty.wait("Priority draft")
             (root / "complete-b").touch()
-            watch(root, "mock/finished", lambda e: e["session"] == "B")
+            tty.wait("1 completed")
             tty.cmd("start-event-trace")
             row = echo_row(last_complete_frame(tty.wait("Event tracing enabled")))
             assert (b"1 completed" in row) == shows_notice, row
