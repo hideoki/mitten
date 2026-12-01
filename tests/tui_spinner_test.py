@@ -128,6 +128,8 @@ def check_animation(terminal, row):
 def test(executable, spinner, palette="color"):
     glyphs = {"braille": "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏", "line": "|/-\\", "circle": "◐◓◑◒"}[spinner]
     monochrome = palette == "monochrome"
+    # One color braille run owns the whole lifecycle. The other runs only check their own glyphs, launch, and style.
+    full = spinner == "braille" and not monochrome
     prompt_style = MONOCHROME_PROMPT_STYLE if monochrome else PROMPT_STYLE
     agent_name = "layout-preset" if spinner == "line" else "Fixture"
     with TemporaryDirectory(prefix="mitten-spinner-") as directory:
@@ -159,11 +161,12 @@ def test(executable, spinner, palette="color"):
             assert re.fullmatch(r"Running +\d+s", rows[-1]), rows[-1]
             check_animation(terminal, 21)
 
-            set_size(fd, 24, 80)
-            rows = check_prompt_frame(terminal, b"Running", prompt_style, working=True)
-            assert all(len(row) == 80 for row in (rows[-4], rows[-2], rows[-1])), rows[-4:]
-            assert "…" in rows[-4] and rows[-4].endswith("Context 18%"), rows[-4]
-            check_animation(terminal, 21)
+            if full:
+                set_size(fd, 24, 80)
+                rows = check_prompt_frame(terminal, b"Running", prompt_style, working=True)
+                assert all(len(row) == 80 for row in (rows[-4], rows[-2], rows[-1])), rows[-4:]
+                assert "…" in rows[-4] and rows[-4].endswith("Context 18%"), rows[-4]
+                check_animation(terminal, 21)
 
             os.write(fd, b"\x18b")
             picker = check_prompt_frame(terminal, b"Open buffers", prompt_style, working=True, cursor=False,
@@ -173,31 +176,37 @@ def test(executable, spinner, palette="color"):
             os.write(fd, b"\x1b")
             check_prompt_frame(terminal, SHOW_CURSOR, prompt_style, working=True)
 
-            os.write(fd, b"next draft\nsecond line")
-            rows = check_prompt_frame(terminal, b"second line", prompt_style, input_height=2, working=True)
-            assert rows[-4] == "› next draft" and rows[-3] == "  second line", rows[-5:]
-            check_animation(terminal, 20)
-            os.write(fd, b"\x03")
-            check_frame(terminal, b"C-c bindings")
-            check_animation(terminal, 20)
-            os.write(fd, b"\x07")
-            check_frame(terminal, b"Running")
-            os.write(fd, b"\x03\x03")
-            check_prompt_frame(terminal, b"Cancelling", prompt_style, input_height=2, working=True)
-            check_animation(terminal, 20)
-            Path(directory, "finish-cancel").touch()
-            rows = check_prompt_frame(terminal, b"cancelled", prompt_style, input_height=2)
-            assert re.fullmatch(r"Ready · cancelled +\d+s", rows[-1]), rows[-1]
-            assert not terminal.pending, terminal.pending
-            idle_output = read_output(fd, time.monotonic() + 0.3)
-            assert not idle_output, idle_output
+            if not full:
+                os.write(fd, b"\x03\x03")
+                check_prompt_frame(terminal, b"Cancelling", prompt_style, working=True)
+                Path(directory, "finish-cancel").touch()
+                check_prompt_frame(terminal, b"cancelled", prompt_style)
+            else:
+                os.write(fd, b"next draft\nsecond line")
+                rows = check_prompt_frame(terminal, b"second line", prompt_style, input_height=2, working=True)
+                assert rows[-4] == "› next draft" and rows[-3] == "  second line", rows[-5:]
+                check_animation(terminal, 20)
+                os.write(fd, b"\x03")
+                check_frame(terminal, b"C-c bindings")
+                check_animation(terminal, 20)
+                os.write(fd, b"\x07")
+                check_frame(terminal, b"Running")
+                os.write(fd, b"\x03\x03")
+                check_prompt_frame(terminal, b"Cancelling", prompt_style, input_height=2, working=True)
+                check_animation(terminal, 20)
+                Path(directory, "finish-cancel").touch()
+                rows = check_prompt_frame(terminal, b"cancelled", prompt_style, input_height=2)
+                assert re.fullmatch(r"Ready · cancelled +\d+s", rows[-1]), rows[-1]
+                assert not terminal.pending, terminal.pending
+                idle_output = read_output(fd, time.monotonic() + 0.3)
+                assert not idle_output, idle_output
 
-            os.write(fd, b"\x1bx")
-            check_frame(terminal, b"Local command")
-            os.write(fd, b"\x1b")
-            check_frame(terminal, b"next draft")
+                os.write(fd, b"\x1bx")
+                check_frame(terminal, b"Local command")
+                os.write(fd, b"\x1b")
+                check_frame(terminal, b"next draft")
 
-            if spinner == "braille" and not monochrome:
+            if full:
                 check_session_timing(fd, terminal, directory, prompt_style, rows[-1])
 
             os.write(fd, b"\x18\x03")
