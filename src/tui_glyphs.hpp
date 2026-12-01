@@ -7,12 +7,13 @@ namespace mitten::tui::glyph {
 
 inline constexpr std::string_view PROMPT_MARKER = "›";
 inline constexpr std::string_view FORM_INPUT_MARKER = "›";
+inline constexpr std::string_view FORM_FOCUS_MARKER = ">";
 inline constexpr std::string_view USER_MESSAGE_MARKER = ">";
 inline constexpr std::string_view AGENT_REPLY_MARKER = "*";
 inline constexpr std::string_view SYSTEM_MESSAGE_MARKER = "!";
 inline constexpr std::string_view THINKING_BULLET = "•";
-inline constexpr std::string_view EXPANDED = "▾";
-inline constexpr std::string_view COLLAPSED = "▸";
+inline constexpr std::string_view EXPANDED = "-";
+inline constexpr std::string_view COLLAPSED = "+";
 inline constexpr std::string_view ACTIVITY_HEADING = "·";
 
 inline constexpr std::string_view ACTIVITY_PENDING = "·";
@@ -27,6 +28,9 @@ inline constexpr std::string_view TOOL_OUTPUT_OMISSION = "…";
 inline constexpr std::string_view PENDING_KEY = "…";
 
 inline constexpr std::string_view ECHO_SEPARATOR = "·";
+// Background notice markers keep waiting requests and unseen completions distinguishable without color.
+inline constexpr std::string_view NOTICE_WAITING = "!";
+inline constexpr std::string_view NOTICE_UNSEEN = "●";
 inline constexpr std::string_view SETTINGS_SEPARATOR = ":";
 inline constexpr std::string_view DETAIL_SEPARATOR = "·";
 inline constexpr std::string_view ACTIVITY_SUMMARY_SEPARATOR = "-";

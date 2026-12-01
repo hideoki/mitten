@@ -37,6 +37,16 @@ std::string config_label(const acp_v1::ConfigOption* option) {
   return {};
 }
 
+// A boolean speed option reads as a feature toggle, so show only its name while enabled.
+std::string speed_label(const acp_v1::ConfigOption* option) {
+  if (!option) return {};
+  if (const auto* enabled = std::get_if<bool>(&option->current)) {
+    return *enabled ? display_text(option->name, false) : std::string{};
+  }
+  auto label = config_label(option);
+  return label.empty() ? label : display_text(option->name, false) + " " + label;
+}
+
 struct FittedDirectory {
   std::string directory;
   std::string branch;
@@ -222,8 +232,7 @@ Element Tui::render_settings_line(int width) const {
       std::pair{"speed", StyleRole::SettingsSpeed},
   };
   const auto& options = active_session().config_options();
-  const auto agent = active_session().agent_label();
-  auto name = display_text(agent.empty() ? command_.preset_name.value_or(agent_name()) : std::string(agent), false);
+  auto name = agent_display_name();
   const int left_reserve = std::min(12, string_width(name));
   const int right_limit = std::max(0, width - left_reserve - 2);
   Elements right;
@@ -248,9 +257,8 @@ Element Tui::render_settings_line(int width) const {
   bool have_setting = false;
   for (const auto& [category, role] : MODEL_FIELDS) {
     const auto* option = config_option(options, category);
-    auto label = config_label(option);
+    auto label = role == StyleRole::SettingsSpeed ? speed_label(option) : config_label(option);
     if (label.empty()) continue;
-    if (role == StyleRole::SettingsSpeed) label = display_text(option->name, false) + " " + label;
     const auto separator = have_setting ? " " : std::format(" {} ", glyph::SETTINGS_SEPARATOR);
     const int field_width = string_width(separator) + string_width(label);
     if (left_width + field_width > left_limit) continue;
@@ -295,10 +303,15 @@ Element Tui::render_echo_line(int width, std::string_view elapsed) const {
   if (!hint.empty() && !status.empty()) hint.insert(0, separator);
   // The active buffer's status and hint keep their space. The notice only uses what remains.
   const auto notice = background_notice(row_width - string_width(status) - string_width(hint) - NOTICE_GAP);
+  Elements notice_parts;
+  if (notice.width()) notice_parts.push_back(text(std::string(NOTICE_GAP, ' ')));
+  if (!notice.waiting.empty()) notice_parts.push_back(text(notice.waiting) | style(StyleRole::Warning, true));
+  if (!notice.waiting.empty() && !notice.completed.empty()) notice_parts.push_back(text(separator));
+  if (!notice.completed.empty()) {
+    notice_parts.push_back(text(notice.completed) | style(StyleRole::ActivitySucceeded, true));
+  }
   return hbox({text(std::move(status)) | style(StyleRole::EchoStatus),
-               render_hint_text(hint, echo_hint_keyed_, separator), filler(),
-               text(notice.text.empty() ? std::string{} : std::string(NOTICE_GAP, ' ') + notice.text) |
-                   style(notice.waiting ? StyleRole::Warning : StyleRole::Secondary),
+               render_hint_text(hint, echo_hint_keyed_, separator), filler(), hbox(std::move(notice_parts)),
                text(show_elapsed ? std::string(NOTICE_GAP, ' ') + std::string(elapsed) : std::string{}) |
                    style(StyleRole::Secondary)});
 }

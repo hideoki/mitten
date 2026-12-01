@@ -312,23 +312,6 @@ void Tui::handle_tools(const Event& event, int scroll) {
   }
 }
 
-void Tui::handle_help(const Event& event, int scroll) {
-  auto& view = *help_view_;
-  if (event == Event::Escape || event == Event::CtrlC) {
-    help_view_.reset();
-  } else if (event == Event::Tab && !view.debug) {
-    view = HelpView{.agent_commands = !view.agent_commands};
-  } else if (event == Event::Home) {
-    view.top = 0;
-  } else if (event == Event::End) {
-    view.top = view.bottom;
-  } else {
-    if (event == Event::ArrowUp || event == Event::CtrlP) scroll = -1;
-    if (event == Event::ArrowDown || event == Event::CtrlN) scroll = 1;
-    view.top = std::clamp(view.top + scroll, 0, view.bottom);
-  }
-}
-
 void Tui::handle_history_search(const Event& event) {
   auto& view = active_view();
   auto& history = view.prompt_history;
@@ -503,8 +486,8 @@ Tui::ViewContext Tui::view_context() {
               .tools = view.tool_browser.has_value(),
               .links = view.link_browser.has_value(),
               .attachments = view.attachment_selection.has_value(),
-              .help = help_view_.has_value(),
-              .debug = help_view_ && help_view_->debug,
+              .information = information_view_.has_value(),
+              .debug = information_view_ && information_view_->kind == InformationView::Kind::Debug,
               .session_intro = showing_session_intro(),
               .agent_stopped = session.agent_stopped(),
               .elicitation = session.elicitation() != nullptr,
@@ -632,15 +615,16 @@ bool Tui::handle_keybinding(Event& event, const ViewContext& context) {
   return false;
 }
 
-void Tui::copy_transcript_text(std::string_view text) {
+void Tui::copy_transcript_text(std::string_view text, std::string_view copied) {
   if (clipboard_.busy()) {
     binding_notice_ = "Clipboard command is still running";
     return;
   }
   clipboard_.try_start(
-      [command = settings_.clipboard_command, text = std::string(text)](std::stop_token stop) mutable {
-        auto copied = copy_to_clipboard(std::move(command), text, stop);
-        return copied ? std::string("Copied transcript text") : std::move(copied.error());
+      [command = settings_.clipboard_command, text = std::string(text), copied = std::string(copied)](
+          std::stop_token stop) mutable {
+        auto result = copy_to_clipboard(std::move(command), text, stop);
+        return result ? std::move(copied) : std::move(result.error());
       });
 }
 
@@ -728,7 +712,7 @@ bool Tui::handle(Event event) {
     }
   }
   if (target == Debug) {
-    handle_help(event, scroll);
+    handle_information(event, scroll);
     return true;
   }
   if (target == BufferControls) return handle_buffers(event);
@@ -826,8 +810,8 @@ bool Tui::handle(Event event) {
         return transcript.select_text(mouse);
     }
   }
-  if (target == Help) {
-    handle_help(event, scroll);
+  if (target == Information) {
+    handle_information(event, scroll);
     return true;
   }
   if (event == Event::CtrlG || event == Event::CtrlC) return true;

@@ -114,6 +114,7 @@ add_executable(${PROJECT_NAME}
     src/tui_auth.cpp
     src/tui_commands.cpp
     src/tui_debug.cpp
+    src/tui_information.cpp
     src/tui_form.cpp
     src/tui_input.cpp
     src/tui_links.cpp

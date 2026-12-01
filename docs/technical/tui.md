@@ -46,8 +46,29 @@ TUI
 
 Permission reviews, forms, and URL reviews can replace the prompt input
 below the header. When space allows, the transcript stays visible above them.
+They appear in a frame whose title names the request and its waiting state.
+The frame is omitted below five rows or sixteen columns. Permission guards
+record the terminal width rather than the narrower content width.
 Pickers and dialogs can fill the transcript area and take keyboard input
-while the draft remains visible below. The command palette can replace
+while the draft remains visible below. The **Information view** is a bordered
+window at the bottom of the transcript area for read-only inspection
+(help, status, plan, build information, unanswered prompts, and the quit
+confirmation). It is sized to its content, so short content leaves recent
+transcript rows visible above it. Debug information uses the same view
+without a border and fills the screen.
+
+Local command output uses these destinations:
+
+| Destination | Purpose |
+| --- | --- |
+| Information view | Read-only, multi-line inspection of local or session state |
+| Echo line | Short, transient local command feedback |
+| Transcript area | Conversation history, tool activity, interaction requests and responses, and events that need a durable record |
+
+The Information view renders from current snapshots on every frame and
+issues no agent requests. Permission reviews and forms take precedence over
+it while they are pending.
+[Information view](../../src/tui_information.cpp). The command palette can replace
 the prompt input. Short terminals can omit parts of the prompt area.
 
 ## Components and data flow
@@ -91,9 +112,11 @@ the prompt input. Short terminals can omit parts of the prompt area.
   `C-x` prefix groups buffer, session lifecycle, and view shortcuts.
   `C-c` groups agent settings and turn cancellation. `C-g` or Escape clears
   a pending prefix.
-  The quit command checks all open buffer snapshots for `Running` or
-  `Cancelling`. When it opens a confirmation, that view takes input
-  precedence while the TUI continues to apply publications.
+  The quit command checks all open buffer snapshots for `Running`,
+  `Cancelling`, or a pending permission request or elicitation. When it
+  opens a confirmation, that view takes input precedence while the TUI
+  continues to apply publications. The confirmation lists the affected
+  sessions from the current snapshots on each render.
   Activity and timer ticks redraw only the changed rows or cells outside
   the overlay, with the input cursor preserved.
   [View context rules](../../src/tui_view_context.hpp), [Dispatch](../../src/tui_input.cpp),
@@ -183,7 +206,10 @@ switcher's per-buffer state: a view records the completed-turn count it has
 shown, and visiting the buffer updates it. A waiting buffer is not also
 counted as completed. The active buffer's status and hint keep their
 space, and the notice uses only the width that remains. When both counts do
-not fit, the waiting count is kept in preference to the completed count. The waiting count uses the warning style.
+not fit, the waiting count is kept in preference to the completed count.
+Each count starts with its own marker (`glyph::NOTICE_WAITING` or
+`glyph::NOTICE_UNSEEN`) so the two remain distinct without color, and
+uses a bold warning or success style.
 [Notice](../../src/tui_sessions.cpp),
 [Echo line](../../src/tui_prompt.cpp).
 

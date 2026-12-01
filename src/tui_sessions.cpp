@@ -16,11 +16,25 @@ namespace {
 constexpr std::string_view SNIPPET_FIELD_PREFIX = "snippet:";
 constexpr std::string_view DIRECTORY_FIELD_PREFIX = "directory:";
 
+const std::string NOTICE_SEPARATOR = std::format(" {} ", glyph::ECHO_SEPARATOR);
+
+std::string session_label(const SessionSnapshot& snapshot) {
+  const auto& title = snapshot.session_metadata().title;
+  if (title && !title->empty()) return *title;
+  return snapshot.session_id().empty() ? "(opening session)" : std::string(snapshot.session_id());
+}
+
 }  // namespace
 
 bool Tui::BufferView::waiting() const {
   return snapshot->permission() || snapshot->form() || snapshot->url_elicitation() ||
          snapshot->state() == State::AuthenticationRequired;
+}
+
+bool Tui::BufferView::unfinished_work() const {
+  const auto state = snapshot->state();
+  return state == State::Running || state == State::Cancelling || snapshot->permission() || snapshot->form() ||
+         snapshot->url_elicitation();
 }
 
 bool Tui::BufferView::unseen_completion() const {
@@ -38,18 +52,23 @@ Tui::BackgroundNotice Tui::background_notice(int width) const {
       ++completed;
     }
   }
-  const auto waiting_text = std::format("{} waiting", waiting);
-  const auto completed_text = std::format("{} completed", completed);
+  auto waiting_text = waiting ? std::format("{} {} waiting", glyph::NOTICE_WAITING, waiting) : std::string{};
+  auto completed_text = completed ? std::format("{} {} completed", glyph::NOTICE_UNSEEN, completed) : std::string{};
   const std::array candidates{
-      BackgroundNotice{std::format("{} {} {}", waiting_text, glyph::ECHO_SEPARATOR, completed_text), true},
-      BackgroundNotice{waiting_text, true},
-      BackgroundNotice{completed_text, false},
+      BackgroundNotice{waiting_text, completed_text},
+      BackgroundNotice{waiting_text, {}},
+      BackgroundNotice{{}, completed_text},
   };
-  const std::array present{waiting && completed, waiting > 0, completed > 0};
-  for (std::size_t index = 0; index < candidates.size(); ++index) {
-    if (present[index] && ftxui::string_width(candidates[index].text) <= width) return candidates[index];
-  }
-  return {};
+  const auto fits = [width](const BackgroundNotice& notice) {
+    return !(notice.waiting.empty() && notice.completed.empty()) && notice.width() <= width;
+  };
+  const auto chosen = std::ranges::find_if(candidates, fits);
+  return chosen == candidates.end() ? BackgroundNotice{} : *chosen;
+}
+
+int Tui::BackgroundNotice::width() const {
+  const int separator = waiting.empty() || completed.empty() ? 0 : ftxui::string_width(NOTICE_SEPARATOR);
+  return ftxui::string_width(waiting) + separator + ftxui::string_width(completed);
 }
 
 void Tui::select_buffer(SessionHandle handle) {
@@ -67,7 +86,7 @@ void Tui::select_buffer(SessionHandle handle) {
   ++navigation_sequence_;
   close_palette();
   clear_pending_key();
-  help_view_.reset();
+  information_view_.reset();
   if (!buffer_picker_) dismiss_catalog();
   close_confirmation_.reset();
   restart_confirmation_.reset();
@@ -612,6 +631,29 @@ bool Tui::handle_buffers(const ftxui::Event& event) {
   return true;
 }
 
+void Tui::append_quit_confirmation_rows(std::vector<Row>& rows, int width) const {
+  std::vector<Row> sessions;
+  for (const auto& [handle, view] : views_) {
+    if (!handle || !view.snapshot || !view.unfinished_work()) continue;
+    const auto status = view.waiting() ? std::string("Action required") : std::string(view.snapshot->status());
+    wrap(sessions, display_text(session_label(*view.snapshot), false) + "  " + display_text(status, false), width,
+         StyleRole::Plain, "  ");
+  }
+  if (sessions.empty()) {
+    wrap(rows, "Quit Mitten?", width, StyleRole::Warning, {}, true);
+    wrap(rows, "No session has unfinished work now.", width, StyleRole::Secondary);
+  } else {
+    const auto count = std::ranges::count_if(views_, [](const auto& entry) {
+      return entry.first && entry.second.snapshot && entry.second.unfinished_work();
+    });
+    wrap(rows,
+         std::format("Quit Mitten and interrupt unfinished work in {} {}?", count, count == 1 ? "session" : "sessions"),
+         width, StyleRole::Warning, {}, true);
+    rows.push_back({});
+    std::ranges::move(sessions, std::back_inserter(rows));
+  }
+}
+
 ftxui::Element Tui::render_buffers(int width) {
   using namespace ftxui;
   if (restart_confirmation_) {
@@ -624,10 +666,7 @@ ftxui::Element Tui::render_buffers(int width) {
     for (const auto& [handle, view] : views_) {
       const auto& snapshot = *view.snapshot;
       if (!handle || snapshot.target().generation != review.target.generation) continue;
-      const auto& title = snapshot.session_metadata().title;
-      const auto label = title && !title->empty() ? *title :
-                        snapshot.session_id().empty() ? "(opening session)" : std::string(snapshot.session_id());
-      wrap(rows, label + "  " + std::string(snapshot.cwd()), width, StyleRole::Plain, "  ");
+      wrap(rows, session_label(snapshot) + "  " + std::string(snapshot.cwd()), width, StyleRole::Plain, "  ");
     }
     wrap(rows, "Unsent drafts and attachments stay in their buffers.", width, StyleRole::Secondary);
     review.bottom = last_page(rows.size(), pane_height_);
@@ -654,11 +693,7 @@ ftxui::Element Tui::render_buffers(int width) {
     const auto& view = views_.at(handle);
     if (index == selected_choice) selected = static_cast<int>(rows.size());
     const auto& snapshot = *view.snapshot;
-    const auto& title = snapshot.session_metadata().title;
-    const auto name = snapshot.awaiting_first_prompt() ? std::string_view("(new session)")
-                      : title && !title->empty()       ? std::string_view(*title)
-                      : snapshot.session_id().empty()  ? std::string_view("(opening session)")
-                                                       : snapshot.session_id();
+    const auto name = snapshot.awaiting_first_prompt() ? std::string("(new session)") : session_label(snapshot);
     const bool question = view.waiting();
     const bool unseen = view.unseen_completion();
     const bool running = snapshot.state() == State::Running || snapshot.state() == State::Cancelling;

@@ -5,7 +5,6 @@
 #include <ranges>
 #include <utility>
 
-#include "build_info.hpp"
 #include "prompt_attachment.hpp"
 #include "prompt_editor.hpp"
 #include "tui_app.hpp"
@@ -13,53 +12,6 @@
 namespace mitten::tui {
 
 using namespace ftxui;
-
-namespace {
-
-constexpr std::array KEY_HELP{
-    CommandSuggestion{"Enter", "Send the prompt"},
-    CommandSuggestion{"@", "Mention a file from the prompt"},
-    CommandSuggestion{"C-o / C-j / Shift-Enter", "Insert a newline (Shift-Enter depends on your terminal)"},
-    CommandSuggestion{"?", "Open help from an empty prompt"},
-    CommandSuggestion{"C-a / C-e", "Move to the start or end of the line"},
-    CommandSuggestion{"C-b / C-f", "Move by character"},
-    CommandSuggestion{"M-b / M-f", "Move by word"},
-    CommandSuggestion{"Up / Down", "Move by line"},
-    CommandSuggestion{"C-p / C-n", "Recall older or newer prompts from the first line"},
-    CommandSuggestion{"C-h / C-d", "Delete before or after the cursor"},
-    CommandSuggestion{"C-k / C-y", "Cut to the end of the line or paste the last cut"},
-    CommandSuggestion{"M-v / C-v", "Scroll a page"},
-    CommandSuggestion{"M->", "Follow new output"},
-    CommandSuggestion{"C-x t", "Select a heading with Up or Down, then press Enter to toggle it"},
-    CommandSuggestion{"M-x", "Open local commands"},
-    CommandSuggestion{"Tab", "Complete a command or attachment path"},
-};
-
-void help_row(std::vector<Row>& rows, std::string label, std::string_view description, int width, int indent,
-              bool summarize = false) {
-  const int label_width = string_width(label);
-  std::size_t command_bytes = 0;
-  if (label_width >= indent || width - indent < 12) {
-    rows.push_back({fit_head(std::move(label), width), StyleRole::Plain, true});
-    label.clear();
-    indent = std::min(2, width - 1);
-  } else {
-    command_bytes = label.size();
-  }
-  label.append(indent - string_width(label), ' ');
-  const auto first_row = rows.size();
-  if (summarize) {
-    rows.push_back({label + fit_head(display_text(description, false), width - indent), StyleRole::HintDescription});
-  } else {
-    wrap(rows, description, width, StyleRole::HintDescription, label);
-  }
-  if (command_bytes > 0 && first_row < rows.size()) {
-    const auto span_length = std::min(command_bytes, rows[first_row].text.size());
-    if (span_length > 0) rows[first_row].spans.push_back({0, span_length, StyleRole::HelpCommand});
-  }
-}
-
-}  // namespace
 
 std::vector<CommandSuggestion> Tui::agent_suggestions() const {
   std::vector<CommandSuggestion> matches;
@@ -73,50 +25,6 @@ std::vector<CommandSuggestion> Tui::agent_suggestions() const {
     }
   }
   return matches;
-}
-
-Element Tui::render_help(int width) {
-  auto& view = *help_view_;
-  std::vector<Row> rows;
-  if (view.debug) {
-    append_debug_rows(rows, width);
-  } else if (view.agent_commands) {
-    rows.push_back({"Agent commands", StyleRole::Heading});
-    if (active_session().commands().empty())
-      rows.push_back({"The agent has not advertised any commands.", StyleRole::Secondary});
-    const int indent = std::min(24, width / 2);
-    for (const auto& command : active_session().commands()) {
-      if (command.name.empty()) continue;
-      auto name = "/" + display_text(command.name, false);
-      if (command.input && !command.input->hint.empty()) name += " " + display_text(command.input->hint, false);
-      help_row(rows, std::move(name), command.description, width, indent, true);
-    }
-  } else {
-    const int indent = std::min(18, width / 2);
-    rows.push_back({"Local commands (M-x)", StyleRole::Heading});
-    for (const auto& command : LOCAL_COMMANDS) {
-      help_row(rows, std::string(command.name), command.description, width, indent);
-    }
-    rows.push_back({});
-    rows.push_back({"Keybindings", StyleRole::Heading});
-    for (const auto& [sequence, command] : keybindings_) {
-      if (command == ESCAPE_BINDING) {
-        help_row(rows, sequence, "Go back or close the active view", width, indent);
-      } else if (const auto context = std::ranges::find(CONTEXT_BINDINGS, command, &ContextBinding::action);
-                 context != CONTEXT_BINDINGS.end()) {
-        help_row(rows, sequence, context->description, width, indent);
-      } else {
-        const auto* entry = find_local_command(command);
-        help_row(rows, sequence, entry->description, width, indent);
-      }
-    }
-    for (const auto& entry : KEY_HELP) {
-      help_row(rows, std::string(entry.name), entry.description, width, indent);
-    }
-  }
-  view.bottom = last_page(rows.size(), pane_height_);
-  view.top = std::clamp(view.top, 0, view.bottom);
-  return render_rows(rows, view.top, pane_height_);
 }
 
 void Tui::attach(std::string_view file) {
@@ -159,26 +67,16 @@ void Tui::retry_prompt(std::string_view argument) {
     }
     return;
   }
-  const auto& prompts = active_session().unanswered_prompts();
-  if (prompts.empty()) {
-    say("No unanswered prompts.");
+  if (active_session().unanswered_prompts().empty()) {
+    binding_notice_ = "No unanswered prompts";
     return;
   }
-  std::string text = "Unanswered prompts";
-  for (const auto& prompt : prompts) {
-    text += std::format("\n\n{}  Session {}\n{}", prompt.number, prompt.session_id, prompt.text);
-  }
-  if (active_session().state() == State::Failed) text += "\n\nUse M-x reopen-session to reconnect.";
-  text +=
-      "\n\nUse M-x retry-prompt NUMBER in its original session. "
-      "If the agent forgot the original key, it may run the prompt again.";
-  say(std::move(text));
+  open_information(InformationView::Kind::UnansweredPrompts);
 }
 
 void Tui::request_quit() {
   quit_confirmation_ = std::ranges::any_of(views_, [](const auto& entry) {
-    const auto state = entry.second.snapshot->state();
-    return state == State::Running || state == State::Cancelling;
+    return entry.first && entry.second.snapshot && entry.second.unfinished_work();
   });
   if (!quit_confirmation_) screen_.Exit();
 }
@@ -197,10 +95,10 @@ void Tui::run_local_command(LocalCommandId command, std::string_view argument) {
       break;
     case Help:
     case AgentCommands:
-      help_view_ = HelpView{.agent_commands = command == AgentCommands};
+      open_information(command == Help ? InformationView::Kind::Help : InformationView::Kind::AgentCommands);
       break;
     case BuildInfo:
-      say(std::string(build_info()));
+      open_information(InformationView::Kind::BuildInfo);
       break;
     case CopyReply:
     case CopyCode: {
@@ -224,22 +122,9 @@ void Tui::run_local_command(LocalCommandId command, std::string_view argument) {
     case ClearPromptHistory:
       clear_prompt_history();
       break;
-    case Status: {
-      const auto& metadata = active_session().session_metadata();
-      std::string session;
-      if (!active_session().session_id().empty()) session = "\nSession  " + std::string(active_session().session_id());
-      if (metadata.title && !metadata.title->empty()) session += "\nTitle  " + display_text(*metadata.title, false);
-      if (metadata.updated_at && !metadata.updated_at->empty()) {
-        session += "\nUpdated  " + display_text(*metadata.updated_at, false);
-      }
-      auto details = std::format("ACP v{} · {}\n{}{}\n{}", active_session().protocol_version(), agent_name(),
-                                 active_session().status(), session, context_label(true));
-      if (const auto& cost = active_session().session_cost()) {
-        details += std::format("\nSession cost  {} {}", cost->amount, display_text(cost->currency, false));
-      }
-      say(std::move(details));
+    case Status:
+      open_information(InformationView::Kind::Status);
       break;
-    }
     case RestartAgent:
       restart_agent(argument.substr(0, argument.find_last_not_of(" \t") + 1));
       break;
@@ -322,25 +207,9 @@ void Tui::run_local_command(LocalCommandId command, std::string_view argument) {
     case Links:
       active_view().link_browser = LinkBrowser{.links = active_view().transcript.file_links()};
       break;
-    case Plan: {
-      std::string summary;
-      for (const auto& plan : active_session().plans()) {
-        if (!summary.empty()) summary += '\n';
-        if (!plan.id.empty()) summary += "Plan " + plan.id + '\n';
-        if (const auto* entries = std::get_if<std::vector<acp_v1::PlanEntry>>(&plan.content)) {
-          for (const auto& entry : *entries) {
-            summary += "[" + entry.status + "] " + entry.content + '\n';
-          }
-        } else {
-          const auto& markdown = std::get<acp_v1::PlanMarkdown>(plan.content);
-          if (markdown.path) summary += *markdown.path + '\n';
-          summary += markdown.content + '\n';
-        }
-      }
-      if (!summary.empty()) summary.pop_back();
-      say(summary.empty() ? "The agent has not reported a plan." : std::move(summary));
+    case Plan:
+      open_information(InformationView::Kind::Plan);
       break;
-    }
     case EditPrompt:
       edit_prompt();
       break;
@@ -595,15 +464,10 @@ std::string Tui::agent_name(const SessionSnapshot& snapshot) const {
   return snapshot.agent().empty() ? command_.argv.front() : std::string(snapshot.agent());
 }
 
-std::string Tui::context_label(bool detailed) const {
+std::string Tui::context_label() const {
   const auto& usage = active_session().context_usage();
-  if (!usage) {
-    return detailed ? "Context usage unavailable" : "";
-  }
+  if (!usage) return {};
   const auto rate = 100.0 * static_cast<double>(usage->used) / static_cast<double>(usage->size);
-  if (detailed) {
-    return std::format("Context {:.0f}% ({}/{} tokens)", rate, usage->used, usage->size);
-  }
   return std::format("Context {:.0f}%", rate);
 }
 

@@ -203,6 +203,11 @@ if(Python3_Interpreter_FOUND)
             "$<TARGET_FILE:mitten>" quit-confirmation)
     set_tests_properties(Mitten.MultiSession.QuitConfirmation PROPERTIES TIMEOUT 30)
 
+    add_test(NAME Mitten.MultiSession.QuitWaitingConfirmation
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_multi_session_test.py"
+            "$<TARGET_FILE:mitten>" quit-waiting-confirmation)
+    set_tests_properties(Mitten.MultiSession.QuitWaitingConfirmation PROPERTIES TIMEOUT 30)
+
     foreach(version IN ITEMS 1 2)
         add_test(NAME Mitten.MultiSession.CatalogSearch.v${version}
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_multi_session_test.py"

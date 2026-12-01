@@ -20,7 +20,7 @@ enum class ViewSurface {
   Tools,
   Links,
   Attachments,
-  Help,
+  Information,
   Debug,
   Palette,
   TranscriptSearch,
@@ -43,7 +43,7 @@ struct ViewLayers {
   bool tools = false;
   bool links = false;
   bool attachments = false;
-  bool help = false;
+  bool information = false;
   bool debug = false;
   bool session_intro = false;
   bool agent_stopped = false;
@@ -59,7 +59,7 @@ struct ViewLayers {
 
   constexpr bool pane_modal() const {
     return quit_confirmation || buffer_controls() || permission || url || form || auth_review || sessions || closing ||
-           config || tools || links || attachments || help;
+           config || tools || links || attachments || information;
   }
 
   constexpr bool input_modal() const { return pane_modal() || buffer_picker_open; }
@@ -103,6 +103,11 @@ struct ViewLayers {
            (!sessions && (surface == ViewSurface::Url || (surface == ViewSurface::Form && elicitation)));
   }
 
+  constexpr bool information_window(ViewSurface surface) const {
+    return surface == ViewSurface::Information || surface == ViewSurface::Debug ||
+           surface == ViewSurface::QuitConfirmation;
+  }
+
   constexpr ViewSurface pane() const {
     using enum ViewSurface;
     if (quit_confirmation) return QuitConfirmation;
@@ -118,7 +123,7 @@ struct ViewLayers {
     if (tools) return Tools;
     if (links) return Links;
     if (attachments) return Attachments;
-    if (help) return Help;
+    if (information) return Information;
     return session_intro ? SessionIntro : Transcript;
   }
 
@@ -133,7 +138,7 @@ struct ViewLayers {
     if (visible == Tools) {
       if (links) return Links;
       if (attachments) return Attachments;
-      if (help) return Help;
+      if (information) return Information;
     }
     if (visible != Transcript && visible != SessionIntro) return visible;
     return !input_modal() && palette_open ? Palette : Prompt;

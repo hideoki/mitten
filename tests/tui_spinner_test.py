@@ -24,11 +24,11 @@ def options(running=False):
         return {"id": option_id, "category": category, "name": category, "type": "select", "currentValue": "val",
                 "options": [{"value": "val", "name": label}]}
 
-    result = [selector("engine", "model", "Quartz" if running else "Jade")]
+    speed = {"id": "pace", "category": "speed", "name": "Turbo", "type": "boolean", "currentValue": running}
+    result = [selector("engine", "model", "Quartz" if running else "Jade"), speed]
     if running:
         result += [selector("effort", "thought_level", "Deep"), selector("approval", "permission", "Auto Review"),
-                   selector("policy", "mode", "Planning"),
-                   {"id": "pace", "category": "speed", "name": "Turbo", "type": "boolean", "currentValue": True}]
+                   selector("policy", "mode", "Planning")]
     return result
 
 
@@ -155,8 +155,7 @@ def test(executable, spinner, palette="color"):
             os.write(fd, b"probe\r")
             rows = check_prompt_frame(terminal, b"Context 18%", prompt_style, working=True)
             assert rows[-4].endswith("Context 18%"), rows[-4:]
-            assert rows[-2].startswith(f"{agent_name} : Quartz Deep Turbo On"), rows[-2]
-            assert rows[-2].endswith("Auto Review  Planning"), rows[-2]
+            assert re.fullmatch(rf"{re.escape(agent_name)} : Quartz Deep Turbo +Auto Review  Planning", rows[-2]), rows[-2]
             assert re.fullmatch(r"Running +\d+s", rows[-1]), rows[-1]
             check_animation(terminal, 19)
 
@@ -233,7 +232,7 @@ def check_session_timing(fd, terminal, directory, prompt_style, cancelled_status
 
     switch(b"\x1b[B")
     rows = check_prompt_frame(terminal, other_header, prompt_style, notice=True)
-    assert rows[-2][:7] == "Fixture" and rows[-1].strip() == "1 waiting", rows[-4:]
+    assert rows[-2][:7] == "Fixture" and rows[-1].strip() == "! 1 waiting", rows[-4:]
     assert b"\x1b7" not in get_output(fd, 1.2), "Idle buffer received activity updates"
     switch(b"\x1b[A")
     rows = plain_rows(check_frame(terminal, b"Wait for approval", cursor=False))

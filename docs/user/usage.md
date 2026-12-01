@@ -29,9 +29,10 @@ The third uses a named [agent preset](configuration.md#agent-presets).
 
 Press Enter to send a prompt and `C-j` or `C-o` to insert a newline. `C-x C-c`
 or `M-x quit` exits Mitten and stops its agent processes. If any open session
-has a running turn or is still cancelling a turn, Mitten asks for
-confirmation even if you are viewing a different session. Press `y` to quit
-or `n` or Escape to return to the current view.
+has a running turn, is still cancelling a turn, or is waiting for a
+permission or question answer, Mitten asks for confirmation even if you are
+viewing a different session. The confirmation lists those sessions and their
+status. Press `y` to quit or `n` or Escape to return to the current view.
 
 In shortcuts, `C-` means Control and `M-` means Meta, typically Alt or Option
 configured to send Escape.
@@ -42,7 +43,8 @@ For commands with arguments, press Tab to complete the name before typing
 the argument. Escape returns to your draft.
 
 Press `?` on an empty prompt or run `M-x help` for commands and active shortcuts.
-Tab switches the help view to the agent's slash commands. You can also open
+Help opens in a bordered information view. Tab switches it to the agent's
+slash commands. You can also open
 that list with `M-x agent-commands`. To enter an agent command, type `/` in
 the prompt and press Tab to complete the first match.
 
@@ -337,8 +339,9 @@ moves along the separator while the agent works. The `›` marks the first
 line of the draft, and continuation lines align with its text.
 
 The settings line shows the preset or agent name and the model, reasoning
-effort, speed, permission, and mode reported by the agent. Narrow terminals
-shorten the directory and make room by dropping optional details.
+effort, speed, permission, and mode reported by the agent. An on/off speed
+setting appears by name only while it is on, such as `Fast mode`. Narrow
+terminals shorten the directory and make room by dropping optional details.
 
 The echo line shows session status, key hints, and temporary messages. It
 stays blank while the selected session is idle. Once you send a prompt,
@@ -348,15 +351,29 @@ visible until you start the next turn. ACP v2 follow-ups sent during a turn
 share its timer.
 
 Next to the elapsed time, the echo line summarizes the other open sessions:
-`1 waiting` counts sessions with a pending permission, question, or sign-in,
-and `2 completed` counts sessions with a finished turn you have not seen.
-Both counts appear together as `1 waiting · 2 completed` when they fit. If
+`! 1 waiting` counts sessions with a pending permission, question, or
+sign-in, and `● 2 completed` counts sessions with a finished turn you have
+not seen. Both counts appear together as `! 1 waiting · ● 2 completed` when
+they fit. If
 the line is too narrow, only the waiting count remains, then only the
 completed count. Selecting a session clears its completed count. The waiting
 count stays until the request is answered.
 
-`M-x status` shows session details such as the title, last activity, token
-counts, and cumulative cost when the agent supplies them.
+`C-c i` or `M-x status` shows the active session's details in an
+information view: full title, session ID, session directory, Git branch,
+agent, ACP version, state, session settings, context usage, last update, and
+cumulative cost. Fields the agent has not reported are omitted. The session
+directory is the one Mitten configured, not a directory the agent may use
+internally.
+
+Information views (status, plan, build information, the unanswered prompt
+list, help, and debug information) appear in a bordered window at the bottom
+of the transcript area. Short content leaves recent conversation visible
+above the window. The content updates as the session changes. Scroll with
+the arrow keys or Page Up and Page Down, press `w` or `M-w` to copy the full
+text, and press Escape or `C-g` to close it. A permission request or agent
+question takes over the screen while it is pending, and the view returns
+after you answer it.
 
 Your messages and the blank lines immediately above and below them use a
 contrasting background when the terminal supports 256 colors or more.
@@ -364,7 +381,7 @@ If the latest prompt scrolls out of view during a turn,
 the conversation shows up to two lines of it until the prompt returns to view
 or the turn ends.
 Agent checklists show completed steps and the current step. Use `M-x plan`
-to read the plan. Agent notices show their severity, and context compaction
+to read the plan in an information view. Agent notices show their severity, and context compaction
 adds a transcript entry while keeping earlier messages visible. The transcript
 stays in memory while its session is open.
 
@@ -419,7 +436,7 @@ The command or title is yellow while running, green on success, and red on
 failure. The status text at the end is cyan when colors are enabled.
 Monochrome terminals and a nonempty `NO_COLOR` use terminal defaults.
 
-In collapsed or expanded view, click a heading marked `▸` or `▾` to toggle it.
+In collapsed or expanded view, click a heading marked `+` or `-` to toggle it.
 To use the keyboard, press `C-x t` or run `M-x toggle-details`. Select a
 heading with Up or Down and toggle it with Enter or Space. Escape returns
 to the prompt. Applying a detail level clears individual heading overrides.
@@ -430,7 +447,7 @@ notices visible. It counts finished calls by action on separate lines for
 each outcome.
 
 ```text
-▸ Succeeded - Read(2) Run(1)
++ Succeeded - Read(2) Run(1)
   Failed - Run(1)
 ```
 
@@ -439,10 +456,10 @@ exit without a result. A terminal explicitly referenced by a tool call counts
 with that call, and a reported terminal failure can determine its outcome.
 
 Click an activity summary, or select it with `C-x t` and press Enter or Space,
-to open that group and see its thinking and tool output. Toggle the `▾`
+to open that group and see its thinking and tool output. Toggle the `-`
 heading to close the group. Use `M-x tools` to inspect retained tool output.
 
-When the transcript ends with thinking, Mitten shows a `▸ Thinking(n)` heading
+When the transcript ends with thinking, Mitten shows a `+ Thinking(n)` heading
 with a preview of the latest thought. Toggle that heading to read the full
 thoughts in the group.
 
@@ -477,8 +494,9 @@ configured file types can open in external applications.
 ## Respond to the agent
 
 Session permission requests and questions appear below the transcript in place
-of the prompt. The draft, cursor, and queued attachments return after the
-interaction. Switch sessions as usual to answer another session's request.
+of the prompt, in a frame titled with the request type and
+`Waiting for your response`. Very small terminals omit the frame. The draft,
+cursor, and queued attachments return after the interaction. Switch sessions as usual to answer another session's request.
 Use `M-v` and `C-v` or the mouse wheel over the transcript to scroll it
 independently. Use Page Up and Page Down to scroll the interaction.
 
@@ -511,13 +529,22 @@ hunk ranges provide source line numbers when the terminal has room.
 
 Type directly into the focused text or numeric field. The usual Emacs
 editing keys work here. Enter integers as signed 64-bit decimal numbers.
-Use Tab or Shift-Tab to move between fields and actions. Up and Down or
-`C-p` and `C-n` also move between fields. Enter keeps focus in the current
-field and validates text or numeric input.
 
-Use Left and Right to select a single-choice value or move among multiple
-choices. Use Space to toggle a boolean or the focused choice. Clear a text
-field by erasing its contents. Use Delete to clear a boolean or choice field.
+The form lists every field with its question, its choices or current value,
+and a `1/4` counter, so its height does not change as you move. The focused
+field is marked with `>` and shown in bold. Answers you have already given
+stay visible.
+
+Use Tab or Shift-Tab to move between fields and actions. In a choice list,
+Up and Down or `C-p` and `C-n` move through the choices and continue to the
+previous or next field at either end. In other fields, Up and Down or `C-p`
+and `C-n` move between fields. Enter keeps focus in the current field and
+validates text or numeric input. Moving selects a single-choice value. Space
+(or the ideographic space your input method sends) selects the focused single
+choice and moves to the next question. It toggles the focused multiple choice
+or a boolean without moving. Clear a text field by erasing its contents. Use
+Delete to clear a boolean or choice field.
+
 Press Enter on **Submit answer** or **Decline** to respond. Escape or
 `C-c` cancels the form.
 

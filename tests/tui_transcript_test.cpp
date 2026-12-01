@@ -194,7 +194,7 @@ TEST(Transcript, ShowsColoredLineCountsWhenAnEditCompletes) {
   Terminal::SetColorSupport(Terminal::Palette16);
   const auto screen = screen_for(transcript, 36, 1);
   const auto heading = screen_text(screen);
-  EXPECT_TRUE(heading.starts_with("▸ Edit Edited(+4 -3) ✓ completed")) << heading;
+  EXPECT_TRUE(heading.starts_with("+ Edit Edited(+4 -3) ✓ completed")) << heading;
   EXPECT_EQ(screen.CellAt(14, 0).foreground_color, Color(Color::GreenLight));
   EXPECT_EQ(screen.CellAt(17, 0).foreground_color, Color(Color::RedLight));
   Terminal::SetColorSupport(previous_palette);
@@ -211,7 +211,7 @@ TEST(Transcript, OmitsLineCountsForIncompletePatches) {
       .content = {{acp_v1::ToolContent{.type = "diff",
                                        .changes = {{acp_v1::FileChange{.path = "a.cc"}}},
                                        .patch = acp_v1::ToolPatch{"git_patch", "@@ -1,2 +1,3 @@\n-old\n+new\n"}}}}});
-  EXPECT_TRUE(draw(transcript, 50, 1).starts_with("▸ Edit Edited  ✓ completed"));
+  EXPECT_TRUE(draw(transcript, 50, 1).starts_with("+ Edit Edited  ✓ completed"));
 }
 
 TEST(Transcript, StreamingReplyMatchesACompleteReplyAcrossWrapBoundaries) {
@@ -391,15 +391,15 @@ TEST(Transcript, GroupsConsecutiveThoughtsAndPreviewsOnlyTheLatestThought) {
   Transcript transcript;
   transcript.add(Message{.role = Role::Thought, .text = "First", .append = true, .id = "a"});
   transcript.add(Message{.role = Role::Thought, .text = " thought", .append = true, .id = "a"});
-  ASSERT_NE(draw(transcript, 80).find("▸ Thinking(1)  First thought"), std::string::npos);
+  ASSERT_NE(draw(transcript, 80).find("+ Thinking(1)  First thought"), std::string::npos);
 
   transcript.add(Message{.role = Role::Thought, .text = "Second thought", .id = "b", .upsert = true});
   transcript.add(Message{.role = Role::Thought, .text = "Third thought", .id = "c", .upsert = true});
   transcript.add(reply("reply", "A reply"));
   transcript.add(Message{.role = Role::Thought, .text = "Separate thought"});
   const auto folded = draw(transcript, 80);
-  EXPECT_NE(folded.find("▸ Thinking(3)  Third thought"), std::string::npos);
-  EXPECT_NE(folded.find("▸ Thinking(1)  Separate thought"), std::string::npos);
+  EXPECT_NE(folded.find("+ Thinking(3)  Third thought"), std::string::npos);
+  EXPECT_NE(folded.find("+ Thinking(1)  Separate thought"), std::string::npos);
   EXPECT_EQ(folded.find("First thought"), std::string::npos);
   EXPECT_EQ(folded.find("Second thought"), std::string::npos);
 
@@ -409,11 +409,11 @@ TEST(Transcript, GroupsConsecutiveThoughtsAndPreviewsOnlyTheLatestThought) {
   const auto first = expanded.find("    • First thought");
   const auto second = expanded.find("    • Updated second thought");
   const auto third = expanded.find("    • Third thought");
-  EXPECT_NE(expanded.find("▾ Thinking(3)"), std::string::npos);
+  EXPECT_NE(expanded.find("- Thinking(3)"), std::string::npos);
   EXPECT_LT(first, second);
   EXPECT_LT(second, third);
   EXPECT_LT(third, expanded.find("* A reply"));
-  EXPECT_NE(expanded.find("▸ Thinking(1)  Separate thought"), std::string::npos);
+  EXPECT_NE(expanded.find("+ Thinking(1)  Separate thought"), std::string::npos);
 }
 
 TEST(Transcript, CompactUsesTheCollapsedThinkingHeadingForTheTrailingThought) {
@@ -428,12 +428,12 @@ TEST(Transcript, CompactUsesTheCollapsedThinkingHeadingForTheTrailingThought) {
     EXPECT_EQ(draw(compact, width), draw(collapsed, width));
   }
   ASSERT_TRUE(compact.toggle_details_at(0, 0));
-  EXPECT_TRUE(draw(compact, 80).starts_with("▾ Thinking(2)"));
+  EXPECT_TRUE(draw(compact, 80).starts_with("- Thinking(2)"));
   EXPECT_TRUE(draw(compact, 80).contains("• An earlier thought"));
   compact.add(ToolCall{.tool_call_id = "read", .kind = "read", .status = "completed"});
   EXPECT_FALSE(compact.toggle_details_at(0, 0));
   const auto output = draw(compact, 80);
-  EXPECT_TRUE(output.starts_with("▸ Succeeded - Read(1)"));
+  EXPECT_TRUE(output.starts_with("+ Succeeded - Read(1)"));
   EXPECT_FALSE(output.contains("Thinking"));
 }
 
@@ -445,7 +445,7 @@ TEST(Transcript, FormatsCommandAndActivityStatusInSingleLineHeadings) {
                                 .status = "in_progress",
                                 .raw_input = rpc::Raw{R"({"command":"ctest --output-on-failure"})"}};
   transcript.add(execute);
-  EXPECT_NE(draw(transcript, 48).find("▸ Run ctest --output-on-failure  … running"), std::string::npos);
+  EXPECT_NE(draw(transcript, 48).find("+ Run ctest --output-on-failure  … running"), std::string::npos);
 
   auto completed = execute;
   completed.status = "completed";
@@ -457,9 +457,9 @@ TEST(Transcript, FormatsCommandAndActivityStatusInSingleLineHeadings) {
                           .source = acp_v1::ActivityKind::Terminal});
   transcript.add(acp_v1::Compaction{"context", "failed", {}, "Could not compact the session"});
   const auto output = draw(transcript, 42);
-  EXPECT_NE(output.find("▸ Run ctest --output-on-failure  ✓ exit 0"), std::string::npos);
-  EXPECT_NE(output.find("▸ Run cmake --build a-very-long…  ✗ exit 2"), std::string::npos);
-  EXPECT_NE(output.find("▸ Context compaction  ✗ failed"), std::string::npos);
+  EXPECT_NE(output.find("+ Run ctest --output-on-failure  ✓ exit 0"), std::string::npos);
+  EXPECT_NE(output.find("+ Run cmake --build a-very-long…  ✗ exit 2"), std::string::npos);
+  EXPECT_NE(output.find("+ Context compaction  ✗ failed"), std::string::npos);
   EXPECT_EQ(output.find("Could not compact"), std::string::npos);
   ASSERT_TRUE(transcript.toggle_details_at(0, 4));
   EXPECT_NE(draw(transcript, 42).find("    Could not compact the session"), std::string::npos);
@@ -482,7 +482,7 @@ TEST(Transcript, LabelsFileReadsAndBothRowsOfPairedCommands) {
                                .kind = "execute",
                                .status = "completed"};
     transcript.add(terminal_first ? terminal : call);
-    EXPECT_NE(draw(transcript, 65).find("▸ Run printf hello"), std::string::npos);
+    EXPECT_NE(draw(transcript, 65).find("+ Run printf hello"), std::string::npos);
     transcript.add(terminal_first ? call : terminal);
     transcript.add(ToolCall{.tool_call_id = "standalone",
                             .title = "Run sh /tmp/script && rm /tmp/script",
@@ -490,12 +490,12 @@ TEST(Transcript, LabelsFileReadsAndBothRowsOfPairedCommands) {
                             .status = "completed"});
 
     const auto output = draw(transcript, 65);
-    EXPECT_NE(output.find("▸ Read '/tmp/README.md'  ✓ completed"), std::string::npos);
-    EXPECT_NE(output.find("▸ Call printf hello  ✓ exit 0"), std::string::npos);
-    EXPECT_NE(output.find("▸ Call printf hello  ✓ completed"), std::string::npos);
-    EXPECT_NE(output.find("▸ Run sh /tmp/script && rm /tmp/script  ✓ completed"), std::string::npos);
-    EXPECT_EQ(output.find("▸ Run printf hello"), std::string::npos);
-    EXPECT_NE(draw(transcript, 10).find("▸ Read  ✓…"), std::string::npos);
+    EXPECT_NE(output.find("+ Read '/tmp/README.md'  ✓ completed"), std::string::npos);
+    EXPECT_NE(output.find("+ Call printf hello  ✓ exit 0"), std::string::npos);
+    EXPECT_NE(output.find("+ Call printf hello  ✓ completed"), std::string::npos);
+    EXPECT_NE(output.find("+ Run sh /tmp/script && rm /tmp/script  ✓ completed"), std::string::npos);
+    EXPECT_EQ(output.find("+ Run printf hello"), std::string::npos);
+    EXPECT_NE(draw(transcript, 10).find("+ Read  ✓…"), std::string::npos);
   }
 }
 
@@ -575,7 +575,7 @@ TEST(Transcript, CompactUsesLateTerminalFailureForTheFirstReferencingTool) {
   terminal.status = "exited (0) SIGTERM";
   transcript.add(terminal);
   auto output = draw(transcript, 90);
-  EXPECT_TRUE(output.starts_with("▸ Failed - Run(1)")) << output;
+  EXPECT_TRUE(output.starts_with("+ Failed - Run(1)")) << output;
   EXPECT_TRUE(output.contains("Succeeded - Call(1)")) << output;
   EXPECT_FALSE(output.contains("Background command"));
   EXPECT_FALSE(output.contains("Succeeded - Run(1)"));
@@ -608,7 +608,7 @@ TEST(Transcript, CompactSummarizesExitFailuresCancellationsAndUnspecifiedOutcome
   const auto selected_screen = screen_for(transcript, 90, 25);
   ftxui::Terminal::SetColorSupport(previous_palette);
   const auto output = screen_text(screen);
-  EXPECT_TRUE(output.starts_with("▸ Succeeded - Read(1)")) << output;
+  EXPECT_TRUE(output.starts_with("+ Succeeded - Read(1)")) << output;
   EXPECT_TRUE(output.contains("\n  Failed - Run(1) Edit(1)")) << output;
   EXPECT_EQ(screen.CellAt(2, 0).foreground_color, ftxui::Color::Default);
   EXPECT_TRUE(screen.CellAt(2, 0).bold);
@@ -625,7 +625,7 @@ TEST(Transcript, CompactSummarizesExitFailuresCancellationsAndUnspecifiedOutcome
   EXPECT_TRUE(output.contains("\n  Finished - Run(1)")) << output;
   EXPECT_FALSE(output.contains("Expect nonzero"));
   const auto narrow = draw(transcript, 14);
-  EXPECT_TRUE(narrow.starts_with("▸ Succeeded -")) << narrow;
+  EXPECT_TRUE(narrow.starts_with("+ Succeeded -")) << narrow;
   EXPECT_TRUE(narrow.contains("\n  Read(1)")) << narrow;
 }
 
@@ -643,13 +643,13 @@ TEST(Transcript, CompactKeepsConcurrentWorkLatestThoughtAndConversation) {
   EXPECT_TRUE(output.contains("> First question"));
   EXPECT_TRUE(output.contains("Read first file  … running"));
   EXPECT_TRUE(output.contains("Write second file  · pending"));
-  EXPECT_TRUE(output.contains("▸ Thinking(2)  Latest reasoning"));
+  EXPECT_TRUE(output.contains("+ Thinking(2)  Latest reasoning"));
   EXPECT_FALSE(output.contains("Historical reasoning"));
   EXPECT_FALSE(output.contains("Previous fragment"));
   ASSERT_TRUE(transcript.select_details());
   transcript.toggle_selected_details();
   output = draw(transcript, 85);
-  EXPECT_TRUE(output.contains("▾ Thinking(2)"));
+  EXPECT_TRUE(output.contains("- Thinking(2)"));
   EXPECT_TRUE(output.contains("• Previous fragment"));
   EXPECT_FALSE(output.contains("Historical reasoning"));
 
@@ -659,7 +659,7 @@ TEST(Transcript, CompactKeepsConcurrentWorkLatestThoughtAndConversation) {
   EXPECT_TRUE(output.contains("Succeeded - Read(1)"));
   EXPECT_FALSE(output.contains("Read first file"));
   EXPECT_TRUE(output.contains("Write second file  · pending"));
-  EXPECT_TRUE(output.contains("▾ Thinking(2)"));
+  EXPECT_TRUE(output.contains("- Thinking(2)"));
 
   write.status = "completed";
   transcript.add(write);
@@ -694,13 +694,13 @@ TEST(Transcript, OpensCompactGroupsIndependentlyAndShowsStreamingOutput) {
                                  .terminal_output = "Second group output"};
   transcript.add(terminal);
   auto output = draw(transcript, 90);
-  EXPECT_TRUE(output.starts_with("▸ Succeeded - Read(1)")) << output;
-  EXPECT_TRUE(output.contains("▸ Succeeded - Run(1)")) << output;
+  EXPECT_TRUE(output.starts_with("+ Succeeded - Read(1)")) << output;
+  EXPECT_TRUE(output.contains("+ Succeeded - Run(1)")) << output;
   EXPECT_FALSE(output.contains("First group output"));
 
   ASSERT_TRUE(transcript.toggle_details_at(0, 0));
   output = draw(transcript, 90);
-  EXPECT_TRUE(output.starts_with("▾ Succeeded - Read(1)")) << output;
+  EXPECT_TRUE(output.starts_with("- Succeeded - Read(1)")) << output;
   EXPECT_TRUE(output.contains("First group thought"));
   EXPECT_TRUE(output.contains("First group output"));
   EXPECT_FALSE(output.contains("Second group output"));
@@ -708,7 +708,7 @@ TEST(Transcript, OpensCompactGroupsIndependentlyAndShowsStreamingOutput) {
   ASSERT_TRUE(transcript.select_details());
   transcript.toggle_selected_details();
   output = draw(transcript, 90);
-  EXPECT_TRUE(output.contains("▾ Succeeded - Run(1)")) << output;
+  EXPECT_TRUE(output.contains("- Succeeded - Run(1)")) << output;
   EXPECT_TRUE(output.contains("First group output"));
   EXPECT_TRUE(output.contains("Second group output"));
   transcript.add(acp_v1::TerminalOutputChunk{terminal.tool_call_id, " streamed"});
@@ -718,7 +718,7 @@ TEST(Transcript, OpensCompactGroupsIndependentlyAndShowsStreamingOutput) {
   running.terminal_output.reset();
   transcript.add(running);
   output = draw(transcript, 90);
-  EXPECT_TRUE(output.contains("▾ Activity")) << output;
+  EXPECT_TRUE(output.contains("- Activity")) << output;
   EXPECT_TRUE(output.contains("Second group output streamed"));
   running.status = terminal.status;
   transcript.add(running);
@@ -727,13 +727,13 @@ TEST(Transcript, OpensCompactGroupsIndependentlyAndShowsStreamingOutput) {
   transcript.move_details(-1);
   transcript.toggle_selected_details();
   output = draw(transcript, 90);
-  EXPECT_TRUE(output.starts_with("▸ Succeeded - Read(1)")) << output;
+  EXPECT_TRUE(output.starts_with("+ Succeeded - Read(1)")) << output;
   EXPECT_FALSE(output.contains("First group output"));
   EXPECT_TRUE(output.contains("Second group output streamed"));
 
   transcript.set_detail_level(TranscriptDetailLevel::Compact);
   output = draw(transcript, 90);
-  EXPECT_TRUE(output.contains("▸ Succeeded - Run(1)")) << output;
+  EXPECT_TRUE(output.contains("+ Succeeded - Run(1)")) << output;
   EXPECT_FALSE(output.contains("Second group output"));
 }
 
@@ -744,17 +744,17 @@ TEST(Transcript, RevealsCompactDetailsBelowAMultilineHeadingAtTheBottomOfTheView
   transcript.add(ToolCall{.tool_call_id = "failure", .kind = "read", .status = "failed"});
   transcript.add(reply("later", "Later reply"));
   const auto history = draw(transcript, 75);
-  const auto heading = history.find("▸ Succeeded");
+  const auto heading = history.find("+ Succeeded");
   ASSERT_NE(heading, std::string::npos);
   const auto row = std::ranges::count(std::string_view(history).substr(0, heading), '\n');
   ASSERT_GE(row, 2);
   draw(transcript, 75, 3);
   transcript.scroll(-100);
   transcript.scroll(static_cast<int>(row) - 2);
-  EXPECT_TRUE(draw(transcript, 75, 3).contains("▸ Succeeded - Run(1)"));
+  EXPECT_TRUE(draw(transcript, 75, 3).contains("+ Succeeded - Run(1)"));
   ASSERT_TRUE(transcript.toggle_details_at(0, 2));
   const auto opened = draw(transcript, 75, 3);
-  EXPECT_TRUE(opened.starts_with("▾ Succeeded - Run(1)")) << opened;
+  EXPECT_TRUE(opened.starts_with("- Succeeded - Run(1)")) << opened;
   EXPECT_TRUE(opened.contains("· Run One command")) << opened;
 }
 
@@ -763,20 +763,20 @@ TEST(Transcript, GlobalLevelsResetOverridesAndApplyToNewEntries) {
   transcript.add(Message{.role = Role::Thought, .text = "Initial thought"});
   EXPECT_TRUE(draw(transcript, 75).contains("• Initial thought"));
   ASSERT_TRUE(transcript.toggle_details_at(0, 0));
-  EXPECT_TRUE(draw(transcript, 75).contains("▸ Thinking(1)"));
+  EXPECT_TRUE(draw(transcript, 75).contains("+ Thinking(1)"));
   transcript.set_detail_level(TranscriptDetailLevel::Expanded);
-  EXPECT_TRUE(draw(transcript, 75).contains("▾ Thinking(1)"));
+  EXPECT_TRUE(draw(transcript, 75).contains("- Thinking(1)"));
   transcript.add(ToolCall{.tool_call_id = "read", .title = "Read", .kind = "read", .status = "completed"});
-  EXPECT_TRUE(draw(transcript, 75).contains("▾ Read"));
+  EXPECT_TRUE(draw(transcript, 75).contains("- Read"));
 
   transcript.set_detail_level(TranscriptDetailLevel::Collapsed);
-  EXPECT_TRUE(draw(transcript, 75).contains("▸ Read"));
+  EXPECT_TRUE(draw(transcript, 75).contains("+ Read"));
   ASSERT_TRUE(transcript.select_details());
   transcript.toggle_selected_details();
-  EXPECT_TRUE(draw(transcript, 75).contains("▾ Read"));
+  EXPECT_TRUE(draw(transcript, 75).contains("- Read"));
   transcript.set_detail_level(TranscriptDetailLevel::Collapsed);
   EXPECT_FALSE(transcript.selecting_details());
-  EXPECT_TRUE(draw(transcript, 75).contains("▸ Read"));
+  EXPECT_TRUE(draw(transcript, 75).contains("+ Read"));
 }
 
 TEST(Transcript, GlobalLevelsKeepConversationPositionAndFollowMode) {
@@ -824,7 +824,7 @@ TEST(Transcript, StylesTheToolVerbAndResultSeparately) {
   const auto selected = screen_for(transcript, 45, 1);
   Terminal::SetColorSupport(previous_palette);
 
-  EXPECT_NE(screen_text(plain).find("▸ Write '/tmp/test'  ✓ completed"), std::string::npos);
+  EXPECT_NE(screen_text(plain).find("+ Write '/tmp/test'  ✓ completed"), std::string::npos);
   for (const auto* screen : {&plain, &selected}) {
     for (int x = 0; x <= 31; ++x) {
       const auto& cell = screen->CellAt(x, 0);
@@ -861,7 +861,7 @@ TEST(Transcript, ColorsTerminalCommandsByStateAndKeepsStatusCyanAtNarrowWidths) 
                             .status = std::string(status),
                             .source = acp_v1::ActivityKind::Terminal});
     const auto wide = screen_for(transcript, 30, 1);
-    EXPECT_NE(screen_text(wide).find(std::string("▸ Run build  ") + std::string(result)), std::string::npos);
+    EXPECT_NE(screen_text(wide).find(std::string("+ Run build  ") + std::string(result)), std::string::npos);
     EXPECT_EQ(wide.CellAt(0, 0).foreground_color, foreground);
     EXPECT_EQ(wide.CellAt(6, 0).foreground_color, foreground);
     EXPECT_EQ(wide.CellAt(12, 0).foreground_color, foreground);
@@ -880,14 +880,14 @@ TEST(Transcript, PreservesExpansionWhileAnActivityStreamsAndLimitsItsInlineOutpu
   transcript.add(terminal);
   draw(transcript, 55);
   ASSERT_TRUE(transcript.toggle_details_at(0, 0));
-  EXPECT_NE(draw(transcript, 55).find("▾ Run build  … running"), std::string::npos);
+  EXPECT_NE(draw(transcript, 55).find("- Run build  … running"), std::string::npos);
   for (int line = 1; line < 20; ++line) {
     transcript.add(acp_v1::TerminalOutputChunk{"job", "output " + std::to_string(line) + "\n"});
   }
   terminal.status = "exited (0)";
   transcript.add(terminal);
   const auto streamed = draw(transcript, 55);
-  EXPECT_NE(streamed.find("▾ Run build  ✓ exit 0"), std::string::npos);
+  EXPECT_NE(streamed.find("- Run build  ✓ exit 0"), std::string::npos);
   EXPECT_NE(streamed.find("    … 9 earlier lines · M-x tools"), std::string::npos);
   EXPECT_EQ(streamed.find("    output 1 "), std::string::npos);
   EXPECT_NE(streamed.find("    output 19"), std::string::npos);
@@ -906,18 +906,18 @@ TEST(Transcript, SelectsAndHighlightsHeadingsBeyondTheViewport) {
   EXPECT_EQ(draw(transcript, 45, 5).find("Second heading"), std::string::npos);
   ASSERT_TRUE(transcript.select_details());
   const auto latest = screen_for(transcript, 45, 5);
-  EXPECT_NE(screen_text(latest).find("▸ Call Second heading"), std::string::npos);
+  EXPECT_NE(screen_text(latest).find("+ Call Second heading"), std::string::npos);
   EXPECT_TRUE(latest.CellAt(0, 0).inverted);
 
   transcript.move_details(-1);
   const auto previous = screen_for(transcript, 45, 5);
-  EXPECT_NE(previous.ToString().find("▸ Thinking(1)"), std::string::npos);
+  EXPECT_NE(previous.ToString().find("+ Thinking(1)"), std::string::npos);
   EXPECT_TRUE(previous.CellAt(0, 0).inverted);
   EXPECT_FALSE(previous.CellAt(0, 2).inverted);
   transcript.toggle_selected_details();
   const auto expanded = draw(transcript, 45, 5);
-  EXPECT_NE(expanded.find("▾ Thinking(1)"), std::string::npos);
-  EXPECT_NE(expanded.find("▸ Call Second heading"), std::string::npos);
+  EXPECT_NE(expanded.find("- Thinking(1)"), std::string::npos);
+  EXPECT_NE(expanded.find("+ Call Second heading"), std::string::npos);
 
   transcript.leave_details();
   EXPECT_FALSE(screen_for(transcript, 45, 5).CellAt(0, 0).inverted);
@@ -932,14 +932,14 @@ TEST(Transcript, KeepsAClickedHeadingInPlaceWhileCollapsingAndStreamingAboveIt) 
   draw(transcript, 42, 5);
   EXPECT_FALSE(transcript.toggle_details_at(40, 4));
   ASSERT_TRUE(transcript.toggle_details_at(1, 4));
-  EXPECT_EQ(screen_for(transcript, 42, 5).CellAt(0, 3).character, "▾");
+  EXPECT_EQ(screen_for(transcript, 42, 5).CellAt(0, 3).character, "-");
   transcript.add(reply("reply", "\nseven\neight", true));
-  EXPECT_EQ(screen_for(transcript, 42, 5).CellAt(0, 3).character, "▾");
+  EXPECT_EQ(screen_for(transcript, 42, 5).CellAt(0, 3).character, "-");
   ASSERT_TRUE(transcript.toggle_details_at(1, 3));
-  EXPECT_EQ(screen_for(transcript, 42, 5).CellAt(0, 3).character, "▸");
+  EXPECT_EQ(screen_for(transcript, 42, 5).CellAt(0, 3).character, "+");
 
   transcript.follow();
-  EXPECT_EQ(screen_for(transcript, 42, 5).CellAt(0, 4).character, "▸");
+  EXPECT_EQ(screen_for(transcript, 42, 5).CellAt(0, 4).character, "+");
 }
 
 TEST(Transcript, ShadesOnlyUserMessagesAndTheirSharedSeparatorsAcrossTheFullWidth) {
@@ -1077,11 +1077,11 @@ TEST(Transcript, UsesScreenCoordinatesForFoldedHeadingsBelowThePinnedPrompt) {
   transcript.add(Message{.role = Role::User, .text = "Run checks\nReview output"});
   transcript.add(reply("a", "one\ntwo\nthree\nfour"));
   transcript.add(ToolCall{.tool_call_id = "job", .title = "Verify", .raw_output = rpc::Raw{R"("Passed")"}});
-  EXPECT_EQ(screen_for(transcript, 38, 7, true).CellAt(0, 6).character, "▸");
+  EXPECT_EQ(screen_for(transcript, 38, 7, true).CellAt(0, 6).character, "+");
   EXPECT_FALSE(transcript.toggle_details_at(0, 0));
   ASSERT_TRUE(transcript.toggle_details_at(0, 6));
-  EXPECT_EQ(screen_for(transcript, 38, 7, true).CellAt(0, 5).character, "▾");
-  EXPECT_EQ(screen_for(transcript, 38, 7).CellAt(0, 5).character, "▾");
+  EXPECT_EQ(screen_for(transcript, 38, 7, true).CellAt(0, 5).character, "-");
+  EXPECT_EQ(screen_for(transcript, 38, 7).CellAt(0, 5).character, "-");
 }
 
 }  // namespace

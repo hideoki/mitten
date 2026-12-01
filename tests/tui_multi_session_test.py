@@ -20,7 +20,7 @@ FIRST = "first"
 SECOND = "second folder"
 SAVED = "saved folder"
 TEST_PATH = str(Path(__file__).resolve())
-QUIT_WARNING = b"Quit Mitten and interrupt unfinished session work?"
+QUIT_WARNING = b"Quit Mitten and interrupt unfinished work in"
 
 
 def record(root, entry):
@@ -1048,7 +1048,7 @@ def background_notices(executable, version):
 
             (root / "complete-b").touch()
             frame = last_complete_frame(tty.wait("1 completed"))
-            assert b"1 completed" in echo_row(frame), frame
+            assert "● 1 completed".encode() in echo_row(frame), frame
 
             tty.switch(b"\x1b[B")
             frame = last_complete_frame(tty.wait("Job B completed"))
@@ -1059,7 +1059,7 @@ def background_notices(executable, version):
             tty.switch(b"\x1b[B")
             (root / "request-a").touch()
             frame = last_complete_frame(tty.wait("1 waiting"))
-            assert b"1 waiting" in echo_row(frame), frame
+            assert b"! 1 waiting" in echo_row(frame), frame
 
             tty.switch(b"\x1b[A")
             frame = last_complete_frame(tty.wait("Approve job A"))
@@ -1129,7 +1129,8 @@ def v2_permissions(executable):
             frame = last_complete_frame(tty.wait("Review B command"))
             assert b"Review the requested operation." in frame and b'Command  "printf fixture"' in frame, frame
             directory = re.sub(SGR, b"", frame).split(b'Directory  "', 1)[1]
-            assert b"".join(directory.splitlines()).startswith(os.fsencode(root / SECOND)), frame
+            border = rb" *" + "│".encode() + rb" *"
+            assert re.sub(border, b"", b"".join(directory.splitlines())).startswith(os.fsencode(root / SECOND)), frame
             assert b"Review first A permission" not in frame, frame
 
             tty.send(b"\x18b")
@@ -1363,8 +1364,9 @@ def contextual_form(executable):
             assert 0 <= frame.find(b"Run progress 29") < frame.find(b"Review run settings"), frame
             assert b"Run progress 00" not in frame, frame
             assert b"draft-tail" not in frame, frame
-            tty.send(b"\x1bv\x1bv")
-            frame = last_complete_frame(tty.wait("Run progress 00"))
+            # The fully laid out form leaves the transcript few rows, so scroll to the top of the conversation.
+            tty.send(b"\x1bv" * 10)
+            frame = last_complete_frame(tty.wait("Start form turn"))
             assert b"Review run settings" in frame and b"Run progress 29" not in frame, frame
             tty.send(b"\x1b>")
             tty.wait("Run progress 29")
@@ -1374,13 +1376,17 @@ def contextual_form(executable):
             tty.send(b"\x01\x0b3\r")
             tty.wait("Count (required)")
             assert not any(e.get("id") == "question-a" for e in records(root))
-            tty.send(b"\t \t\x1b[C\t \x1b[C \t" + b"fixture-credential")
+            # Down selects the next stacked choice and leaves the list after its last choice.
+            tty.send(b"\t \t\x1b[B\t \x1b[B \x1b[B" + b"fixture-credential")
             frame = last_complete_frame(tty.wait("•" * len("fixture-credential"), strip_sgr=True))
             assert b"fixture-credential" not in frame and b"Linux" in frame, frame
             tty.send(b"\x1b[9;2u")
             tty.wait("[x] Test")
-            tty.send(b"\t\t")
-            tty.wait(highlighted_text(b"Submit answer"))
+            # Up leaves the list above its first choice; Left and Right no longer change a choice.
+            tty.send(b"\x1b[A\x1b[A\x1b[D")
+            tty.wait("(*) Linux")
+            tty.send(b"\t\t\t")
+            tty.wait(highlighted_text(b"> Submit answer"))
             tty.send(b"\r")
             answer = watch(root, None, lambda e: e.get("id") == "question-a")
             assert answer["result"] == {"action": "accept", "content": {
@@ -1747,6 +1753,7 @@ def quit_confirmation(executable):
             tty.send(b"\x18\x03")
             frame = last_complete_frame(tty.wait(QUIT_WARNING))
             assert b"y quit" in frame and b"Unsent draft in A" in frame, frame
+            assert QUIT_WARNING + b" 1 session?" in frame and re.search(rb"  Second workspace +Running", re.sub(ANSI_CSI, b"", frame)), frame
             tty.send(b"\r\x18\x03n")
             frame = last_complete_frame(tty.wait("Unsent draft in A"))
             assert QUIT_WARNING not in frame, frame
@@ -1772,6 +1779,30 @@ def quit_confirmation(executable):
             tty.check_exit()
             eventually(lambda: exited(first["pid"]))
             eventually(lambda: exited(cancellation["pid"]))
+        finally:
+            tty.cleanup()
+
+
+def quit_waiting_confirmation(executable):
+    with TemporaryDirectory(prefix="mitten-quit-waiting-") as temporary:
+        root = Path(temporary).resolve()
+        setup(root)
+        tty = Terminal(executable, root, version=2)
+        try:
+            tty.wait(READY)
+            question = {"id": "idle-question", "method": "elicitation/create", "params": {
+                "mode": "form", "sessionId": "A", "message": "Pick an idle option",
+                "requestedSchema": {"type": "object", "properties": {"choice": {"type": "boolean", "title": "Choice"}}}}}
+            (root / "permissions-staging.json").write_text(json.dumps([question]))
+            (root / "permissions-staging.json").rename(root / "send-permissions.json")
+            tty.wait("Pick an idle option")
+            tty.send(b"\x18\x03")
+            frame = re.sub(ANSI_CSI, b"", last_complete_frame(tty.wait(QUIT_WARNING)))
+            assert QUIT_WARNING + b" 1 session?" in frame and b"Action required" in frame, frame
+            tty.send(b"\x07")
+            frame = last_complete_frame(tty.wait("Pick an idle option"))
+            assert QUIT_WARNING not in frame, frame
+            tty.close(confirm_running=True)
         finally:
             tty.cleanup()
 
@@ -1854,7 +1885,7 @@ def matrix(executable, version, mode):
                 tty.switch(b"\x1b[A")
                 tty.wait("Matrix answer")
                 tty.send(b"\t")
-                tty.wait(highlighted_text(b"Submit answer"))
+                tty.wait(highlighted_text(b"> Submit answer"))
             tty.send(b"\x1b[13u")
             answer = eventually(lambda: next((e for e in records(root) if e.get("id") == "question-a"), None))
             assert answer["pid"] == first["pid"], answer
@@ -1927,6 +1958,8 @@ if __name__ == "__main__":
         pending_close(sys.argv[1])
     elif len(sys.argv) > 2 and sys.argv[2] == "quit-confirmation":
         quit_confirmation(sys.argv[1])
+    elif len(sys.argv) > 2 and sys.argv[2] == "quit-waiting-confirmation":
+        quit_waiting_confirmation(sys.argv[1])
     elif len(sys.argv) > 2 and sys.argv[2] == "attachment-queue":
         attachment_queue(sys.argv[1])
     else:
