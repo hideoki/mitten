@@ -295,11 +295,6 @@ Element Tui::render_prefix_hints(int width, int height, const ViewContext& conte
 Element Tui::render_pane(int width, bool working, const ViewContext& context) {
   using enum ViewSurface;
   switch (context.layers.pane()) {
-    case QuitConfirmation:
-      return render_quit_confirmation(width);
-    case Debug:
-    case Help:
-      return render_help(width);
     case BufferControls:
       return render_buffers(width);
     case Url: {
@@ -402,6 +397,14 @@ Element Tui::render() {
     if (transcript_height > 0) {
       layout.push_back(active_view().transcript.render(width, transcript_height, false));
     }
+  } else if (pane_rows > 0 && layers.information_window(pane)) {
+    int window_height = pane_rows;
+    auto window = render_information(pane, width, window_height);
+    // Short information leaves the most recent transcript rows visible above the window.
+    if (pane_rows > window_height) {
+      layout.push_back(active_view().transcript.render(width, pane_rows - window_height, false));
+    }
+    layout.push_back(std::move(window));
   } else if (pane_rows > 0) {
     layout.push_back(render_pane(width, working, context));
   }
@@ -502,7 +505,7 @@ std::string Tui::view_hint(const ViewContext& context) {
   if (!binding_notice_.empty()) return display_text(binding_notice_, false);
   if (layers.restart_confirmation) return "y restart · n/Esc keep running · PgUp/PgDn scroll";
   if (palette && layers.palette_mode == PaletteMode::Recovery) return "restart-agent force · debug-info · Esc close";
-  if (pane == Debug) return "Esc close · ↑/↓ scroll";
+  if (pane == Debug) return "Esc close · ↑/↓ scroll · w copy";
   if (!palette && session.cancel_timed_out() && !layers.sessions && !layers.buffer_picker_open &&
       !layers.close_confirmation) {
     return "M-x restart-agent force to recover";
@@ -621,9 +624,13 @@ std::string Tui::view_hint(const ViewContext& context) {
     return active_view().attachments.empty() ? std::format("{} close", escape)
                                              : std::format("↑/↓ select · Del/d remove · {} close", escape);
   }
-  if (pane == Help) {
-    return std::format("{} close · Tab {} · ↑/↓ scroll", escape,
-                       help_view_->agent_commands ? "local help" : "agent commands");
+  if (pane == Information) {
+    const auto kind = information_view_->kind;
+    if (kind == InformationView::Kind::Help || kind == InformationView::Kind::AgentCommands) {
+      return std::format("{} close · Tab {} · ↑/↓ scroll · w copy", escape,
+                         kind == InformationView::Kind::AgentCommands ? "local help" : "agent commands");
+    }
+    return std::format("{} close · ↑/↓ scroll · w copy", escape);
   }
   if (palette && layers.palette_mode == PaletteMode::FileMention) {
     if (mention_search_pending_) return "Searching files… · Esc cancel";

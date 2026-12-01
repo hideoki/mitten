@@ -50,7 +50,7 @@ TEST(TuiViewContext, RecoveryPaletteCoexistsWithPermissionPane) {
   EXPECT_EQ(layers.input_target(), BufferControls);
   EXPECT_FALSE(layers.palette_visible());
 
-  layers.help = true;
+  layers.information = true;
   layers.debug = true;
   EXPECT_EQ(layers.pane(), Debug);
   EXPECT_EQ(layers.input_target(), Debug);
@@ -88,15 +88,25 @@ TEST(TuiViewContext, SessionElicitationUsesTheAreaBelowTheTranscript) {
   EXPECT_TRUE(layers.below_transcript(layers.pane()));
 }
 
+TEST(TuiViewContext, PendingInteractionsTakePrecedenceOverInformation) {
+  ViewLayers layers{.permission = true, .information = true};
+  EXPECT_EQ(layers.pane(), Permission);
+  EXPECT_EQ(layers.input_target(), Permission);
+  EXPECT_FALSE(layers.information_window(layers.pane()));
+  layers.permission = false;
+  EXPECT_EQ(layers.pane(), Information);
+  EXPECT_TRUE(layers.information_window(layers.pane()));
+}
+
 TEST(TuiViewContext, PreservesDistinctPaneAndInputPrecedence) {
-  ViewLayers layers{.tools = true, .links = true, .attachments = true, .help = true};
+  ViewLayers layers{.tools = true, .links = true, .attachments = true, .information = true};
   EXPECT_EQ(layers.pane(), Tools);
   EXPECT_EQ(layers.input_target(), Links);
   layers.links = false;
   EXPECT_EQ(layers.input_target(), Attachments);
   layers.attachments = false;
-  EXPECT_EQ(layers.input_target(), Help);
-  layers.help = false;
+  EXPECT_EQ(layers.input_target(), Information);
+  layers.information = false;
   EXPECT_EQ(layers.input_target(), Tools);
 
   layers.closing = true;

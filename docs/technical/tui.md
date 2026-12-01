@@ -47,7 +47,25 @@ TUI
 Permission reviews, forms, and URL reviews can replace the prompt input
 below the header. When space allows, the transcript stays visible above them.
 Pickers and dialogs can fill the transcript area and take keyboard input
-while the draft remains visible below. The command palette can replace
+while the draft remains visible below. The **Information view** is a bordered
+window at the bottom of the transcript area for read-only inspection
+(help, status, plan, build information, unanswered prompts, and the quit
+confirmation). It is sized to its content, so short content leaves recent
+transcript rows visible above it. Debug information uses the same view
+without a border and fills the screen.
+
+Local command output uses these destinations:
+
+| Destination | Purpose |
+| --- | --- |
+| Information view | Read-only, multi-line inspection of local or session state |
+| Echo line | Short, transient local command feedback |
+| Transcript area | Conversation history, tool activity, interaction requests and responses, and events that need a durable record |
+
+The Information view renders from current snapshots on every frame and
+issues no agent requests. Permission reviews and forms take precedence over
+it while they are pending.
+[Information view](../../src/tui_information.cpp). The command palette can replace
 the prompt input. Short terminals can omit parts of the prompt area.
 
 ## Components and data flow

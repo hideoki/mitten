@@ -100,11 +100,12 @@ void Tui::show_debug_info() {
                     transcript.layout_pending() ? "pending" : "cached");
   ++debug_request_;
   const bool queued = manager_.request_debug_snapshot(active_handle_, debug_request_);
-  help_view_ = HelpView{.debug = HelpView::DebugView{debug_request_, queued, std::move(ui)}};
+  information_view_ = InformationView{.kind = InformationView::Kind::Debug,
+                                      .debug = InformationView::DebugView{debug_request_, queued, std::move(ui)}};
 }
 
 void Tui::append_debug_rows(std::vector<Row>& rows, int width) {
-  auto& view = *help_view_->debug;
+  auto& view = *information_view_->debug;
   if (auto snapshot = manager_.take_debug_snapshot(); snapshot && snapshot->request == view.request)
     view.snapshot = std::move(snapshot);
   wrap(rows, "Debug snapshot", width, StyleRole::Heading);

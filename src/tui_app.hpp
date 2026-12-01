@@ -90,8 +90,10 @@ private:
     }
   };
 
-  struct HelpView {
-    bool agent_commands = false;
+  // A read-only bordered view for local inspection. Content is rebuilt from current state on every frame.
+  struct InformationView {
+    enum class Kind { Help, AgentCommands, Debug, BuildInfo, Status, Plan, UnansweredPrompts };
+    Kind kind = Kind::Help;
     int top = 0;
     int bottom = 0;
     struct DebugView {
@@ -341,7 +343,7 @@ private:
   void show_buffers(bool edit_options = false);
   bool handle_buffers(const ftxui::Event& event);
   ftxui::Element render_buffers(int width);
-  ftxui::Element render_quit_confirmation(int width) const;
+  void append_quit_confirmation_rows(std::vector<Row>& rows, int width) const;
   std::vector<BufferChoice> buffer_choices() const;
   struct BackgroundNotice {
     std::string waiting;
@@ -390,7 +392,7 @@ private:
   void say(std::string text);
   std::string agent_name() const { return agent_name(active_session()); }
   std::string agent_name(const SessionSnapshot& snapshot) const;
-  std::string context_label(bool detailed = false) const;
+  std::string context_label() const;
   std::string plan_summary() const;
 
   std::vector<CommandSuggestion> agent_suggestions() const;
@@ -460,7 +462,7 @@ private:
   void handle_links(const ftxui::Event& event);
   void update_link_openers();
   void handle_attachments(const ftxui::Event& event);
-  void handle_help(const ftxui::Event& event, int scroll);
+  void handle_information(const ftxui::Event& event, int scroll);
 
   FormEditor* form_editor(InteractionView* interaction);
   const ElicitationForm& active_form();
@@ -487,7 +489,7 @@ private:
   ftxui::Element render_spinner(Spinner spinner);
   void draw_prompt_updates();
   void wake_ui();
-  void copy_transcript_text(std::string_view text);
+  void copy_transcript_text(std::string_view text, std::string_view copied = "Copied transcript text");
   void poll_clipboard();
   enum class ExternalScreen { Restore, KeepVisible };
   void with_external_terminal(const ftxui::Closure& command, ExternalScreen mode = ExternalScreen::Restore);
@@ -499,7 +501,15 @@ private:
   ftxui::Element render_tools(int width);
   ftxui::Element render_links(int width) const;
   ftxui::Element render_attachments(int width) const;
-  ftxui::Element render_help(int width);
+  void open_information(InformationView::Kind kind);
+  std::vector<Row> information_rows(ViewSurface surface, int width);
+  std::string information_title(ViewSurface surface) const;
+  ftxui::Element render_information(ViewSurface surface, int width, int& height);
+  void append_help_rows(std::vector<Row>& rows, int width, bool agent_commands) const;
+  void append_status_rows(std::vector<Row>& rows, int width) const;
+  void append_plan_rows(std::vector<Row>& rows, int width) const;
+  void append_unanswered_prompt_rows(std::vector<Row>& rows, int width) const;
+  std::string agent_display_name() const;
   void show_debug_info();
   void append_debug_rows(std::vector<Row>& rows, int width);
   void set_event_trace_enabled(bool enabled);
@@ -539,7 +549,7 @@ private:
   std::optional<RestartConfirmation> restart_confirmation_;
   std::optional<CatalogFilter> catalog_filter_;
   std::optional<SessionBrowser> session_browser_;
-  std::optional<HelpView> help_view_;
+  std::optional<InformationView> information_view_;
   std::uint64_t debug_request_ = 0;
   const std::chrono::steady_clock::time_point started_at_ = std::chrono::steady_clock::now();
   std::optional<std::expected<PromptSnippetFiles, std::string>> snippet_files_;

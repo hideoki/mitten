@@ -173,7 +173,8 @@ def test_text_inputs(executable):
                 os.write(fd, keys)
                 return get_output(fd, 4, marker)
 
-            send(b"\x1bxXstatus\x01\x04\r", b"Session  keybindings-form")
+            send(b"\x1bxXstatus\x01\x04\r", b"keybindings-form")
+            send(b"\x07", b"Type a prompt")
             inline_hint = b"Tab field"
             assert caret_column(send(b"open form\r", b"Edit existing value"), 108) > 4
             assert caret_column(send(b"\x01", inline_hint), 108) == 2
@@ -431,8 +432,9 @@ def test_prefix_hints(executable):
             assert b"C-x bindings" not in frame(dismissed) and transcript_rows(dismissed) == visible, dismissed
             assert caret_column(dismissed, 108) == caret_column(before, 108)
 
-            quick = send(b"\x18z", b"Session  keybindings-test")
+            quick = send(b"\x18z", b"Session status")
             assert b"C-x bindings" not in quick + terminal.pending + get_output(fd, 0.6), quick
+            send(b"\x07", b"kept draft")
             os.write(fd, b"\x18\x07")
             assert b"C-x bindings" not in get_output(fd, 0.6)
 
@@ -504,7 +506,7 @@ def test(executable):
             for output, marker in ((palette, b"Local command"), (help_view, b"Local commands (M-x)")):
                 frame = next(part for part in output.split(b"\0") if marker in part)
                 plain = re.sub(rb"\x1b\[[0-9;]*m", b"", frame)
-                entries = re.findall(rb"(?m)^([a-z][a-z-]*) {2,}\S", plain)
+                entries = re.findall(rb"(?m)^(?:" + "│ ".encode() + rb")?([a-z][a-z-]*) {2,}\S", plain)
                 assert len(entries) >= 4 and entries[0] == b"help", entries
                 assert entries[1:] == sorted(entries[1:]), entries
             send(b"\x07", b"Type a prompt")

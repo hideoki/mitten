@@ -99,6 +99,17 @@ def check_clipboard(fd, terminal, directory):
         os.write(fd, f"\x1bx{command}\r".encode())
         frame_with(terminal, "Copied transcript text")
         assert target.read_text(encoding="utf-8") == expected
+    os.write(fd, b"\x03i")
+    frame = frame_with(terminal, "Session status")
+    assert "int n = 1;" in frame.split("Session status")[0], frame
+    os.write(fd, b"w")
+    frame_with(terminal, "Copied information")
+    copied = target.read_text(encoding="utf-8").splitlines()
+    directory_line = next(line for line in copied if line.startswith("Session directory"))
+    assert directory_line.endswith(Path(directory).name), copied
+    assert "Protocol           ACP v1" in copied, copied
+    os.write(fd, b"\x07")
+    frame_with(terminal, lambda plain: "Session status" not in plain)
     os.write(fd, b"kill me\x15\x19")
     frame_with(terminal, "kill me")
 

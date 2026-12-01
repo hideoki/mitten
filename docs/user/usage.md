@@ -43,7 +43,8 @@ For commands with arguments, press Tab to complete the name before typing
 the argument. Escape returns to your draft.
 
 Press `?` on an empty prompt or run `M-x help` for commands and active shortcuts.
-Tab switches the help view to the agent's slash commands. You can also open
+Help opens in a bordered information view. Tab switches it to the agent's
+slash commands. You can also open
 that list with `M-x agent-commands`. To enter an agent command, type `/` in
 the prompt and press Tab to complete the first match.
 
@@ -358,8 +359,21 @@ the line is too narrow, only the waiting count remains, then only the
 completed count. Selecting a session clears its completed count. The waiting
 count stays until the request is answered.
 
-`M-x status` shows session details such as the title, last activity, token
-counts, and cumulative cost when the agent supplies them.
+`C-c i` or `M-x status` shows the active session's details in an
+information view: full title, session ID, session directory, Git branch,
+agent, ACP version, state, session settings, context usage, last update, and
+cumulative cost. Fields the agent has not reported are omitted. The session
+directory is the one Mitten configured, not a directory the agent may use
+internally.
+
+Information views (status, plan, build information, the unanswered prompt
+list, help, and debug information) appear in a bordered window at the bottom
+of the transcript area. Short content leaves recent conversation visible
+above the window. The content updates as the session changes. Scroll with
+the arrow keys or Page Up and Page Down, press `w` or `M-w` to copy the full
+text, and press Escape or `C-g` to close it. A permission request or agent
+question takes over the screen while it is pending, and the view returns
+after you answer it.
 
 Your messages and the blank lines immediately above and below them use a
 contrasting background when the terminal supports 256 colors or more.
@@ -367,7 +381,7 @@ If the latest prompt scrolls out of view during a turn,
 the conversation shows up to two lines of it until the prompt returns to view
 or the turn ends.
 Agent checklists show completed steps and the current step. Use `M-x plan`
-to read the plan. Agent notices show their severity, and context compaction
+to read the plan in an information view. Agent notices show their severity, and context compaction
 adds a transcript entry while keeping earlier messages visible. The transcript
 stays in memory while its session is open.
 

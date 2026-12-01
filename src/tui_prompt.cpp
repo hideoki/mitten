@@ -232,8 +232,7 @@ Element Tui::render_settings_line(int width) const {
       std::pair{"speed", StyleRole::SettingsSpeed},
   };
   const auto& options = active_session().config_options();
-  const auto agent = active_session().agent_label();
-  auto name = display_text(agent.empty() ? command_.preset_name.value_or(agent_name()) : std::string(agent), false);
+  auto name = agent_display_name();
   const int left_reserve = std::min(12, string_width(name));
   const int right_limit = std::max(0, width - left_reserve - 2);
   Elements right;

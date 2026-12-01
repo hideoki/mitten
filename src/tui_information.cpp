@@ -1,0 +1,307 @@
+#include <algorithm>
+#include <array>
+#include <format>
+#include <ftxui/screen/string.hpp>
+#include <utility>
+
+#include "build_info.hpp"
+#include "tui_app.hpp"
+
+namespace mitten::tui {
+
+using namespace ftxui;
+
+namespace {
+
+constexpr std::array KEY_HELP{
+    CommandSuggestion{"Enter", "Send the prompt"},
+    CommandSuggestion{"@", "Mention a file from the prompt"},
+    CommandSuggestion{"C-o / C-j / Shift-Enter", "Insert a newline (Shift-Enter depends on your terminal)"},
+    CommandSuggestion{"?", "Open help from an empty prompt"},
+    CommandSuggestion{"C-a / C-e", "Move to the start or end of the line"},
+    CommandSuggestion{"C-b / C-f", "Move by character"},
+    CommandSuggestion{"M-b / M-f", "Move by word"},
+    CommandSuggestion{"Up / Down", "Move by line"},
+    CommandSuggestion{"C-p / C-n", "Recall older or newer prompts from the first line"},
+    CommandSuggestion{"C-h / C-d", "Delete before or after the cursor"},
+    CommandSuggestion{"C-k / C-y", "Cut to the end of the line or paste the last cut"},
+    CommandSuggestion{"M-v / C-v", "Scroll a page"},
+    CommandSuggestion{"M->", "Follow new output"},
+    CommandSuggestion{"C-x t", "Select a heading with Up or Down, then press Enter to toggle it"},
+    CommandSuggestion{"M-x", "Open local commands"},
+    CommandSuggestion{"Tab", "Complete a command or attachment path"},
+};
+
+// Copy renders rows at this width so that values such as paths and session IDs are not split across lines.
+constexpr int COPY_WIDTH = 1 << 20;
+constexpr int FIELD_LABEL_WIDTH = 19;
+
+void help_row(std::vector<Row>& rows, std::string label, std::string_view description, int width, int indent,
+              bool summarize = false) {
+  const int label_width = string_width(label);
+  std::size_t command_bytes = 0;
+  if (label_width >= indent || width - indent < 12) {
+    rows.push_back({fit_head(std::move(label), width), StyleRole::Plain, true});
+    label.clear();
+    indent = std::min(2, width - 1);
+  } else {
+    command_bytes = label.size();
+  }
+  label.append(indent - string_width(label), ' ');
+  const auto first_row = rows.size();
+  if (summarize) {
+    rows.push_back({label + fit_head(display_text(description, false), width - indent), StyleRole::HintDescription});
+  } else {
+    wrap(rows, description, width, StyleRole::HintDescription, label);
+  }
+  if (command_bytes > 0 && first_row < rows.size()) {
+    const auto span_length = std::min(command_bytes, rows[first_row].text.size());
+    if (span_length > 0) rows[first_row].spans.push_back({0, span_length, StyleRole::HelpCommand});
+  }
+}
+
+// Shows a labeled value with continuation rows aligned after the label, or below the label on narrow screens.
+void field_row(std::vector<Row>& rows, std::string_view label, std::string_view value, int width) {
+  if (value.empty()) return;
+  const auto clean = display_text(value, false);
+  if (width < FIELD_LABEL_WIDTH + 24) {
+    rows.push_back({std::string(label), StyleRole::Secondary});
+    wrap(rows, clean, width, StyleRole::Plain, "  ");
+    return;
+  }
+  std::string prefix(label);
+  prefix.append(std::max(2, FIELD_LABEL_WIDTH - string_width(prefix)), ' ');
+  const auto first = rows.size();
+  wrap(rows, clean, width, StyleRole::Plain, prefix);
+  if (first < rows.size()) rows[first].spans.push_back({0, label.size(), StyleRole::Secondary});
+}
+
+std::string config_value(const acp_v1::ConfigOption& option) {
+  const auto choice = std::ranges::find(option.choices, option.current, &acp_v1::ConfigChoice::value);
+  if (choice != option.choices.end() && !choice->name.empty()) return choice->name;
+  if (const auto* value = std::get_if<std::string>(&option.current)) return *value;
+  if (const auto* value = std::get_if<bool>(&option.current)) return *value ? "On" : "Off";
+  return {};
+}
+
+std::string copy_text(const std::vector<Row>& rows) {
+  std::string text;
+  for (const auto& row : rows) {
+    const auto end = row.text.find_last_not_of(' ');
+    text.append(row.text, 0, end == std::string::npos ? 0 : end + 1);
+    text += '\n';
+  }
+  while (text.ends_with('\n')) text.pop_back();
+  return text;
+}
+
+}  // namespace
+
+void Tui::open_information(InformationView::Kind kind) { information_view_ = InformationView{.kind = kind}; }
+
+std::string Tui::agent_display_name() const {
+  const auto agent = active_session().agent_label();
+  return display_text(agent.empty() ? command_.preset_name.value_or(agent_name()) : std::string(agent), false);
+}
+
+void Tui::append_help_rows(std::vector<Row>& rows, int width, bool agent_commands) const {
+  if (agent_commands) {
+    rows.push_back({"Agent commands", StyleRole::Heading});
+    if (active_session().commands().empty())
+      rows.push_back({"The agent has not advertised any commands.", StyleRole::Secondary});
+    const int indent = std::min(24, width / 2);
+    for (const auto& command : active_session().commands()) {
+      if (command.name.empty()) continue;
+      auto name = "/" + display_text(command.name, false);
+      if (command.input && !command.input->hint.empty()) name += " " + display_text(command.input->hint, false);
+      help_row(rows, std::move(name), command.description, width, indent, true);
+    }
+    return;
+  }
+  const int indent = std::min(18, width / 2);
+  rows.push_back({"Local commands (M-x)", StyleRole::Heading});
+  for (const auto& command : LOCAL_COMMANDS) {
+    help_row(rows, std::string(command.name), command.description, width, indent);
+  }
+  rows.push_back({});
+  rows.push_back({"Keybindings", StyleRole::Heading});
+  for (const auto& [sequence, command] : keybindings_) {
+    if (command == ESCAPE_BINDING) {
+      help_row(rows, sequence, "Go back or close the active view", width, indent);
+    } else if (const auto context = std::ranges::find(CONTEXT_BINDINGS, command, &ContextBinding::action);
+               context != CONTEXT_BINDINGS.end()) {
+      help_row(rows, sequence, context->description, width, indent);
+    } else {
+      const auto* entry = find_local_command(command);
+      help_row(rows, sequence, entry->description, width, indent);
+    }
+  }
+  for (const auto& entry : KEY_HELP) {
+    help_row(rows, std::string(entry.name), entry.description, width, indent);
+  }
+}
+
+void Tui::append_status_rows(std::vector<Row>& rows, int width) const {
+  const auto& session = active_session();
+  const auto& metadata = session.session_metadata();
+  if (metadata.title) field_row(rows, "Title", *metadata.title, width);
+  field_row(rows, "Session ID", session.session_id(), width);
+  // This is the directory Mitten configured for the session. Agents do not report their internal working directory.
+  field_row(rows, "Session directory", session.cwd(), width);
+  field_row(rows, "Git branch", git_branch_status_.branch(), width);
+  field_row(rows, "Agent", agent_display_name(), width);
+  field_row(rows, "Protocol", std::format("ACP v{}", session.protocol_version()), width);
+  field_row(rows, "State", session.status(), width);
+  for (const auto& option : session.config_options()) {
+    field_row(rows, option.name.empty() ? option.id : option.name, config_value(option), width);
+  }
+  if (const auto& usage = session.context_usage()) {
+    const auto rate = 100.0 * static_cast<double>(usage->used) / static_cast<double>(usage->size);
+    field_row(rows, "Context", std::format("{:.0f}% ({}/{} tokens)", rate, usage->used, usage->size), width);
+  }
+  if (metadata.updated_at) field_row(rows, "Updated", *metadata.updated_at, width);
+  if (const auto& cost = session.session_cost()) {
+    field_row(rows, "Session cost", std::format("{} {}", cost->amount, cost->currency), width);
+  }
+}
+
+void Tui::append_plan_rows(std::vector<Row>& rows, int width) const {
+  const auto& plans = active_session().plans();
+  if (plans.empty()) {
+    rows.push_back({"The agent has not reported a plan.", StyleRole::Secondary});
+    return;
+  }
+  for (const auto& plan : plans) {
+    if (!rows.empty()) rows.emplace_back();
+    if (!plan.id.empty()) wrap(rows, "Plan " + plan.id, width, StyleRole::Heading);
+    if (const auto* entries = std::get_if<std::vector<acp_v1::PlanEntry>>(&plan.content)) {
+      for (const auto& entry : *entries) {
+        const auto prefix = "[" + display_text(entry.status, false) + "] ";
+        wrap(rows, entry.content, width, StyleRole::Plain, prefix);
+      }
+    } else {
+      const auto& markdown = std::get<acp_v1::PlanMarkdown>(plan.content);
+      if (markdown.path) wrap(rows, *markdown.path, width, StyleRole::Secondary);
+      wrap(rows, markdown.content, width);
+    }
+  }
+}
+
+void Tui::append_unanswered_prompt_rows(std::vector<Row>& rows, int width) const {
+  const auto& prompts = active_session().unanswered_prompts();
+  if (prompts.empty()) {
+    rows.push_back({"No unanswered prompts.", StyleRole::Secondary});
+    return;
+  }
+  for (const auto& prompt : prompts) {
+    if (!rows.empty()) rows.emplace_back();
+    wrap(rows, std::format("{}  Session {}", prompt.number, prompt.session_id), width, StyleRole::Heading);
+    wrap(rows, prompt.text, width, StyleRole::Plain, "  ");
+  }
+  rows.emplace_back();
+  if (active_session().state() == State::Failed) {
+    wrap(rows, "Use M-x reopen-session to reconnect.", width, StyleRole::Secondary);
+  }
+  wrap(rows,
+       "Use M-x retry-prompt NUMBER in its original session. "
+       "If the agent forgot the original key, it may run the prompt again.",
+       width, StyleRole::Secondary);
+}
+
+std::vector<Row> Tui::information_rows(ViewSurface surface, int width) {
+  std::vector<Row> rows;
+  if (surface == ViewSurface::QuitConfirmation) {
+    append_quit_confirmation_rows(rows, width);
+    return rows;
+  }
+  switch (information_view_->kind) {
+    case InformationView::Kind::Help:
+    case InformationView::Kind::AgentCommands:
+      append_help_rows(rows, width, information_view_->kind == InformationView::Kind::AgentCommands);
+      break;
+    case InformationView::Kind::Debug:
+      append_debug_rows(rows, width);
+      break;
+    case InformationView::Kind::BuildInfo:
+      wrap(rows, build_info(), width);
+      break;
+    case InformationView::Kind::Status:
+      append_status_rows(rows, width);
+      break;
+    case InformationView::Kind::Plan:
+      append_plan_rows(rows, width);
+      break;
+    case InformationView::Kind::UnansweredPrompts:
+      append_unanswered_prompt_rows(rows, width);
+      break;
+  }
+  return rows;
+}
+
+std::string Tui::information_title(ViewSurface surface) const {
+  if (surface == ViewSurface::QuitConfirmation) return "Quit Mitten";
+  switch (information_view_->kind) {
+    case InformationView::Kind::Help:
+      return "Help";
+    case InformationView::Kind::AgentCommands:
+      return "Agent commands";
+    case InformationView::Kind::Debug:
+      return "Debug info";
+    case InformationView::Kind::BuildInfo:
+      return "Build info";
+    case InformationView::Kind::Status:
+      return "Session status";
+    case InformationView::Kind::Plan:
+      return "Plan";
+    case InformationView::Kind::UnansweredPrompts:
+      return "Unanswered prompts";
+  }
+  std::unreachable();
+}
+
+Element Tui::render_information(ViewSurface surface, int width, int& height) {
+  // A window needs two border rows and columns. Very small terminals show the content without the border.
+  // Debug info keeps its full-screen diagnostic layout so that every row stays available.
+  const bool bordered = surface != ViewSurface::Debug && height >= 3 && width >= 8;
+  const int border = bordered ? 2 : 0;
+  const int padding = bordered ? 1 : 0;
+  const int inner_width = width - border - 2 * padding;
+  const auto rows = information_rows(surface, inner_width);
+  height = std::min(height, std::max(1, static_cast<int>(rows.size())) + border);
+  const int inner_height = height - border;
+  pane_height_ = std::max(1, inner_height);
+  int top = 0;
+  if (surface != ViewSurface::QuitConfirmation) {
+    auto& view = *information_view_;
+    view.bottom = last_page(rows.size(), inner_height);
+    view.top = std::clamp(view.top, 0, view.bottom);
+    top = view.top;
+  }
+  auto body = render_rows(rows, top, inner_height);
+  if (!bordered) return body;
+  const auto title = fit_head(" " + information_title(surface) + " ", inner_width);
+  return window(text(title) | bold,
+                hbox({text(" "), std::move(body) | flex, text(" ")}) | size(HEIGHT, EQUAL, inner_height));
+}
+
+void Tui::handle_information(const Event& event, int scroll) {
+  auto& view = *information_view_;
+  const bool help = view.kind == InformationView::Kind::Help || view.kind == InformationView::Kind::AgentCommands;
+  if (event == Event::Escape || event == Event::CtrlC) {
+    information_view_.reset();
+  } else if (event == Event::Tab && help) {
+    open_information(view.kind == InformationView::Kind::Help ? InformationView::Kind::AgentCommands : InformationView::Kind::Help);
+  } else if (event == Event::Character('w') || event == Event::AltW) {
+    copy_transcript_text(copy_text(information_rows(ViewSurface::Information, COPY_WIDTH)), "Copied information");
+  } else if (event == Event::Home) {
+    view.top = 0;
+  } else if (event == Event::End) {
+    view.top = view.bottom;
+  } else {
+    if (event == Event::ArrowUp || event == Event::CtrlP) scroll = -1;
+    if (event == Event::ArrowDown || event == Event::CtrlN) scroll = 1;
+    view.top = std::clamp(view.top + scroll, 0, view.bottom);
+  }
+}
+
+}  // namespace mitten::tui

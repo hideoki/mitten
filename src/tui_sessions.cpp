@@ -86,7 +86,7 @@ void Tui::select_buffer(SessionHandle handle) {
   ++navigation_sequence_;
   close_palette();
   clear_pending_key();
-  help_view_.reset();
+  information_view_.reset();
   if (!buffer_picker_) dismiss_catalog();
   close_confirmation_.reset();
   restart_confirmation_.reset();
@@ -631,7 +631,7 @@ bool Tui::handle_buffers(const ftxui::Event& event) {
   return true;
 }
 
-ftxui::Element Tui::render_quit_confirmation(int width) const {
+void Tui::append_quit_confirmation_rows(std::vector<Row>& rows, int width) const {
   std::vector<Row> sessions;
   for (const auto& [handle, view] : views_) {
     if (!handle || !view.snapshot || !view.unfinished_work()) continue;
@@ -639,7 +639,6 @@ ftxui::Element Tui::render_quit_confirmation(int width) const {
     wrap(sessions, display_text(session_label(*view.snapshot), false) + "  " + display_text(status, false), width,
          StyleRole::Plain, "  ");
   }
-  std::vector<Row> rows;
   if (sessions.empty()) {
     wrap(rows, "Quit Mitten?", width, StyleRole::Warning, {}, true);
     wrap(rows, "No session has unfinished work now.", width, StyleRole::Secondary);
@@ -653,7 +652,6 @@ ftxui::Element Tui::render_quit_confirmation(int width) const {
     rows.push_back({});
     std::ranges::move(sessions, std::back_inserter(rows));
   }
-  return render_rows(rows, 0, pane_height_);
 }
 
 ftxui::Element Tui::render_buffers(int width) {

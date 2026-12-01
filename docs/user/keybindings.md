@@ -63,6 +63,7 @@ between form fields. Up and Down or C-p and C-n also work.
 | Action | Default keys |
 | --- | --- |
 | Open session settings | C-c c |
+| Show session status | C-c i or `M-x status` |
 | Cycle the agent's session modes | C-c m or `M-x cycle-mode` |
 | Open the agent's model picker | C-c p or M-p |
 | Cancel the current turn | C-c C-c |
@@ -92,8 +93,11 @@ bindings and the current view.
 | Go back one level, close a view, or clear a pending shortcut | Escape or C-g |
 | Redraw and keep the draft and scroll position | C-l |
 
-In the help view, use the arrow keys or Page Up and Page Down to scroll.
-Tab switches between local help and the agent's slash commands.
+Help, status, plan, build information, the unanswered prompt list, and
+debug information open in an information view. Use the arrow keys or
+Page Up and Page Down to scroll, `w` or `M-w` to copy its full text, and
+Escape or `C-g` to close it. In help, Tab switches between local help and the
+agent's slash commands.
 
 ## Terminal behavior
 

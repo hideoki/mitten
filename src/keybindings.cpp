@@ -58,6 +58,7 @@ NamedValues local_keybindings() {
           {"C-x C-e", std::string(local_command(EditPrompt).name)},
           {"C-x C-c", std::string(local_command(Quit).name)},
           {"C-c c", std::string(local_command(SessionSettings).name)},
+          {"C-c i", std::string(local_command(Status).name)},
           {"C-c m", std::string(local_command(CycleMode).name)},
           {"C-c p", std::string(SELECT_MODEL_BINDING)},
           {std::string(TURN_CANCEL_SEQUENCE), std::string(local_command(Cancel).name)}};
