@@ -10,7 +10,7 @@ from tempfile import TemporaryDirectory
 import termios
 
 sys.dont_write_bytecode = True
-from pty_support import ENTER_SCREEN, LEAVE_SCREEN, get_output, set_size, wait_for_file
+from pty_support import ENTER_SCREEN, LEAVE_SCREEN, READY, get_output, set_size, wait_for_file
 
 
 def check_terminal():
@@ -128,24 +128,24 @@ def test_restart(executable):
     with TemporaryDirectory(prefix="mitten-job-control-") as directory:
         root = Path(directory)
         command = [sys.executable, __file__, "--agent", "restart"]
-        run_mitten(executable, directory, command, lambda fd: get_output(fd, 4, b"Ready"))
+        run_mitten(executable, directory, command, lambda fd: get_output(fd, 4, READY))
 
         def exercise(fd):
-            get_output(fd, 4, b"Ready")
+            get_output(fd, 4, READY)
             pid = int((root / "agent-pid").read_text())
             os.write(fd, b"stop agent\r")
             get_output(fd, 4, b"Agent stopped by SIGSTOP")
             os.kill(pid, signal.SIGCONT)
             output = get_output(fd, 4, b"Agent continued.")
-            if b"Ready" not in output:
-                get_output(fd, 4, b"Ready")
+            if not READY.search(output):
+                get_output(fd, 4, READY)
             assert int((root / "agent-pid").read_text()) == pid
 
             os.write(fd, b"stop group\r")
             get_output(fd, 4, b"Agent stopped\x1b[22m")
             assert not (root / "agent-terminated").exists()
             os.write(fd, b"\x1bxrestart-agent\r")
-            get_output(fd, 5, b"Ready")
+            get_output(fd, 5, READY)
             assert int((root / "agent-pid").read_text()) != pid
             assert (root / "worker-terminated").is_file()
             assert (root / "agent-terminated").is_file()
@@ -172,7 +172,7 @@ def test_terminal_auth(executable):
             os.write(fd, b"\x1bxauth login\r")
             get_output(fd, 4, b"Run terminal sign-in")
             os.write(fd, b"y")
-            get_output(fd, 5, b"Ready")
+            get_output(fd, 5, READY)
             assert Path(directory, "signed-in").is_file()
 
         run_mitten(executable, directory, [str(shim)], exercise)

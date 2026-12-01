@@ -213,6 +213,8 @@ private:
     std::uint64_t link_operation = 0;
     std::uint64_t visited = 0;
     std::uint64_t seen_turns = 0;
+    bool waiting() const;
+    bool unseen_completion() const;
     Transcript transcript;
     std::optional<WelcomeView> welcome;
     std::optional<ConfigBrowser> config_browser;
@@ -338,6 +340,12 @@ private:
   bool handle_buffers(const ftxui::Event& event);
   ftxui::Element render_buffers(int width);
   std::vector<BufferChoice> buffer_choices() const;
+  struct BackgroundNotice {
+    std::string text;
+    bool waiting = false;
+  };
+  // Summarizes inactive buffers, preferring waiting requests when `width` is too narrow for both counts.
+  BackgroundNotice background_notice(int width) const;
   int selected_buffer_choice(std::span<const BufferChoice> choices) const;
   SessionHandle highlighted_buffer() const;
   void open_saved(acp_v1::SessionInfo session, bool all, bool edit_options = false);

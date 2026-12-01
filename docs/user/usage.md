@@ -340,11 +340,20 @@ The settings line shows the preset or agent name and the model, reasoning
 effort, speed, permission, and mode reported by the agent. Narrow terminals
 shorten the directory and make room by dropping optional details.
 
-The echo line shows session status, key hints, and temporary messages. Once
-you send a prompt, elapsed time appears on the right. It includes tool
-execution and permission waits, and keeps advancing when you switch sessions.
-The final duration stays visible until you start the next turn. ACP v2
-follow-ups sent during a turn share its timer.
+The echo line shows session status, key hints, and temporary messages. It
+stays blank while the selected session is idle. Once you send a prompt,
+elapsed time appears on the right. It includes tool execution and permission
+waits, and keeps advancing when you switch sessions. The final duration stays
+visible until you start the next turn. ACP v2 follow-ups sent during a turn
+share its timer.
+
+Next to the elapsed time, the echo line summarizes the other open sessions:
+`1 waiting` counts sessions with a pending permission, question, or sign-in,
+and `2 completed` counts sessions with a finished turn you have not seen.
+Both counts appear together as `1 waiting · 2 completed` when they fit. If
+the line is too narrow, only the waiting count remains, then only the
+completed count. Selecting a session clears its completed count. The waiting
+count stays until the request is answered.
 
 `M-x status` shows session details such as the title, last activity, token
 counts, and cumulative cost when the agent supplies them.

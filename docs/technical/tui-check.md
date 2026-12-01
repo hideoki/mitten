@@ -25,7 +25,8 @@ its focused tests. The C++ build and existing tests have no pyte dependency.
 
 For an interactive session, run the first line without the heredoc and
 enter commands one at a time. For a repeatable check, pipe commands as shown.
-The tool waits for Mitten to be ready before reading commands.
+The tool waits for Mitten to be ready before reading commands. Ready means
+the settings line is drawn and the echo line starts blank.
 
 ```sh
 .venv/bin/python tools/tui_check.py build/mitten --scenario permission <<'EOF'

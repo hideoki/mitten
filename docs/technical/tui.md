@@ -41,7 +41,8 @@ TUI
   of the first visible input row, and the **Draft**, the text being edited.
 - **Prompt footer** groups the **Settings line**, which shows the agent or
   preset and session settings, and the **Echo line**, which can show
-  session status, key hints, temporary messages, and elapsed turn time.
+  session status, key hints, temporary messages, a summary of other
+  sessions that need attention, and elapsed turn time.
 
 Permission reviews, forms, and URL reviews can replace the prompt input
 below the header. When space allows, the transcript stays visible above them.
@@ -172,6 +173,19 @@ The prompt footer stays at the bottom as the draft grows. The settings line
 resolves labels from the reported categories and current choices. Available
 width determines which optional fields fit. The echo line keeps the duration
 of the last measured turn for the buffer.
+
+The echo line omits the routine `Ready` status, so an idle active session
+leaves its status blank. `Ready · …` statuses, such as the stop reason of a
+cancelled turn, remain. At the right, before the elapsed time, a notice
+counts inactive buffers that are waiting (pending permission, question, or
+sign-in) and buffers with an unseen turn completion. The notice reuses the
+switcher's per-buffer state: a view records the completed-turn count it has
+shown, and visiting the buffer updates it. A waiting buffer is not also
+counted as completed. The notice yields to the status, then claims space
+before the hint. When both counts do not fit, the waiting count is kept in
+preference to the completed count. The waiting count uses the warning style.
+[Notice](../../src/tui_sessions.cpp),
+[Echo line](../../src/tui_prompt.cpp).
 
 Ordinary reply text and bold tool action labels use the terminal's default
 foreground. Settings and echo lines use the default background; the agent
