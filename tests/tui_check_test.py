@@ -49,6 +49,8 @@ class DecoderTest(unittest.TestCase):
 
 class ReadyTest(unittest.TestCase):
     def test_ready_needs_complete_redraw_and_blank_echo_start(self):
+        # ready() only checks that a redraw finished and the last row starts blank. On a very small screen such as
+        # two rows, the welcome title can satisfy that before the session is ready. Use a taller screen for checks.
         screen = Screen(1, 16)
         stream = TerminalStream(screen)
         self.assertFalse(screen.ready())
