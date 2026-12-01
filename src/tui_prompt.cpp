@@ -37,6 +37,16 @@ std::string config_label(const acp_v1::ConfigOption* option) {
   return {};
 }
 
+// A boolean speed option reads as a feature toggle, so show only its name while enabled.
+std::string speed_label(const acp_v1::ConfigOption* option) {
+  if (!option) return {};
+  if (const auto* enabled = std::get_if<bool>(&option->current)) {
+    return *enabled ? display_text(option->name, false) : std::string{};
+  }
+  auto label = config_label(option);
+  return label.empty() ? label : display_text(option->name, false) + " " + label;
+}
+
 struct FittedDirectory {
   std::string directory;
   std::string branch;
@@ -248,9 +258,8 @@ Element Tui::render_settings_line(int width) const {
   bool have_setting = false;
   for (const auto& [category, role] : MODEL_FIELDS) {
     const auto* option = config_option(options, category);
-    auto label = config_label(option);
+    auto label = role == StyleRole::SettingsSpeed ? speed_label(option) : config_label(option);
     if (label.empty()) continue;
-    if (role == StyleRole::SettingsSpeed) label = display_text(option->name, false) + " " + label;
     const auto separator = have_setting ? " " : std::format(" {} ", glyph::SETTINGS_SEPARATOR);
     const int field_width = string_width(separator) + string_width(label);
     if (left_width + field_width > left_limit) continue;

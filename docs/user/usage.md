@@ -337,8 +337,9 @@ moves along the separator while the agent works. The `›` marks the first
 line of the draft, and continuation lines align with its text.
 
 The settings line shows the preset or agent name and the model, reasoning
-effort, speed, permission, and mode reported by the agent. Narrow terminals
-shorten the directory and make room by dropping optional details.
+effort, speed, permission, and mode reported by the agent. An on/off speed
+setting appears by name only while it is on, such as `Fast mode`. Narrow
+terminals shorten the directory and make room by dropping optional details.
 
 The echo line shows session status, key hints, and temporary messages. It
 stays blank while the selected session is idle. Once you send a prompt,
