@@ -9,7 +9,7 @@ separate records, listed under [Not implemented](#not-implemented).
 The [Tests workflow](../../.github/workflows/tests.yml) runs on pushes to
 `main`, pull requests, and manual dispatches. Each of its two jobs
 configures with CMake and Ninja, builds with `--parallel 2`, and runs the
-full suite serially with `ctest --output-on-failure --no-tests=error`.
+registered tests serially with `ctest --output-on-failure --no-tests=error`.
 
 | Job | Runner | Notes |
 | --- | --- | --- |
@@ -18,10 +18,14 @@ full suite serially with `ctest --output-on-failure --no-tests=error`.
 
 Both jobs time out after 15 minutes. CTest registers no labels, so select
 tests by name with `-R`. Python 3 enables the PTY registrations and Git
-enables `Mitten.WorkspaceFileSearch`. Check that both tools are present and
-that the expected PTY inventory is registered before accepting a full run,
-since finding some tests does not prove those cases were registered. The
-macOS-specific protocol log ACL case runs only on macOS.
+enables `Mitten.WorkspaceFileSearch`. The macOS-specific protocol log ACL
+case runs only on macOS.
+
+Before accepting a full run, confirm that CMake found Python 3 and Git and
+that CTest lists the expected PTY cases. CTest registers the optional
+`Mitten.TuiCheck` case only when the configured Python interpreter can
+import `pyte`. See the [TUI screen tool guide](tui-check.md) for setup and the
+focused CTest command.
 
 ## Test responsibilities
 
