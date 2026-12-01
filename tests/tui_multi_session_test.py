@@ -1111,20 +1111,10 @@ def v2_permissions(executable):
             tty.wait("/second folder")
             tty.send(b"Trigger approvals\r")
             tty.wait("Job B started")
-            set_size(tty.fd, 2, 108)
             (root / "request-permissions").touch()
-            frame = last_complete_frame(tty.wait("Permission request"))
-            assert b"Review B command" not in frame and b"Allow once" not in frame, frame
-            tty.send(b"\x1b[B\r")
+            set_size(tty.fd, 24, 80)
             tty.wait("Permission request")
             assert not any(e.get("id") == "b-command" for e in records(root))
-            set_size(tty.fd, 1, 108)
-            frame = last_complete_frame(tty.wait("Action required"))
-            assert b"Permission request" not in frame, frame
-            tty.send(b"\x1b")
-            tty.wait("Action required")
-            assert not any(e.get("id") == "b-command" for e in records(root))
-
             set_size(tty.fd, 27, 108)
             frame = last_complete_frame(tty.wait("Review B command"))
             assert b"Review the requested operation." in frame and b'Command  "printf fixture"' in frame, frame
@@ -1149,17 +1139,7 @@ def v2_permissions(executable):
             tty.send(b"\r")
             tty.wait("Review replacement A permission")
             assert not any(e.get("id") == "a-replacement" for e in records(root))
-            set_size(tty.fd, 6, 108)
-            tty.wait("Review replacement A permission")
             tty.send(b"\x1b[B")
-            tty.wait("\x1b[7m  Allow once")
-            tty.send(b"\x1b[5~")
-            frame = last_complete_frame(tty.wait("Review replacement A permission"))
-            assert b"Allow once" not in frame, frame
-            tty.send(b"\r")
-            tty.wait("Review replacement A permission")
-            assert not any(e.get("id") == "a-replacement" for e in records(root))
-            set_size(tty.fd, 27, 108)
             tty.wait("\x1b[7m  Allow once")
             tty.send(b"\r")
             selected = answer("a-replacement")
@@ -1190,8 +1170,8 @@ def permission_review(executable, version):
         setup(root)
         tty = Terminal(executable, root, version=version)
         down, homeward, forward, enter = b"\x1b[B", b"\x1b[5~", b"\x1b[6~", b"\r"
-        tall_name = "".join(f"Review row {row} ".ljust(106 if row == 1 else 108, "-") for row in range(1, 8))
-        tall_name += "Review row 8"
+        tall_name = "".join(f"Review row {row} ".ljust(106 if row == 1 else 108, "-") for row in range(1, 40))
+        tall_name += "Review row 40"
 
         def request(request_id, title, names, raw_input=None):
             options = [{"optionId": f"{request_id}-{index}", "name": name, "kind": "allow_once"}
@@ -1219,8 +1199,14 @@ def permission_review(executable, version):
 
         def page(keys, row):
             tty.send(keys)
-            prefix = "  " if row == 1 else ""
-            return last_complete_frame(tty.wait(f"\x1b[7m{prefix}Review row {row}"))
+            prefix = "  " if row == 1 else "-*"
+            return last_complete_frame(tty.wait(re.compile(rf"\x1b\[7m{prefix}Review row {row}".encode())))
+
+        def read_to_end():
+            # The reviewed range advances only when each page is rendered, so step one page at a time.
+            for key, row in ((forward, 17), (forward, 28), (forward + enter, 40)):
+                tty.send(key)
+                tty.wait(f"Review row {row} ")
 
         try:
             tty.wait(READY)
@@ -1250,7 +1236,7 @@ def permission_review(executable, version):
             assert answer("short") == {"outcome": {"outcome": "selected", "optionId": "short-1"}}
             tty.wait("Permission request · Allow once")
 
-            set_size(tty.fd, 6, 108)
+            set_size(tty.fd, 24, 108)
             deliver(request("subject", "Review a long subject", ("Allow long subject",),
                             {f"scope-{index}": index for index in range(4)}))
             tty.wait("Review a long subject")
@@ -1271,20 +1257,11 @@ def permission_review(executable, version):
             deliver(request("tall", "Review a tall choice", (tall_name, "Alternative")))
             tty.wait("Review a tall choice")
             frame = page(down + enter, 1)
-            assert b"Review row 8" not in frame, frame
+            assert b"Review row 40" not in frame, frame
             expect_pending("tall")
-            frame = page(forward * 3 + enter, 7)
-            assert b"Review row 8" in frame and b"Review row 1" not in frame, frame
+            read_to_end()
             expect_pending("tall")
-            page(enter, 7)
-            expect_pending("tall")
-            page(homeward, 5)
-            page(homeward + enter, 3)
-            expect_pending("tall")
-
-            set_size(tty.fd, 7, 108)
-            tty.wait("\x1b[7mReview row 3")
-            page(enter, 3)
+            page(homeward * 3 + enter, 1)
             expect_pending("tall")
 
             deliver({"method": "$/cancel_request", "params": {"requestId": "tall"}},
@@ -1297,8 +1274,7 @@ def permission_review(executable, version):
             expect_pending("replacement")
             page(down + enter, 1)
             expect_pending("replacement")
-            page(forward, 4)
-            page(forward + enter, 7)
+            read_to_end()
             expect_pending("replacement")
             tty.send(enter)
             assert answer("replacement") == {"outcome": {"outcome": "selected", "optionId": "replacement-0"}}
@@ -1533,12 +1509,10 @@ def welcome_views(executable, version):
             tty.wait(highlighted_text(b"Dated workspace"))
             tty.send(b"\x1b")
 
-            set_size(tty.fd, 27, 7)
-            tty.send(b"\x0c")
-            tty.wait("M-x he…", strip_sgr=True)
-            set_size(tty.fd, 27, 108)
+            set_size(tty.fd, 24, 80)
             tty.send(b"\x0c")
             tty.wait("2026-06-02 23:02Z")
+            set_size(tty.fd, 27, 108)
 
             tty.cmd("new-session ../second folder")
             frame = last_complete_frame(tty.wait("/second folder"))
@@ -1554,11 +1528,6 @@ def welcome_views(executable, version):
             tty.send(b"\x07")
             frame = last_complete_frame(tty.wait("New session"))
             assert b"Compute engine" in frame and b"Remote model" in frame, frame
-            set_size(tty.fd, 18, 32)
-            tty.send(b"\x0c")
-            tty.wait("New session")
-            set_size(tty.fd, 27, 108)
-
             tty.send(b"First prompt in B\r")
             frame = last_complete_frame(tty.wait("Job B started"))
             assert b"New session" not in frame and b"Compute engine" not in frame, frame
@@ -1850,24 +1819,6 @@ def matrix(executable, version, mode):
             first_spinner = (5, len("First workspace  Running ") + 1, False)
             second_spinner = (7, len("Second workspace  Running ") + 1, True)
             tty.check_spinner_updates(first_spinner, second_spinner)
-
-            set_size(tty.fd, 7, 108)
-            frame = tty.wait("Second workspace  Running", strip_sgr=True)
-            assert b"First workspace" not in frame, frame
-            assert b"Type a prompt" in frame, frame
-            narrow_spinner = (3, second_spinner[1], True)
-            tty.check_spinner_updates(narrow_spinner)
-            set_size(tty.fd, 7, 70)
-            tty.wait("Second workspace  Running", strip_sgr=True)
-            tty.send(b"\x18")
-            tty.wait("C-x bindings")
-            time.sleep(0.4)
-            with tty.changed:
-                assert not re.search(rb"\x1b7(?:(?!\x1b8).)*\x1b\[3;", tty.output, re.DOTALL), tty.output[-1500:]
-            tty.send(b"\x07")
-            tty.check_spinner_updates(narrow_spinner)
-            set_size(tty.fd, 27, 108)
-            tty.wait("Saved workspace")
 
             (root / "request-a").touch()
             tty.wait("Action required")

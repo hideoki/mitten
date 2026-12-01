@@ -65,6 +65,14 @@ derive them from the viewport or captured screen where practical.
 
 ## Local verification
 
+Test layout at supported terminal sizes only (80 × 24 and larger; see the
+[supported terminal size](specification.md#supported-terminal-size)). Use a
+normal working size for ordinary UI checks and the minimum size where the
+change depends on it. Cover resizing with one representative case. Do not add
+a size matrix or tests for unsupported dimensions. Keep safety checks, such as
+request identity and authorization guards, in tests that do not assert
+unsupported layouts.
+
 Reuse a build directory configured for this checkout. Build the affected
 target and select the smallest test set that observes the changed behavior.
 

@@ -11,6 +11,9 @@
 
 ## Start Mitten
 
+Mitten supports terminals of at least 80 columns by 24 rows. Smaller terminals
+may display incorrectly, and Mitten shows no warning.
+
 Mitten requires a foreground terminal. If launched as a background job, it
 exits before changing terminal settings or starting the agent.
 
@@ -495,7 +498,7 @@ configured file types can open in external applications.
 
 Session permission requests and questions appear below the transcript in place
 of the prompt, in a frame titled with the request type and
-`Waiting for your response`. Very small terminals omit the frame. The draft,
+`Waiting for your response`. The draft,
 cursor, and queued attachments return after the interaction. Switch sessions as usual to answer another session's request.
 Use `M-v` and `C-v` or the mouse wheel over the transcript to scroll it
 independently. Use Page Up and Page Down to scroll the interaction.

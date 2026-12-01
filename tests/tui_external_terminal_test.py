@@ -246,7 +246,7 @@ def test(executable, mode):
             settings = f"{mode}: {argv}\n"
         (config / "config.yml").write_text(settings, encoding="utf-8")
         command = [executable, "--acp-version", "1", "--", sys.executable, __file__, "--agent"]
-        with mitten_pty(command, cwd=directory, size=(22, 89), XDG_STATE_HOME=str(Path(directory, "state")),
+        with mitten_pty(command, cwd=directory, size=(24, 89), XDG_STATE_HOME=str(Path(directory, "state")),
                         MITTEN_TEST_EXTERNAL=mode) as fd:
             get_output(fd, 4, READY)
             if mode == "links":

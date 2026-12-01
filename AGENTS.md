@@ -34,6 +34,7 @@ Use the [documentation index](docs/README.md) to find the references for the tas
 
 ## Build and verification
 
+- Treat 80 columns × 24 rows as the minimum supported terminal size. Do not fix, review, or test layouts below it. Keep safety checks independent of layout. See [supported terminal size](docs/technical/specification.md#supported-terminal-size).
 - Use CMake and the existing dependency management configuration.
 - Add or update tests for changed behavior and meaningful edge cases.
 - Build incrementally and run the smallest relevant test set. Use component and protocol tests first, and use the [TUI screen tool](docs/technical/tui-check.md) with its deterministic agent for visual checks.

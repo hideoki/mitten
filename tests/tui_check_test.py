@@ -79,16 +79,6 @@ class InteractionTest(unittest.TestCase):
             self.assertIn(b"\x1b[?1049l", data)
             return result.stdout
 
-    def test_starts_in_single_row(self):
-        result = self.play("message", """resize 22 85
-send Probe
-key enter
-wait Fixture reply: Probe
-screen
-stop
-""", rows=1)
-        self.assertIn("Fixture reply: Probe", result)
-
     def test_interaction_frame(self):
         result = self.play("permission", """send Inspect permissions
 key enter
@@ -111,17 +101,17 @@ key down
 wait-highlight Reject once
 key enter
 wait Fixture permission: reject
-resize 22 85
+resize 24 80
 screen
 cursor
 cell 1 1
 stop
 """, version)
                 *rows, cursor, cell = result.splitlines()
-                self.assertEqual(len(rows), 22)
+                self.assertEqual(len(rows), 24)
                 self.assertIn("Fixture permission: reject", "\n".join(rows))
                 self.assertNotIn("Review fixture operation", "\n".join(rows))
-                self.assertLessEqual(json.loads(cursor)["column"], 85)
+                self.assertLessEqual(json.loads(cursor)["column"], 80)
                 self.assertIn("reverse", json.loads(cell))
 
     def test_form(self):

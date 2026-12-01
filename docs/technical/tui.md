@@ -227,6 +227,11 @@ while preserving emphasis, selection, and animation.
 
 ## Terminal constraints
 
+Layout is specified for terminals of at least 80 columns by 24 rows. See the
+[supported terminal size](specification.md#supported-terminal-size) for the
+policy below that size. Do not add layout code, checks, or tests for smaller
+terminals. Keep authorization and identity guards independent of layout.
+
 CMake substitutes patched FTXUI source for synchronized frame output, a
 steady block cursor, and distinct CR and LF input. Upstream source changes
 can break configuration or alter terminal behavior. Keep the workaround

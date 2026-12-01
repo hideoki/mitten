@@ -182,14 +182,10 @@ def test_text_inputs(executable):
             assert caret_column(send(b"\x06", inline_hint), 108) == 10
             send(b"\x08" + "漢".encode() + b"\x0b\x19\x05", inline_hint)
 
-            set_size(fd, 15, 36)
+            set_size(fd, 24, 80)
             resized = get_output(fd, 4, inline_hint)
-            assert caret_column(resized, 36) > 4
-            assert b"zzzzzzzz" in resized
-            assert caret_column(send(b"\x01", inline_hint), 36) == 8
-            set_size(fd, 2, 36)
-            # Terminals this short omit the frame but keep the field indent.
-            assert caret_column(get_output(fd, 4, "漢 tail".encode()), 36) == 6
+            assert caret_column(resized, 80) > 4
+            assert caret_column(send(b"\x01", inline_hint), 80) == 8
             set_size(fd, 25, 108)
             get_output(fd, 4, inline_hint)
             send(b"\t", highlighted_text(b"> Submit answer"))
@@ -454,15 +450,12 @@ def test_prefix_hints(executable):
             assert "› kept draft".encode() in re.sub(SGR, b"", frame(completed)), completed
             send(b"\x07", b"kept draft")
 
-            set_size(fd, 8, 32)
+            set_size(fd, 24, 80)
             wait(b"kept draft")
-            narrow = frame(send(b"\x18", b"C-x bindings"))
-            assert b"more" in narrow and b"kept draft" in narrow, narrow
-            assert b"C-x bindings" not in frame(send(b"\x1b", b"kept draft"))
             picker = re.sub(SGR, b"", frame(send(b"\x18b", b"Switch session")))
             assert b"keybindings-test" in picker and "› kept draft".encode() in picker, picker
             restored = send(b"\x07", SHOW_CURSOR)
-            assert b"kept draft" in frame(restored) and caret_column(restored, 32) == 12, restored
+            assert b"kept draft" in frame(restored) and caret_column(restored, 80) == 12, restored
 
 
 def test(executable):

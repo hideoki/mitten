@@ -7,6 +7,19 @@ agent's capabilities. See the [architecture](architecture.md) for component
 ownership and concurrency, and the [usage guide](../user/usage.md) for
 commands and shortcuts.
 
+## Supported terminal size
+
+The minimum supported terminal size is 80 columns by 24 rows, inclusive. A
+terminal is outside the supported range if either dimension is below its
+minimum. Below this size, layout, visibility, and usability are unspecified.
+Mitten shows no warning, performs no minimum-size check, does not refuse to
+start, and has no dedicated fallback layout. Rendering defects that occur only
+below the boundary are not bugs.
+
+This is a UI boundary only. Request identity validation, authorization guards,
+and other safety invariants hold at every size, including while the terminal
+resizes.
+
 ## Startup and configuration
 
 - Interactive use requires a foreground terminal on standard input and
