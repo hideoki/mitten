@@ -648,7 +648,10 @@ std::string Tui::view_hint(const ViewContext& context) {
     const auto keys = browser.details ? "PgUp/PgDn scroll" : "↑/↓ select · Enter inspect";
     return std::format("{} · {} {}{}", keys, escape, browser.details ? "back" : "close", stoppable ? " · x stop" : "");
   }
-  if (pane == Links) return "↑/↓ select · Enter open · Tab scope · Esc back";
+  if (pane == Links) {
+    return std::format("↑/↓ select · Enter open · Tab {} · Esc back",
+                       active_view().link_browser->all ? "current reply" : "entire conversation");
+  }
   if (pane == Attachments) {
     return active_view().attachments.empty() ? std::format("{} close", escape)
                                              : std::format("↑/↓ select · Del/d remove · {} close", escape);

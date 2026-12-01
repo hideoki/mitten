@@ -80,7 +80,7 @@ private:
 
   struct LinkBrowser {
     TranscriptLinks links;
-    bool all = false;
+    bool all = links.prefers_all;
     int selected = links.selected;
     std::string error{};
 

@@ -18,6 +18,8 @@ struct MarkdownLink {
   std::string label;
   std::variant<MarkdownFileTarget, std::string> target;
   std::size_t offset;
+  // Source bytes from the opening bracket (or image marker) through the closing parenthesis.
+  std::size_t length;
   bool image;
 };
 

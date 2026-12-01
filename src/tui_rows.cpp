@@ -73,44 +73,62 @@ namespace {
 int wrap_indent(int width, int prefix_width) { return width >= prefix_width + 2 ? prefix_width : 0; }
 
 void wrap_text(std::vector<Row>& rows, std::string_view clean, int width, StyleRole role, bool emphasized,
-               std::string_view prefix, int indent_width) {
+               std::string_view prefix, int indent_width, std::span<const Row::StyledSpan> marks) {
   const std::string indent(indent_width, ' ');
   std::string line(prefix);
   int columns = string_width(prefix);
   std::size_t decoration = prefix.size();
+  std::vector<Row::StyledSpan> spans;
+  std::size_t position = 0;
+  const auto push_row = [&](bool continuation) {
+    rows.push_back({.text = std::exchange(line, indent),
+                    .role = role,
+                    .emphasized = emphasized,
+                    .spans = std::exchange(spans, {}),
+                    .copy_prefix = decoration,
+                    .continuation = continuation});
+    columns = indent_width;
+    decoration = indent.size();
+  };
   for (const auto part : std::views::split(clean, '\n')) {
     bool continuation = false;
     const auto line_text = std::string_view(part);
     for (const auto& glyph : Utf8ToGlyphs(line_text)) {
       const int glyph_width = string_width(glyph);
       if (columns > indent_width && columns + glyph_width > width) {
-        rows.push_back({.text = std::exchange(line, indent),
-                        .role = role,
-                        .emphasized = emphasized,
-                        .copy_prefix = decoration,
-                        .continuation = continuation});
-        columns = indent_width;
-        decoration = indent.size();
+        push_row(continuation);
         continuation = true;
       }
+      for (const auto& mark : marks) {
+        if (position < mark.offset || position >= mark.offset + mark.length) continue;
+        if (!spans.empty() && spans.back().role == mark.role && spans.back().offset + spans.back().length == line.size()) {
+          spans.back().length += glyph.size();
+        } else {
+          spans.push_back({line.size(), glyph.size(), mark.role});
+        }
+        break;
+      }
       line += glyph;
+      position += glyph.size();
       columns += glyph_width;
     }
-    rows.push_back({.text = std::exchange(line, indent),
-                    .role = role,
-                    .emphasized = emphasized,
-                    .copy_prefix = decoration,
-                    .continuation = continuation});
-    columns = indent_width;
-    decoration = indent.size();
+    push_row(continuation);
+    ++position;
   }
 }
 
 }  // namespace
 
 void wrap(std::vector<Row>& rows, std::string_view value, int width, StyleRole role, std::string_view prefix,
-          bool emphasized) {
-  wrap_text(rows, display_text(value), width, role, emphasized, prefix, wrap_indent(width, string_width(prefix)));
+          bool emphasized, std::span<const Row::StyledSpan> marks) {
+  std::vector<Row::StyledSpan> clean_marks;
+  for (const auto& [offset, length, mark_role] : marks) {
+    const auto begin = display_text(value.substr(0, offset)).size();
+    const auto end = begin + display_text(value.substr(offset, length)).size();
+    clean_marks.push_back({begin, end - begin, mark_role});
+  }
+  wrap_text(rows, display_text(value), width, role, emphasized, prefix, wrap_indent(width, string_width(prefix)),
+            clean_marks);
 }
 
 int last_page(std::size_t rows, int height) { return std::max(0, static_cast<int>(rows) - height); }

@@ -254,7 +254,7 @@ def test(executable, mode):
             else:
                 if mode == "pager":
                     os.write(fd, b"show link\r")
-                    get_output(fd, 4, b"Open [fixture](fixture.txt).")
+                    get_output(fd, 4, b"[fixture](fixture.txt)")
                 os.write(fd, b"probe\r")
                 get_output(fd, 4, b"Running")
                 if mode == "editor":

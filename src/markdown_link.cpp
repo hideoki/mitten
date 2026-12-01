@@ -155,9 +155,9 @@ void read_line(std::vector<MarkdownLink>& links, std::string_view text, std::siz
           auto target = unescape(dest->path);
           const auto position = offset + start - image;
           if (http_url_host(target)) {
-            links.push_back({unescape(label), std::move(target), position, image});
+            links.push_back({unescape(label), std::move(target), position, offset + dest->end - position, image});
           } else if (auto file = file_target(target)) {
-            links.push_back({unescape(label), std::move(*file), position, image});
+            links.push_back({unescape(label), std::move(*file), position, offset + dest->end - position, image});
           }
           if (!image) labels.clear();
           index = dest->end;

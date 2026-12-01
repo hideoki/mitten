@@ -15,6 +15,7 @@ TEST(MarkdownLink, FindsInlinePathsAndSourceLocations) {
   EXPECT_EQ(std::get<MarkdownFileTarget>(links[0].target).path, "src/main.cpp");
   EXPECT_EQ(std::get<MarkdownFileTarget>(links[0].target).line, 26u);
   EXPECT_EQ(links[0].offset, message.find("[CLI"));
+  EXPECT_EQ(message.substr(links[0].offset, links[0].length), "[CLI [options]](src/main.cpp:26)");
   EXPECT_EQ(std::get<MarkdownFileTarget>(links[1].target).path, "docs/My notes (draft).md");
   EXPECT_EQ(std::get<MarkdownFileTarget>(links[1].target).line, 12u);
   EXPECT_EQ(std::get<MarkdownFileTarget>(links[2].target).path, "README.md");

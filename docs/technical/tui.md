@@ -185,6 +185,12 @@ the prompt input. Short terminals can omit parts of the prompt area.
 
 ## Presentation rules
 
+Agent reply rows style supported Markdown links with `StyleRole::MarkdownLink`
+(a foreground color plus underline, so monochrome terminals keep a cue). The
+spans come from the same extractor as the `C-x l` picker, so unsupported
+targets, inline code, and fenced code stay plain. The raw Markdown text stays
+visible and copyable.
+
 Continuation lines align with the draft text on the first visible input row.
 During a session interaction the transcript keeps its own viewport, and
 permission details can expand to use the body of the screen. Keyboard input

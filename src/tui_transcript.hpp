@@ -16,6 +16,8 @@ struct TranscriptLinks {
   std::size_t reply_start = 0;
   std::size_t reply_count = 0;
   int selected = 0;
+  // True when the current reply has no links but other messages do.
+  bool prefers_all = false;
 };
 
 class Transcript {

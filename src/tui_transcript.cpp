@@ -455,6 +455,11 @@ TranscriptLinks Transcript::file_links() const {
     result.entries.insert(result.entries.end(), std::make_move_iterator(links.begin()),
                           std::make_move_iterator(links.end()));
   }
+  if (result.reply_count == 0 && !result.entries.empty()) {
+    result.prefers_all = true;
+    // Start at the nearest link before the current reply, or the latest link when there is no current reply.
+    result.selected = static_cast<int>(reply ? std::max<std::size_t>(result.reply_start, 1) - 1 : result.entries.size() - 1);
+  }
   return result;
 }
 

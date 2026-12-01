@@ -3,8 +3,10 @@
 #include <algorithm>
 #include <format>
 #include <ftxui/screen/string.hpp>
+#include <ranges>
 #include <utility>
 
+#include "markdown_link.hpp"
 #include "tui_glyphs.hpp"
 
 namespace mitten::tui {
@@ -69,6 +71,16 @@ std::size_t list_marker(std::string_view line) {
 
 }  // namespace
 
+std::vector<Row::StyledSpan> link_marks(std::string_view value, std::size_t begin, std::size_t end) {
+  std::vector<Row::StyledSpan> marks;
+  for (const auto& link : markdown_links(value)) {
+    if (link.offset >= begin && link.offset + link.length <= end) {
+      marks.push_back({link.offset - begin, link.length, StyleRole::MarkdownLink});
+    }
+  }
+  return marks;
+}
+
 void ReplyLayout::render_table_row(std::vector<Row>& rows, const Table& table, const std::vector<std::string>& cells,
                                    int width, std::string_view prefix, bool heading) {
   const auto count = table.headings.size();
@@ -80,7 +92,14 @@ void ReplyLayout::render_table_row(std::vector<Row>& rows, const Table& table, c
       wrap(rows, text, width, StyleRole::Heading, prefix);
     } else {
       for (std::size_t i = 0; i < std::min(count, cells.size()); ++i) {
-        if (!cells[i].empty()) wrap(rows, table.headings[i] + ": " + cells[i], width, StyleRole::AgentReply, prefix);
+        if (!cells[i].empty()) {
+          const auto label = table.headings[i] + ": ";
+          wrap(rows, label + cells[i], width, StyleRole::AgentReply, prefix, false,
+               link_marks(cells[i], 0, cells[i].size()) | std::views::transform([&](auto mark) {
+                 mark.offset += label.size();
+                 return mark;
+               }) | std::ranges::to<std::vector>());
+        }
       }
       rows.push_back({});
     }
@@ -90,21 +109,31 @@ void ReplyLayout::render_table_row(std::vector<Row>& rows, const Table& table, c
   std::vector<std::vector<Row>> columns(count);
   std::size_t height = 1;
   for (std::size_t i = 0; i < std::min(cells.size(), count); ++i) {
-    wrap(columns[i], cells[i], table.widths[i]);
+    wrap(columns[i], cells[i], table.widths[i], StyleRole::Plain, {}, false, link_marks(cells[i], 0, cells[i].size()));
     height = std::max(height, columns[i].size());
   }
   const auto separator = std::format(" {} ", glyph::MARKDOWN_TABLE_SEPARATOR);
   const std::string indent(string_width(glyph::AGENT_REPLY_MARKER) + 1, ' ');
   for (std::size_t y = 0; y < height; ++y) {
     std::string text(prefix);
+    std::vector<Row::StyledSpan> spans;
     for (std::size_t x = 0; x < count; ++x) {
       if (x != 0) text += separator;
       const auto value = y < columns[x].size() ? std::string_view(columns[x][y].text) : std::string_view{};
+      if (y < columns[x].size()) {
+        for (auto span : columns[x][y].spans) {
+          span.offset += text.size();
+          spans.push_back(span);
+        }
+      }
       text += value;
       if (x + 1 < count) text.append(table.widths[x] - string_width(value), ' ');
     }
     rows.push_back(
-        {.text = std::move(text), .role = heading ? StyleRole::Heading : StyleRole::AgentReply, .copy_text = false});
+        {.text = std::move(text),
+         .role = heading ? StyleRole::Heading : StyleRole::AgentReply,
+         .spans = std::move(spans),
+         .copy_text = false});
     prefix = indent;
   }
 }
@@ -173,7 +202,9 @@ void ReplyLayout::render_line(std::vector<Row>& rows, std::string_view reply, st
     if (closing != heading.npos && closing + 1 < heading.size() && heading[closing] == ' ') {
       heading = trim(heading.substr(0, closing));
     }
-    wrap(rows, heading, width, hashes <= 2 ? StyleRole::Heading : StyleRole::AgentReply, prefix, true);
+    const auto begin = static_cast<std::size_t>(heading.data() - line.data());
+    wrap(rows, heading, width, hashes <= 2 ? StyleRole::Heading : StyleRole::AgentReply, prefix, true,
+         link_marks(line, begin, begin + heading.size()));
     return;
   }
   if (const auto marker = list_marker(block); marker > 0) {
@@ -181,11 +212,13 @@ void ReplyLayout::render_line(std::vector<Row>& rows, std::string_view reply, st
         marker == 1 ? std::format("{} ", glyph::MARKDOWN_LIST_BULLET) : std::string(block.substr(0, marker + 1));
     const auto bullet = prefix + std::string(std::min<std::size_t>(indent, std::max(0, width - 8)), ' ') + label;
     if (string_width(bullet) + 2 <= width) {
-      wrap(rows, block.substr(marker + 1), width, StyleRole::AgentReply, bullet);
+      const auto begin = static_cast<std::size_t>(block.data() - line.data()) + marker + 1;
+      wrap(rows, block.substr(marker + 1), width, StyleRole::AgentReply, bullet, false,
+           link_marks(line, begin, line.size()));
       return;
     }
   }
-  wrap(rows, line, width, StyleRole::AgentReply, prefix);
+  wrap(rows, line, width, StyleRole::AgentReply, prefix, false, link_marks(line, 0, line.size()));
 }
 
 std::optional<std::string_view> code_block_at(std::string_view reply, std::size_t offset) {

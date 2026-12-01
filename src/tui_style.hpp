@@ -35,6 +35,7 @@ enum class StyleRole : std::uint8_t {
   PendingBuffer,
   Selection,
   SearchMatch,
+  MarkdownLink,
   SettingsAgent,
   SettingsModel,
   SettingsSpeed,

@@ -261,6 +261,49 @@ TEST(Transcript, SelectsTheLastReplyLinkWhenTheViewportFollowsLaterActivity) {
   EXPECT_EQ(std::get<MarkdownFileTarget>(links.entries[links.reply_start + links.selected].target).path, "two.cpp");
 }
 
+std::string underlined_text(const ftxui::Screen& screen) {
+  std::string result;
+  for (int y = 0; y < screen.dimy(); ++y) {
+    for (int x = 0; x < screen.dimx(); ++x) {
+      const auto& cell = screen.CellAt(x, y);
+      if (cell.underlined && !cell.character.empty()) result += cell.character;
+    }
+  }
+  return result;
+}
+
+TEST(Transcript, UnderlinesOnlySupportedLinksIncludingWrappedAndListedOnes) {
+  Transcript transcript;
+  transcript.add(reply("reply", "Open [the wrapped guide](docs/guide.md) now `[code](a.md)` [bad](ftp://x.test/a)\n"
+                                "- item [list](list.md)\n"
+                                "```\n[fenced](b.md)\n```\n"
+                                "| Name | Value |\n| --- | --- |\n| [cell](cell.md) | plain |"));
+  EXPECT_EQ(underlined_text(screen_for(transcript, 80, 12)),
+            "[the wrapped guide](docs/guide.md)[list](list.md)[cell](cell.md)");
+  EXPECT_EQ(underlined_text(screen_for(transcript, 14, 25)),
+            "[the wrapped guide](docs/guide.md)[list](list.md)[cell](cell.md)");
+}
+
+TEST(Transcript, ExposesLinksFromOlderRepliesAndPrefersThemWhenTheCurrentReplyHasNone) {
+  Transcript transcript;
+  transcript.add(reply("old", "See [old](old.md)"));
+  transcript.add(reply("older-plain", "No links here"));
+  draw(transcript, 40, 25);
+  auto links = transcript.file_links();
+  ASSERT_EQ(links.entries.size(), 1u);
+  EXPECT_EQ(links.reply_count, 0u);
+  EXPECT_TRUE(links.prefers_all);
+  EXPECT_EQ(links.selected, 0);
+
+  transcript.add(reply("new", "See [new](new.md)"));
+  draw(transcript, 40, 25);
+  links = transcript.file_links();
+  ASSERT_EQ(links.entries.size(), 2u);
+  EXPECT_FALSE(links.prefers_all);
+  EXPECT_EQ(links.reply_count, 1u);
+  EXPECT_EQ(links.reply_start, 1u);
+}
+
 TEST(Transcript, WrapsTableCellsAndStacksColumnsInNarrowTerminals) {
   Transcript transcript;
   transcript.add(reply("reply", "Name | Value\n---- | :---:\nMode | a-long-value\nEscape | a\\|b\n\nAfter table"));

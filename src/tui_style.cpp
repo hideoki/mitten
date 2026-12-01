@@ -14,6 +14,7 @@ struct Appearance {
   bool bold = false;
   bool dim = false;
   bool inverted = false;
+  bool underlined = false;
 };
 
 Appearance resolve(StyleRole role, bool extended_palette) {
@@ -75,6 +76,8 @@ Appearance resolve(StyleRole role, bool extended_palette) {
     case StyleRole::Selection:
     case StyleRole::SearchMatch:
       return {.inverted = true};
+    case StyleRole::MarkdownLink:
+      return {.foreground = Color::BlueLight, .underlined = true};
     case StyleRole::HintDescription:
       if (extended_palette) return {.foreground = Color::Grey66};
       return {.foreground = Color::GrayLight};
@@ -94,6 +97,7 @@ ftxui::Decorator style(StyleRole role, bool emphasized) {
     if (appearance.bold || emphasized) element |= bold;
     if (appearance.dim) element |= dim;
     if (appearance.inverted) element |= inverted;
+    if (appearance.underlined) element |= underlined;
     return element;
   };
 }

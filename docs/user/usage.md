@@ -482,8 +482,10 @@ V2 terminal output is plain text, with up to 256 KiB retained per terminal.
 ### Open links
 
 Press `C-x l` or run `M-x links` to browse Markdown links and images from the reply
-at the current scroll position. Tab switches between that reply and the
-whole conversation. Use Up or Down to select a link, then Enter to open it.
+at the current scroll position. If that reply has no links, the picker opens
+on the whole conversation instead. Tab switches between that reply and the
+whole conversation. Links in replies are underlined and colored, and unsupported
+targets and code are left plain. Use Up or Down to select a link, then Enter to open it.
 The picker keeps the selection when the opener exits. Escape returns to
 the conversation and draft.
 
