@@ -46,6 +46,9 @@ TUI
 
 Permission reviews, forms, and URL reviews can replace the prompt input
 below the header. When space allows, the transcript stays visible above them.
+They appear in a frame whose title names the request and its waiting state.
+The frame is omitted below five rows or sixteen columns. Permission guards
+record the terminal width rather than the narrower content width.
 Pickers and dialogs can fill the transcript area and take keyboard input
 while the draft remains visible below. The **Information view** is a bordered
 window at the bottom of the transcript area for read-only inspection

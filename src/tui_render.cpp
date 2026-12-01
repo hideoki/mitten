@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <format>
 #include <ftxui/dom/node_decorator.hpp>
@@ -68,7 +69,14 @@ std::string Tui::plan_summary() const {
   return std::format("Plan {}/{}{}", done, total, current ? "  " + display_text(current->content, false) : "");
 }
 
-Element Tui::render_permission(const acp_v1::PermissionRequest& request, int width, int& height) {
+Tui::InteractionHeading Tui::interaction_heading(ViewSurface surface) {
+  if (surface == ViewSurface::Permission) return {"Permission request", StyleRole::Permission};
+  const auto agent = agent_name(*interaction_view()->snapshot);
+  if (surface == ViewSurface::Form) return {"Question from " + agent, StyleRole::Elicitation};
+  return {"Browser request from " + agent, StyleRole::Heading};
+}
+
+Element Tui::render_permission(const acp_v1::PermissionRequest& request, int width, int& height, bool framed) {
   constexpr std::string_view heading = "Permission request";
   if (height < 2 || width < string_width(heading)) {
     height = 1;
@@ -76,7 +84,7 @@ Element Tui::render_permission(const acp_v1::PermissionRequest& request, int wid
   }
   auto& view = active_view();
   std::vector<Row> rows;
-  wrap(rows, heading, width, StyleRole::Permission);
+  if (!framed) wrap(rows, heading, width, StyleRole::Permission);
   describe_permission(rows, request, width, view.permission_details);
   const int subject_end = static_cast<int>(rows.size());
   rows.push_back({});
@@ -105,10 +113,11 @@ Element Tui::render_permission(const acp_v1::PermissionRequest& request, int wid
   }
   top = std::clamp(top, 0, view.permission_bottom);
   if (const auto sequence = active_session().permission_sequence()) {
+    // Input guards compare this with the terminal size, while `width` here excludes the interaction frame.
     rendered_permission_ = RenderedPermission{
         .target = active_session().target(),
         .sequence = *sequence,
-        .width = width,
+        .width = Terminal::Size().dimx,
         .pane_height = height,
         .top = top,
         .choice = view.permission_choice,
@@ -299,12 +308,12 @@ Element Tui::render_pane(int width, bool working, const ViewContext& context) {
       return render_buffers(width);
     case Url: {
       const int allocated = pane_height_;
-      return render_url(width, *context.url, pane_height_) | size(HEIGHT, EQUAL, allocated);
+      return render_url(width, *context.url, pane_height_, false) | size(HEIGHT, EQUAL, allocated);
     }
     case Form: {
       if (!context.editor->inline_fields) return render_form(width, *context.editor);
       const int allocated = pane_height_;
-      return render_inline_form(width, *context.editor, pane_height_) | size(HEIGHT, EQUAL, allocated);
+      return render_inline_form(width, *context.editor, pane_height_, false) | size(HEIGHT, EQUAL, allocated);
     }
     case AuthReview:
       return render_auth_review(width);
@@ -385,14 +394,32 @@ Element Tui::render() {
   int interaction_height = 0;
   if (interaction && pane_rows > 0) {
     interaction_height = expanded ? pane_rows : std::max(1, pane_rows - std::max(1, pane_rows / 3));
+    // The frame marks the agent's pending request. Small terminals keep every row for its content instead.
+    const bool framed = interaction_height >= 5 && width >= 16;
+    const int frame_rows = framed ? 2 : 0;
+    const int content_width = framed ? width - 4 : width;
+    int content_height = interaction_height - frame_rows;
     if (pane == ViewSurface::Permission) {
-      interaction_body = render_permission(*context.permission, width, interaction_height);
+      interaction_body = render_permission(*context.permission, content_width, content_height, framed);
     } else if (pane == ViewSurface::Form) {
-      interaction_body = render_inline_form(width, *context.editor, interaction_height);
+      interaction_body = render_inline_form(content_width, *context.editor, content_height, framed);
     } else {
-      interaction_body = render_url(width, *context.url, interaction_height);
+      interaction_body = render_url(content_width, *context.url, content_height, framed);
     }
-    pane_height_ = interaction_height;
+    interaction_height = content_height + frame_rows;
+    if (framed) {
+      const auto heading = interaction_heading(pane);
+      const auto name = display_text(heading.text, false);
+      const std::array titles{
+          std::format(" {} {} Waiting for your response ", name, glyph::DETAIL_SEPARATOR),
+          std::format(" {} {} Waiting ", name, glyph::DETAIL_SEPARATOR),
+      };
+      const auto fitting = std::ranges::find_if(titles, [&](const auto& t) { return string_width(t) <= content_width; });
+      const auto title = fitting != titles.end() ? *fitting : fit_head(" " + name + " ", content_width);
+      interaction_body = window(text(title) | style(heading.role, true),
+                                hbox({text(" "), std::move(interaction_body) | flex, text(" ")}));
+    }
+    pane_height_ = content_height;
     const int transcript_height = pane_rows - interaction_height;
     if (transcript_height > 0) {
       layout.push_back(active_view().transcript.render(width, transcript_height, false));

@@ -494,7 +494,13 @@ private:
   enum class ExternalScreen { Restore, KeepVisible };
   void with_external_terminal(const ftxui::Closure& command, ExternalScreen mode = ExternalScreen::Restore);
   std::string view_hint(const ViewContext& context);
-  ftxui::Element render_permission(const acp_v1::PermissionRequest& request, int width, int& height);
+  // A framed interaction shows its heading in the frame title instead of the first row.
+  struct InteractionHeading {
+    std::string text;
+    StyleRole role;
+  };
+  InteractionHeading interaction_heading(ViewSurface surface);
+  ftxui::Element render_permission(const acp_v1::PermissionRequest& request, int width, int& height, bool framed);
   void review_permission_frame(std::optional<RenderedPermission>& previous, int height);
   ftxui::Element render_sessions(int width) const;
   ftxui::Element render_config() const;
@@ -516,8 +522,8 @@ private:
   void dump_event_trace(std::string_view path);
   void poll_event_trace_export();
   ftxui::Element render_form(int width, const FormEditor& editor);
-  ftxui::Element render_inline_form(int width, FormEditor& editor, int& height);
-  ftxui::Element render_url(int width, const acp_v1::UrlElicitation& request, int& height);
+  ftxui::Element render_inline_form(int width, FormEditor& editor, int& height, bool framed);
+  ftxui::Element render_url(int width, const acp_v1::UrlElicitation& request, int& height, bool framed);
 
   ftxui::App screen_ = ftxui::App::Fullscreen();
   LoadAgentCommand load_command_;

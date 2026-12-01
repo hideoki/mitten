@@ -89,6 +89,16 @@ stop
 """, rows=1)
         self.assertIn("Fixture reply: Probe", result)
 
+    def test_interaction_frame(self):
+        result = self.play("permission", """send Inspect permissions
+key enter
+wait Review fixture operation
+screen
+stop
+""")
+        self.assertIn("╭ Permission request · Waiting for your response ", result)
+        self.assertEqual(result.count("Permission request · Waiting"), 1)
+
     def test_permission_navigation(self):
         for version in (1, 2):
             with self.subTest(version=version):

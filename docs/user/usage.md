@@ -494,8 +494,9 @@ configured file types can open in external applications.
 ## Respond to the agent
 
 Session permission requests and questions appear below the transcript in place
-of the prompt. The draft, cursor, and queued attachments return after the
-interaction. Switch sessions as usual to answer another session's request.
+of the prompt, in a frame titled with the request type and
+`Waiting for your response`. Very small terminals omit the frame. The draft,
+cursor, and queued attachments return after the interaction. Switch sessions as usual to answer another session's request.
 Use `M-v` and `C-v` or the mouse wheel over the transcript to scroll it
 independently. Use Page Up and Page Down to scroll the interaction.
 

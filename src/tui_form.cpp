@@ -321,10 +321,13 @@ void Tui::handle_url(const Event& event, const acp_v1::UrlElicitation& request, 
   }
 }
 
-Element Tui::render_url(int width, const acp_v1::UrlElicitation& request, int& height) {
+Element Tui::render_url(int width, const acp_v1::UrlElicitation& request, int& height, bool framed) {
   auto& interaction = *interaction_view();
   std::vector<Row> rows;
-  wrap(rows, "Browser request from " + agent_name(*interaction.snapshot), width, StyleRole::Heading);
+  if (!framed) {
+    const auto heading = interaction_heading(ViewSurface::Url);
+    wrap(rows, heading.text, width, heading.role);
+  }
   wrap(rows, request.message, width);
   wrap(rows, request.host, width, StyleRole::Heading, "Host  ");
   wrap(rows, request.url, width, StyleRole::Plain, "URL   ");
@@ -410,10 +413,13 @@ Element Tui::render_form(int width, const FormEditor& editor) {
   return vbox(std::move(layout));
 }
 
-Element Tui::render_inline_form(int width, FormEditor& editor, int& height) {
+Element Tui::render_inline_form(int width, FormEditor& editor, int& height, bool framed) {
   const auto& form = active_form();
   std::vector<Row> rows;
-  wrap(rows, "Question from " + agent_name(*interaction_view()->snapshot), width, StyleRole::Elicitation);
+  if (!framed) {
+    const auto heading = interaction_heading(ViewSurface::Form);
+    wrap(rows, heading.text, width, heading.role);
+  }
   wrap(rows, form.message, width);
   int focus = 0;
   int first = 0;

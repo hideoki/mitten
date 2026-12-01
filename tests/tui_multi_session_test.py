@@ -1129,7 +1129,8 @@ def v2_permissions(executable):
             frame = last_complete_frame(tty.wait("Review B command"))
             assert b"Review the requested operation." in frame and b'Command  "printf fixture"' in frame, frame
             directory = re.sub(SGR, b"", frame).split(b'Directory  "', 1)[1]
-            assert b"".join(directory.splitlines()).startswith(os.fsencode(root / SECOND)), frame
+            border = rb" *" + "│".encode() + rb" *"
+            assert re.sub(border, b"", b"".join(directory.splitlines())).startswith(os.fsencode(root / SECOND)), frame
             assert b"Review first A permission" not in frame, frame
 
             tty.send(b"\x18b")
