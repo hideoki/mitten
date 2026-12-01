@@ -20,7 +20,18 @@ add_executable(mitten_tests
     working_directory_test.cpp
 )
 target_link_libraries(mitten_tests PRIVATE mitten_core glaze::glaze GTest::gtest_main)
-gtest_discover_tests(mitten_tests)
+
+# Every GoogleTest case gets exactly one layer label. The patterns below are disjoint: the unit filter is their
+# complement. Suites that begin with AcpV1 or AcpV2 are protocol tests.
+set(MITTEN_PROTOCOL_SUITES "JsonRpc.*:AcpV1*:AcpV2*")
+set(MITTEN_INTEGRATION_SUITES
+    "SessionManager.*:StdioTransport.*:ProtocolLog.*:PromptArchiveTest.*:PromptEditor.*")
+gtest_discover_tests(mitten_tests TEST_FILTER "${MITTEN_PROTOCOL_SUITES}"
+    TEST_LIST mitten_protocol_tests PROPERTIES LABELS "protocol;core")
+gtest_discover_tests(mitten_tests TEST_FILTER "${MITTEN_INTEGRATION_SUITES}"
+    TEST_LIST mitten_integration_tests PROPERTIES LABELS "integration;core")
+gtest_discover_tests(mitten_tests TEST_FILTER "-${MITTEN_PROTOCOL_SUITES}:${MITTEN_INTEGRATION_SUITES}"
+    TEST_LIST mitten_unit_tests PROPERTIES LABELS "unit;core")
 
 add_executable(mitten_tui_tests
     tui_commands_test.cpp
@@ -36,7 +47,7 @@ add_executable(mitten_tui_tests
 )
 target_include_directories(mitten_tui_tests SYSTEM PRIVATE "${ftxui_SOURCE_DIR}/src")
 target_link_libraries(mitten_tui_tests PRIVATE mitten_core ftxui::dom glaze::glaze GTest::gtest_main)
-gtest_discover_tests(mitten_tui_tests)
+gtest_discover_tests(mitten_tui_tests PROPERTIES LABELS "unit;core")
 
 add_test(NAME Mitten.BuildInfo
     COMMAND "${CMAKE_COMMAND}"
@@ -44,6 +55,7 @@ add_test(NAME Mitten.BuildInfo
         "-DMITTEN_EXPECTED_COMPILER=${MITTEN_COMPILER_NAME} ${CMAKE_CXX_COMPILER_VERSION}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/build_info_test.cmake"
 )
+set_tests_properties(Mitten.BuildInfo PROPERTIES LABELS "integration;core")
 
 find_package(Python3 QUIET COMPONENTS Interpreter)
 if(Python3_Interpreter_FOUND)
@@ -260,11 +272,36 @@ if(Python3_Interpreter_FOUND)
             "$<TARGET_FILE:mitten>" braille monochrome)
     set_tests_properties(Mitten.Spinner.Monochrome PROPERTIES TIMEOUT 20)
 
+    set(MITTEN_SMOKE_TESTS
+        Mitten.PromptKeybindings
+        Mitten.MultiSession.DedicatedLifecycle
+        Mitten.MultiSession.Matrix.v2.shared
+        Mitten.AgentJobControl.restart
+        Mitten.ExternalTerminal.editor-screen)
+    set(MITTEN_PLATFORM_SENSITIVE_PATTERN
+        "^Mitten[.](AgentJobControl[.]|ExternalTerminal[.]|Spinner[.]braille$|Spinner[.]Monochrome$|MultiSession[.]Matrix[.]v2[.]shared$|PromptKeybindings$|TextInputKeybindings$|PrefixKeyHints$|TranscriptDetails$)")
+
     get_property(terminal_tests DIRECTORY PROPERTY TESTS)
+    list(FILTER terminal_tests INCLUDE REGEX "^Mitten[.]")
+    list(REMOVE_ITEM terminal_tests Mitten.BuildInfo)
+    list(LENGTH terminal_tests mitten_pty_test_count)
+    message(STATUS "Mitten PTY tests: ${mitten_pty_test_count} (Python3 ${Python3_VERSION}, Git found: ${GIT_FOUND}, "
+        "pyte import status: ${MITTEN_PYTE_IMPORT})")
     foreach(test_name IN LISTS terminal_tests)
         if(test_name MATCHES "^Mitten[.]")
+            if(NOT test_name STREQUAL "Mitten.BuildInfo")
+                set_property(TEST "${test_name}" APPEND PROPERTY LABELS pty)
+            endif()
+            if(test_name IN_LIST MITTEN_SMOKE_TESTS)
+                set_property(TEST "${test_name}" APPEND PROPERTY LABELS smoke)
+            endif()
+            if(test_name MATCHES "${MITTEN_PLATFORM_SENSITIVE_PATTERN}")
+                set_property(TEST "${test_name}" APPEND PROPERTY LABELS platform-sensitive)
+            endif()
             set_property(TEST "${test_name}" APPEND PROPERTY ENVIRONMENT
                 "XDG_STATE_HOME=${CMAKE_CURRENT_BINARY_DIR}/state/${test_name}")
         endif()
     endforeach()
+else()
+    message(WARNING "Python 3 not found: PTY tests are not registered")
 endif()

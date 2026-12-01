@@ -16,16 +16,39 @@ registered tests serially with `ctest --output-on-failure --no-tests=error`.
 | Debian 13 | `ubuntu-24.04` with a `debian:13-slim` container | Installs CMake, g++, Git, Ninja, and Python 3. |
 | macOS 26 | `macos-26` | Builds with `/usr/bin/clang++`. |
 
-Both jobs time out after 15 minutes. CTest registers no labels, so select
-tests by name with `-R`. Python 3 enables the PTY registrations and Git
+Both jobs time out after 15 minutes. The workflow does not select tests by
+label. See [CTest labels](#ctest-labels) for local selection. Python 3 enables the PTY registrations and Git
 enables `Mitten.WorkspaceFileSearch`. The macOS-specific protocol log ACL
 case runs only on macOS.
 
 Before accepting a full run, confirm that CMake found Python 3 and Git and
-that CTest lists the expected PTY cases. CTest registers the optional
+that CTest lists the expected PTY cases. The configure step prints
+`Mitten PTY tests: N (Python3 …, Git found: …)`, and
+`ctest --test-dir build -N -L pty` lists the registered cases. Without Python 3,
+CMake warns and registers no PTY tests. CTest registers the optional
 `Mitten.TuiCheck` case only when the configured Python interpreter can
 import `pyte`. The CI jobs do not install `pyte`, so they skip that case. See the [TUI screen tool guide](tui-check.md) for setup and the
 focused CTest command.
+
+## CTest labels
+
+Every test carries one layer label. Select a layer with `ctest -L LABEL`, or
+exclude one with `-LE LABEL`.
+
+| Label | Tests |
+| --- | --- |
+| `unit` | GoogleTest cases outside the protocol and integration suites, including the TUI component tests. |
+| `protocol` | `JsonRpc.*` and suites beginning with `AcpV1` or `AcpV2`. |
+| `integration` | `SessionManager.*`, `StdioTransport.*`, `ProtocolLog.*`, `PromptArchiveTest.*`, `PromptEditor.*`, and `Mitten.BuildInfo`. |
+| `pty` | The Python PTY registrations, including `Mitten.TuiCheck` when `pyte` is available. |
+| `core` | Every `unit`, `protocol`, and `integration` test. |
+| `smoke` | `Mitten.PromptKeybindings`, `Mitten.MultiSession.DedicatedLifecycle`, `Mitten.MultiSession.Matrix.v2.shared`, `Mitten.AgentJobControl.restart`, and `Mitten.ExternalTerminal.editor-screen`. |
+| `platform-sensitive` | `Mitten.AgentJobControl.*`, `Mitten.ExternalTerminal.*`, `Mitten.Spinner.braille`, `Mitten.Spinner.Monochrome`, `Mitten.MultiSession.Matrix.v2.shared`, `Mitten.PromptKeybindings`, `Mitten.TextInputKeybindings`, `Mitten.PrefixKeyHints`, and `Mitten.TranscriptDetails`. |
+
+[Registration](../../tests/CMakeLists.txt) assigns GoogleTest labels through
+disjoint `TEST_FILTER` patterns, so each case is discovered once. It assigns
+the PTY labels with test properties. Compare `ctest --show-only=json-v1`
+before and after a change to registration.
 
 ## Test responsibilities
 

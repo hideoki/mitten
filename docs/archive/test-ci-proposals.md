@@ -2,8 +2,9 @@
 
 **Historical and non-authoritative.** These proposals come from
 [#44](https://github.com/hideoki/mitten/issues/44) and were never
-implemented: no CTest labels are registered and the workflow runs the full
-suite serially. For current policy, see the
+implemented as proposed. The CTest labels were registered later (see the
+[test strategy](../technical/test-strategy.md#ctest-labels)), but the
+workflow still runs the full suite serially. For current policy, see the
 [test strategy](../technical/test-strategy.md). Measurements behind the cost
 estimates are in the [CI performance record](../benchmarks/ci-performance.md).
 Track any work you pursue in a [GitHub issue](https://github.com/hideoki/mitten/issues)
