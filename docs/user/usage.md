@@ -350,9 +350,10 @@ visible until you start the next turn. ACP v2 follow-ups sent during a turn
 share its timer.
 
 Next to the elapsed time, the echo line summarizes the other open sessions:
-`1 waiting` counts sessions with a pending permission, question, or sign-in,
-and `2 completed` counts sessions with a finished turn you have not seen.
-Both counts appear together as `1 waiting · 2 completed` when they fit. If
+`! 1 waiting` counts sessions with a pending permission, question, or
+sign-in, and `● 2 completed` counts sessions with a finished turn you have
+not seen. Both counts appear together as `! 1 waiting · ● 2 completed` when
+they fit. If
 the line is too narrow, only the waiting count remains, then only the
 completed count. Selecting a session clears its completed count. The waiting
 count stays until the request is answered.

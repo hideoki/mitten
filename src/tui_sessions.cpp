@@ -16,6 +16,8 @@ namespace {
 constexpr std::string_view SNIPPET_FIELD_PREFIX = "snippet:";
 constexpr std::string_view DIRECTORY_FIELD_PREFIX = "directory:";
 
+const std::string NOTICE_SEPARATOR = std::format(" {} ", glyph::ECHO_SEPARATOR);
+
 std::string session_label(const SessionSnapshot& snapshot) {
   const auto& title = snapshot.session_metadata().title;
   if (title && !title->empty()) return *title;
@@ -50,18 +52,23 @@ Tui::BackgroundNotice Tui::background_notice(int width) const {
       ++completed;
     }
   }
-  const auto waiting_text = std::format("{} waiting", waiting);
-  const auto completed_text = std::format("{} completed", completed);
+  auto waiting_text = waiting ? std::format("{} {} waiting", glyph::NOTICE_WAITING, waiting) : std::string{};
+  auto completed_text = completed ? std::format("{} {} completed", glyph::NOTICE_UNSEEN, completed) : std::string{};
   const std::array candidates{
-      BackgroundNotice{std::format("{} {} {}", waiting_text, glyph::ECHO_SEPARATOR, completed_text), true},
-      BackgroundNotice{waiting_text, true},
-      BackgroundNotice{completed_text, false},
+      BackgroundNotice{waiting_text, completed_text},
+      BackgroundNotice{waiting_text, {}},
+      BackgroundNotice{{}, completed_text},
   };
-  const std::array present{waiting && completed, waiting > 0, completed > 0};
-  for (std::size_t index = 0; index < candidates.size(); ++index) {
-    if (present[index] && ftxui::string_width(candidates[index].text) <= width) return candidates[index];
-  }
-  return {};
+  const auto fits = [width](const BackgroundNotice& notice) {
+    return !(notice.waiting.empty() && notice.completed.empty()) && notice.width() <= width;
+  };
+  const auto chosen = std::ranges::find_if(candidates, fits);
+  return chosen == candidates.end() ? BackgroundNotice{} : *chosen;
+}
+
+int Tui::BackgroundNotice::width() const {
+  const int separator = waiting.empty() || completed.empty() ? 0 : ftxui::string_width(NOTICE_SEPARATOR);
+  return ftxui::string_width(waiting) + separator + ftxui::string_width(completed);
 }
 
 void Tui::select_buffer(SessionHandle handle) {

@@ -344,8 +344,9 @@ private:
   ftxui::Element render_quit_confirmation(int width) const;
   std::vector<BufferChoice> buffer_choices() const;
   struct BackgroundNotice {
-    std::string text;
-    bool waiting = false;
+    std::string waiting;
+    std::string completed;
+    int width() const;
   };
   // Summarizes inactive buffers, preferring waiting requests when `width` is too narrow for both counts.
   BackgroundNotice background_notice(int width) const;

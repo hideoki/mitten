@@ -304,10 +304,15 @@ Element Tui::render_echo_line(int width, std::string_view elapsed) const {
   if (!hint.empty() && !status.empty()) hint.insert(0, separator);
   // The active buffer's status and hint keep their space. The notice only uses what remains.
   const auto notice = background_notice(row_width - string_width(status) - string_width(hint) - NOTICE_GAP);
+  Elements notice_parts;
+  if (notice.width()) notice_parts.push_back(text(std::string(NOTICE_GAP, ' ')));
+  if (!notice.waiting.empty()) notice_parts.push_back(text(notice.waiting) | style(StyleRole::Warning, true));
+  if (!notice.waiting.empty() && !notice.completed.empty()) notice_parts.push_back(text(separator));
+  if (!notice.completed.empty()) {
+    notice_parts.push_back(text(notice.completed) | style(StyleRole::ActivitySucceeded, true));
+  }
   return hbox({text(std::move(status)) | style(StyleRole::EchoStatus),
-               render_hint_text(hint, echo_hint_keyed_, separator), filler(),
-               text(notice.text.empty() ? std::string{} : std::string(NOTICE_GAP, ' ') + notice.text) |
-                   style(notice.waiting ? StyleRole::Warning : StyleRole::Secondary),
+               render_hint_text(hint, echo_hint_keyed_, separator), filler(), hbox(std::move(notice_parts)),
                text(show_elapsed ? std::string(NOTICE_GAP, ' ') + std::string(elapsed) : std::string{}) |
                    style(StyleRole::Secondary)});
 }

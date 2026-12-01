@@ -185,7 +185,10 @@ switcher's per-buffer state: a view records the completed-turn count it has
 shown, and visiting the buffer updates it. A waiting buffer is not also
 counted as completed. The active buffer's status and hint keep their
 space, and the notice uses only the width that remains. When both counts do
-not fit, the waiting count is kept in preference to the completed count. The waiting count uses the warning style.
+not fit, the waiting count is kept in preference to the completed count.
+Each count starts with its own marker (`glyph::NOTICE_WAITING` or
+`glyph::NOTICE_UNSEEN`) so the two remain distinct without color, and
+uses a bold warning or success style.
 [Notice](../../src/tui_sessions.cpp),
 [Echo line](../../src/tui_prompt.cpp).
 

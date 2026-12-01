@@ -1048,7 +1048,7 @@ def background_notices(executable, version):
 
             (root / "complete-b").touch()
             frame = last_complete_frame(tty.wait("1 completed"))
-            assert b"1 completed" in echo_row(frame), frame
+            assert "● 1 completed".encode() in echo_row(frame), frame
 
             tty.switch(b"\x1b[B")
             frame = last_complete_frame(tty.wait("Job B completed"))
@@ -1059,7 +1059,7 @@ def background_notices(executable, version):
             tty.switch(b"\x1b[B")
             (root / "request-a").touch()
             frame = last_complete_frame(tty.wait("1 waiting"))
-            assert b"1 waiting" in echo_row(frame), frame
+            assert b"! 1 waiting" in echo_row(frame), frame
 
             tty.switch(b"\x1b[A")
             frame = last_complete_frame(tty.wait("Approve job A"))
