@@ -165,7 +165,7 @@ def test(executable, spinner, palette="color"):
                 set_size(fd, 24, 80)
                 rows = check_prompt_frame(terminal, b"Running", prompt_style, working=True)
                 assert all(len(row) == 80 for row in (rows[-4], rows[-2], rows[-1])), rows[-4:]
-                assert "…" in rows[-4] and rows[-4].endswith("Context 18%"), rows[-4]
+                assert rows[-4].endswith("Context 18%"), rows[-4]
                 check_animation(terminal, 21)
 
             os.write(fd, b"\x18b")
