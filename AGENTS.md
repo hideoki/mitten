@@ -48,6 +48,6 @@ Its two jobs build with CMake and run CTest on Debian 13 and macOS 26.
 
 - Check the current branch and `git status` before making changes. Preserve unrelated work and its staged state.
 - Commit coherent increments using English Conventional Commits: `<type>(<scope>): <Description>`. Start the description with a capitalized verb.
-- Do not add AI attribution, co-author trailers or generated-by signatures unless requested.
+- Record AI contributions with `Co-authored-by`, `AI-Model` and `AI-Agent` commit trailers. Do not add generated-by signatures to the message body.
 - Do not push, merge or create release tags unless explicitly requested.
 - Keep build artifacts and temporary files out of commits.
