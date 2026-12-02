@@ -169,9 +169,9 @@ def test(executable, spinner, palette="color"):
                 check_animation(terminal, 21)
 
             os.write(fd, b"\x18b")
-            picker = check_prompt_frame(terminal, b"Open buffers", prompt_style, working=True, cursor=False,
+            picker = check_prompt_frame(terminal, b"Open sessions", prompt_style, working=True, cursor=False,
                                         keyed_hint=True)
-            assert any(row.startswith("prompt-test-1  Running " + glyph) for row in picker for glyph in glyphs), picker
+            assert any(row.startswith(glyph + " ") and "Running" in row for row in picker for glyph in glyphs), picker
             assert picker[-3] == "› Type a prompt", picker[-4:]
             os.write(fd, b"\x1b")
             check_prompt_frame(terminal, SHOW_CURSOR, prompt_style, working=True)
@@ -217,7 +217,7 @@ def test(executable, spinner, palette="color"):
 def check_session_timing(fd, terminal, directory, prompt_style, cancelled_status):
     def switch(key):
         os.write(fd, b"\x18b")
-        check_frame(terminal, b"Open buffers", cursor=False)
+        check_frame(terminal, b"Open sessions", cursor=False)
         os.write(fd, key + b"\r")
 
     branch_color = b"" if prompt_style == MONOCHROME_PROMPT_STYLE else b"\x1b[92m\x1b[49m"

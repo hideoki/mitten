@@ -207,7 +207,7 @@ def test(executable):
             frame = frame_with(terminal, "A second buffer reply")
             assert "• A second buffer thought" in frame, frame
             os.write(fd, b"\x18b")
-            frame_with(terminal, "Open buffers")
+            frame_with(terminal, "Open sessions")
             os.write(fd, b"\x1b[A\r")
             frame = frame_with(terminal, "next draft")
             assert "Succeeded - Run(1)" in frame and "Failed - Run(1)" in frame, frame

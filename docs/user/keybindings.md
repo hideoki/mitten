@@ -34,9 +34,9 @@ Down or C-p and C-n select suggestions.
 | Action | Default keys |
 | --- | --- |
 | Switch between open sessions or open a saved session | C-x b |
-| Browse saved sessions | C-x C-f or C-x C-b |
+| Close the selected open session | C-k in the switcher outside search |
 | Review a saved session's options before opening | Shift-Enter, or e outside search |
-| Search sessions or fetch the next search page | C-s in the switcher or saved session list |
+| Search sessions or fetch the next search page | C-s in the switcher |
 | Remove a highlighted saved session | d, or C-x d while searching |
 | Close a session and keep its saved history | C-x k |
 | Cycle transcript detail levels in the current session | Shift-Tab |
@@ -106,9 +106,9 @@ xterm modified-key sequence, or a line feed like C-j. Use C-j or C-o if
 Shift-Enter sends the same carriage return as Enter. Configure Enter to
 send a carriage return if it currently sends a line feed.
 
-In the session switcher and saved session list, Shift-Enter reviews the
+In the session switcher, Shift-Enter reviews the
 options for a saved session when the terminal sends a distinct modified-key
-sequence. Use `M-x switch-session-with-options` and Enter as a fallback.
+sequence. Press `e` outside search to review the same options.
 
 Shift-Tab cycles transcript detail while you edit the prompt or select a
 conversation heading. Tab still completes commands. If your terminal sends
@@ -124,7 +124,7 @@ Add a `bindings` map to `keybindings.yml` in the
 bindings:
   "F2": session-settings
   "F3": escape
-  "C-x s": sessions
+  "C-x s": switch-session
   "C-x b": ""
 ```
 
@@ -149,10 +149,9 @@ an argument open the palette with the command name filled in.
 Bind `"Shift-Tab": cycle-mode` to restore the previous mode shortcut.
 During transcript search, `search-history` finds the previous transcript match.
 `kill-line-start`, `kill-word-backward`, and `kill-word-forward` apply in
-editable text fields. `search-sessions` searches saved sessions in the switcher
-and saved session list, and searches forward in the conversation.
+editable text fields. `search-sessions` searches open and saved sessions in the switcher, and searches forward in the conversation.
 `search-transcript-backward` starts or repeats backward transcript search.
-`delete-saved-session` applies in the saved session list. `redraw` applies
+`delete-saved-session` applies to a selected saved session in the switcher. `redraw` applies
 in all views. Custom shortcuts and sequence prefixes take precedence over
 the defaults for these actions.
 

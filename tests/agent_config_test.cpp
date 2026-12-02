@@ -203,8 +203,8 @@ TEST_F(AgentConfig, UsesDefaultKeybindingsWithoutAFile) {
   ASSERT_TRUE(bindings) << bindings.error();
   EXPECT_EQ(bindings->at("C-g"), tui::ESCAPE_BINDING);
   EXPECT_EQ(bindings->at("C-x b"), "switch-session");
-  EXPECT_EQ(bindings->at("C-x C-f"), "sessions");
-  EXPECT_EQ(bindings->at("C-x C-b"), "sessions");
+  EXPECT_FALSE(bindings->contains("C-x C-f"));
+  EXPECT_FALSE(bindings->contains("C-x C-b"));
   EXPECT_EQ(bindings->at("C-x k"), "close-session");
   EXPECT_EQ(bindings->at("C-x l"), "links");
   EXPECT_EQ(bindings->at("C-x t"), "toggle-details");
@@ -234,7 +234,7 @@ bindings:
   EXPECT_EQ(bindings->at("F2"), "session-settings");
   EXPECT_EQ(bindings->at("M-s a"), "attach");
   EXPECT_EQ(bindings->at("C-x b"), "status");
-  EXPECT_EQ(bindings->at("C-x C-b"), "sessions");
+  EXPECT_FALSE(bindings->contains("C-x C-b"));
   EXPECT_FALSE(bindings->contains("C-c c"));
 }
 

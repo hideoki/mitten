@@ -547,7 +547,8 @@ bool Tui::keybinding_available(const NamedValues::value_type& binding, const Vie
     return layers.local_allowed() || layers.transcript_search();
   }
   if (command == CATALOG_DELETE_BINDING) {
-    return !layers.buffer_picker_visible && context.catalog_search && session_browser_->can_delete();
+    return layers.buffer_picker_visible && context.catalog_search && session_browser_ &&
+           session_browser_->can_delete() && !highlighted_buffer();
   }
   if (is_text_binding(command)) return context.text_input.has_value();
   if (command == HISTORY_SEARCH_BINDING) return layers.prompt();

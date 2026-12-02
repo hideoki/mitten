@@ -50,8 +50,6 @@ NamedValues local_keybindings() {
   using enum LocalCommandId;
   return {{"C-g", std::string(ESCAPE_BINDING)},
           {"C-x b", std::string(local_command(SwitchSession).name)},
-          {"C-x C-f", std::string(local_command(Sessions).name)},
-          {"C-x C-b", std::string(local_command(Sessions).name)},
           {"C-x k", std::string(local_command(CloseSession).name)},
           {"C-x l", std::string(local_command(Links).name)},
           {"C-x t", std::string(local_command(ToggleDetails).name)},

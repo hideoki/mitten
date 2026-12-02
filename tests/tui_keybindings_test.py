@@ -94,7 +94,7 @@ def workspace_roots_agent(version=1):
             record_json(f"{ident}.json", request["params"])
             result = {"sessionId": ident, "configOptions": config_options}
         elif method == "session/list":
-            saved = {"sessionId": "external", "cwd": os.getcwd()}
+            saved = {"sessionId": "external", "cwd": os.getcwd(), "title": "External workspace"}
             reported = Path("reported-roots.json")
             if reported.exists():
                 saved["additionalDirectories"] = json.loads(reported.read_text(encoding="utf-8"))
@@ -453,7 +453,7 @@ def test_prefix_hints(executable):
             set_size(fd, 24, 80)
             wait(b"kept draft")
             picker = re.sub(SGR, b"", frame(send(b"\x18b", b"Switch session")))
-            assert b"keybindings-test" in picker and "› kept draft".encode() in picker, picker
+            assert b"Open sessions" in picker and b"Title  " not in picker and "› kept draft".encode() in picker, picker
             restored = send(b"\x07", SHOW_CURSOR)
             assert b"kept draft" in frame(restored) and caret_column(restored, 80) == 12, restored
 
@@ -767,9 +767,9 @@ def test_workspace_roots(executable):
         def show_external(picker):
             title = b"Saved sessions" if picker == b"\x18b" else b"Sessions"
             os.write(fd, picker)
-            frame = last_complete_frame(wait_for_frame(b"external"))
+            frame = last_complete_frame(wait_for_frame(b"External workspace"))
             if title not in frame:
-                frame = last_complete_frame(wait_for_frame(b"external"))
+                frame = last_complete_frame(wait_for_frame(b"External workspace"))
             assert title in frame, frame
 
         options = ("--add-dir", "../first", "--add-dir", "../second root", "--add-dir", "../alias", "--add-dir", ".")
@@ -797,7 +797,7 @@ def test_workspace_roots(executable):
             os.write(fd, b"@only-in-first\r")
             wait_for_frame(b"Could not find a file or directory at only-in-first")
             os.write(fd, b"\x07\x18b")
-            wait_for_frame(b"Open buffers")
+            wait_for_frame(b"Open sessions")
             os.write(fd, b"\x1b[A\r")
             wait_for_frame(b"Type a prompt")
             os.write(fd, b"@only-in-first")
@@ -813,29 +813,28 @@ def test_workspace_roots(executable):
             assert read("load-external.json")["additionalDirectories"] == []
             wait_for_frame(READY)
 
-        for picker, select in ((b"\x1bxsessions\r", b""), (b"\x18b", b"\x13external")):
-            (workspace / "load-external.json").unlink()
-            with running_mitten(executable, workspace, agent_args=("--workspace-roots-agent",),
-                                options=("--clear-add-dirs",)) as fd:
-                terminal = TerminalOutput(fd)
-                show_external(picker)
-                os.write(fd, select + b"\r")
-                assert read("load-external.json")["additionalDirectories"] == []
-                output = wait_for_frame(READY)
-                assert b"Review additional workspace roots" not in output, output
+        (workspace / "load-external.json").unlink()
+        with running_mitten(executable, workspace, agent_args=("--workspace-roots-agent",),
+                            options=("--clear-add-dirs",)) as fd:
+            terminal = TerminalOutput(fd)
+            show_external(b"\x18b")
+            os.write(fd, b"\x13external\r")
+            assert read("load-external.json")["additionalDirectories"] == []
+            output = wait_for_frame(READY)
+            assert b"Review additional workspace roots" not in output, output
 
         (workspace / "reported-roots.json").write_text(json.dumps([str(first)]), encoding="utf-8")
         (workspace / "load-external.json").unlink()
         with running_mitten(executable, workspace, agent_args=("--workspace-roots-agent",),
                             options=("--clear-add-dirs",)) as fd:
             terminal = TerminalOutput(fd)
-            show_external(b"\x18\x06")
-            os.write(fd, b"\r")
+            show_external(b"\x18b")
+            os.write(fd, b"\x13external\r")
             assert read("load-external.json")["additionalDirectories"] == [str(first)]
 
-        for picker, select, edit in ((b"\x18\x06", b"", b"\x1b[13;2u"),
+        for picker, select, edit in ((b"\x18b", b"\x1b[B", b"\x1b[13;2u"),
                                      (b"\x18b", b"\x13external", b"\x1b[27;2;13~"),
-                                     (b"\x18\x06", b"", b"e")):
+                                     (b"\x18b", b"\x1b[B", b"e")):
             (workspace / "load-external.json").unlink()
             with running_mitten(executable, workspace, agent_args=("--workspace-roots-agent",),
                                 options=("--clear-add-dirs",)) as fd:
@@ -905,14 +904,14 @@ def test_system_prompts(executable, version):
             expect_prompt("load-roots-3.json", None)
             send(b"return-to-roots-3", b"return-to-roots-3")
 
-            send(b"\x18b", b"external")
+            send(b"\x18b", b"External workspace")
             frame = send(b"\x13external\r", READY)
             assert b"Session options for reopening" not in frame, frame
             expect_prompt("load-external.json", automatic)
             send(b"\x1bxclose-session\r", b"return-to-roots-3")
             (root / "load-external.json").unlink()
 
-            send(b"\x18b", b"external")
+            send(b"\x18b", b"External workspace")
             send(b"\x13external\x1b[13;2u", b"Session options for reopening")
             assert not (root / "load-external.json").exists()
             send(b"\r\x0e\x0e\r", b"topic (required)")
@@ -925,7 +924,7 @@ def test_system_prompts(executable, version):
             send(b"\x1bxclose-session\r", b"return-to-roots-3")
             (root / "load-external.json").unlink()
 
-            send(b"\x1bxswitch-session-with-options\r", b"external")
+            send(b"\x1bxswitch-session-with-options\r", b"External workspace")
             send(b"\x13external\r", b"Session options for reopening")
             send(b"\x0e\x0e\r", READY)
             expect_prompt("load-external.json", automatic)
@@ -946,7 +945,7 @@ def test_system_prompts(executable, version):
         with running_mitten(executable, str(root), version, options=options, preset="demo",
                             first_screen=b"Prompt snippet 'default' was not found") as fd:
             terminal = TerminalOutput(fd)
-            send(b"\x1bxswitch-session-with-options\r", b"external")
+            send(b"\x1bxswitch-session-with-options\r", b"External workspace")
             send(b"\x13external\r", b"Session options for reopening")
             send(b"\r\x0e\r", b"Send no system prompt")
             send(b"\x0e\x0e\r", READY)

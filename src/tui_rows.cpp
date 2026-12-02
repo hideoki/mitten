@@ -174,7 +174,8 @@ Element render_rows(const std::vector<Row>& rows, int top, int height, int highl
     };
     const auto add_line = [&](Element element) {
       if (suffix != suffixes.end() && suffix->row == index) {
-        element = hbox({std::move(element), suffix->element});
+        element =
+            suffix->prefix ? hbox({suffix->element, std::move(element)}) : hbox({std::move(element), suffix->element});
         ++suffix;
       }
       lines.push_back(std::move(element));

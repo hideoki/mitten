@@ -84,8 +84,8 @@ Mitten treats the entire argument as a path and resolves it from the session
 where you ran the command.
 
 Press `C-x b` or run `M-x switch-session` to see open sessions and saved
-sessions. The switcher lists open sessions under **Open buffers**.
-The switcher starts with all directories. Press Tab to restrict both lists to
+sessions. The switcher lists open sessions under **Open sessions**.
+The switcher starts with all directories. Press Tab to restrict saved sessions to
 the current directory. Press `C-s` and type to filter by title, working
 directory, or session ID. Press `C-s` again while searching, or `n` outside
 search, to fetch the next page of saved sessions. Escape or `C-g` clears the
@@ -95,7 +95,7 @@ answers. The current draft stays visible below the switcher while the switcher
 handles input.
 
 The switcher shows which sessions are working or waiting for an answer. A
-spinner appears beside the status of each visible session processing a turn.
+spinner marks the start of the row for each visible session processing a turn.
 `(new session)` identifies a conversation before its first prompt.
 `Ready · unseen` means a turn finished while another session was selected.
 Visiting the session clears the marker.
@@ -104,7 +104,7 @@ Visiting the session clears the marker.
 
 Run `M-x new-session-with-options`, optionally followed by the primary
 directory, to review the system prompt and additional workspace roots before
-starting a session. In the session switcher or saved session list, press
+starting a session. In the session switcher, press
 Shift-Enter on a saved session to review its options before opening it. Use
 `e` outside the search field, or run `M-x switch-session-with-options` and
 select the saved session with Enter. For the current disconnected session,
@@ -142,7 +142,7 @@ also open this form.
 
 An open session remembers its roots for reconnects. After restarting Mitten,
 saved sessions use roots reported by the agent. If the list is unavailable,
-opening from the switcher or saved session list uses an empty list of roots
+opening from the switcher uses an empty list of roots
 unless you review the options. Startup with `--resume` can ask you to confirm
 the roots when a compatible agent omits the list. Mitten sends the complete
 list when reopening the session. The agent still applies its own access and
@@ -150,9 +150,11 @@ permission rules.
 
 ### Browse and reopen saved sessions
 
-Press `C-x C-f` or `C-x C-b`, or run `M-x sessions`, to open the saved session
-list. It shows the current session's directory and initially lists sessions
-from that directory. Tab switches between that directory and all directories.
+Press `C-x b` to browse saved sessions grouped by directory. The current
+directory comes first, followed by other directories in path order. Sessions
+within each group appear in descending update order. The Updated column shows
+relative age. On wide terminals, the selection also shows available details,
+including local update time and prompt previews.
 Mitten compares normalized paths, including local symlink targets. Sessions with
 an unknown working directory appear only in all-directory results. Mitten
 asks for the directory when needed to reopen one of those sessions.
@@ -192,8 +194,8 @@ mitten --acp-v2 --resume SESSION_ID -- codex-acp
 ### Close a session or remove saved history
 
 Press `C-x k` or run `M-x close-session` to close an idle session. To close
-another session, highlight it in the switcher and press `C-x k`. Confirm if
-the session has an unsent draft or attachments. Mitten locks the draft while
+another session, highlight it in the switcher and press `C-k` or `C-x k`. Confirm if
+the session has an unsent draft or attachments. The switcher stays open for further closes. Mitten locks the draft while
 waiting for an agent that supports remote close. Otherwise Mitten detaches
 the session locally. Closing a session with a dedicated connection also
 stops its agent process.

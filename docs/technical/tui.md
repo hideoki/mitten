@@ -35,7 +35,7 @@ TUI
 - **Prompt header** shows the primary working directory, Git branch when
   available, a separator, and reported context usage as space permits.
   The **Activity indicator** is the segment that animates along the
-  separator during active work. The session switcher uses spinners beside
+  separator during active work. The session switcher uses leading spinners for
   its running session labels.
 - **Prompt input** contains the **Prompt marker**, the glyph at the start
   of the first visible input row, and the **Draft**, the text being edited.

@@ -545,13 +545,13 @@ std::string Tui::view_hint(const ViewContext& context) {
   const bool picker = layers.buffer_picker_visible;
   if (pane == BufferControls || pane == Sessions) {
     const auto* browser = session_browser_ ? &*session_browser_ : nullptr;
-    if (!picker) {
+    if (browser) {
       if (browser->confirm_delete) {
         echo_hint_keyed_ = true;
         return key_hints({"y remove", "n/Esc keep"});
       }
       if (browser->deleting) return "Removing session…";
-      if (browser->snapshot() && browser->snapshot()->catalog_only()) {
+      if (!picker && browser->snapshot() && browser->snapshot()->catalog_only()) {
         const auto state = browser->snapshot()->state();
         if (state == State::Authenticating) {
           echo_hint_keyed_ = true;
@@ -573,7 +573,7 @@ std::string Tui::view_hint(const ViewContext& context) {
     const auto search_key = shortcut(CATALOG_SEARCH_BINDING);
     const auto delete_key = shortcut(CATALOG_DELETE_BINDING);
     const bool more = browser && browser->next_cursor;
-    const bool can_delete = !picker && !browser->entries.empty() && browser->can_delete();
+    const bool can_delete = browser && browser->can_delete() && !highlighted_buffer();
     const bool edit_options = picker && buffer_picker_->edit_options;
     const auto open = edit_options ? "Enter review options" : "Enter open";
     if (catalog_filter_->search) {
@@ -583,8 +583,8 @@ std::string Tui::view_hint(const ViewContext& context) {
                         can_delete && !delete_key.empty() ? delete_key + " remove" : ""});
     }
     return key_hints({"Tab scope", !search_key.empty() ? search_key + " search" : "", more ? "n more" : "", open,
-                      edit_options ? "" : "Shift-Enter/e options", "↑/↓ select", can_delete ? "d remove" : "",
-                      "Esc close"});
+                      edit_options ? "" : "e options", picker && highlighted_buffer() ? "C-k close" : "",
+                      can_delete ? "d remove" : "", "Esc close"});
   }
   if (pane == Permission) {
     const auto* frame = rendered_permission_ ? &*rendered_permission_ : nullptr;

@@ -1,11 +1,13 @@
 #include <algorithm>
 #include <array>
+#include <cstdlib>
 #include <format>
 #include <iterator>
 #include <ranges>
 #include <utility>
 
 #include "event_trace.hpp"
+#include "session_time.hpp"
 #include "tui_app.hpp"
 #include "tui_glyphs.hpp"
 #include "tui_view.hpp"
@@ -21,10 +23,22 @@ const std::string NOTICE_SEPARATOR = std::format(" {} ", glyph::ECHO_SEPARATOR);
 std::string session_label(const SessionSnapshot& snapshot) {
   const auto& title = snapshot.session_metadata().title;
   if (title && !title->empty()) return *title;
-  return snapshot.session_id().empty() ? "(opening session)" : std::string(snapshot.session_id());
+  return snapshot.session_id().empty() ? "(opening session)" : "Untitled session";
 }
 
 }  // namespace
+
+std::string Tui::BufferView::switcher_title() const {
+  if (const auto& title = snapshot->session_metadata().title; title && !title->empty()) return *title;
+  if (snapshot->awaiting_first_prompt()) return "(new session)";
+  for (const auto& entry : transcript.content().entries()) {
+    if (const auto* prompt = std::get_if<Message>(&entry);
+        prompt && prompt->role == Message::Role::User && !prompt->text.empty()) {
+      return fit_head(display_text(prompt->text, false), 120);
+    }
+  }
+  return session_label(*snapshot);
+}
 
 bool Tui::BufferView::waiting() const {
   return snapshot->permission() || snapshot->form() || snapshot->url_elicitation() ||
@@ -145,6 +159,7 @@ void Tui::apply_publication(BufferView& view, SessionManager::Publication& publi
       clear_pending_key();
     }
   }
+  const auto previous_state = view.snapshot ? view.snapshot->state() : State::Closed;
   view.apply_snapshot(next);
   const bool reviewing = view.workspace_editor && view.workspace_editor->mode == WorkspaceEditor::Mode::Pending;
   if (next->needs_root_review() && (!reviewing || generation_changed)) {
@@ -152,6 +167,11 @@ void Tui::apply_publication(BufferView& view, SessionManager::Publication& publi
                                   std::span<const std::string>{});
   } else if (!next->needs_root_review() && reviewing) {
     view.workspace_editor.reset();
+  }
+  if (buffer_picker_ && previous_state == State::ClosingSession && next->state() == State::Ready) {
+    for (const auto& event : publication.events)
+      if (const auto* message = std::get_if<Message>(&event); message && message->role == Message::Role::System)
+        binding_notice_ = message->text;
   }
   if (publication.reset_transcript) {
     view.transcript = Transcript{view.transcript.detail_level()};
@@ -181,6 +201,14 @@ void Tui::update() {
       mention_search_pending_ = false;
     }
   }
+  if (showing_buffer_picker()) {
+    const auto choices = buffer_choices();
+    if (!choices.empty()) {
+      const auto& choice = choices[selected_buffer_choice(choices)];
+      buffer_picker_->selected_handle = choice.handle;
+      buffer_picker_->selected_saved = choice.saved ? std::optional{*choice.saved} : std::nullopt;
+    }
+  }
   const auto previous = active_view().snapshot;
   auto publications = manager_.read_all();
   for (auto& [handle, publication] : publications) {
@@ -197,6 +225,14 @@ void Tui::update() {
       if (!recent || views_.at(handle).visited > views_.at(recent).visited) recent = handle;
     }
     select_buffer(recent);
+  }
+  if (buffer_picker_ && buffer_picker_->selected_handle && !publications.contains(buffer_picker_->selected_handle)) {
+    auto next = views_.upper_bound(buffer_picker_->selected_handle);
+    while (next != views_.end() && !publications.contains(next->first)) ++next;
+    SessionHandle fallback = 0;
+    for (const auto& [handle, publication] : publications)
+      if (!publication.snapshot->catalog_only()) fallback = std::max(handle, fallback);
+    buffer_picker_->selected_handle = next == views_.end() ? fallback : next->first;
   }
   std::erase_if(views_, [&](const auto& entry) { return entry.first && !publications.contains(entry.first); });
 
@@ -243,7 +279,7 @@ void Tui::update() {
           buffer_picker_->selected_handle = active_handle_;
           buffer_picker_->selected_saved.reset();
         }
-        start_catalog(true);
+        start_catalog();
       } else {
         catalog_filter_.reset();
       }
@@ -281,12 +317,17 @@ Tui::DirectoryEditor::DirectoryEditor(acp_v1::SessionInfo entry, bool edit)
            {FormField{"path", "Directory", {}, FormField::Type::Text, true, {}}}},
       editor(form) {}
 
-void Tui::open_saved(acp_v1::SessionInfo session, bool all, bool edit_options) {
+void Tui::open_saved(acp_v1::SessionInfo session, bool all, bool edit_options, const AgentIdentity* identity) {
+  if (identity && *identity != (active_handle_ ? active_session().identity() : command_.identity())) {
+    say("The session agent changed. Open the switcher again.");
+    return;
+  }
   if (!edit_options && !session.additional_directories) session.additional_directories.emplace();
   if (session.cwd.empty() && all) {
     std::optional<SessionHandle> attached;
     for (const auto& [handle, buffer] : views_) {
-      if (!handle || buffer.snapshot->session_id() != session.session_id || buffer.snapshot->state() == State::Failed) {
+      if (!handle ||
+          !buffer.snapshot->attached_session().matches(identity ? *identity : active_session().identity(), session)) {
         continue;
       }
       if (attached) {
@@ -344,12 +385,16 @@ void Tui::close_buffer(SessionHandle handle, bool discard) {
   const auto found = views_.find(handle);
   if (found == views_.end()) return;
   const auto& buffer = found->second;
+  if (buffer.unfinished_work() || (buffer_picker_ && buffer.waiting())) {
+    binding_notice_ = "Wait until this session is idle to close it.";
+    return;
+  }
   const auto& draft = handle == active_handle_ ? draft_ : buffer.draft;
   if (!discard && (!draft.empty() || !buffer.attachments.empty())) {
     close_confirmation_ = buffer.snapshot->target();
     return;
   }
-  if (auto result = manager_.close(buffer.snapshot->target()); !result) say(std::move(result.error()));
+  if (auto result = manager_.close(buffer.snapshot->target()); !result) binding_notice_ = std::move(result.error());
 }
 
 Tui::WorkspaceEditor::WorkspaceEditor(Mode mode, std::string cwd, std::span<const std::string> roots,
@@ -511,7 +556,7 @@ void Tui::show_buffers(bool edit_options) {
   dismiss_catalog();
   close_palette();
   buffer_picker_.emplace(BufferPicker{.selected_handle = active_handle_, .edit_options = edit_options});
-  start_catalog(true);
+  start_catalog();
 }
 
 std::vector<Tui::BufferChoice> Tui::buffer_choices() const {
@@ -520,25 +565,27 @@ std::vector<Tui::BufferChoice> Tui::buffer_choices() const {
   for (const auto& [handle, view] : views_) {
     if (!handle) continue;
     const auto& session = *view.snapshot;
-    const auto& title = session.session_metadata().title;
-    if ((filter.all || filter.in_current_directory(session.cwd())) &&
-        filter.matches(session.session_id(), session.cwd(), title ? std::string_view(*title) : std::string_view{})) {
+    if (!filter.filtering() || filter.matches(session.session_id(), session.cwd(), view.switcher_title())) {
       choices.push_back({.handle = handle});
     }
   }
   if (!session_browser_) return choices;
-  for (const auto& [entry, in_current_directory] : session_browser_->entries) {
+  for (const auto& [entry, in_current_directory, directory] : session_browser_->entries) {
     if ((!filter.all && !in_current_directory) ||
         !filter.matches(entry.session_id, entry.cwd, entry.title ? std::string_view(*entry.title) : std::string_view{})) {
       continue;
     }
     const auto already_open = [&](const auto& item) {
       const auto& session = *item.second.snapshot;
-      return item.first && session.state() != State::Failed && entry.session_id == session.session_id() &&
-             (entry.cwd.empty() || entry.cwd == session.cwd() ||
-              (in_current_directory && filter.in_current_directory(session.cwd())));
+      const auto* catalog = session_browser_->snapshot();
+      return item.first && catalog &&
+             session.attached_session().matches(
+                 catalog->identity(), entry,
+                 catalog->shared_connection() && session.target().generation == catalog->target().generation);
     };
-    if (std::ranges::none_of(views_, already_open)) choices.push_back({.saved = &entry});
+    const auto matches = std::ranges::count_if(views_, already_open);
+    if (matches == 0 || (entry.cwd.empty() && matches > 1))
+      choices.push_back({.saved = &entry, .directory = directory});
   }
   if (catalog_needs_attention()) choices.emplace_back();
   return choices;
@@ -558,7 +605,8 @@ int Tui::selected_buffer_choice(std::span<const BufferChoice> choices) const {
 
 SessionHandle Tui::highlighted_buffer() const {
   if (!buffer_picker_) return active_handle_;
-  if (!showing_buffer_picker() || close_confirmation_) return 0;
+  if (!showing_buffer_picker() || close_confirmation_ || (session_browser_ && session_browser_->confirm_delete))
+    return 0;
   const auto choices = buffer_choices();
   return choices.empty() ? 0 : choices[selected_buffer_choice(choices)].handle;
 }
@@ -581,7 +629,11 @@ bool Tui::handle_buffers(const ftxui::Event& event) {
   if (close_confirmation_) {
     if (event == Event::Character('y')) {
       const auto target = *std::exchange(close_confirmation_, {});
-      if (auto result = manager_.close(target); !result) say(std::move(result.error()));
+      const auto found = views_.find(target.handle);
+      if (found != views_.end() && found->second.snapshot->target() == target)
+        close_buffer(target.handle, true);
+      else
+        binding_notice_ = "The session changed before close was confirmed.";
     } else if (event == Event::Character('n') || event == Event::Escape || event == Event::CtrlC) {
       close_confirmation_.reset();
     }
@@ -589,6 +641,10 @@ bool Tui::handle_buffers(const ftxui::Event& event) {
   }
   if (!showing_buffer_picker()) return false;
   auto& filter = *catalog_filter_;
+  if (session_browser_ && session_browser_->confirm_delete) {
+    handle_sessions(event);
+    return true;
+  }
   if (event == Event::Escape || event == Event::CtrlC) {
     if (event == Event::Escape && filter.search) {
       filter.search.reset();
@@ -609,6 +665,14 @@ bool Tui::handle_buffers(const ftxui::Event& event) {
     buffer_picker_->selected_handle = choice.handle;
     buffer_picker_->selected_saved = choice.saved ? std::optional{*choice.saved} : std::nullopt;
   }
+  if (event == Event::CtrlK) {
+    if (choice.handle) close_buffer(choice.handle);
+    return true;
+  }
+  if (choice.saved && session_browser_->can_delete() && (event == Event::Delete || event == Event::Character('d'))) {
+    session_browser_->confirm_delete = *choice.saved;
+    return true;
+  }
   const bool edit_requested = is_shift_enter(event) || (!filter.search && event == Event::Character('e'));
   const bool edit_options = edit_requested || buffer_picker_->edit_options;
   if (event != Event::Return && !edit_requested) return true;
@@ -620,11 +684,16 @@ bool Tui::handle_buffers(const ftxui::Event& event) {
       reopen_buffer(true);
     }
   } else if (choice.saved) {
+    if (!session_browser_->snapshot()->can_reopen_sessions()) {
+      binding_notice_ = "This agent does not support reopening sessions.";
+      return true;
+    }
     const bool all = filter.all;
+    const auto identity = session_browser_->snapshot()->identity();
     auto entry = *choice.saved;
     buffer_picker_.reset();
     dismiss_catalog();
-    open_saved(std::move(entry), all, edit_options);
+    open_saved(std::move(entry), all, edit_options, &identity);
   } else if (event == Event::Return) {
     buffer_picker_->catalog_interaction = true;
   }
@@ -675,63 +744,76 @@ ftxui::Element Tui::render_buffers(int width) {
   }
   if (close_confirmation_) {
     std::vector<Row> rows;
-    wrap(rows, "Discard unsent draft and attachments and close this buffer?", width, StyleRole::Warning, {}, true);
+    wrap(rows, "Discard unsent draft and attachments and close this session?", width, StyleRole::Warning, {}, true);
     return render_rows(rows, 0, pane_height_);
   }
+  if (session_browser_ && session_browser_->confirm_delete) return render_sessions(width);
   int height = pane_height_;
   auto layout = render_catalog_filter("Switch session", width, height);
   if (height <= 0) return vbox(std::move(layout));
   const auto& filter = *catalog_filter_;
   const auto choices = buffer_choices();
   const int selected_choice = selected_buffer_choice(choices);
-  std::vector<Row> rows{{}, {"Open buffers", StyleRole::Heading}};
+  const int detail_width = width >= 104 ? std::min(48, width / 3) : 0;
+  const int list_width = width - (detail_width ? detail_width + 1 : 0);
+  const int title_width = list_width - 29;
+  const auto column = [](std::string value, int width) {
+    value = fit_head(display_text(value, false), width);
+    value.append(std::max(0, width - string_width(value)), ' ');
+    return value;
+  };
+  const auto now = std::time(nullptr);
+  const auto age = [now](const auto& timestamp) { return relative_age(timestamp, now); };
+  std::vector<Row> rows{
+      {"  " + column("Session", title_width) + column("Status", 20) + "Updated", StyleRole::Secondary},
+      {"Open sessions", StyleRole::Heading}};
   std::vector<RowSuffix> spinners;
   int selected = -1;
   int index = 0;
   for (; index < static_cast<int>(choices.size()) && choices[index].handle; ++index) {
-    const auto handle = choices[index].handle;
-    const auto& view = views_.at(handle);
-    if (index == selected_choice) selected = static_cast<int>(rows.size());
+    const auto& view = views_.at(choices[index].handle);
     const auto& snapshot = *view.snapshot;
-    const auto name = snapshot.awaiting_first_prompt() ? std::string("(new session)") : session_label(snapshot);
-    const bool question = view.waiting();
+    const auto name = view.switcher_title();
+    const bool waiting = view.waiting();
     const bool unseen = view.unseen_completion();
     const bool running = snapshot.state() == State::Running || snapshot.state() == State::Cancelling;
-    const auto status = question ? std::string_view("Action required")
-                        : unseen ? std::string_view("Ready · unseen")
-                                 : snapshot.status();
-    const auto label = fit_head(display_text(status, false), std::max(1, width / 2));
-    const int label_width = string_width(label);
-    constexpr int LABEL_GAP = 2;
-    constexpr int SPINNER_WIDTH = 1;  // Session switcher frames in tui_glyphs.hpp occupy one column.
-    constexpr int SPINNER_GAP = 1;
-    const bool animate = running && !question && !snapshot.agent_stopped() && !snapshot.cancel_timed_out() &&
-                         width > label_width + LABEL_GAP + SPINNER_GAP + SPINNER_WIDTH;
-    const auto name_width = std::max(0, width - label_width - LABEL_GAP - (animate ? SPINNER_GAP + SPINNER_WIDTH : 0));
-    Row heading{.text = fit_head(display_text(name, false), name_width), .emphasized = handle == active_handle_};
-    if (!heading.text.empty()) heading.text.append(LABEL_GAP, ' ');
-    const auto role = question || unseen                  ? StyleRole::Warning
-                      : running                           ? StyleRole::RunningBuffer
-                      : snapshot.state() == State::Ready  ? StyleRole::ReadyBuffer
-                      : snapshot.state() == State::Failed ? StyleRole::Error
-                                                          : StyleRole::PendingBuffer;
-    heading.spans.push_back({heading.text.size(), label.size(), role});
-    heading.text += label;
+    const bool failed = snapshot.state() == State::Failed || snapshot.agent_stopped() || snapshot.cancel_timed_out() ||
+                        snapshot.status().ends_with(" failed");
+    const bool animate = running && !waiting && !failed;
+    const auto role = failed              ? StyleRole::Error
+                      : waiting || unseen ? StyleRole::Warning
+                      : running           ? StyleRole::RunningBuffer
+                                          : StyleRole::Secondary;
+    std::string marker(failed    ? glyph::ACTIVITY_FAILED
+                       : waiting ? glyph::NOTICE_WAITING
+                       : unseen  ? glyph::NOTICE_UNSEEN
+                                 : glyph::SESSION_IDLE);
+    Row row{};
     if (animate) {
-      heading.text.append(SPINNER_GAP, ' ');
-      spinners.push_back({static_cast<int>(rows.size()), render_spinner({.selected = index == selected_choice})});
+      spinners.push_back({static_cast<int>(rows.size()), render_spinner({.selected = index == selected_choice}), true});
+    } else {
+      row.text = marker;
+      row.spans.push_back({0, marker.size(), role});
     }
-    rows.push_back(std::move(heading));
-    rows.push_back(session_directory_row(snapshot.cwd(), width));
+    row.text += " " + column(name, title_width);
+    const auto status = column(failed    ? std::string(snapshot.status())
+                               : waiting ? "Action required"
+                               : unseen  ? "Ready · unseen"
+                                         : std::string(snapshot.status()),
+                               20);
+    row.spans.push_back({row.text.size(), status.size(), role});
+    row.text += status + std::format("{:>7}", age(snapshot.session_metadata().updated_at));
+    if (index == selected_choice) selected = static_cast<int>(rows.size());
+    rows.push_back(std::move(row));
   }
   if (index == 0)
-    rows.push_back({filter.filtering() ? "No matching open buffers" : "No open sessions", StyleRole::Secondary});
-  rows.push_back({});
+    rows.push_back({filter.filtering() ? "No matching open sessions" : "No open sessions", StyleRole::Secondary});
   rows.push_back({"Saved sessions", StyleRole::Heading});
-  int selection_height = 2;
+  std::optional<std::string_view> group;
+  const auto* home = std::getenv("HOME");
   const bool has_saved_choices = index < static_cast<int>(choices.size());
   const auto& error = session_browser_ ? session_browser_->error : buffer_picker_->error;
-  if (!error.empty()) wrap(rows, error, width, StyleRole::Secondary);
+  if (!error.empty()) wrap(rows, error, list_width, StyleRole::Warning);
   if (!has_saved_choices && error.empty()) {
     const char* status = filter.filtering() ? "No matching saved sessions" : "No saved sessions to open";
     if (session_browser_ && session_browser_->waiting) {
@@ -743,20 +825,73 @@ ftxui::Element Tui::render_buffers(int width) {
   }
   for (; index < static_cast<int>(choices.size()); ++index) {
     const auto choice = choices[index];
-    if (index == selected_choice) selected = static_cast<int>(rows.size());
     if (choice.saved) {
       const auto& entry = *choice.saved;
-      const auto& title = entry.title && !entry.title->empty() ? *entry.title : entry.session_id;
-      rows.push_back({fit_head(display_text(title, false), width)});
-      rows.push_back(session_directory_row(entry.cwd, width));
+      if (group != choice.directory) {
+        group = choice.directory;
+        const auto heading = choice.directory.empty() ? "Unknown directory" : abbreviate_home(choice.directory, home ? home : "");
+        rows.push_back({fit_tail(display_text(heading, false), list_width), StyleRole::Secondary});
+      }
+      if (index == selected_choice) selected = static_cast<int>(rows.size());
+      const auto title = entry.title && !entry.title->empty() ? *entry.title : "Untitled session";
+      rows.push_back(
+          {"  " + column(title, title_width) + std::string(20, ' ') + std::format("{:>7}", age(entry.updated_at))});
     } else {
+      if (index == selected_choice) selected = static_cast<int>(rows.size());
       const auto action =
           session_browser_->interaction.question() ? "Answer question to list sessions" : "Sign in to list sessions";
-      rows.push_back({fit_head(action, width), StyleRole::Warning});
-      if (index == selected_choice) selection_height = 1;
+      rows.push_back({fit_head(action, list_width), StyleRole::Warning});
     }
   }
-  layout.push_back(render_menu(rows, height, selected, std::min(selection_height, height), spinners));
+  auto list = render_menu(rows, height, selected, 1, spinners) | size(WIDTH, EQUAL, list_width);
+  if (detail_width && !choices.empty()) {
+    std::vector<Row> details;
+    const auto field = [&](std::string_view label, std::string_view value) {
+      if (!value.empty()) wrap(details, std::format("{}  {}", label, display_text(value, false)), detail_width);
+    };
+    const auto choice = choices[selected_choice];
+    const auto* snap = choice.handle ? views_.at(choice.handle).snapshot.get() : nullptr;
+    const auto* catalog = session_browser_ ? session_browser_->snapshot() : nullptr;
+    if (choice.saved || snap) {
+      const auto& timestamp = snap ? snap->session_metadata().updated_at : choice.saved->updated_at;
+      field("Title",
+            snap ? views_.at(choice.handle).switcher_title() : choice.saved->title.value_or("Untitled session"));
+      field("Directory", snap ? snap->cwd() : choice.saved->cwd);
+      if (snap || catalog) field("Agent", (snap ? snap : catalog)->agent_label());
+      if (snap) {
+        field("Status", snap->status());
+        const auto context = snap->snippet_context();
+        field("Model", context.model_name);
+        field("Effort", context.thought_level);
+        if (const auto& usage = snap->context_usage(); usage && usage->size)
+          field("Context", std::format("{:.0f}%", 100.0 * usage->used / usage->size));
+      }
+      if (auto activity = activity_time(timestamp)) {
+        std::tm local{};
+        char time[32];
+        if (localtime_r(&activity->first, &local) && std::strftime(time, sizeof(time), "%Y-%m-%d %H:%M", &local))
+          field("Updated", time);
+      }
+      if (snap) {
+        const auto& entries = views_.at(choice.handle).transcript.content().entries();
+        const auto prompt = [](const auto& entry) {
+          const auto* m = std::get_if<Message>(&entry);
+          return m && m->role == Message::Role::User;
+        };
+        if (const auto first = std::ranges::find_if(entries, prompt); first != entries.end()) {
+          field("First prompt", fit_head(display_text(std::get<Message>(*first).text, false), detail_width * 2));
+          field(
+              "Last prompt",
+              fit_head(display_text(
+                           std::get<Message>(*std::ranges::find_if(entries | std::views::reverse, prompt)).text, false),
+                       detail_width * 2));
+        }
+      }
+    }
+    layout.push_back(hbox({std::move(list), separator(), render_rows(details, 0, height) | flex}));
+  } else {
+    layout.push_back(std::move(list));
+  }
   return vbox(std::move(layout));
 }
 
