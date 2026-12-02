@@ -208,8 +208,8 @@ resolves labels from the reported categories and current choices. Available
 width determines which optional fields fit. The echo line keeps the duration
 of the last measured turn for the buffer.
 
-The header conveys routine session status. The echo line retains diagnostics and recovery hints. `Ready · …` statuses, such as the stop reason of a
-cancelled turn, remain. At the right, before the elapsed time, a notice
+The header conveys routine session status. After cancellation completes, the separator returns to its idle line and the
+final duration stays visible. The echo line retains diagnostics and recovery hints. At the right, before the elapsed time, a notice
 counts inactive buffers that are waiting (pending permission, question, or
 sign-in) and buffers with an unseen turn completion. The notice reuses the
 switcher's per-buffer state: a view records the completed-turn count it has

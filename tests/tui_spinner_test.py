@@ -178,7 +178,7 @@ def test(executable, spinner, palette="color"):
                 os.write(fd, b"\x03\x03")
                 check_prompt_frame(terminal, "┄".encode(), prompt_style)
                 Path(directory, "finish-cancel").touch()
-                check_prompt_frame(terminal, b"cancelled", prompt_style)
+                check_prompt_frame(terminal, READY, prompt_style)
             else:
                 os.write(fd, b"next draft\nsecond line")
                 rows = check_prompt_frame(terminal, b"second line", prompt_style, input_height=2, working=True)
@@ -192,8 +192,8 @@ def test(executable, spinner, palette="color"):
                 os.write(fd, b"\x03\x03")
                 check_prompt_frame(terminal, "┄".encode(), prompt_style, input_height=2)
                 Path(directory, "finish-cancel").touch()
-                rows = check_prompt_frame(terminal, b"cancelled", prompt_style, input_height=2)
-                assert re.fullmatch(r"Ready · cancelled +\d+s", rows[-1]), rows[-1]
+                rows = check_prompt_frame(terminal, READY, prompt_style, input_height=2)
+                assert re.fullmatch(r" +\d+s", rows[-1]), rows[-1]
                 assert not terminal.pending, terminal.pending
                 idle_output = read_output(fd, time.monotonic() + 0.3)
                 assert not idle_output, idle_output

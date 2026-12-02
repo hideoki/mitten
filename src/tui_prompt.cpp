@@ -298,7 +298,8 @@ Element Tui::render_echo(int width, const ViewContext& context, Clock::time_poin
   const bool stopped = context.layers.agent_stopped || session.cancel_timed_out();
   echo_hint_ = view_hint(context);
   const auto status = session.status();
-  const bool routine = status == "Ready" || status == "Running" || status == "Cancelling" ||
+  const bool routine = status == "Ready" || status == "Ready · cancelled" || status == "Ready · canceled" ||
+                       status == "Running" || status == "Cancelling" ||
                        session.state() == State::Starting || session.state() == State::CreatingSession ||
                        session.state() == State::LoadingSession || status == "Updating settings" ||
                        status == "Closing session" || status == "Deleting session" || status == "Waiting for action" ||
