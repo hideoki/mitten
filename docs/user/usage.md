@@ -649,12 +649,13 @@ idempotency key. The agent may run a resent prompt again.
 
 ### Check the build and protocol log
 
-Run `mitten --build-info` or `M-x build-info` to see the build type, version,
-Git branch and commit, UTC build time, and compiler. The welcome screen shows
-the same version. A checkout of the `v<version>` release tag shows the plain
-version. Later commits append `-dev.N` (N commits after the tag), tracked
-modifications append `-dirty`, and a missing tag or history (for example a
-shallow clone) shows `-dev`. Sources without Git metadata show `-unknown`.
+Run `mitten --build-info` or `M-x build-info` to see the version, Git revision
+and branch, build type, and compiler. The welcome screen shows the same
+version. A clean checkout of the `v<version>` release tag shows the plain
+version. Any other revision appends `-dev` (also when the tag or history is
+unavailable, as in a shallow clone), tracked modifications append `-dirty`,
+and sources without Git metadata show `-unknown`. The revision field carries
+the commit distance and hash, for example `v1.0.0-12-g362de11bc785`.
 
 Run `M-x debug-info` for a read-only snapshot of the current session and agent
 connection. It shows build identifiers, uptime, peak memory, session states,

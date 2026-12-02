@@ -10,8 +10,8 @@ endif()
 if(NOT output MATCHES "^Project +mitten\nVersion +[^\n]+\n")
     message(FATAL_ERROR "Missing project and version\n${output}")
 endif()
-# The display version is the base version plus an optional -dev[.N], -unknown and -dirty suffix.
-if(NOT output MATCHES "^Project +mitten\nVersion +[0-9]+[.][0-9]+[.][0-9]+(-dev([.][0-9]+)?|-unknown)?(-dirty)?\n")
+# The display version is the base version plus an optional -dev or -unknown and -dirty suffix.
+if(NOT output MATCHES "^Project +mitten\nVersion +[0-9]+[.][0-9]+[.][0-9]+(-dev|-unknown)?(-dirty)?\nRevision +[^\n]+\nBranch +[^\n]+\nBuild type +[^\n]+\nCompiler ")
     message(FATAL_ERROR "Unexpected display version\n${output}")
 endif()
 string(FIND "${output}" "\nCompiler    ${MITTEN_EXPECTED_COMPILER}\n" compiler)
