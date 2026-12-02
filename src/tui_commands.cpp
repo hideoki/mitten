@@ -150,9 +150,6 @@ void Tui::run_local_command(LocalCommandId command, std::string_view argument) {
     case ReopenSessionWithRoots:
       reopen_buffer(command != ReopenSession);
       break;
-    case Sessions:
-      show_catalog();
-      break;
     case CycleMode:
       handle_agent_setting_shortcut(true);
       break;

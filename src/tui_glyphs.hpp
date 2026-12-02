@@ -29,6 +29,7 @@ inline constexpr std::string_view PENDING_KEY = "…";
 
 inline constexpr std::string_view ECHO_SEPARATOR = "·";
 // Background notice markers keep waiting requests and unseen completions distinguishable without color.
+inline constexpr std::string_view SESSION_IDLE = "○";
 inline constexpr std::string_view NOTICE_WAITING = "!";
 inline constexpr std::string_view NOTICE_UNSEEN = "●";
 inline constexpr std::string_view SETTINGS_SEPARATOR = ":";

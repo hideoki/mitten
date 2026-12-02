@@ -71,8 +71,10 @@ the saved settings.
   attachments, transcript, and view state. Sessions continue when the user
   switches buffers. Shared mode uses one initialized child for several
   sessions. Per-session mode uses a dedicated child for each conversation.
-- The saved-session catalog requires listing support. It can filter by
-  directory and search loaded pages by title, directory, or session ID.
+- The switcher lists open sessions in opening order. It groups saved sessions by normalized
+  directory, with the invoking directory first and unknown directories last.
+  Directory scope applies only to saved rows. Search matches open sessions
+  and loaded saved pages by title, directory, or session ID.
   Opening an attached session selects its buffer. A failed reopen preserves
   its transcript and saved target.
 - Session creation and explicit reopening use the preset's literal or

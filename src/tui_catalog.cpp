@@ -5,6 +5,7 @@
 #include <ftxui/screen/string.hpp>
 #include <utility>
 
+#include "session_time.hpp"
 #include "tui_app.hpp"
 
 namespace mitten::tui {
@@ -47,49 +48,14 @@ bool Tui::same_catalog_entry(const acp_v1::SessionInfo& left, const acp_v1::Sess
   return left.session_id == right.session_id && left.cwd == right.cwd;
 }
 
-std::vector<const acp_v1::SessionInfo*> Tui::SessionBrowser::matches(const CatalogFilter& filter,
-                                                                   std::string_view active_id,
-                                                                   const acp_v1::SessionMetadata& metadata) const {
-  std::vector<const acp_v1::SessionInfo*> result;
-  for (const auto& [entry, in_current_directory] : entries) {
-    const auto& title = entry.session_id == active_id && metadata.title ? metadata.title : entry.title;
-    if ((filter.all || in_current_directory) && filter.matches(entry.session_id, entry.cwd,
-                                                              title ? std::string_view(*title) : std::string_view{})) {
-      result.push_back(&entry);
-    }
-  }
-  return result;
-}
-
-int Tui::SessionBrowser::selected_index(std::span<const acp_v1::SessionInfo* const> matches) const {
-  if (!selection) return 0;
-  const auto found = std::ranges::find_if(matches, [&](const auto* entry) {
-    return same_catalog_entry(*entry, *selection);
-  });
-  return found == matches.end() ? 0 : static_cast<int>(found - matches.begin());
-}
-
-void Tui::show_catalog() {
-  ++navigation_sequence_;
-  close_palette();
-  buffer_picker_.reset();
-  dismiss_catalog();
-  start_catalog(false);
-}
-
-void Tui::start_catalog(bool all) {
+void Tui::start_catalog() {
   if (!catalog_filter_) {
     const auto cwd = active_session().cwd();
-    catalog_filter_.emplace(std::string(cwd), normalized_directory(cwd), all);
+    catalog_filter_.emplace(std::string(cwd), normalized_directory(cwd), true);
   }
   auto target = manager_.open_catalog(active_session().target(), catalog_filter_->cwd);
   if (!target) {
-    if (buffer_picker_) {
-      buffer_picker_->error = std::move(target.error());
-    } else {
-      catalog_filter_.reset();
-      say(std::move(target.error()));
-    }
+    buffer_picker_->error = std::move(target.error());
     return;
   }
   session_browser_.emplace(*target);
@@ -101,13 +67,8 @@ bool Tui::catalog_needs_attention() const {
 }
 
 bool Tui::catalog_search_available() const {
-  if (!catalog_filter_ || close_confirmation_) return false;
-  if (showing_buffer_picker()) return true;
-  if (!session_browser_ || catalog_needs_attention()) return false;
-  const auto& browser = *session_browser_;
-  if (browser.confirm_delete || browser.deleting) return false;
-  return !browser.snapshot() || (browser.snapshot()->state() != State::AuthenticationRequired &&
-                                  browser.snapshot()->state() != State::Authenticating);
+  return showing_buffer_picker() && catalog_filter_ && !close_confirmation_ &&
+         (!session_browser_ || !(session_browser_->confirm_delete || session_browser_->deleting));
 }
 
 void Tui::dismiss_catalog() {
@@ -121,8 +82,7 @@ void Tui::dismiss_catalog() {
 bool Tui::query_catalog(const std::optional<std::string>& cursor) {
   auto& browser = *session_browser_;
   const auto& filter = *catalog_filter_;
-  const bool all = buffer_picker_ || filter.all;
-  auto result = manager_.list_sessions(browser.target, all, cursor, filter.cwd);
+  auto result = manager_.list_sessions(browser.target, true, cursor, filter.cwd);
   if (!result) {
     browser.error = std::move(result.error());
     return false;
@@ -150,12 +110,19 @@ void Tui::run_catalog_binding(std::string_view action) {
     }
   } else {
     auto& browser = *session_browser_;
-    const auto matches = browser.matches(filter, active_session().session_id(), active_session().session_metadata());
-    if (!matches.empty()) browser.confirm_delete = *matches[browser.selected_index(matches)];
+    const auto choices = buffer_choices();
+    if (!choices.empty()) {
+      if (auto* saved = choices[selected_buffer_choice(choices)].saved) browser.confirm_delete = *saved;
+    }
   }
 }
 
 void Tui::update_session_browser(SessionManager::Publication& publication) {
+  if (session_browser_->target != publication.snapshot->target()) {
+    session_browser_.emplace(publication.snapshot->target());
+    buffer_picker_->selected_saved.reset();
+    buffer_picker_->catalog_interaction = false;
+  }
   auto& browser = *session_browser_;
   browser.interaction.apply_snapshot(publication.snapshot);
   browser.target = publication.snapshot->target();
@@ -179,7 +146,7 @@ void Tui::update_session_browser(SessionManager::Publication& publication) {
   }
   if (!browser.requested) {
     browser.requested = true;
-    if (buffer_picker_ && !browser.snapshot()->can_reopen_sessions()) {
+    if (!browser.snapshot()->can_reopen_sessions() && !browser.snapshot()->can_delete_sessions()) {
       browser.error = "This agent does not support reopening sessions.";
       browser.waiting = false;
       return;
@@ -191,7 +158,6 @@ void Tui::update_session_browser(SessionManager::Publication& publication) {
     if (publication.deleted_session) {
       std::erase_if(browser.entries,
                     [&](const auto& entry) { return entry.session.session_id == *publication.deleted_session; });
-      if (browser.selection && browser.selection->session_id == *publication.deleted_session) browser.selection.reset();
     }
     browser.deleting = false;
   }
@@ -202,14 +168,23 @@ void Tui::update_session_browser(SessionManager::Publication& publication) {
   if (auto& page = reply->result) {
     const auto& filter = *catalog_filter_;
     for (auto& session : page->sessions) {
-      const bool in_current_directory = (buffer_picker_ || !filter.all) && filter.in_current_directory(session.cwd);
-      if (!buffer_picker_ && !filter.all && !in_current_directory) continue;
+      const bool in_current_directory = filter.in_current_directory(session.cwd);
       if (std::ranges::none_of(browser.entries, [&](const auto& entry) {
             return same_catalog_entry(entry.session, session);
           })) {
-        browser.entries.push_back({std::move(session), in_current_directory});
+        auto directory = normalized_directory(session.cwd).string();
+        browser.entries.push_back({std::move(session), in_current_directory, std::move(directory)});
       }
     }
+    std::ranges::sort(browser.entries, [](const CatalogEntry& a, const CatalogEntry& b) {
+      if (a.in_current_directory != b.in_current_directory) return a.in_current_directory;
+      if (a.directory.empty() != b.directory.empty()) return !a.directory.empty();
+      if (a.directory != b.directory) return a.directory < b.directory;
+      auto left = activity_time(a.session.updated_at);
+      auto right = activity_time(b.session.updated_at);
+      if (left != right) return left > right;
+      return std::tie(a.session.session_id, a.session.cwd) < std::tie(b.session.session_id, b.session.cwd);
+    });
     browser.next_cursor = std::move(page->next_cursor);
   } else {
     browser.error = std::move(reply->result.error());
@@ -221,17 +196,6 @@ bool Tui::handle_catalog_filter(const Event& event) {
   auto& filter = *catalog_filter_;
   if (event == Event::Tab) {
     filter.all = !filter.all;
-    // The switcher keeps the all-directory pages so changing scope never evicts a cached choice.
-    if (!buffer_picker_ && session_browser_->requested) {
-      auto& browser = *session_browser_;
-      if (query_catalog()) {
-        browser.entries.clear();
-        browser.next_cursor.reset();
-        browser.waiting = true;
-      } else {
-        filter.all = !filter.all;
-      }
-    }
     return true;
   }
   if (!filter.search && event == Event::Character('n')) {
@@ -276,25 +240,6 @@ void Tui::handle_sessions(const Event& event) {
     if (event == Event::Return) authenticate(methods[browser.auth_selected]->id);
     return;
   }
-  if (!catalog_search_available() || handle_catalog_filter(event)) return;
-  const bool remove = !filter.search && browser.can_delete() &&
-                      (event == Event::Character('d') || event == Event::Delete);
-  const auto matches = browser.matches(filter, active_session().session_id(), active_session().session_metadata());
-  if (matches.empty()) return;
-  const auto selected = browser.selected_index(matches);
-  const bool edit_options = is_shift_enter(event) || (!filter.search && event == Event::Character('e'));
-  if (event == Event::Return || edit_options) {
-    const auto all = filter.all;
-    auto saved = *matches[selected];
-    dismiss_catalog();
-    open_saved(std::move(saved), all, edit_options);
-  } else if (remove) {
-    browser.confirm_delete = *matches[selected];
-  } else {
-    const auto page_size = std::max(1, (pane_height_ - 2 - filter.search.has_value()) / 2);
-    const auto moved = move_selection(event, selected, static_cast<int>(matches.size()), page_size);
-    if (moved != selected) browser.selection = *matches[moved];
-  }
 }
 
 Elements Tui::render_catalog_filter(std::string_view heading, int width, int& height) const {
@@ -315,19 +260,6 @@ Elements Tui::render_catalog_filter(std::string_view heading, int width, int& he
     --height;
   }
   return layout;
-}
-
-Row Tui::session_directory_row(std::string_view cwd, int width, std::string_view timestamp) {
-  const auto* home = std::getenv("HOME");
-  auto path = cwd.empty() ? "Directory required" : display_text(abbreviate_home(cwd, home ? home : ""), false);
-  const auto activity = display_text(timestamp, false);
-  const int indent = std::min(width, 2);
-  const int available = width - indent;
-  const int activity_width = string_width(activity);
-  if (!activity.empty() && available >= activity_width + 6) {
-    path = fit_tail(std::move(path), available - activity_width - 2) + "  " + activity;
-  }
-  return {std::string(indent, ' ') + fit_tail(std::move(path), available), StyleRole::Secondary};
 }
 
 Element Tui::render_sessions(int width) const {
@@ -363,34 +295,7 @@ Element Tui::render_sessions(int width) const {
       return render_menu(rows, pane_height_, -1);
     }
   }
-  int height = pane_height_;
-  auto layout = render_catalog_filter("Sessions", width, height);
-  if (height <= 0) return vbox(std::move(layout));
-  const auto& filter = *catalog_filter_;
-  const auto& metadata = active_session().session_metadata();
-  const auto matches = browser.matches(filter, active_session().session_id(), metadata);
-  if (!browser.error.empty()) {
-    wrap(rows, browser.error, width, StyleRole::Warning);
-  } else if (matches.empty()) {
-    const auto message = browser.waiting       ? "Loading sessions…"
-                         : browser.next_cursor ? "No matches on loaded pages"
-                         : filter.filtering() ? "No matching sessions"
-                                              : "No sessions found";
-    rows.push_back({message, StyleRole::Secondary});
-  }
-  const int first = static_cast<int>(rows.size());
-  for (const auto* entry : matches) {
-    const bool active = entry->session_id == active_session().session_id();
-    const auto& title = active && metadata.title ? metadata.title : entry->title;
-    const auto& timestamp = active && metadata.updated_at ? metadata.updated_at : entry->updated_at;
-    rows.push_back({fit_head(display_text(title && !title->empty() ? *title : entry->session_id, false), width),
-                    StyleRole::Plain, active});
-    rows.push_back(session_directory_row(entry->cwd, width, timestamp.value_or("")));
-  }
-  const int selected = matches.empty() ? -1 : first + browser.selected_index(matches) * 2;
-  const int selection_height = std::min(height, 2);
-  layout.push_back(render_menu(rows, height, selected, selection_height));
-  return vbox(std::move(layout));
+  return text("Loading sessions…");
 }
 
 }  // namespace mitten::tui
