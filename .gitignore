@@ -17,6 +17,8 @@ tmp/
 /.codex/...
 
 # Local environment / tools
+__pycache__/
+*.pyc
 /.cache/
 .venv/
 mcp.json
