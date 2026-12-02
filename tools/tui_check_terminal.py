@@ -54,7 +54,10 @@ class Screen(pyte.Screen):
 
     def ready(self):
         # At startup the single-line draft places the header four rows from the bottom.
-        return self.frames > 0 and not self.synchronized and self.lines >= 4 and "──" in self.display[-4]
+        if not self.frames or self.synchronized or self.lines < 4:
+            return False
+        header = self.buffer[self.lines - 4]
+        return "──" in self.display[-4] and not any(cell.data == "─" and cell.bold for cell in header.values())
 
     def highlighted(self, marker):
         for row in range(self.lines):

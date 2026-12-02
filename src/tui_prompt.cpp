@@ -140,8 +140,8 @@ Tui::Separator Tui::prompt_separator() const {
   const auto& session = active_session();
   if (session.agent_stopped() || session.cancel_timed_out() || session.state() == State::Failed)
     return {glyph::PROMPT_ERROR, StyleRole::Error, {}};
-  if (active_view().waiting() || session.catalog_elicitation() || session.needs_root_review() ||
-      session.status() == "Waiting for action")
+  if (active_view().waiting() || active_view().auth_review || session.catalog_elicitation() ||
+      session.needs_root_review() || session.status() == "Waiting for action")
     return {glyph::PROMPT_WAITING, StyleRole::Warning, {}};
   switch (session.state()) {
     case State::Cancelling:

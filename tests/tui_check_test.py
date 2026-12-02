@@ -58,6 +58,8 @@ class ReadyTest(unittest.TestCase):
         self.assertFalse(screen.ready())
         stream.feed(b"\x1b[?2026l")
         self.assertTrue(screen.ready())
+        stream.feed("\x1b[?2026h\x1b[21;2H\x1b[1m────\x1b[0m\x1b[?2026l".encode())
+        self.assertFalse(screen.ready())
 
 
 class InteractionTest(unittest.TestCase):

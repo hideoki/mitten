@@ -174,6 +174,11 @@ def test_terminal_auth(executable):
             os.write(fd, b"y")
             get_output(fd, 5, READY)
             assert Path(directory, "signed-in").is_file()
+            os.write(fd, b"\x1bxauth login\r")
+            review = get_output(fd, 4, b"Run terminal sign-in")
+            assert "━━".encode() in review.rsplit(b"\0", 2)[-2], review
+            os.write(fd, b"n")
+            get_output(fd, 4, READY)
 
         run_mitten(executable, directory, [str(shim)], exercise)
 

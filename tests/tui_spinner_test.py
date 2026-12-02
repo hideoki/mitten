@@ -109,7 +109,7 @@ def plain_rows(frame):
     return [re.sub(ANSI_CSI, b"", row).decode().rstrip() for row in frame.split(b"\r\n")]
 
 
-def check_animation(terminal, row):
+def check_animation(terminal, row, *, cancelling=False):
     update = re.compile(re.escape(SYNC_BEGIN + f"\x1b7\x1b[{row};".encode()) + rb"\d+H(.*?)\x1b8"
                         + re.escape(SYNC_END), re.DOTALL)
     seen = set()
@@ -120,9 +120,13 @@ def check_animation(terminal, row):
         if match := update.search(frame):
             assert b"\r\n" not in match[1], frame
             track = re.split(rb"\x1b\[\d+;\d+H", match[1], maxsplit=1)[0]
-            rule = track.partition(BRIGHT_RULE)
-            assert rule[1] and b"\x1b[2m" in track and not re.search(COLOR_SGR, track), frame
-            seen.add(rule[0].count(RULE))
+            glyph = "┄".encode() if cancelling else RULE
+            highlight = (COLOR_SGR + rb"(?:" + SGR + rb")*" + glyph * 4 if cancelling else re.escape(BRIGHT_RULE))
+            match = re.search(highlight, track)
+            assert match and b"\x1b[2m" in track, frame
+            if not cancelling:
+                assert not re.search(COLOR_SGR, track), frame
+            seen.add(track[:match.start()].count(glyph))
 
 
 def test(executable, spinner, palette="color"):
@@ -191,6 +195,7 @@ def test(executable, spinner, palette="color"):
                 check_frame(terminal, BRIGHT_RULE)
                 os.write(fd, b"\x03\x03")
                 check_prompt_frame(terminal, "┄".encode(), prompt_style, input_height=2)
+                check_animation(terminal, 20, cancelling=True)
                 Path(directory, "finish-cancel").touch()
                 rows = check_prompt_frame(terminal, READY, prompt_style, input_height=2)
                 assert re.fullmatch(r" +\d+s", rows[-1]), rows[-1]
