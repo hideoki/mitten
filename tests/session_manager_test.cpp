@@ -1,11 +1,17 @@
 #include "session_manager.hpp"
 
 #include <gtest/gtest.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 #include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
+#include <filesystem>
+#include <fstream>
+#include <mutex>
 #include <thread>
 
 #include "stdio_transport.hpp"
@@ -131,7 +137,11 @@ TEST(SessionManager, RetiresOnlyTheSharedGenerationWhenARequiredPermissionReplyC
     printf '%s\n' '{"jsonrpc":"2.0","id":3,"result":{"messageId":"independent-prompt"}}'
     printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"independent","update":{"sessionUpdate":"state_update","state":"idle"}}}'
     cat >/dev/null
-  )"}, {}, {}, "independent", ConnectionMode::PerSession};
+  )"},
+                                 {},
+                                 {},
+                                 "independent",
+                                 ConnectionMode::PerSession};
 
   const auto ready = [](const auto& snapshot) { return snapshot.state() == State::Ready; };
   const auto asking = [](const auto& snapshot) { return snapshot.permission_sequence().has_value(); };
@@ -161,7 +171,8 @@ TEST(SessionManager, RetiresOnlyTheSharedGenerationWhenARequiredPermissionReplyC
       do {
         const auto debug = debug_snapshot(manager, a->target().handle, ++debug_request);
         if (debug && debug->active_connection && debug->active_connection->queues &&
-            debug->active_connection->queues->send_frames == 0) return true;
+            debug->active_connection->queues->send_frames == 0)
+          return true;
       } while (std::chrono::steady_clock::now() < deadline);
       return false;
     };
@@ -229,7 +240,8 @@ TEST(SessionManager, TimesOutInitializationAndSessionLoad) {
       printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true}}}'
       IFS= read -r load
       cat >/dev/null
-    )" : "cat >/dev/null";
+    )"
+                                            : "cat >/dev/null";
     SessionManager manager({{"/bin/sh", "-c", script}, {}}, "/workspace", hang_on_load ? "saved" : "", {}, false,
                            {.control = hang_on_load ? 1s : 80ms, .session_setup = 80ms});
     manager.start(false);
@@ -327,7 +339,8 @@ TEST(SessionManager, ReportsStalledCancellationAndAcceptsLateCompletionInBothVer
       sleep 0.5
       printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s","update":{"sessionUpdate":"state_update","state":"idle","stopReason":"cancelled"}}}'
       cat >/dev/null
-    )" : std::string(STARTUP) + R"(
+    )"
+                                  : std::string(STARTUP) + R"(
       IFS= read -r prompt
       IFS= read -r cancel
       sleep 0.5
@@ -408,29 +421,99 @@ TEST(SessionManager, ProcessesCompletionAndQuestionWhileSubscriberIsPausedAndDra
 }
 
 TEST(SessionManager, StopsRoutingAReceiveBatchAfterAFatalProtocolError) {
-  // One write carries a malformed response to a pending request, a following agent request and then EOF.
-  const std::string script = R"(
+  const auto directory = std::filesystem::temp_directory_path() / ("mitten-fatal-batch-" + std::to_string(getpid()));
+  std::filesystem::create_directories(directory);
+  const auto start = (directory / "start").string();
+  const auto go = (directory / "go").string();
+  const auto sent = (directory / "sent").string();
+  const auto outcome = directory / "outcome";
+  ASSERT_EQ(mkfifo(start.c_str(), 0600), 0);
+  ASSERT_EQ(mkfifo(go.c_str(), 0600), 0);
+
+  // The agent first publishes an update, which parks the executor inside the subscriber callback. Only then does it
+  // write the fatal response and a following request in one write, so both are queued for a single receive batch.
+  // If the following request were routed, the manager would answer it, and the agent would read that reply before
+  // the EOF that the retired connection produces.
+  const std::string script = std::string(R"(
     IFS= read -r init
     printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":2,"info":{"name":"fixture","version":"2"},"capabilities":{"session":{}}}}'
     IFS= read -r first
     printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"a"}}'
     IFS= read -r resume
+  )") + "start='" + start + "'; go='" + go + "'; sent='" + sent + "'; outcome='" + outcome.string() + "'" + R"(
+    IFS= read -r _ < "$start"
+    printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"a","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Park"}}}}'
+    IFS= read -r _ < "$go"
     printf '%s\n%s\n' '{"jsonrpc":"2.0","id":3}' '{"jsonrpc":"2.0","id":"late","method":"elicitation/create","params":{"sessionId":"b","mode":"form","message":"Late?","requestedSchema":{"type":"object"}}}'
+    : > "$sent"
+    if IFS= read -r reply; then echo reply; else echo eof; fi > "$outcome"
   )";
+  std::mutex gate_mutex;
+  std::condition_variable gate_changed;
+  bool armed = false;
+  bool parked = false;
+  bool released = false;
   SessionManager manager({{"/bin/sh", "-c", script}, {}}, "/workspace", {}, {}, true);
   manager.start(false);
   const auto a = wait_for_snapshot(manager, [](const auto& snapshot) { return snapshot.state() == State::Ready; });
   ASSERT_TRUE(a);
+  manager.subscribe([&] {
+    std::unique_lock lock(gate_mutex);
+    if (!armed) return;
+    armed = false;
+    parked = true;
+    gate_changed.notify_all();
+    gate_changed.wait(lock, [&] { return released; });
+  });
   const auto b = manager.open(a->target(), "/workspace", acp_v1::SessionInfo{"b", "/workspace", {}, {}});
   ASSERT_TRUE(b);
-  const auto failed =
+  // Wait for the publication of the opened buffer, then re-enable the subscriber notification that it consumed.
+  ASSERT_TRUE(wait_for_snapshot(manager, [](const auto&) { return true; }, *b));
+  manager.read();
+  {
+    const std::lock_guard lock(gate_mutex);
+    armed = true;
+  }
+  std::ofstream(start) << "go\n";
+  {
+    std::unique_lock lock(gate_mutex);
+    ASSERT_TRUE(gate_changed.wait_for(lock, 5s, [&] { return parked; }));
+  }
+  // Open the fifo for writing and wait until the agent has written both frames. The transport thread moves them into
+  // its queue within microseconds, long before this thread releases the executor.
+  {
+    std::ofstream(go) << "go\n";
+    const auto deadline = std::chrono::steady_clock::now() + 5s;
+    while (!std::filesystem::exists(sent) && std::chrono::steady_clock::now() < deadline) {
+      std::this_thread::sleep_for(5ms);
+    }
+    ASSERT_TRUE(std::filesystem::exists(sent));
+  }
+  {
+    const std::lock_guard lock(gate_mutex);
+    released = true;
+  }
+  gate_changed.notify_all();
+
+  const auto failed_b =
       wait_for_snapshot(manager, [](const auto& snapshot) { return snapshot.state() == State::Failed; }, *b);
-  ASSERT_TRUE(failed);
-  EXPECT_EQ(failed->form(), nullptr);
+  const auto failed_a =
+      wait_for_snapshot(manager, [](const auto& snapshot) { return snapshot.state() == State::Failed; });
+  ASSERT_TRUE(failed_a && failed_b);
+  EXPECT_EQ(failed_b->form(), nullptr);
   const auto debug = debug_snapshot(manager, *b, 1);
   ASSERT_TRUE(debug && debug->active_connection);
   EXPECT_FALSE(debug->active_connection->active);
   EXPECT_EQ(debug->active_connection->failure, SessionManager::DebugSnapshot::Failure::Protocol);
+
+  const auto deadline = std::chrono::steady_clock::now() + 5s;
+  while (!std::filesystem::exists(outcome) && std::chrono::steady_clock::now() < deadline) {
+    std::this_thread::sleep_for(5ms);
+  }
+  std::string result;
+  std::ifstream(outcome) >> result;
+  EXPECT_EQ(result, "eof");
+  std::filesystem::remove_all(directory);
 }
 
 TEST(SessionManager, DetachesSubscriberAndRejectsCommandsAfterShutdown) {
@@ -529,8 +612,8 @@ TEST(SessionManager, RoutesConcurrentTurnsAndRequestsOnOneConnection) {
   const auto completed =
       wait_for_snapshot(manager, [](const auto& snapshot) { return snapshot.status() == "Ready · max_turn_requests"; });
   ASSERT_TRUE(completed);
-  ASSERT_TRUE(wait_for_snapshot(manager, [](const auto& snapshot) { return snapshot.state() == State::Ready; },
-                                *b_handle));
+  ASSERT_TRUE(
+      wait_for_snapshot(manager, [](const auto& snapshot) { return snapshot.state() == State::Ready; }, *b_handle));
 
   TranscriptContent a_content;
   TranscriptContent b_content;
@@ -803,7 +886,8 @@ TEST(SessionManager, ClosingAnAuthenticationRequiredOpenReleasesTheSharedHandsha
     SCOPED_TRACE(queued);
     SessionManager manager({{"/bin/sh", "-c", script}, {}}, "/workspace", {}, {}, false);
     manager.start(false);
-    const auto first = wait_for_snapshot(manager, [](const auto& s) { return s.state() == State::AuthenticationRequired; });
+    const auto first =
+        wait_for_snapshot(manager, [](const auto& s) { return s.state() == State::AuthenticationRequired; });
     ASSERT_TRUE(first);
     std::expected<SessionHandle, std::string> next;
     if (queued) {
