@@ -879,7 +879,9 @@ def catalog_search(executable, version):
             assert first["params"] == {"cwd": str(root / FIRST)}, first
             frame = last_complete_frame(tty.wait("n more", strip_sgr=True))
             assert "Sessions · current directory".encode() in frame, frame[-3500:]
-            assert os.fsencode(root / FIRST) in frame, frame[-3500:]
+            # Long paths are shortened from the left, so match the tail that survives.
+            # The exact cwd is already asserted through the session/list params above.
+            assert os.fsencode(f"{root.name}/{FIRST}") in frame, frame[-3500:]
             assert b"Local Alpha" in frame and b"Local Keeper" in frame, frame[-3500:]
             assert b"Other catalog entry" not in frame and b"Unknown catalog entry" not in frame, frame[-3500:]
 
