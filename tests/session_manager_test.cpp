@@ -441,10 +441,8 @@ TEST(SessionManager, StopsRoutingAReceiveBatchAfterAFatalProtocolError) {
   for (const auto handle : {a->target().handle, *b}) {
     for (const auto& event : manager.read(handle).events) {
       const auto* message = std::get_if<Message>(&event);
-      if (message) {
-        EXPECT_EQ(message->text.find("Invalid"), std::string::npos) << message->text;
-        EXPECT_EQ(message->text.find("JSON"), std::string::npos) << message->text;
-      }
+      // The fatal frame reports "... JSON-RPC response."; only decoding the later frame adds "... message.".
+      if (message) EXPECT_EQ(message->text.find("JSON-RPC message."), std::string::npos) << message->text;
     }
   }
   const auto debug = debug_snapshot(manager, *b, 1);
