@@ -1,3 +1,6 @@
+include("${CMAKE_CURRENT_LIST_DIR}/BuildVersion.cmake")
+mitten_display_version("${MITTEN_VERSION}" "${MITTEN_SOURCE_DIR}" "${GIT_EXECUTABLE}" MITTEN_DISPLAY_VERSION)
+
 set(MITTEN_GIT_BRANCH "unknown")
 set(MITTEN_GIT_COMMIT "unknown")
 
@@ -31,7 +34,7 @@ if(MITTEN_BUILD_TYPE STREQUAL "")
 endif()
 string(TIMESTAMP MITTEN_BUILD_TIME "%Y-%m-%dT%H:%M:%SZ" UTC)
 
-foreach(field IN ITEMS MITTEN_GIT_BRANCH MITTEN_BUILD_TYPE)
+foreach(field IN ITEMS MITTEN_DISPLAY_VERSION MITTEN_GIT_BRANCH MITTEN_BUILD_TYPE)
     string(REPLACE "\\" "\\\\" ${field} "${${field}}")
     string(REPLACE "\"" "\\\"" ${field} "${${field}}")
 endforeach()
