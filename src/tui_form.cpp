@@ -321,8 +321,7 @@ void Tui::handle_url(const Event& event, const acp_v1::UrlElicitation& request, 
     action = FormAction::Cancel;
   } else if (event == Event::Character('d')) {
     action = FormAction::Decline;
-  } else if (event == Event::Character('o') && review.reviewed && width == review.width &&
-             height == review.terminal_height) {
+  } else if (event == Event::Character('o') && review.reviewed && review.matches_terminal(width, height)) {
     AgentCommand command{.argv = desktop_open_command(settings_.open_url_command, request.url), .env = {}};
     if (const auto result = link_openers_.open(std::move(command), {}, 0); !result) {
       review.error = result.error();
@@ -355,17 +354,8 @@ Element Tui::render_url(int width, const acp_v1::UrlElicitation& request, int& h
   const bool error = !review.error.empty() && height > 1;
   height = std::min(height, static_cast<int>(rows.size()) + error);
   const int visible = height - error;
-  const int terminal_height = Terminal::Size().dimy;
-  if (review.width != width || review.terminal_height != terminal_height || review.visible_height != visible) {
-    review.width = width;
-    review.terminal_height = terminal_height;
-    review.visible_height = visible;
-    review.reviewed_rows = 0;
-  }
-  review.bottom = last_page(rows.size(), visible);
-  review.top = std::clamp(review.top, 0, review.bottom);
-  if (review.top <= review.reviewed_rows) review.reviewed_rows = std::max(review.reviewed_rows, review.top + visible);
-  review.reviewed = review.reviewed_rows >= std::ssize(rows);
+  const auto terminal = Terminal::Size();
+  review.update(width, static_cast<int>(rows.size()), visible, terminal.dimx, terminal.dimy);
   Elements layout{render_rows(rows, review.top, visible)};
   if (error) layout.push_back(text(fit_head(display_text(review.error, false), width)) | style(StyleRole::Warning));
   return vbox(std::move(layout));

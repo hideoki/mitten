@@ -35,6 +35,7 @@ gtest_discover_tests(mitten_tests TEST_FILTER "-${MITTEN_PROTOCOL_SUITES}:${MITT
 
 add_executable(mitten_tui_tests
     tui_commands_test.cpp
+    tui_review_coverage_test.cpp
     tui_single_flight_test.cpp
     tui_style_test.cpp
     tui_transcript_test.cpp

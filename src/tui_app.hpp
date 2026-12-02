@@ -163,23 +163,14 @@ private:
     FormEditor editor;
   };
 
-  struct UrlReview {
-    int top = 0;
-    int bottom = 0;
-    bool reviewed = false;
-    int reviewed_rows = 0;
-    int width = 0;
-    int terminal_height = 0;
-    int visible_height = 0;
+  struct UrlReview : ReviewCoverage {
     std::string error;
   };
 
   struct AuthReview {
     acp_v1::AuthMethod method;
     AgentCommand command;
-    int top = 0;
-    int bottom = 0;
-    bool reviewed = false;
+    ReviewCoverage coverage{};
   };
 
   struct InteractionView {

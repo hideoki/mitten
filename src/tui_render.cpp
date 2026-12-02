@@ -626,7 +626,7 @@ std::string Tui::view_hint(const ViewContext& context) {
     }
   }
   if (pane == AuthReview) {
-    return context.interaction->auth_review->reviewed ? "y run sign-in · Esc cancel · PgUp/PgDn scroll"
+    return context.interaction->auth_review->coverage.reviewed ? "y run sign-in · Esc cancel · PgUp/PgDn scroll"
                                                       : "PgDn review sign-in · Esc cancel";
   }
   if (pane == Closing) return {};

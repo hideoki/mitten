@@ -48,6 +48,25 @@ void wrap(std::vector<Row>& rows, std::string_view value, int width, StyleRole r
 // Styled ranges for the supported links within value[begin, end), relative to begin.
 std::vector<Row::StyledSpan> link_marks(std::string_view value, std::size_t begin, std::size_t end);
 int last_page(std::size_t rows, int height);
+
+// Tracks which rows of a scrollable review were actually shown. Coverage is a prefix watermark, so a jump past
+// unrendered rows (several scroll events before one redraw) never counts as reviewed. Any change of the layout key
+// (content width, terminal size, visible rows or row count) discards the coverage.
+struct ReviewCoverage {
+  int top = 0;
+  int bottom = 0;
+  bool reviewed = false;
+  int reviewed_rows = 0;
+  int content_width = 0;
+  int terminal_width = 0;
+  int terminal_height = 0;
+  int visible_height = 0;
+  int total_rows = 0;
+
+  // Input guards compare the live terminal size, which differs from the content width when the view is framed.
+  bool matches_terminal(int width, int height) const { return width == terminal_width && height == terminal_height; }
+  void update(int content, int rows, int visible, int terminal_w, int terminal_h);
+};
 ftxui::Element render_rows(const std::vector<Row>& rows, int top, int height, int highlight_start = -1,
                            int highlight_end = -1, std::optional<RowMatch> match = std::nullopt,
                            std::span<const RowSuffix> suffixes = {});

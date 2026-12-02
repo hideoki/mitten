@@ -133,6 +133,22 @@ void wrap(std::vector<Row>& rows, std::string_view value, int width, StyleRole r
 
 int last_page(std::size_t rows, int height) { return std::max(0, static_cast<int>(rows) - height); }
 
+void ReviewCoverage::update(int content, int rows, int visible, int terminal_w, int terminal_h) {
+  if (content != content_width || terminal_w != terminal_width || terminal_h != terminal_height ||
+      visible != visible_height || rows != total_rows) {
+    content_width = content;
+    terminal_width = terminal_w;
+    terminal_height = terminal_h;
+    visible_height = visible;
+    total_rows = rows;
+    reviewed_rows = 0;
+  }
+  bottom = last_page(rows, visible);
+  top = std::clamp(top, 0, bottom);
+  if (top <= reviewed_rows) reviewed_rows = std::max(reviewed_rows, top + visible);
+  reviewed = reviewed_rows >= rows;
+}
+
 Element render_rows(const std::vector<Row>& rows, int top, int height, int highlight_start, int highlight_end,
                     std::optional<RowMatch> match, std::span<const RowSuffix> suffixes) {
   Elements lines;
