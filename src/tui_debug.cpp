@@ -82,7 +82,7 @@ void Tui::show_debug_info() {
   std::string ui;
   for (const auto part : build_info() | std::views::split('\n')) {
     const std::string_view line(part);
-    if (line.starts_with("Version") || line.starts_with("Commit") || line.starts_with("Compiler")) {
+    if (line.starts_with("Version") || line.starts_with("Revision") || line.starts_with("Compiler")) {
       ui.append(line);
       ui += '\n';
     }
