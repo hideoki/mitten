@@ -131,7 +131,11 @@ TEST(SessionManager, RetiresOnlyTheSharedGenerationWhenARequiredPermissionReplyC
     printf '%s\n' '{"jsonrpc":"2.0","id":3,"result":{"messageId":"independent-prompt"}}'
     printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"independent","update":{"sessionUpdate":"state_update","state":"idle"}}}'
     cat >/dev/null
-  )"}, {}, {}, "independent", ConnectionMode::PerSession};
+  )"},
+                                 {},
+                                 {},
+                                 "independent",
+                                 ConnectionMode::PerSession};
 
   const auto ready = [](const auto& snapshot) { return snapshot.state() == State::Ready; };
   const auto asking = [](const auto& snapshot) { return snapshot.permission_sequence().has_value(); };
@@ -161,7 +165,8 @@ TEST(SessionManager, RetiresOnlyTheSharedGenerationWhenARequiredPermissionReplyC
       do {
         const auto debug = debug_snapshot(manager, a->target().handle, ++debug_request);
         if (debug && debug->active_connection && debug->active_connection->queues &&
-            debug->active_connection->queues->send_frames == 0) return true;
+            debug->active_connection->queues->send_frames == 0)
+          return true;
       } while (std::chrono::steady_clock::now() < deadline);
       return false;
     };
@@ -229,7 +234,8 @@ TEST(SessionManager, TimesOutInitializationAndSessionLoad) {
       printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true}}}'
       IFS= read -r load
       cat >/dev/null
-    )" : "cat >/dev/null";
+    )"
+                                            : "cat >/dev/null";
     SessionManager manager({{"/bin/sh", "-c", script}, {}}, "/workspace", hang_on_load ? "saved" : "", {}, false,
                            {.control = hang_on_load ? 1s : 80ms, .session_setup = 80ms});
     manager.start(false);
@@ -327,7 +333,8 @@ TEST(SessionManager, ReportsStalledCancellationAndAcceptsLateCompletionInBothVer
       sleep 0.5
       printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s","update":{"sessionUpdate":"state_update","state":"idle","stopReason":"cancelled"}}}'
       cat >/dev/null
-    )" : std::string(STARTUP) + R"(
+    )"
+                                  : std::string(STARTUP) + R"(
       IFS= read -r prompt
       IFS= read -r cancel
       sleep 0.5
@@ -405,6 +412,43 @@ TEST(SessionManager, ProcessesCompletionAndQuestionWhileSubscriberIsPausedAndDra
   EXPECT_EQ(std::get<Message>(final.events[1]).text, "Before EOF");
   EXPECT_NE(std::get<Message>(final.events[2]).text.find("exit 0"), std::string::npos);
   EXPECT_EQ(final.snapshot->form(), nullptr);
+}
+
+TEST(SessionManager, StopsRoutingAReceiveBatchAfterAFatalProtocolError) {
+  // One write carries a malformed response to a pending request, then a frame that would only produce a diagnostic
+  // if it were decoded, then the agent exits. The frames normally reach one receive batch. If the executor happens to
+  // drain between them, the regression can pass without exercising the batch path, but it never fails spuriously:
+  // the connection is retired after the fatal batch either way.
+  const std::string script = R"(
+    IFS= read -r init
+    printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":2,"info":{"name":"fixture","version":"2"},"capabilities":{"session":{}}}}'
+    IFS= read -r first
+    printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"a"}}'
+    IFS= read -r resume
+    printf '%s\n%s\n' '{"jsonrpc":"2.0","id":3}' 'not json after the fatal frame'
+  )";
+  SessionManager manager({{"/bin/sh", "-c", script}, {}}, "/workspace", {}, {}, true);
+  manager.start(false);
+  const auto a = wait_for_snapshot(manager, [](const auto& snapshot) { return snapshot.state() == State::Ready; });
+  ASSERT_TRUE(a);
+  const auto b = manager.open(a->target(), "/workspace", acp_v1::SessionInfo{"b", "/workspace", {}, {}});
+  ASSERT_TRUE(b);
+  const auto failed = [&](SessionHandle handle) {
+    return wait_for_snapshot(manager, [](const auto& snapshot) { return snapshot.state() == State::Failed; }, handle);
+  };
+  ASSERT_TRUE(failed(a->target().handle) && failed(*b));
+
+  for (const auto handle : {a->target().handle, *b}) {
+    for (const auto& event : manager.read(handle).events) {
+      const auto* message = std::get_if<Message>(&event);
+      // The fatal frame reports "... JSON-RPC response."; only decoding the later frame adds "... message.".
+      if (message) EXPECT_EQ(message->text.find("JSON-RPC message."), std::string::npos) << message->text;
+    }
+  }
+  const auto debug = debug_snapshot(manager, *b, 1);
+  ASSERT_TRUE(debug && debug->active_connection);
+  EXPECT_FALSE(debug->active_connection->active);
+  EXPECT_EQ(debug->active_connection->failure, SessionManager::DebugSnapshot::Failure::Protocol);
 }
 
 TEST(SessionManager, DetachesSubscriberAndRejectsCommandsAfterShutdown) {
@@ -503,8 +547,8 @@ TEST(SessionManager, RoutesConcurrentTurnsAndRequestsOnOneConnection) {
   const auto completed =
       wait_for_snapshot(manager, [](const auto& snapshot) { return snapshot.status() == "Ready · max_turn_requests"; });
   ASSERT_TRUE(completed);
-  ASSERT_TRUE(wait_for_snapshot(manager, [](const auto& snapshot) { return snapshot.state() == State::Ready; },
-                                *b_handle));
+  ASSERT_TRUE(
+      wait_for_snapshot(manager, [](const auto& snapshot) { return snapshot.state() == State::Ready; }, *b_handle));
 
   TranscriptContent a_content;
   TranscriptContent b_content;
@@ -777,7 +821,8 @@ TEST(SessionManager, ClosingAnAuthenticationRequiredOpenReleasesTheSharedHandsha
     SCOPED_TRACE(queued);
     SessionManager manager({{"/bin/sh", "-c", script}, {}}, "/workspace", {}, {}, false);
     manager.start(false);
-    const auto first = wait_for_snapshot(manager, [](const auto& s) { return s.state() == State::AuthenticationRequired; });
+    const auto first =
+        wait_for_snapshot(manager, [](const auto& s) { return s.state() == State::AuthenticationRequired; });
     ASSERT_TRUE(first);
     std::expected<SessionHandle, std::string> next;
     if (queued) {
