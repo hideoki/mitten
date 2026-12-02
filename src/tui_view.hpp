@@ -38,6 +38,7 @@ struct RowMatch {
 struct RowSuffix {
   int row;
   ftxui::Element element;
+  bool prefix = false;
 };
 
 std::string display_text(std::string_view input, bool multiline = true);

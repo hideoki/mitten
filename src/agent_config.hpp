@@ -40,6 +40,8 @@ struct SessionOptions {
 
 enum class ConnectionMode { Shared, PerSession };
 
+using AgentIdentity = std::variant<std::string, std::vector<std::string>>;
+
 struct AgentCommand {
   std::vector<std::string> argv;
   NamedValues env;
@@ -47,6 +49,7 @@ struct AgentCommand {
   std::optional<std::string> preset_name{};
   ConnectionMode connection_mode = ConnectionMode::Shared;
 
+  AgentIdentity identity() const { return preset_name ? AgentIdentity{*preset_name} : AgentIdentity{argv}; }
   bool allows_terminal_auth() const;
 };
 

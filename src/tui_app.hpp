@@ -208,6 +208,7 @@ private:
     std::uint64_t link_operation = 0;
     std::uint64_t visited = 0;
     std::uint64_t seen_turns = 0;
+    std::string switcher_title() const;
     bool waiting() const;
     // A running turn or pending agent request that quitting would interrupt.
     bool unfinished_work() const;
@@ -277,6 +278,7 @@ private:
   struct CatalogEntry {
     acp_v1::SessionInfo session;
     bool in_current_directory;
+    std::string directory;
   };
 
   static bool same_catalog_entry(const acp_v1::SessionInfo& left, const acp_v1::SessionInfo& right);
@@ -293,13 +295,9 @@ private:
     bool deleting = false;
     std::vector<CatalogEntry> entries{};
     std::optional<std::string> next_cursor{};
-    std::optional<acp_v1::SessionInfo> selection{};
     int auth_selected = 0;
 
     const SessionSnapshot* snapshot() const { return interaction.snapshot.get(); }
-    std::vector<const acp_v1::SessionInfo*> matches(const CatalogFilter& filter, std::string_view active_id,
-                                                   const acp_v1::SessionMetadata& metadata) const;
-    int selected_index(std::span<const acp_v1::SessionInfo* const> matches) const;
     bool can_delete() const {
       return !waiting && snapshot() && snapshot()->can_delete_sessions() &&
              (snapshot()->state() == State::Ready || snapshot()->state() == State::Closed);
@@ -314,6 +312,7 @@ private:
   struct BufferChoice {
     SessionHandle handle = 0;
     const acp_v1::SessionInfo* saved = nullptr;
+    std::string_view directory{};
   };
 
   struct BufferPicker {
@@ -347,11 +346,11 @@ private:
   BackgroundNotice background_notice(int width) const;
   int selected_buffer_choice(std::span<const BufferChoice> choices) const;
   SessionHandle highlighted_buffer() const;
-  void open_saved(acp_v1::SessionInfo session, bool all, bool edit_options = false);
+  void open_saved(acp_v1::SessionInfo session, bool all, bool edit_options = false,
+                  const AgentIdentity* identity = nullptr);
   void finish_directory(FormEditor& editor, FormAction action);
   void finish_workspace(FormEditor& editor, FormAction action);
-  void show_catalog();
-  void start_catalog(bool all);
+  void start_catalog();
   void dismiss_catalog();
   bool catalog_needs_attention() const;
   bool showing_buffer_picker() const { return buffer_picker_ && !buffer_picker_->catalog_interaction; }
@@ -362,7 +361,6 @@ private:
   static bool is_shift_enter(const ftxui::Event& event);
   bool handle_catalog_filter(const ftxui::Event& event);
   ftxui::Elements render_catalog_filter(std::string_view heading, int width, int& height) const;
-  static Row session_directory_row(std::string_view cwd, int width, std::string_view timestamp = {});
   void update_session_browser(SessionManager::Publication& publication);
   InteractionView* interaction_view();
   std::vector<const acp_v1::AuthMethod*> catalog_auth_methods() const;

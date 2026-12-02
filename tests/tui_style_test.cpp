@@ -7,12 +7,31 @@
 #include <ftxui/screen/terminal.hpp>
 #include <span>
 
+#include "session_time.hpp"
 #include "tui_glyphs.hpp"
 
 namespace mitten::tui {
 namespace {
 
 using namespace ftxui;
+
+TEST(SessionTime, FormatsElapsedWholeUnitsAndRejectsInvalidDates) {
+  const std::optional<std::string> timestamp{"2025-01-01T00:00:00Z"};
+  const auto start = mitten::tui::activity_time(timestamp).value().first;
+  for (const auto& [seconds, expected] : std::vector<std::pair<int, std::string_view>>{{-1, "now"},
+                                                                                       {59, "now"},
+                                                                                       {60, "1m"},
+                                                                                       {3599, "59m"},
+                                                                                       {3600, "1h"},
+                                                                                       {86399, "23h"},
+                                                                                       {86400, "1d"},
+                                                                                       {31535999, "364d"},
+                                                                                       {31536000, "1y"}}) {
+    EXPECT_EQ(mitten::tui::relative_age(timestamp, start + seconds), expected);
+  }
+  EXPECT_EQ(mitten::tui::relative_age({}, start), "-");
+  EXPECT_EQ(mitten::tui::relative_age("2025-02-30T01:00:00Z", start), "-");
+}
 
 TEST(TuiGlyphs, AnimationGlyphsOccupyOneColumn) {
   for (const auto line : {glyph::PROMPT_HEADER_SEPARATOR, glyph::PROMPT_TRANSITION, glyph::PROMPT_WAITING,

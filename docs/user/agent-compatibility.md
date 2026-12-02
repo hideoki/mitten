@@ -114,7 +114,7 @@ mitten --acp-version 2 --protocol-log=gemini.log -- gemini --acp
    prompt. Check the `resource_link` block, the reply, and the turn's final
    status. For v1 check the `session/prompt` reply. For v2 also check the
    idle `state_update`.
-3. Open the saved session list with `C-x C-f`. Check for a successful
+3. Open the saved session list with `C-x b`. Check for a successful
    `session/list` response if the agent supports listing.
 4. To test replay across processes, note the session ID in `session/new`,
    quit with `C-x C-c`, and relaunch from the same directory with the same

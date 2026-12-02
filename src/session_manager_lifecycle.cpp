@@ -11,11 +11,6 @@ using State = Session::State;
 
 }  // namespace
 
-SessionManager::Impl::AgentIdentity SessionManager::Impl::identity(const AgentCommand& command) {
-  if (command.preset_name) return *command.preset_name;
-  return command.argv;
-}
-
 acp_v1::SessionInfo SessionManager::Impl::saved_info(const Session& session) {
   return {std::string(session.session_id()), std::string(session.cwd()), session.session_metadata().title,
           session.session_metadata().updated_at, session.additional_directories()};
@@ -122,17 +117,17 @@ std::expected<SessionHandle, std::string> SessionManager::Impl::restart(SessionT
                                                                         bool force) {
   if (command.argv.empty() || command.argv.front().empty()) return std::unexpected("The agent command is empty.");
   if (!target.handle) {
-    return dispatch([this, command = std::move(command),
-                     terminal_auth]() mutable -> std::expected<SessionHandle, std::string> {
-      if (const auto previous = find_shared_connection(identity(command_));
-          previous &&
-          std::ranges::none_of(buffers_, [&](const auto& entry) { return entry.second.connection == previous; })) {
-        retire_connection(*previous);
-      }
-      command_ = std::move(command);
-      terminal_auth_ = terminal_auth;
-      return open_on_new_connection(command_, startup_cwd_);
-    });
+    return dispatch(
+        [this, command = std::move(command), terminal_auth]() mutable -> std::expected<SessionHandle, std::string> {
+          if (const auto previous = find_shared_connection(command_.identity());
+              previous &&
+              std::ranges::none_of(buffers_, [&](const auto& entry) { return entry.second.connection == previous; })) {
+            retire_connection(*previous);
+          }
+          command_ = std::move(command);
+          terminal_auth_ = terminal_auth;
+          return open_on_new_connection(command_, startup_cwd_);
+        });
   }
   return execute(
       target,
@@ -151,7 +146,7 @@ std::expected<SessionHandle, std::string> SessionManager::Impl::restart(SessionT
           if (!saved && !session.session_id().empty()) saved = saved_info(session);
         }
         if (saved) {
-          if (identity(command) != buffer.identity) {
+          if (command.identity() != buffer.identity) {
             return std::unexpected("Start a new session to use a different agent identity.");
           }
           if (find_saved_buffer(buffer.identity, *saved, nullptr, buffer.target.handle)) {
@@ -201,7 +196,7 @@ std::expected<void, std::string> SessionManager::Impl::reopen(SessionTarget targ
                                    return open.handle == buffer.target.handle;
                                  })))
           return std::unexpected("This buffer is already reopening.");
-        const auto& command = buffer.identity == identity(command_) ? command_ : previous->command;
+        const auto& command = buffer.identity == command_.identity() ? command_ : previous->command;
         auto saved = buffer.session.load_target().value_or(saved_info(buffer.session));
         if (options.roots) saved.additional_directories = std::move(options.roots);
         auto connection =
@@ -239,11 +234,11 @@ std::expected<SessionTarget, std::string> SessionManager::Impl::open_catalog(Ses
     if (invoking.handle && (origin == buffers_.end() || origin->second.target != invoking)) {
       return std::unexpected("The session connection changed.");
     }
-    const auto& command = origin != buffers_.end() && origin->second.identity != identity(command_)
+    const auto& command = origin != buffers_.end() && origin->second.identity != command_.identity()
                               ? origin->second.connection->command
                               : command_;
     const auto usable = [&](const Buffer& buffer) {
-      return buffer.connection->active && !buffer.remote_id.empty() && buffer.identity == identity(command);
+      return buffer.connection->active && !buffer.remote_id.empty() && buffer.identity == command.identity();
     };
     if (origin != buffers_.end() && usable(origin->second)) return invoking;
     for (const auto& [handle, buffer] : buffers_) {

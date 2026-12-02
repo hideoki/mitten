@@ -40,8 +40,8 @@ TUI
   warning highlight during cancellation. A static heavy line requests input.
   A static double line signals failure, disconnect, a stopped agent, or
   cancellation timeout. These conditions take precedence over pending input
-  and work. Animated states share the existing partial-row updates. The session switcher uses spinners beside
-  its running session labels.
+  and work. Animated states share the existing partial-row updates. The session
+  switcher displays a spinner before each running session label.
 - **Prompt input** contains the **Prompt marker**, the glyph at the start
   of the first visible input row, and the **Draft**, the text being edited.
 - **Prompt footer** groups the **Settings line**, which shows the agent or

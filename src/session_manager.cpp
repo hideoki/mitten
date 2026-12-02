@@ -74,6 +74,9 @@ SessionSnapshot::SessionSnapshot(SessionTarget target, std::uint64_t revision, c
                                   ? session.load_target()->additional_directories.value_or(std::vector<std::string>{})
                                   : session.additional_directories()),
       needs_root_review_(!agent_stopped && session.needs_root_review()),
+      attached_(!session.attached_id().empty()),
+      shared_connection_(command.connection_mode == ConnectionMode::Shared),
+      identity_(command.identity()),
       agent_(session.agent()),
       agent_label_(command.preset_name.value_or(agent_.empty() && !command.argv.empty()
                                                     ? std::filesystem::path(command.argv.front()).filename().string()
@@ -116,7 +119,7 @@ SessionManager::Impl::Connection::Connection(ConnectionGeneration generation, Ag
                                              bool catalog_only, AgentDeadlines deadlines)
     : generation(generation),
       command(std::move(command)),
-      identity(SessionManager::Impl::identity(this->command)),
+      identity(this->command.identity()),
       protocol(prefer_v2, deadlines),
       catalog_only(catalog_only) {}
 
@@ -620,7 +623,7 @@ std::expected<SessionHandle, std::string> SessionManager::Impl::open(SessionTarg
   }
   return execute(invoking, [this, cwd = std::move(cwd), saved = std::move(saved),
                             options = std::move(options)](Buffer& buffer) mutable {
-    const auto& command = identity(command_) == buffer.identity ? command_ : buffer.connection->command;
+    const auto& command = command_.identity() == buffer.identity ? command_ : buffer.connection->command;
     return reserve_open(command, std::move(cwd), std::move(saved), std::move(options));
   });
 }
@@ -630,7 +633,7 @@ std::expected<SessionHandle, std::string> SessionManager::Impl::reserve_open(con
                                                                              std::optional<acp_v1::SessionInfo> saved,
                                                                              SessionOpenOptions options) {
   if (saved && saved->session_id.empty()) return std::unexpected("A saved session ID is required.");
-  const auto agent = identity(command);
+  const auto agent = command.identity();
   auto connection = command.connection_mode == ConnectionMode::Shared ? find_shared_connection(agent) : nullptr;
   if (saved) {
     if (const auto existing = find_saved_buffer(agent, *saved, connection.get())) return *existing;

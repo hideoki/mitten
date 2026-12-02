@@ -887,7 +887,7 @@ void Session::on_session_end_response(const rpc::Incoming& message) {
     }
     if (closing) {
       report(connection_->capabilities().list && can_reopen_sessions()
-                 ? "Session closed. Use M-x sessions to reopen it."
+                 ? "Session closed. Use M-x switch-session to reopen it."
                  : "Session closed.");
     } else {
       deleted_session_ = std::move(target);

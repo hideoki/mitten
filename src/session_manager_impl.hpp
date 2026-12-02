@@ -72,8 +72,7 @@ public:
 private:
   static SessionHandle next_handle();
   static ConnectionGeneration next_generation();
-  using AgentIdentity = std::variant<std::string, std::vector<std::string>>;
-  static AgentIdentity identity(const AgentCommand& command);
+
   static acp_v1::SessionInfo saved_info(const acp_v1::Session& session);
 
   enum class TransitionKind { TerminalAuth, Logout };

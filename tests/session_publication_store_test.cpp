@@ -17,6 +17,23 @@ using acp_v1::Message;
 constexpr SessionHandle FIRST = 1;
 constexpr SessionHandle SECOND = 2;
 
+TEST(AttachedSessionTest, ScopesOverlappingIdsToPresetOrFullArgvEvenWithoutDirectory) {
+  const AgentIdentity preset{"agent"};
+  const AgentIdentity command{std::vector<std::string>{"agent", "--model", "a"}};
+  const AgentIdentity other_command{std::vector<std::string>{"agent", "--model", "b"}};
+  const AttachedSession open{command, "same-id", "/work"};
+  acp_v1::SessionInfo saved{"same-id", "/work"};
+  for (const auto& cwd : {"/work", ""}) {
+    saved.cwd = cwd;
+    EXPECT_TRUE(open.matches(command, saved));
+    EXPECT_FALSE(open.matches(other_command, saved));
+    EXPECT_FALSE(open.matches(preset, saved, true));
+  }
+  saved.cwd = "/elsewhere";
+  EXPECT_FALSE(open.matches(command, saved));
+  EXPECT_TRUE(open.matches(command, saved, true));
+}
+
 class SessionPublicationStoreTest : public testing::Test {
 protected:
   void publish(SessionHandle handle, std::shared_ptr<const SessionSnapshot> snapshot, std::string message) {

@@ -23,6 +23,17 @@ namespace acp_v1 {
 class Session;
 }  // namespace acp_v1
 
+struct AttachedSession {
+  const AgentIdentity& agent;
+  std::string_view id;
+  std::string_view cwd;
+  bool matches(const AgentIdentity& catalog_agent, const acp_v1::SessionInfo& entry,
+               bool same_shared_connection = false) const {
+    return !id.empty() && id == entry.session_id && agent == catalog_agent &&
+           (entry.cwd.empty() || cwd == entry.cwd || same_shared_connection);
+  }
+};
+
 class SessionSnapshot {
 public:
   explicit SessionSnapshot(std::string cwd);
@@ -39,6 +50,9 @@ public:
   std::string_view cwd() const { return cwd_; }
   const auto& additional_directories() const { return additional_directories_; }
   bool needs_root_review() const { return needs_root_review_; }
+  AttachedSession attached_session() const { return {identity_, attached_ ? session_id() : std::string_view{}, cwd()}; }
+  bool shared_connection() const { return shared_connection_; }
+  const AgentIdentity& identity() const { return identity_; }
   std::string_view agent() const { return agent_; }
   std::string_view agent_label() const { return agent_label_; }
   PromptSnippetContext snippet_context() const {
@@ -97,6 +111,9 @@ private:
   std::string cwd_;
   std::vector<std::string> additional_directories_;
   bool needs_root_review_ = false;
+  bool attached_ = false;
+  bool shared_connection_ = false;
+  AgentIdentity identity_;
   std::string agent_;
   std::string agent_label_;
   std::string agent_name_;

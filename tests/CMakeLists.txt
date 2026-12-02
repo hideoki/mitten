@@ -58,6 +58,16 @@ add_test(NAME Mitten.BuildInfo
 )
 set_tests_properties(Mitten.BuildInfo PROPERTIES LABELS "integration;core")
 
+if(GIT_FOUND)
+    add_test(NAME BuildVersion.DisplayVersion
+        COMMAND "${CMAKE_COMMAND}"
+            "-DGIT_EXECUTABLE=${GIT_EXECUTABLE}"
+            "-DMITTEN_TEST_DIRECTORY=${CMAKE_CURRENT_BINARY_DIR}/build_version_fixture"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/build_version_test.cmake"
+    )
+    set_tests_properties(BuildVersion.DisplayVersion PROPERTIES LABELS "unit;core")
+endif()
+
 find_package(Python3 QUIET COMPONENTS Interpreter)
 if(Python3_Interpreter_FOUND)
     execute_process(COMMAND "${Python3_EXECUTABLE}" -c "import pyte"
@@ -156,11 +166,6 @@ if(Python3_Interpreter_FOUND)
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_multi_session_test.py"
             "$<TARGET_FILE:mitten>" catalog-isolation)
     set_tests_properties(Mitten.MultiSession.CatalogIsolation PROPERTIES TIMEOUT 30)
-
-    add_test(NAME Mitten.MultiSession.CatalogInteractions
-        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_multi_session_test.py"
-            "$<TARGET_FILE:mitten>" catalog-interactions)
-    set_tests_properties(Mitten.MultiSession.CatalogInteractions PROPERTIES TIMEOUT 30)
 
     add_test(NAME Mitten.MultiSession.CombinedCatalogInteractions
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_multi_session_test.py"
