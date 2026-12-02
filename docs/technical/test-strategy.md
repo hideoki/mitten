@@ -23,6 +23,22 @@ selecting them by [label](#ctest-labels) as follows.
 | Debian 13 | `ubuntu-24.04` with a `debian:13-slim` container | Installs CMake, g++, Git, Ninja, and Python 3. |
 | macOS 26 | `macos-26` | Builds with `/usr/bin/clang++`. |
 
+### Path selection
+
+A `changes` job decides whether a pull request runs the build jobs. It runs
+them when the pull request changes `src/`, `tests/`, `cmake/`, `tools/`,
+`benchmarks/`, `.github/`, or the root `CMakeLists.txt`. Changes outside those
+paths, such as documentation, skip the Debian 13 and macOS 26 jobs. The jobs
+report as skipped instead of being filtered at the workflow level, so required
+checks do not stay pending. Pushes to `main` and manual dispatches always run
+both jobs. A pull request also runs them when the file list is unavailable or
+the `changes` job fails: they are skipped only when detection succeeds and
+explicitly reports that no build input changed.
+
+Whenever a new build input or top-level directory is introduced, review and
+update the detection rules in the
+[Tests workflow](../../.github/workflows/tests.yml).
+
 Both jobs time out after 15 minutes. Python 3 enables the PTY registrations and Git
 enables `Mitten.WorkspaceFileSearch`. The macOS-specific protocol log ACL
 case runs only on macOS.
