@@ -29,6 +29,9 @@ jobs:
       # success rather than staying pending. A pull request runs CI when it touches build inputs or when its
       # file list is unavailable; pushes and manual runs always run CI. Keep the path list below in step with
       # the build inputs (see docs/technical/test-strategy.md#current-ci).
+      - name: Fail on purpose
+        run: exit 1
+
       - name: Detect
         id: detect
         env:
