@@ -16,17 +16,18 @@ concurrency:
 
 jobs:
   changes:
-    name: Detect documentation-only changes
+    name: Detect build-relevant changes
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       contents: read
       pull-requests: read
     outputs:
-      docs_only: ${{ steps.detect.outputs.docs_only }}
+      run_ci: ${{ steps.detect.outputs.run_ci }}
     steps:
       # The build jobs below are skipped instead of filtered at the workflow level, so required checks report
-      # success rather than staying pending. Anything other than a provable docs-only pull request runs full CI.
+      # success rather than staying pending. A pull request runs CI when it touches build inputs or when its
+      # file list is unavailable; pushes and manual runs always run CI.
       - name: Detect
         id: detect
         env:
@@ -34,25 +35,24 @@ jobs:
           EVENT: ${{ github.event_name }}
           PR: ${{ github.event.pull_request.number }}
         run: |
-          docs_only=false
+          run_ci=true
           if [ "$EVENT" = pull_request ]; then
             if files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --jq '.[] | .filename, (.previous_filename // empty)') && [ -n "$files" ]; then
-              docs_only=true
+              run_ci=false
               while IFS= read -r file; do
                 case "$file" in
-                  README.md | AGENTS.md | .gitignore | docs/*.md | docs/*/*.md | docs/*/*/*.md) ;;
-                  *) docs_only=false ;;
+                  src/* | tests/* | cmake/* | tools/* | .github/* | CMakeLists.txt) run_ci=true ;;
                 esac
               done <<EOF
           $files
           EOF
             fi
           fi
-          echo "docs_only=$docs_only" >> "$GITHUB_OUTPUT"
+          echo "run_ci=$run_ci" >> "$GITHUB_OUTPUT"
 
   debian:
     needs: changes
-    if: needs.changes.outputs.docs_only != 'true'
+    if: needs.changes.outputs.run_ci == 'true'
     name: Debian 13
     runs-on: ubuntu-24.04
     container: debian:13-slim
@@ -81,7 +81,7 @@ jobs:
 
   macos:
     needs: changes
-    if: needs.changes.outputs.docs_only != 'true'
+    if: needs.changes.outputs.run_ci == 'true'
     name: macOS 26
     runs-on: macos-26
     timeout-minutes: 15
