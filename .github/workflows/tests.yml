@@ -9,8 +9,50 @@ on:
 permissions:
   contents: read
 
+# Cancel superseded pull request runs. Pushes to main and manual runs get a unique group and stay independent.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
+  changes:
+    name: Detect documentation-only changes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      docs_only: ${{ steps.detect.outputs.docs_only }}
+    steps:
+      # The build jobs below are skipped instead of filtered at the workflow level, so required checks report
+      # success rather than staying pending. Anything other than a provable docs-only pull request runs full CI.
+      - name: Detect
+        id: detect
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          docs_only=false
+          if [ "$EVENT" = pull_request ]; then
+            if files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --jq '.[] | .filename, (.previous_filename // empty)') && [ -n "$files" ]; then
+              docs_only=true
+              while IFS= read -r file; do
+                case "$file" in
+                  README.md | AGENTS.md | docs/*.md | docs/*/*.md | docs/*/*/*.md) ;;
+                  *) docs_only=false ;;
+                esac
+              done <<EOF
+          $files
+          EOF
+            fi
+          fi
+          echo "docs_only=$docs_only" >> "$GITHUB_OUTPUT"
+
   debian:
+    needs: changes
+    if: needs.changes.outputs.docs_only != 'true'
     name: Debian 13
     runs-on: ubuntu-24.04
     container: debian:13-slim
@@ -38,6 +80,8 @@ jobs:
         run: ctest --test-dir build --output-on-failure --no-tests=error ${LABELS:+-L "$LABELS"}
 
   macos:
+    needs: changes
+    if: needs.changes.outputs.docs_only != 'true'
     name: macOS 26
     runs-on: macos-26
     timeout-minutes: 15
