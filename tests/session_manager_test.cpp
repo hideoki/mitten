@@ -407,6 +407,32 @@ TEST(SessionManager, ProcessesCompletionAndQuestionWhileSubscriberIsPausedAndDra
   EXPECT_EQ(final.snapshot->form(), nullptr);
 }
 
+TEST(SessionManager, StopsRoutingAReceiveBatchAfterAFatalProtocolError) {
+  // One write carries a malformed response to a pending request, a following agent request and then EOF.
+  const std::string script = R"(
+    IFS= read -r init
+    printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":2,"info":{"name":"fixture","version":"2"},"capabilities":{"session":{}}}}'
+    IFS= read -r first
+    printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"a"}}'
+    IFS= read -r resume
+    printf '%s\n%s\n' '{"jsonrpc":"2.0","id":3}' '{"jsonrpc":"2.0","id":"late","method":"elicitation/create","params":{"sessionId":"b","mode":"form","message":"Late?","requestedSchema":{"type":"object"}}}'
+  )";
+  SessionManager manager({{"/bin/sh", "-c", script}, {}}, "/workspace", {}, {}, true);
+  manager.start(false);
+  const auto a = wait_for_snapshot(manager, [](const auto& snapshot) { return snapshot.state() == State::Ready; });
+  ASSERT_TRUE(a);
+  const auto b = manager.open(a->target(), "/workspace", acp_v1::SessionInfo{"b", "/workspace", {}, {}});
+  ASSERT_TRUE(b);
+  const auto failed =
+      wait_for_snapshot(manager, [](const auto& snapshot) { return snapshot.state() == State::Failed; }, *b);
+  ASSERT_TRUE(failed);
+  EXPECT_EQ(failed->form(), nullptr);
+  const auto debug = debug_snapshot(manager, *b, 1);
+  ASSERT_TRUE(debug && debug->active_connection);
+  EXPECT_FALSE(debug->active_connection->active);
+  EXPECT_EQ(debug->active_connection->failure, SessionManager::DebugSnapshot::Failure::Protocol);
+}
+
 TEST(SessionManager, DetachesSubscriberAndRejectsCommandsAfterShutdown) {
   const auto script = std::string(STARTUP) + "while IFS= read -r line; do :; done";
   std::atomic<int> wakes = 0;

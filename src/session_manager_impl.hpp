@@ -178,7 +178,8 @@ private:
   void expire_deadlines();
   bool disconnect_after_reply_failure(Connection& connection);
   void apply_batch(Connection& connection, StdioTransport::Batch& batch);
-  void route(Connection& connection, std::string_view line);
+  // Returns true when a fatal protocol error disconnected the connection.
+  bool route(Connection& connection, std::string_view line);
   void route_response(Connection& connection, const acp_v1::AgentConnection::PendingRpc& request,
                       const rpc::Incoming& message);
   void route_update(Connection& connection, const rpc::Incoming& message);

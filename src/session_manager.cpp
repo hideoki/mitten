@@ -252,7 +252,12 @@ void SessionManager::Impl::drain(ConnectionGeneration generation, std::size_t li
 
 void SessionManager::Impl::apply_batch(Connection& connection, StdioTransport::Batch& batch) {
   for (const auto& message : batch.messages) {
-    route(connection, message);
+    if (route(connection, message)) {
+      // The generation is already failed. Later frames must not be routed or answered, and a trailing EOF or
+      // job-control indication must not replace the protocol failure.
+      publish_changed();
+      return;
+    }
     if (disconnect_after_reply_failure(connection)) {
       publish_changed();
       return;
@@ -338,16 +343,16 @@ void SessionManager::Impl::disconnect(Connection& connection, std::string reason
   connection.protocol.clear_pending();
 }
 
-void SessionManager::Impl::route(Connection& connection, std::string_view line) {
+bool SessionManager::Impl::route(Connection& connection, std::string_view line) {
   auto frame = connection.protocol.decode(line);
   if (frame.fatal) {
     disconnect(connection, std::move(frame.diagnostic), DebugSnapshot::Failure::Protocol);
-    return;
+    return true;
   }
   if (!frame.diagnostic.empty()) {
     report_connection(connection, std::move(frame.diagnostic));
   }
-  if (!frame.message) return;
+  if (!frame.message) return false;
   const auto& message = *frame.message;
   if (frame.request) {
     const auto correlation = std::get_if<std::int64_t>(&*message.id);
@@ -361,6 +366,7 @@ void SessionManager::Impl::route(Connection& connection, std::string_view line) 
   } else {
     route_notification(connection, message);
   }
+  return false;
 }
 
 SessionManager::Impl::Buffer* SessionManager::Impl::find_remote(const Connection& connection, std::string_view id) {
