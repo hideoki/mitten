@@ -27,7 +27,8 @@ jobs:
     steps:
       # The build jobs below are skipped instead of filtered at the workflow level, so required checks report
       # success rather than staying pending. A pull request runs CI when it touches build inputs or when its
-      # file list is unavailable; pushes and manual runs always run CI.
+      # file list is unavailable; pushes and manual runs always run CI. Keep the path list below in step with
+      # the build inputs (see docs/technical/test-strategy.md#current-ci).
       - name: Detect
         id: detect
         env:
@@ -41,7 +42,7 @@ jobs:
               run_ci=false
               while IFS= read -r file; do
                 case "$file" in
-                  src/* | tests/* | cmake/* | tools/* | .github/* | CMakeLists.txt) run_ci=true ;;
+                  src/* | tests/* | cmake/* | tools/* | benchmarks/* | .github/* | CMakeLists.txt) run_ci=true ;;
                 esac
               done <<EOF
           $files
@@ -52,7 +53,9 @@ jobs:
 
   debian:
     needs: changes
-    if: needs.changes.outputs.run_ci == 'true'
+    # Run CI unless detection succeeded and explicitly returned run_ci=false, so a failed detection job cannot
+    # skip the build jobs and satisfy required checks. !cancelled() keeps superseded runs cancellable.
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.run_ci != 'false') }}
     name: Debian 13
     runs-on: ubuntu-24.04
     container: debian:13-slim
@@ -81,7 +84,9 @@ jobs:
 
   macos:
     needs: changes
-    if: needs.changes.outputs.run_ci == 'true'
+    # Run CI unless detection succeeded and explicitly returned run_ci=false, so a failed detection job cannot
+    # skip the build jobs and satisfy required checks. !cancelled() keeps superseded runs cancellable.
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.run_ci != 'false') }}
     name: macOS 26
     runs-on: macos-26
     timeout-minutes: 15
