@@ -1,6 +1,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <ftxui/screen/terminal.hpp>
 #include <glaze/json.hpp>
 #include <utility>
 
@@ -85,14 +86,16 @@ void Tui::handle_auth_review(const ftxui::Event& event) {
   using ftxui::Event;
   auto& interaction = *interaction_view();
   auto& review = *interaction.auth_review;
+  auto& coverage = review.coverage;
   const auto page = std::max(1, pane_height_ - 1);
-  if (event == Event::PageUp) review.top = std::max(0, review.top - page);
-  if (event == Event::PageDown) review.top = std::min(review.bottom, review.top + page);
+  if (event == Event::PageUp) coverage.top = std::max(0, coverage.top - page);
+  if (event == Event::PageDown) coverage.top = std::min(coverage.bottom, coverage.top + page);
   if (event == Event::Escape || event == Event::CtrlC || event == Event::Character('n')) {
     interaction.auth_review.reset();
     return;
   }
-  if (event != Event::Character('y') || !review.reviewed) return;
+  const auto [width, height] = ftxui::Terminal::Size();
+  if (event != Event::Character('y') || !coverage.reviewed || !coverage.matches_terminal(width, height)) return;
 
   AgentCommand command{review.command.argv, review.command.env};
   if (const auto& args = review.method.args) {
@@ -142,10 +145,9 @@ ftxui::Element Tui::render_auth_review(int width) {
       wrap(rows, json_string(name) + " = " + (sensitive ? "<hidden>" : json_string(value)), width);
     }
   }
-  review.bottom = last_page(rows.size(), pane_height_);
-  review.top = std::clamp(review.top, 0, review.bottom);
-  review.reviewed = review.top == review.bottom || review.reviewed;
-  return render_rows(rows, review.top, pane_height_);
+  const auto terminal = ftxui::Terminal::Size();
+  review.coverage.update(width, static_cast<int>(rows.size()), pane_height_, terminal.dimx, terminal.dimy);
+  return render_rows(rows, review.coverage.top, pane_height_);
 }
 
 }  // namespace mitten::tui

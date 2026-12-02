@@ -117,7 +117,7 @@ void Tui::InteractionView::apply_snapshot(std::shared_ptr<const SessionSnapshot>
   const bool generation_changed = !snapshot || snapshot->target() != next->target();
   const auto previous = question_sequence();
   snapshot = std::move(next);
-  if (auth_review && !snapshot->can_authenticate()) auth_review.reset();
+  if (auth_review && (generation_changed || !snapshot->can_authenticate())) auth_review.reset();
   if (generation_changed || previous != question_sequence()) {
     url_review = {};
     const auto* pending = question();

@@ -35,6 +35,7 @@ gtest_discover_tests(mitten_tests TEST_FILTER "-${MITTEN_PROTOCOL_SUITES}:${MITT
 
 add_executable(mitten_tui_tests
     tui_commands_test.cpp
+    tui_review_coverage_test.cpp
     tui_single_flight_test.cpp
     tui_style_test.cpp
     tui_transcript_test.cpp
@@ -259,6 +260,10 @@ if(Python3_Interpreter_FOUND)
         )
         set_tests_properties(Mitten.ExternalTerminal.${mode} PROPERTIES TIMEOUT 20)
     endforeach()
+
+    add_test(NAME Mitten.UrlReview
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_url_review_test.py" "$<TARGET_FILE:mitten>")
+    set_tests_properties(Mitten.UrlReview PROPERTIES TIMEOUT 20)
 
     foreach(spinner IN ITEMS braille line circle)
         add_test(NAME Mitten.Spinner.${spinner}
