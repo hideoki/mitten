@@ -744,7 +744,8 @@ def dedicated_tui(executable):
 
             os.kill(first["pid"], signal.SIGTERM)
             tty.switch(b"\x1b[A")
-            tty.wait("Disconnected")
+            frame = last_complete_frame(tty.wait("Disconnected"))
+            assert "══".encode() in frame, frame
             tty.cmd("restart-agent")
             tty.wait("Replayed A")
             replacement = watch(root, "session/load", lambda e: e["params"]["sessionId"] == "A")
@@ -1571,9 +1572,8 @@ def welcome_views(executable, version):
         tty = Terminal(executable, root, version=version)
         try:
             frame = last_complete_frame(tty.wait(f"ACP v{version} (configured)"))
-            assert b"mitten v" in frame and b"Initializing ACP" in frame and b"Ready" not in frame, frame
+            assert b"mitten v" in frame and "┄".encode() in frame and b"Ready" not in frame, frame
             (root / "release-initialize").touch()
-            tty.wait("Creating session")
             watch(root, "session/new")
             (root / "release-new").touch()
             frame = last_complete_frame(tty.wait("2026-06-02 23:02Z"))
@@ -1746,7 +1746,7 @@ def pending_close(executable):
             tty.switch(b"\x1b[A")
             tty.wait("/first")
             tty.send(b"\x18k")
-            tty.wait("Closing session")
+            tty.wait("┄")
             first = watch(root, "session/close")
             assert first["params"]["sessionId"] == "A", first
             tty.send(b"blocked first draft\r")
@@ -1765,7 +1765,7 @@ def pending_close(executable):
             tty.send(b"\x01\x0b")
             (root / "reject-close").unlink()
             tty.send(b"\x18k")
-            tty.wait("Closing session")
+            tty.wait("┄")
             second = watch(root, "session/close", lambda e: e["id"] > first["id"])
             tty.send(b"blocked final draft\r")
             tty.switch(b"\x1b[B")
@@ -1818,9 +1818,9 @@ def quit_confirmation(executable):
             assert QUIT_WARNING not in frame, frame
             tty.switch(b"\x1b[B")
             running = tty.wait("Job B started")
-            assert b"Running" in running, running
+            assert "────".encode() in running, running
             tty.send(b"\x03\x03")
-            tty.wait("Cancelling")
+            tty.wait("┄")
             cancellation = watch(root, "session/cancel")
             assert cancellation["params"]["sessionId"] == "B", cancellation
 

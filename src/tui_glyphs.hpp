@@ -48,6 +48,9 @@ inline constexpr std::string_view CHECKBOX_UNCHECKED = "[ ]";
 
 // The animation redraws existing cells in place. Each of these glyphs must occupy one terminal column.
 inline constexpr std::string_view PROMPT_HEADER_SEPARATOR = "─";
+inline constexpr std::string_view PROMPT_TRANSITION = "┄";
+inline constexpr std::string_view PROMPT_WAITING = "━";
+inline constexpr std::string_view PROMPT_ERROR = "═";
 inline constexpr std::array<std::string_view, 10> SPINNER_BRAILLE{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"};
 inline constexpr std::array<std::string_view, 4> SPINNER_LINE{"|", "/", "-", "\\"};
 inline constexpr std::array<std::string_view, 4> SPINNER_CIRCLE{"◐", "◓", "◑", "◒"};

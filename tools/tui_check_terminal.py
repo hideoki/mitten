@@ -53,7 +53,8 @@ class Screen(pyte.Screen):
         return "\n".join(line.rstrip(" ") for line in self.display)
 
     def ready(self):
-        return self.frames > 0 and not self.synchronized and self.buffer[self.lines - 1][0].data == " "
+        # At startup the single-line draft places the header four rows from the bottom.
+        return self.frames > 0 and not self.synchronized and self.lines >= 4 and "──" in self.display[-4]
 
     def highlighted(self, marker):
         for row in range(self.lines):

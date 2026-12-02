@@ -88,7 +88,7 @@ def check_prompt_frame(terminal, marker, prompt_style, *, input_height=1, workin
     frame = check_frame(terminal, marker, cursor=cursor)
     rows = frame.split(b"\r\n")
     header = rows[-3 - input_height]
-    assert RULE in header, header
+    assert RULE in header or "┄".encode() in header, header
     assert (BRIGHT_RULE in header) == working, header
     assert not re.sub(ANSI_CSI, b"", rows[-4 - input_height]).strip(), rows[-5 - input_height:]
     prompt = rows[-2 - input_height:-2]
@@ -150,22 +150,20 @@ def test(executable, spinner, palette="color"):
                         XDG_STATE_HOME=str(Path(directory, "state"))) as fd:
             terminal = TerminalOutput(fd)
             terminal.read_through(WHITE_CURSOR, time.monotonic() + 4, after=ENTER_SCREEN)
-            rows = check_prompt_frame(terminal, b"[layout-probe]", prompt_style)
-            if rows[-1]:
-                rows = check_prompt_frame(terminal, READY, prompt_style)
-            assert "Context" not in rows[-4] and rows[-2:] == [f"{agent_name} : Jade", ""], rows[-4:]
+            rows = check_prompt_frame(terminal, READY, prompt_style)
+            assert "Ctx" not in rows[-4] and rows[-2:] == [f"{agent_name} : Jade", ""], rows[-4:]
             os.write(fd, b"probe\r")
-            rows = check_prompt_frame(terminal, b"Context 18%", prompt_style, working=True)
-            assert rows[-4].endswith("Context 18%"), rows[-4:]
+            rows = check_prompt_frame(terminal, b"Ctx 18%", prompt_style, working=True)
+            assert rows[-4].endswith("Ctx 18%"), rows[-4:]
             assert re.fullmatch(rf"{re.escape(agent_name)} : Quartz Deep Turbo +Auto Review  Planning", rows[-2]), rows[-2]
-            assert re.fullmatch(r"Running +\d+s", rows[-1]), rows[-1]
+            assert re.fullmatch(r" +\d+s", rows[-1]), rows[-1]
             check_animation(terminal, 21)
 
             if full:
                 set_size(fd, 24, 80)
-                rows = check_prompt_frame(terminal, b"Running", prompt_style, working=True)
+                rows = check_prompt_frame(terminal, BRIGHT_RULE, prompt_style, working=True)
                 assert all(len(row) == 80 for row in (rows[-4], rows[-2], rows[-1])), rows[-4:]
-                assert rows[-4].endswith("Context 18%"), rows[-4]
+                assert rows[-4].endswith("Ctx 18%"), rows[-4]
                 check_animation(terminal, 21)
 
             os.write(fd, b"\x18b")
@@ -178,7 +176,7 @@ def test(executable, spinner, palette="color"):
 
             if not full:
                 os.write(fd, b"\x03\x03")
-                check_prompt_frame(terminal, b"Cancelling", prompt_style, working=True)
+                check_prompt_frame(terminal, "┄".encode(), prompt_style)
                 Path(directory, "finish-cancel").touch()
                 check_prompt_frame(terminal, b"cancelled", prompt_style)
             else:
@@ -190,10 +188,9 @@ def test(executable, spinner, palette="color"):
                 check_frame(terminal, b"C-c bindings")
                 check_animation(terminal, 20)
                 os.write(fd, b"\x07")
-                check_frame(terminal, b"Running")
+                check_frame(terminal, BRIGHT_RULE)
                 os.write(fd, b"\x03\x03")
-                check_prompt_frame(terminal, b"Cancelling", prompt_style, input_height=2, working=True)
-                check_animation(terminal, 20)
+                check_prompt_frame(terminal, "┄".encode(), prompt_style, input_height=2)
                 Path(directory, "finish-cancel").touch()
                 rows = check_prompt_frame(terminal, b"cancelled", prompt_style, input_height=2)
                 assert re.fullmatch(r"Ready · cancelled +\d+s", rows[-1]), rows[-1]
@@ -232,7 +229,7 @@ def check_session_timing(fd, terminal, directory, prompt_style, cancelled_status
 
     os.write(fd, b"\x15\x7f\x15permission\r")
     frame = check_frame(terminal, b"Wait for approval", cursor=False)
-    assert BRIGHT_RULE not in frame, frame
+    assert "━━".encode() in frame and BRIGHT_RULE not in frame, frame
     assert plain_rows(frame)[-1].endswith("  0s"), frame
     tick = terminal.read_through(SYNC_END, time.monotonic() + 4, after=b"\x1b7\x1b[24;1H")
     assert b"1s" in tick and b"\x1b[21;" not in tick, tick

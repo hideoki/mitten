@@ -10,6 +10,7 @@ import time
 import tty
 
 sys.dont_write_bytecode = True
+from pty_support import RUNNING
 from pty_support import (ENTER_SCREEN, LEAVE_SCREEN, READY, RESET_CURSOR_COLOR, SYNC_BEGIN, SYNC_END, WHITE_CURSOR,
                          TerminalOutput, get_output, mitten_pty, read_output, spawn_mitten, wait_for_file)
 
@@ -256,7 +257,7 @@ def test(executable, mode):
                     os.write(fd, b"show link\r")
                     get_output(fd, 4, b"[fixture](fixture.txt)")
                 os.write(fd, b"probe\r")
-                get_output(fd, 4, b"Running")
+                get_output(fd, 4, RUNNING)
                 if mode == "editor":
                     os.write(fd, b"\x18\x05")
                     output = get_output(fd, 7, b"Edited while streaming")
