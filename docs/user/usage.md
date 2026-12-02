@@ -550,8 +550,10 @@ choice and moves to the next question. It toggles the focused multiple choice
 or a boolean without moving. Clear a text field by erasing its contents. Use
 Delete to clear a boolean or choice field.
 
-Press Enter on **Submit answer** or **Decline** to respond. Escape or
-`C-c` cancels the form.
+Text and numeric fields stay on one line. Focus a field to edit its full
+value when the preview is shortened. Press Enter once **Submit answer** or
+**Decline** is visible and highlighted to respond. Escape or `C-c` cancels
+the form.
 
 For a URL request, review the agent name, host, and full URL. Use Page Up
 and Page Down to scroll if needed, then press `o` to open it, `d` to

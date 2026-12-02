@@ -1310,10 +1310,25 @@ def contextual_form(executable):
         root = Path(temporary).resolve()
         setup(root)
         (root / FIRST / "data with spaces.txt").write_text("Attachment data", encoding="utf-8")
-        tty = Terminal(executable, root, version=2)
+        tty = Terminal(executable, root, version=2, size=(24, 80))
+
+        def deliver(*messages):
+            staging = root / "permissions-staging.json"
+            staging.write_text(json.dumps(messages))
+            staging.rename(root / "send-permissions.json")
+
+        def expect_pending(request_id):
+            assert not any(e.get("id") == request_id for e in records(root)), records(root)
+
         try:
             tty.wait(READY)
             tty.send(b"Start form turn\r")
+            tty.wait("Job A started")
+            tty.cmd("new-session ../second folder")
+            tty.wait("second folder")
+            tty.send(b"Separate B draft")
+            tty.wait("Separate B draft")
+            tty.switch(b"\x1b[A")
             tty.wait("Job A started")
             tty.cmd("attach data with spaces.txt")
             tty.wait("Queued data with spaces.txt")
@@ -1329,13 +1344,13 @@ def contextual_form(executable):
                     "d_steps": {"type": "array", "title": "Steps",
                                 "items": {"type": "string", "enum": ["Build", "Test"]}},
                     "e_login": {"type": "string", "title": "Login", "writeOnly": True},
+                    "f_label": {"type": "string", "title": "Label"},
                 }}}}
             progress = {"method": "session/update", "params": {"sessionId": "A", "update": {
                 "sessionUpdate": "agent_message", "messageId": "form-progress",
                 "content": [{"type": "text", "text": "\n".join(f"Run progress {line:02}" for line in range(30))}],
             }}}
-            (root / "permissions-staging.json").write_text(json.dumps([progress, question]))
-            (root / "permissions-staging.json").rename(root / "send-permissions.json")
+            deliver(progress, question)
             frame = last_complete_frame(tty.wait("Review run settings"))
             assert 0 <= frame.find(b"Run progress 29") < frame.find(b"Review run settings"), frame
             assert b"Run progress 00" not in frame, frame
@@ -1351,7 +1366,7 @@ def contextual_form(executable):
             tty.wait("Check the value for Count")
             tty.send(b"\x01\x0b3\r")
             tty.wait("Count (required)")
-            assert not any(e.get("id") == "question-a" for e in records(root))
+            expect_pending("question-a")
             # Down selects the next stacked choice and leaves the list after its last choice.
             tty.send(b"\t \t\x1b[B\t \x1b[B \x1b[B" + b"fixture-credential")
             frame = last_complete_frame(tty.wait("•" * len("fixture-credential"), strip_sgr=True))
@@ -1362,12 +1377,49 @@ def contextual_form(executable):
             tty.send(b"\x1b[A\x1b[A\x1b[D")
             tty.wait("(*) Linux")
             tty.send(b"\t\t\t")
+            tty.wait("Label")
+            label = "Long label " + "世界" * 36 + " beyond visible width"
+            tty.send(label.encode())
+            tty.wait("beyond visible width")
+            # Committing the value and moving to Submit in this batch must not answer the form.
+            tty.send(b"\t\r")
+            frame = re.sub(SGR, b"", last_complete_frame(tty.wait(highlighted_text(b"> Submit answer"))))
+            assert b"Long label " in frame and "…".encode() in frame and b"beyond visible width" not in frame, frame
+            expect_pending("question-a")
+            # Leaving and reselecting the same action also requires it to be rendered again.
+            tty.send(b"\x1b[Z\x01!\t\r\t")
+            tty.wait(highlighted_text(b"> Decline"))
+            expect_pending("question-a")
+            tty.send(b"\x1b[Z")
+            tty.wait(highlighted_text(b"> Submit answer"))
+            # Return cannot confirm an action on a viewport that has not been drawn yet.
+            tty.send(b"\x1b[5~\x1b[6~\r\x1b[5~")
+            frame = last_complete_frame(tty.wait("Review run settings"))
+            assert b"Submit answer" not in frame, frame
+            expect_pending("question-a")
+            tty.send(b"\r\x1b[6~")
+            tty.wait(highlighted_text(b"> Submit answer"))
+            expect_pending("question-a")
+
+            tty.switch(b"\x1b[B")
+            tty.wait("Separate B draft")
+            # A second Return in the buffer-switch batch must wait for the restored form to be drawn.
+            tty.send(b"\x18b")
+            tty.wait("Open buffers")
+            tty.send(b"\x1b[A\r\r")
+            tty.wait(highlighted_text(b"> Submit answer"))
+            expect_pending("question-a")
+
+            tty.send(b"\x1b[5~")
+            tty.wait("Review run settings")
+            set_size(tty.fd, 24, 96)
             tty.wait(highlighted_text(b"> Submit answer"))
             tty.send(b"\r")
             answer = watch(root, None, lambda e: e.get("id") == "question-a")
             assert answer["result"] == {"action": "accept", "content": {
                 "a_count": 3, "b_enabled": True, "c_target": "Linux",
                 "d_steps": ["Build", "Test"], "e_login": "fixture-credential",
+                "f_label": "!" + label,
             }}, answer
 
             frame = last_complete_frame(tty.wait("Elicitation · Answered"))
@@ -1386,6 +1438,35 @@ def contextual_form(executable):
             followup = watch(root, "session/prompt", lambda e: e["params"]["prompt"][0]["text"] != "Start form turn")
             assert followup["params"]["prompt"][0]["text"] == "kept draft-tail", followup
             assert followup["params"]["prompt"][1]["uri"] == (root / FIRST / "data with spaces.txt").as_uri()
+
+            def empty_form(request_id):
+                return {"id": request_id, "method": "elicitation/create", "params": {
+                    "mode": "form", "sessionId": "A", "message": f"Review {request_id}",
+                    "requestedSchema": {"type": "object", "properties": {}},
+                }}
+
+            deliver(empty_form("withdrawn"))
+            tty.wait(highlighted_text(b"> Submit answer"))
+            tty.send(b"\t")
+            tty.wait(highlighted_text(b"> Decline"))
+            deliver({"method": "$/cancel_request", "params": {"requestId": "withdrawn"}}, empty_form("empty-accept"))
+            assert watch(root, None, lambda e: e.get("id") == "withdrawn")["result"] == {"action": "cancel"}
+            for action, keys in (("accept", b"\r"), ("decline", b"\t\r"), ("cancel", b"\x1b")):
+                request_id = f"empty-{action}"
+                if action != "accept":
+                    deliver(empty_form(request_id))
+                tty.wait(highlighted_text(b"> Submit answer"))
+                tty.send(keys)
+                if action == "decline":
+                    tty.wait(highlighted_text(b"> Decline"))
+                    expect_pending(request_id)
+                    tty.send(b"\r")
+                reply = watch(root, None, lambda e: e.get("id") == request_id)
+                expected = {"action": action}
+                if action == "accept":
+                    expected["content"] = {}
+                assert reply["result"] == expected, reply
+
             tty.close(confirm_running=True)
         finally:
             tty.cleanup()
@@ -1467,7 +1548,9 @@ def catalog_during_turn_form(executable):
 
             tty.send(b"\x07")
             tty.wait("Unfinished turn value")
-            tty.send(b" finished\t\x1b[13u")
+            tty.send(b" finished\t")
+            tty.wait(highlighted_text(b"> Submit answer"))
+            tty.send(b"\x1b[13u")
             answer = eventually(lambda: next((e for e in records(root) if e.get("id") == "question-a"), None))
             assert answer["pid"] == query["pid"], answer
             assert answer["result"] == {"action": "accept",

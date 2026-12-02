@@ -232,6 +232,17 @@ for control characters and literal backslashes.
 [TUI input](../../src/tui_input.cpp) · [TUI permission rendering](../../src/tui_render.cpp) ·
 [ACP v2 permission subjects and outcomes](acp-v2.md#review-permission-requests)
 
+### Form confirmation
+
+Enter confirms Submit answer or Decline once the selected action has
+appeared in the active form at the current terminal size. The TUI checks
+the rendered buffer, generation, and request sequence. Changing the
+selection or scrolling invalidates confirmation until the action appears
+again. Editing a value requires moving focus off the action, which also
+invalidates confirmation. Escape and `C-c` can cancel a displayed form
+regardless of the selected action or scroll position.
+[TUI form](../../src/tui_form.cpp) · [TUI input](../../src/tui_input.cpp)
+
 ### Interaction history
 
 The session publishes a start event for a session-scoped permission, form, or
