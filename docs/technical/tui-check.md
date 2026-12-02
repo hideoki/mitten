@@ -88,10 +88,12 @@ key enter
 wait Review fixture settings
 send Tester
 wait Tester
-key tab right
+key tab down
 wait (*) Linux
 screen
-key tab enter
+key tab
+wait-highlight > Submit answer
+key enter
 wait Fixture form: accept (Tester, Linux)
 screen
 stop

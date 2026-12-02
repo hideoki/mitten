@@ -20,6 +20,11 @@ namespace {
 
 constexpr int FORM_BODY_INDENT = 4;
 
+bool is_text_field(const FormField& field) {
+  return field.type == FormField::Type::Text || field.type == FormField::Type::Number ||
+         field.type == FormField::Type::Integer;
+}
+
 // Japanese input methods commonly send the ideographic space (U+3000) for the space bar.
 bool is_space(const Event& event) { return event == Event::Character(' ') || event == Event::Character("\u3000"); }
 
@@ -34,6 +39,8 @@ Tui::FormEditor::FormEditor(const ElicitationForm& form, bool inline_fields) : i
 }
 
 void Tui::FormEditor::focus(const ElicitationForm& form, bool from_below) {
+  // Any answer edit first requires focus to leave the rendered confirmation action.
+  rendered_action.reset();
   mode = Mode::Review;
   choice = 0;
   reveal_field = true;
@@ -49,8 +56,7 @@ void Tui::FormEditor::focus(const ElicitationForm& form, bool from_below) {
         std::ranges::find(field.choices, std::get<std::string>(value->second), &acp_v1::FormChoice::value) -
         field.choices.begin());
   }
-  if (field.type == FormField::Type::Text || field.type == FormField::Type::Number ||
-      field.type == FormField::Type::Integer) {
+  if (is_text_field(field)) {
     mode = Mode::Text;
     text = value == values.end() ? "" : form_value_label(field, value->second);
     cursor = static_cast<int>(text.size());
@@ -222,7 +228,14 @@ void Tui::handle_inline_form(const Event& event, FormEditor& editor, int scroll)
     return;
   }
   if (scroll) {
-    editor.top = std::clamp(editor.top + scroll, 0, editor.bottom);
+    const auto top = std::clamp(editor.top + scroll, 0, editor.bottom);
+    if (top != editor.top) editor.rendered_action.reset();
+    editor.top = top;
+    return;
+  }
+  if (event == Event::Return && editor.selected >= count) {
+    const auto action = editor.selected == count ? FormAction::Accept : FormAction::Decline;
+    if (editor.rendered_action == action) finish_form(editor, action);
     return;
   }
   const auto* focused = editor.selected < count ? &form.fields[editor.selected] : nullptr;
@@ -244,10 +257,6 @@ void Tui::handle_inline_form(const Event& event, FormEditor& editor, int scroll)
                         bytes == "\x1b[9;2u" || bytes == "\x1b[27;2;9~";
   const bool forward = event == Event::ArrowDown || event == Event::CtrlN || event == Event::Tab ||
                        bytes == "\x1b[9u" || bytes == "\x1b[9;1u";
-  if (event == Event::Return && editor.selected >= count) {
-    finish_form(editor, editor.selected == count ? FormAction::Accept : FormAction::Decline);
-    return;
-  }
   if (backward || forward || event == Event::Return) {
     editor.error.clear();
     if (editor.mode == FormEditor::Mode::Text) {
@@ -425,7 +434,7 @@ Element Tui::render_inline_form(int width, FormEditor& editor, int& height, bool
     wrap(rows, heading.text, width, heading.role);
   }
   wrap(rows, form.message, width);
-  // Every field is always fully laid out, so moving the focus never changes the number of rows.
+  // Text inputs and their previews each occupy one row, regardless of focus or answer length.
   const std::string body_indent(FORM_BODY_INDENT, ' ');
   const auto count = static_cast<int>(form.fields.size());
   int focus = 0;
@@ -435,7 +444,6 @@ Element Tui::render_inline_form(int width, FormEditor& editor, int& height, bool
     const auto& field = form.fields[index];
     const auto value = editor.values.find(field.name);
     const bool selected = index == editor.selected;
-    const bool text_input = selected && editor.mode == FormEditor::Mode::Text;
     const auto marker = selected ? glyph::FORM_FOCUS_MARKER : " ";
     const auto label_row = rows.size();
     if (selected) first = focus = static_cast<int>(label_row);
@@ -463,17 +471,22 @@ Element Tui::render_inline_form(int width, FormEditor& editor, int& height, bool
       continue;
     }
     if (selected) focus = static_cast<int>(rows.size());
-    if (text_input) {
+    if (selected && editor.mode == FormEditor::Mode::Text) {
       auto prefix = std::format("{}{} ", body_indent, glyph::FORM_INPUT_MARKER);
       if (width < string_width(prefix) + 2) prefix.clear();
       rows.push_back({std::move(prefix), StyleRole::Action});
-      suffixes.push_back({focus, editor.input->Render() | flex});
-    } else if (value == editor.values.end()) {
-      wrap(rows, std::string(glyph::UNANSWERED_FIELD), width, StyleRole::Secondary, body_indent);
+      suffixes.push_back({focus, editor.input->Render() | size(HEIGHT, EQUAL, 1) | xflex});
     } else {
-      const auto answer = acp_v1::sensitive_form_field(field) ? std::string("[hidden]")
-                                                              : form_value_label(field, value->second);
-      wrap(rows, answer, width, StyleRole::Plain, body_indent);
+      const bool answered = value != editor.values.end();
+      const auto answer = !answered                              ? std::string(glyph::UNANSWERED_FIELD)
+                          : acp_v1::sensitive_form_field(field) ? std::string("[hidden]")
+                                                                : form_value_label(field, value->second);
+      const auto role = answered ? StyleRole::Plain : StyleRole::Secondary;
+      if (is_text_field(field)) {
+        rows.push_back({fit_head(body_indent + display_text(answer, false), width), role});
+      } else {
+        wrap(rows, answer, width, role, body_indent);
+      }
     }
   }
   if (editor.selected >= count) {
@@ -487,13 +500,19 @@ Element Tui::render_inline_form(int width, FormEditor& editor, int& height, bool
   height = std::min(height, static_cast<int>(rows.size()) + error);
   const int visible = height - error;
   editor.bottom = last_page(rows.size(), visible);
-  const bool height_changed = editor.visible_height != visible;
+  const bool layout_changed = editor.visible_width != width || editor.visible_height != visible;
+  editor.visible_width = width;
   editor.visible_height = visible;
-  if (std::exchange(editor.reveal_field, false) || height_changed) {
+  if (std::exchange(editor.reveal_field, false) || layout_changed) {
     editor.top = std::clamp(editor.top, std::min(first, std::max(0, focus - visible + 1)), first);
     if (focus >= editor.top + visible) editor.top = focus - visible + 1;
   }
   editor.top = std::clamp(editor.top, 0, editor.bottom);
+  editor.rendered_action.reset();
+  if (editor.selected >= count && focus >= editor.top && focus < editor.top + visible &&
+      string_width(rows[focus].text) <= width) {
+    editor.rendered_action = editor.selected == count ? FormAction::Accept : FormAction::Decline;
+  }
   Elements layout{render_rows(rows, editor.top, visible, focus, focus + 1, std::nullopt, suffixes)};
   if (error) layout.push_back(text(fit_head(display_text(editor.error, false), width)) | style(StyleRole::Warning));
   return vbox(std::move(layout));

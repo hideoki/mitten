@@ -126,7 +126,9 @@ private:
     int top = 0;
     int bottom = 0;
     bool reveal_field = true;
+    int visible_width = 0;
     int visible_height = 0;
+    std::optional<FormAction> rendered_action;
 
     void focus(const ElicitationForm& form, bool from_below = false);
   };
