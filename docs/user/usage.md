@@ -339,8 +339,11 @@ that it has yet to insert.
 ### Progress and context
 
 The header above the prompt shows the working directory, Git branch, and
-last reported context-window percentage when available. A bright segment
-moves along the separator while the agent works. The `›` marks the first
+last reported context-window percentage (for example, `Ctx 32%`). The solid
+separator is still when ready and shows a moving highlight while the agent
+works. A moving dashed line indicates setup or cancellation. A heavy line
+means input is needed. A double line indicates an error, a stopped agent,
+a lost connection, or a cancellation timeout. The `›` marks the first
 line of the draft, and continuation lines align with its text.
 
 The settings line shows the preset or agent name and the model, reasoning
@@ -348,7 +351,8 @@ effort, speed, permission, and mode reported by the agent. An on/off speed
 setting appears by name only while it is on, such as `Fast mode`. Narrow
 terminals shorten the directory and make room by dropping optional details.
 
-The echo line shows session status, key hints, and temporary messages. It
+The echo line shows key hints, temporary messages, and diagnostics. Use
+`C-c i` to see the detailed session status. It
 stays blank while the selected session is idle. Once you send a prompt,
 elapsed time appears on the right. It includes tool execution and permission
 waits, and keeps advancing when you switch sessions. The final duration stays

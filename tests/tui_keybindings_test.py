@@ -15,6 +15,7 @@ import time
 
 sys.dont_write_bytecode = True
 from acp_mock import send, send_update
+from pty_support import RUNNING
 from pty_support import (LEAVE_SCREEN, READY, SGR, SHOW_CURSOR, TerminalOutput, get_output, highlighted_text,
                          last_complete_frame, mitten_pty, set_size, wait_for_file)
 
@@ -348,7 +349,7 @@ def test_event_trace(executable):
 
             run_command(b"start-event-trace", b"Event tracing enabled")
             os.write(fd, b"trace-private-prompt\r")
-            get_output(fd, 4, b"Running")
+            get_output(fd, 4, RUNNING)
             Path(directory, "release-trace-prompt").touch()
             get_output(fd, 4, b"Received prompt 1")
             run_command(b"stop-event-trace", b"Event tracing stopped")
@@ -963,12 +964,12 @@ def test_settings(executable, version):
                 return get_output(fd, 4, marker)
 
             if version == 1:
-                send(b"hold request\r", b"Running")
+                send(b"hold request\r", RUNNING)
                 busy = b"Wait until the agent is ready to change settings"
                 for key in (b"c", b"m", b"p"):
                     send(b"\x03" + key, busy)
                 assert not Path(directory, "changes.json").exists()
-                send(b"\x07", b"Running")
+                send(b"\x07", RUNNING)
                 send(b"\x03\x03", READY)
 
                 send(b"hold permission\r", b"Permission request")

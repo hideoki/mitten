@@ -48,18 +48,18 @@ class DecoderTest(unittest.TestCase):
 
 
 class ReadyTest(unittest.TestCase):
-    def test_ready_needs_complete_redraw_and_blank_echo_start(self):
-        # ready() only checks that a redraw finished and the last row starts blank. On a very small screen such as
-        # two rows, the welcome title can satisfy that before the session is ready. Use a taller screen for checks.
-        screen = Screen(1, 16)
+    def test_ready_needs_complete_redraw_and_idle_separator(self):
+        screen = Screen(24, 80)
         stream = TerminalStream(screen)
         self.assertFalse(screen.ready())
-        stream.feed(b"\x1b[?2026h\x1b[?25lRunning\x1b[?2026l")
+        stream.feed("\x1b[?2026h\x1b[?25l┄┄┄┄\x1b[?2026l".encode())
         self.assertFalse(screen.ready())
-        stream.feed(b"\x1b[?2026h\x1b[?25l\x1b[1;1H\x1b[K    1s")
+        stream.feed("\x1b[?2026h\x1b[?25l\x1b[21;1H\x1b[K────".encode())
         self.assertFalse(screen.ready())
         stream.feed(b"\x1b[?2026l")
         self.assertTrue(screen.ready())
+        stream.feed("\x1b[?2026h\x1b[21;2H\x1b[1m────\x1b[0m\x1b[?2026l".encode())
+        self.assertFalse(screen.ready())
 
 
 class InteractionTest(unittest.TestCase):

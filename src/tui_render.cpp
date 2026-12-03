@@ -382,7 +382,6 @@ Element Tui::render() {
   interaction_box_ = {.x_max = -1};
   const bool working =
       !layers.agent_stopped && (session.state() == State::Running || session.state() == State::Cancelling);
-  const bool animate_separator = working && !session.cancel_timed_out() && !session.permission() && !layers.elicitation;
   spinners_.clear();
   prefix_hint_box_ = {.x_max = -1};
   activity_box_ = {.x_max = -1};
@@ -473,7 +472,7 @@ Element Tui::render() {
     }
   }
   if (header_gap) layout.push_back(text(""));
-  if (header_height) layout.push_back(render_prompt_header(width, animate_separator, now));
+  if (header_height) layout.push_back(render_prompt_header(width, now));
   if (interaction_body) layout.push_back(std::move(interaction_body) | reflect(interaction_box_));
   if (input_height) {
     if (palette) {

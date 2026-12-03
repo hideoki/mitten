@@ -34,7 +34,10 @@ TEST(SessionTime, FormatsElapsedWholeUnitsAndRejectsInvalidDates) {
 }
 
 TEST(TuiGlyphs, AnimationGlyphsOccupyOneColumn) {
-  EXPECT_EQ(string_width(glyph::PROMPT_HEADER_SEPARATOR), 1);
+  for (const auto line : {glyph::PROMPT_HEADER_SEPARATOR, glyph::PROMPT_TRANSITION, glyph::PROMPT_WAITING,
+                          glyph::PROMPT_ERROR}) {
+    EXPECT_EQ(string_width(line), 1) << line;
+  }
   for (const auto frames : {std::span<const std::string_view>{glyph::SPINNER_BRAILLE},
                             std::span<const std::string_view>{glyph::SPINNER_LINE},
                             std::span<const std::string_view>{glyph::SPINNER_CIRCLE}}) {

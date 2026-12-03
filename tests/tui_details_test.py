@@ -59,7 +59,7 @@ def agent():
 
 def idle(frame):
     rows = frame.strip("\r\n").split("\n")
-    return len(rows) > 1 and bool(rows[-2].strip()) and not rows[-1].strip()
+    return len(rows) >= 4 and "─" in rows[-4] and bool(rows[-2].strip()) and not rows[-1].strip()
 
 
 def frame_with(terminal, marker):
@@ -127,7 +127,7 @@ def test(executable):
             terminal = TerminalOutput(fd)
             frame = frame_with(terminal, idle)
             lines = frame.strip("\r\n").split("\n")
-            assert "─" in lines[-4] and "Context" not in lines[-4], frame
+            assert "─" in lines[-4] and "Ctx" not in lines[-4], frame
             assert lines[-1].strip() == "", frame
             os.write(fd, b"probe\r")
             frame = frame_with(terminal, "- Run ctest")

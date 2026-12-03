@@ -91,17 +91,11 @@ int activity_position(int width, Clock::time_point now) {
   return static_cast<int>(std::min(step, 2 * travel - step));
 }
 
-Element rule(int width, StyleRole role) {
+Element rule(int width, std::string_view glyph, StyleRole role) {
   std::string line;
-  line.reserve(glyph::PROMPT_HEADER_SEPARATOR.size() * width);
-  for (int column = 0; column < width; ++column) line += glyph::PROMPT_HEADER_SEPARATOR;
+  line.reserve(glyph.size() * width);
+  for (int column = 0; column < width; ++column) line += glyph;
   return text(std::move(line)) | style(role);
-}
-
-Element activity_rule(int width, int position) {
-  if (position < 0) return rule(width, StyleRole::Secondary);
-  return hbox({rule(position, StyleRole::Secondary), rule(ACTIVITY_LENGTH, StyleRole::PromptActivity),
-               rule(width - position - ACTIVITY_LENGTH, StyleRole::Secondary)});
 }
 
 std::string elapsed_label(const std::optional<acp_v1::TurnTiming>& timing, Clock::time_point now) {
@@ -142,6 +136,32 @@ Element render_hint_text(std::string_view hint, bool keyed, std::string_view sep
 
 }  // namespace
 
+Tui::Separator Tui::prompt_separator() const {
+  const auto& session = active_session();
+  if (session.agent_stopped() || session.cancel_timed_out() || session.state() == State::Failed)
+    return {glyph::PROMPT_ERROR, StyleRole::Error, {}};
+  if (active_view().waiting() || active_view().auth_review || session.catalog_elicitation() ||
+      session.needs_root_review() || session.status() == "Waiting for action")
+    return {glyph::PROMPT_WAITING, StyleRole::Warning, {}};
+  switch (session.state()) {
+    case State::Cancelling:
+      return {glyph::PROMPT_TRANSITION, StyleRole::Secondary, StyleRole::Warning};
+    case State::Running:
+      return {glyph::PROMPT_HEADER_SEPARATOR, StyleRole::Secondary, StyleRole::PromptActivity};
+    case State::Ready:
+    case State::Closed:
+      return {glyph::PROMPT_HEADER_SEPARATOR, StyleRole::Secondary, {}};
+    default:
+      return {glyph::PROMPT_TRANSITION, StyleRole::Secondary, StyleRole::Action};
+  }
+}
+
+Element Tui::Separator::render(int width, int position) const {
+  if (position < 0 || !highlight) return rule(width, glyph, base);
+  return hbox({rule(position, glyph, base), rule(ACTIVITY_LENGTH, glyph, *highlight),
+               rule(width - position - ACTIVITY_LENGTH, glyph, base)});
+}
+
 Element Tui::Spinner::render(std::string_view frame) const {
   auto marker = text(std::string(frame)) | style(StyleRole::Spinner);
   if (selected) marker |= style(StyleRole::Selection);
@@ -175,7 +195,7 @@ void Tui::draw_prompt_updates() {
   if (visible(activity_box_)) {
     const int width = box_width(activity_box_);
     const int position = activity_position(width, now);
-    if (position != drawn_activity_) draw(activity_box_, activity_rule(width, position));
+    if (position != drawn_activity_) draw(activity_box_, separator_.render(width, position));
     drawn_activity_ = position;
   }
   if (visible(echo_box_)) {
@@ -192,7 +212,7 @@ void Tui::draw_prompt_updates() {
   if (!output.empty()) std::cout << "\033[?2026h\0337" << output << "\0338\033[?2026l" << std::flush;
 }
 
-Element Tui::render_prompt_header(int width, bool working, Clock::time_point now) {
+Element Tui::render_prompt_header(int width, Clock::time_point now) {
   const auto* home = std::getenv("HOME");
   auto directory = display_text(abbreviate_home(active_session().cwd(), home ? home : ""), false);
   const auto branch = display_text(git_branch_status_.branch(), false);
@@ -211,9 +231,10 @@ Element Tui::render_prompt_header(int width, bool working, Clock::time_point now
   if (show_rule) {
     if (directory_width > 0) row.push_back(text(" "));
     const int rule_width = available - directory_width - (directory_width > 0 ? 1 : 0);
-    drawn_activity_ = working ? activity_position(rule_width, now) : -1;
-    auto track = activity_rule(rule_width, drawn_activity_);
-    if (working) track |= reflect(activity_box_);
+    separator_ = prompt_separator();
+    drawn_activity_ = separator_.highlight ? activity_position(rule_width, now) : -1;
+    auto track = separator_.render(rule_width, drawn_activity_);
+    if (separator_.highlight) track |= reflect(activity_box_);
     row.push_back(std::move(track));
   }
   if (show_context) row.push_back(text(" " + context));
@@ -275,10 +296,15 @@ Element Tui::render_settings_line(int width) const {
 Element Tui::render_echo(int width, const ViewContext& context, Clock::time_point now) {
   const auto& session = *context.session;
   const bool stopped = context.layers.agent_stopped || session.cancel_timed_out();
-  const bool action_required = session.permission() || context.layers.elicitation;
   echo_hint_ = view_hint(context);
-  const bool idle = !stopped && session.status() == "Ready";
-  echo_status_ = action_required && !stopped ? "Action required" : idle ? std::string{} : display_text(session.status(), false);
+  const auto status = session.status();
+  const bool routine = status == "Ready" || status == "Ready · cancelled" || status == "Ready · canceled" ||
+                       status == "Running" || status == "Cancelling" ||
+                       session.state() == State::Starting || session.state() == State::CreatingSession ||
+                       session.state() == State::LoadingSession || status == "Updating settings" ||
+                       status == "Closing session" || status == "Deleting session" || status == "Waiting for action" ||
+                       status == "Waiting for agent";
+  echo_status_ = routine && !stopped ? std::string{} : display_text(status, false);
   echo_status_priority_ = !context.layers.quit_confirmation &&
                           (stopped || session.state() == State::Cancelling || session.state() == State::Failed ||
                            session.status().starts_with("Ready · "));

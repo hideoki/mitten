@@ -468,7 +468,7 @@ private:
   ftxui::Element render_pane(int width, bool working, const ViewContext& context);
   ftxui::Element render_session_intro(int width) const;
   ftxui::Element render_prefix_hints(int width, int height, const ViewContext& context) const;
-  ftxui::Element render_prompt_header(int width, bool working, std::chrono::steady_clock::time_point now);
+  ftxui::Element render_prompt_header(int width, std::chrono::steady_clock::time_point now);
   ftxui::Element render_settings_line(int width) const;
   ftxui::Element render_echo(int width, const ViewContext& context, std::chrono::steady_clock::time_point now);
   ftxui::Element render_echo_line(int width, std::string_view elapsed) const;
@@ -573,6 +573,14 @@ private:
   ftxui::Box prefix_hint_box_{.x_max = -1};
   ftxui::Box activity_box_{.x_max = -1};
   ftxui::Box echo_box_{.x_max = -1};
+  struct Separator {
+    std::string_view glyph;
+    StyleRole base;
+    std::optional<StyleRole> highlight;
+    ftxui::Element render(int width, int position) const;
+  };
+  Separator prompt_separator() const;
+  Separator separator_{};
   int drawn_activity_ = -1;
   std::string drawn_elapsed_;
   std::string echo_status_;
