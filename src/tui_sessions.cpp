@@ -847,7 +847,10 @@ ftxui::Element Tui::render_buffers(int width) {
   if (detail_width && !choices.empty()) {
     std::vector<Row> details;
     const auto field = [&](std::string_view label, std::string_view value) {
-      if (!value.empty()) wrap(details, std::format("{}  {}", label, display_text(value, false)), detail_width);
+      if (value.empty()) return;
+      if (!details.empty()) details.emplace_back();
+      wrap(details, label, detail_width, StyleRole::Heading);
+      wrap(details, display_text(value, false), detail_width, StyleRole::Plain, "  ");
     };
     const auto choice = choices[selected_choice];
     const auto* snap = choice.handle ? views_.at(choice.handle).snapshot.get() : nullptr;

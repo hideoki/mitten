@@ -942,6 +942,11 @@ def combined_switcher(executable, version):
             lines = [line.rstrip() for line in plain.split(b"\r\n")]
             assert sum(b"Ready" in line.split("│".encode())[0] for line in lines) == 2, frame
             assert b"Updated" in plain and b"Open sessions" in plain
+            divider = "│".encode()
+            details = [line.split(divider, 1)[1].rstrip() for line in lines if divider in line]
+            assert details[:4] == [b"Title", b"  Second workspace", b"", b"Directory"], details
+            agent = details.index(b"Agent")
+            assert details[agent - 1] == b"" and all(row.startswith(b"  ") for row in details[4:agent - 1]), details
             tty.send(b"\x1b")
             tty.wait(SHOW_CURSOR.decode())
             tty.send(b"Background work\r")
