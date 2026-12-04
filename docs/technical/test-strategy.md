@@ -156,7 +156,7 @@ tools/verify.sh test build -R '^Mitten\.MultiSession\.PermissionReview\.v2$'
 ```
 
 Build the corresponding test targets before running component or protocol
-tests. CI runs routine full regressions on both supported platforms.
+tests. See the [CI matrix](#current-ci) for test coverage by platform and trigger.
 
 ## Verification commands
 

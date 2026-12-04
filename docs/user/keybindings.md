@@ -36,7 +36,7 @@ Down or C-p and C-n select suggestions.
 | Switch between open sessions or open a saved session | C-x b |
 | Close the selected open session | C-k in the switcher outside search |
 | Review a saved session's options before opening | Shift-Enter, or e outside search |
-| Search sessions or fetch the next search page | C-s in the switcher |
+| Search sessions or load the next page of saved sessions | C-s in the switcher |
 | Remove a highlighted saved session | d, or C-x d while searching |
 | Close a session and keep its saved history | C-x k |
 | Cycle transcript detail levels in the current session | Shift-Tab |
@@ -93,11 +93,10 @@ bindings and the current view.
 | Go back one level, close a view, or clear a pending shortcut | Escape or C-g |
 | Redraw and keep the draft and scroll position | C-l |
 
-Help, status, plan, build information, the unanswered prompt list, and
-debug information open in an information view. Use the arrow keys or
-Page Up and Page Down to scroll, `w` or `M-w` to copy its full text, and
-Escape or `C-g` to close it. In help, Tab switches between local help and the
-agent's slash commands.
+In help, status, plan, build information, unanswered prompts, and debug
+information, use the arrow keys or Page Up and Page Down to scroll. Press
+`w` or `M-w` to copy the full text, and Escape or `C-g` to close the view.
+In help, Tab switches between local help and the agent's slash commands.
 
 ## Terminal behavior
 

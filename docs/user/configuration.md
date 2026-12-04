@@ -128,9 +128,10 @@ keep their saved settings.
 
 ### Session setup options
 
-You can set these preset options independently. System prompts and MCP
-servers apply during ACP v1 session setup. Both protocol versions can use
-the additional workspace defaults when the agent advertises support.
+You can set these preset options independently. Both ACP versions support
+system prompts and additional workspace roots when the agent advertises the
+corresponding capabilities. Use `mcp_servers` with ACP v1. With ACP v2,
+session setup fails if the preset contains any MCP servers.
 
 ```yaml
 agents:

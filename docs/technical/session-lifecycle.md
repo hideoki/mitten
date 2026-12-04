@@ -153,6 +153,11 @@ Notifications for locally detached IDs are discarded. Replies from the UI
 must match both the buffer's current generation and the interaction sequence.
 A catalog question can be displayed while a turn question on the same child
 is still waiting. The two answers retain their own request IDs.
+
+The executor normally routes complete queued frames before applying a worker
+disconnect report. After a fatal protocol decoding error it stops routing that
+generation immediately. The failure remains classified as `Protocol` even if
+the same receive batch reports EOF.
 [Message routing](../../src/session_manager.cpp),
 [Interaction validation](../../src/session_manager_lifecycle.cpp),
 [Catalog view](../../src/tui_catalog.cpp).
@@ -242,6 +247,15 @@ again. Editing a value requires moving focus off the action, which also
 invalidates confirmation. Escape and `C-c` can cancel a displayed form
 regardless of the selected action or scroll position.
 [TUI form](../../src/tui_form.cpp) · [TUI input](../../src/tui_input.cpp)
+
+### URL confirmation
+
+Opening a URL requires Mitten to show every row of the current review before
+accepting `o`. Scrolling counts only the rows that appear during rendering.
+A change to the review layout or terminal dimensions resets this coverage.
+The user can decline or cancel as soon as the request is visible.
+[URL review](../../src/tui_form.cpp) · [Review coverage](../../src/tui_rows.cpp) ·
+[URL review PTY test](../../tests/tui_url_review_test.py)
 
 ### Interaction history
 
@@ -470,7 +484,8 @@ as appropriate. Other buffers on the replaced child become disconnected.
 | A rejected required reply retires the shared generation. Independent connections remain usable, and a reopened buffer rejects the stale choice. | `SessionManager.RetiresOnlyTheSharedGenerationWhenARequiredPermissionReplyCannotBeQueued` |
 | A connection owns one open handshake at a time. The saved identity remains reserved through initialization, authentication, and replay. | `SessionManager.ReservesDedicatedLoadsThroughInitializationAuthenticationAndReplay`, `SessionManager.ClosingAnAuthenticationRequiredOpenReleasesTheSharedHandshake` |
 | Early updates become visible as history only after a valid open. An abandoned or rejected load cannot install a late transcript. | `SessionManager.AbandonsOverflowingReplayWithoutAdoptingALateResponse`, `SessionManager.SettlesLaterOpensAfterAManualReopenExceedsTheReplayLimit` |
-| The last complete frames reach the session before a worker disconnect report is applied. Unsubscribing from repaint notifications keeps protocol work and unread events available. | `SessionManager.ProcessesCompletionAndQuestionWhileSubscriberIsPausedAndDrainsBeforeEof` |
+| On ordinary EOF, the last complete frames reach the session before the disconnect report. Unsubscribing from repaint notifications keeps protocol work and unread events available. | `SessionManager.ProcessesCompletionAndQuestionWhileSubscriberIsPausedAndDrainsBeforeEof` |
+| A fatal protocol decoding error stops dispatch of the receive batch and preserves the protocol failure classification. | `SessionManager.StopsRoutingAReceiveBatchAfterAFatalProtocolError` |
 | A list timeout cannot fail an unrelated turn. Cancellation timeout preserves the ability to process a late completion. | `SessionManager.RetriesATimedOutListAndIgnoresItsLateResponse`, `SessionManager.ReportsStalledCancellationAndAcceptsLateCompletionInBothVersions` |
 | Closing or restarting one connection affects only its buffers. Reopening keeps the saved identity and local draft associated with the invoking handle. | `SessionManager.BlocksDisruptiveActionsOnAWhileBIsBusyAndReopensOnlyAAfterRestart`, [multi-session PTY tests](../../tests/tui_multi_session_test.py) |
 

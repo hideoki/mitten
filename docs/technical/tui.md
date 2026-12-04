@@ -71,8 +71,9 @@ Local command output uses these destinations:
 | Transcript area | Conversation history, tool activity, interaction requests and responses, and events that need a durable record |
 
 The Information view renders from current snapshots on every frame and
-issues no agent requests. Permission reviews and forms take precedence over
-it while they are pending.
+issues no agent requests. Permission reviews and questions take precedence
+over ordinary information views. The debug view takes precedence over these
+interactions.
 [Information view](../../src/tui_information.cpp). The command palette can replace
 the prompt input. Short terminals can omit parts of the prompt area.
 

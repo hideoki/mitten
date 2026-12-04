@@ -79,9 +79,9 @@ because its app-server state directory was read-only.
 
 In a later macOS 15.7.3 check, Codex ACP 2.9.0 in read-only mode sent a v2
 `session/request_permission` with a `tool_call` subject for a write to a
-temporary file. Escape returned `cancelled`, and the file was not created.
-The successful permission request exercised dismissal. The client revision
-for these additional checks is unknown.
+temporary file. Pressing Escape dismissed the request. Mitten returned
+`cancelled`, and the file was not created. The client revision for these
+additional checks is unknown.
 
 ## Repeat the checks
 

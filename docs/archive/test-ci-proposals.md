@@ -1,12 +1,11 @@
 # Test consolidation and CI proposals
 
-**Historical and non-authoritative.** These proposals come from
-[#44](https://github.com/hideoki/mitten/issues/44) and were never
-implemented as proposed. The CTest labels were registered later (see the
-[test strategy](../technical/test-strategy.md#ctest-labels)), but the
-workflow still runs the full suite serially. For current policy, see the
-[test strategy](../technical/test-strategy.md). Measurements behind the cost
-estimates are in the [CI performance record](../benchmarks/ci-performance.md).
+**Historical and non-authoritative.** This record preserves the audit and
+proposed test matrix from [#44](https://github.com/hideoki/mitten/issues/44).
+At the time, the workflow ran the full suite serially. See the
+[test strategy](../technical/test-strategy.md) for current CTest labels and
+CI selections. The [CI performance record](../benchmarks/ci-performance.md)
+contains the measurements behind the cost estimates.
 Track any work you pursue in a [GitHub issue](https://github.com/hideoki/mitten/issues)
 instead of extending this record.
 

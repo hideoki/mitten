@@ -17,7 +17,7 @@ may display incorrectly, and Mitten shows no warning.
 Mitten requires a foreground terminal. If launched as a background job, it
 exits before changing terminal settings or starting the agent.
 
-[Build and install Mitten](../../README.md#build-and-install), then run it from the
+[Build and install Mitten](../../README.md#build-and-install), then run it from your
 project directory. Install your agent's ACP adapter and put it on your `PATH`.
 Choose a launch command for your setup.
 
@@ -153,8 +153,10 @@ permission rules.
 Press `C-x b` to browse saved sessions grouped by directory. The current
 directory comes first, followed by other directories in path order. Sessions
 within each group appear in descending update order. The Updated column shows
-relative age. On wide terminals, the selection also shows available details,
-including local update time and prompt previews.
+relative age. On terminals at least 104 columns wide, the detail pane shows
+available information about the selected session, including its local update
+time. For open sessions, it can also show the first and last prompts from the
+local transcript.
 Mitten compares normalized paths, including local symlink targets. Sessions with
 an unknown working directory appear only in all-directory results. Mitten
 asks for the directory when needed to reopen one of those sessions.
@@ -170,10 +172,12 @@ press `C-s` again while searching, or `n` outside search, to fetch the next
 page. This also works when the loaded pages have no matches. Escape leaves
 the list when the search field is closed, including during a request.
 
-The list displays its own agent questions and keeps unfinished answers
-in your conversation. From the welcome screen it uses a temporary agent
-process that stops when you leave the list. You can also sign in from
-the list if that agent asks you to.
+If listing requires an answer or sign-in, select **Answer question to list
+sessions** or **Sign in to list sessions**, then press Enter. Unfinished
+answers in the conversation stay with that session. The switcher reuses an
+available connection for the same agent, including from the welcome screen.
+If it needs a temporary agent process, Mitten stops that process when you
+leave the switcher.
 
 The startup screen shows the Mitten version, agent, ACP version, and working
 directory. It can show up to five recent sessions from that directory if the
@@ -351,13 +355,11 @@ effort, speed, permission, and mode reported by the agent. An on/off speed
 setting appears by name only while it is on, such as `Fast mode`. Narrow
 terminals shorten the directory and make room by dropping optional details.
 
-The echo line shows key hints, temporary messages, and diagnostics. Use
-`C-c i` to see the detailed session status. It
-stays blank while the selected session is idle. Once you send a prompt,
-elapsed time appears on the right. It includes tool execution and permission
-waits, and keeps advancing when you switch sessions. The final duration stays
-visible until you start the next turn. ACP v2 follow-ups sent during a turn
-share its timer.
+The echo line shows key hints, temporary messages, and diagnostics. Once you
+send a prompt, elapsed time appears on the right. It includes tool execution
+and permission waits and keeps advancing when you switch sessions. The final
+duration stays visible until you start the next turn. ACP v2 follow-ups sent
+during a turn share its timer.
 
 Next to the elapsed time, the echo line summarizes the other open sessions:
 `! 1 waiting` counts sessions with a pending permission, question, or
@@ -376,12 +378,12 @@ directory is the one Mitten configured, not a directory the agent may use
 internally.
 
 Information views (status, plan, build information, the unanswered prompt
-list, help, and debug information) appear in a bordered window at the bottom
-of the transcript area. Short content leaves recent conversation visible
-above the window. The content updates as the session changes. Scroll with
+list, and help) appear in a bordered window at the bottom of the transcript
+area. Short content leaves recent conversation visible above the window.
+The content updates as the session changes. Scroll with
 the arrow keys or Page Up and Page Down, press `w` or `M-w` to copy the full
 text, and press Escape or `C-g` to close it. A permission request or agent
-question takes over the screen while it is pending, and the view returns
+question takes precedence while it is pending, and the view returns
 after you answer it.
 
 Your messages and the blank lines immediately above and below them use a
@@ -561,9 +563,10 @@ value when the preview is shortened. Press Enter once **Submit answer** or
 **Decline** is visible and highlighted to respond. Escape or `C-c` cancels
 the form.
 
-For a URL request, review the agent name, host, and full URL. Use Page Up
-and Page Down to scroll if needed, then press `o` to open it, `d` to
-decline, or Escape to cancel. The agent may report completion after you
+For a URL request, review the agent name, host, and full URL. Use Page Up and
+Page Down to show every row of the review. Press `o` when the hint says
+`o open in browser`. Resizing restarts the review. Press `d`
+to decline or Escape to cancel. The agent may report completion after you
 finish in the browser. The default on Debian requires `xdg-open` and a
 graphical browser session. [Configure the opener](configuration.md#external-commands).
 
@@ -655,18 +658,25 @@ idempotency key. The agent may run a resent prompt again.
 
 Run `mitten --build-info` or `M-x build-info` to see the version, Git revision
 and branch, build type, and compiler. The welcome screen shows the same
-version. A clean checkout of the `v<version>` release tag shows the plain
-version. Any other revision appends `-dev` (also when the tag or history is
-unavailable, as in a shallow clone), tracked modifications append `-dirty`,
-and sources without Git metadata show `-unknown`. The revision field carries
-the commit distance and hash, for example `v1.0.0-12-g362de11bc785`.
+version. A clean checkout at the `v<version>` release tag uses the plain version.
+Other revisions add `-dev`, including when the tag is missing or unreachable.
+With no usable Git metadata, the version ends in `-unknown`.
+
+When the matching release tag is reachable, the `Revision` field shows the
+tag, commit distance, and abbreviated hash, for example
+`v1.0.0-12-g362de11bc785`. If the tag is missing or unreachable, the field
+shows the abbreviated hash alone. With no usable Git metadata, it shows
+`unknown`. Tracked changes in the index or working tree add `-dirty` to both
+the version and revision.
 
 Run `M-x debug-info` for a read-only snapshot of the current session and agent
-connection. It shows build identifiers, uptime, peak memory, session states,
-pending RPCs, queue counts, and the current transcript layout. Scroll with
-the arrow keys or Page Up and Page Down, and close with Escape. Run the
-command again to take a fresh snapshot. The view marks manager or transport
-data as unavailable when it cannot be read immediately.
+connection. It opens in a borderless view that takes precedence over agent
+questions and permission reviews. The snapshot shows build identifiers,
+uptime, peak memory, session states, pending RPCs, queue counts, and the
+current transcript layout. Scroll with the arrow keys or Page Up and Page
+Down, and close with Escape. Run the command again to take a fresh snapshot.
+The view marks manager or transport data as unavailable when it cannot be
+read immediately.
 
 The snapshot shows local numeric handles and fixed state names. It excludes
 working paths, prompt and tool text, credentials, agent-assigned IDs, and
