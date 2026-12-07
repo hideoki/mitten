@@ -12,6 +12,7 @@
 Use the [documentation index](docs/README.md) to find the references for the task.
 
 - Read the [architectural invariants](docs/technical/architecture.md#architectural-invariants) before changing application code.
+- For UI layout or interaction review, use the [visual design guidelines](docs/technical/visual-design.md). For style selection or mapping, use the [styling policy](docs/technical/styling-policy.md).
 - Read relevant sections of the technical references before changing behavior or component boundaries.
 - Keep documentation aligned with the implementation. Maintain detailed contracts in their designated references and link to them from summaries.
 - Keep current behavior, design requirements, and proposals distinct. Treat benchmarks and archived material as historical evidence.
