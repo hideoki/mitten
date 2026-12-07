@@ -10,6 +10,7 @@
 #include <iterator>
 
 #include "build_info.hpp"
+#include "prompt_file.hpp"
 #include "tui.hpp"
 #include "working_directory.hpp"
 
@@ -33,6 +34,8 @@ struct Args {
   cli::Flag<"clear-add-dirs"> clear_add_dirs{{.help = "Explicitly use no additional workspace roots"}};
   cli::StringOption<"protocol-log"> protocol_log{{.help = "Append ACP traffic to a JSON Lines debug log"}};
   cli::StringOption<"resume"> resume{{.help = "Reopen an existing ACP session by ID"}};
+  cli::StringOption<"prompt-file"> prompt_file{
+      {.help = "Read an initial prompt from PATH and send it when the startup session is ready"}};
   cli::Positional<std::string, cli::nargs::one_or_more> agent{
       {.help = "Agent preset or command and arguments", .presence = cli::required}};
 };
@@ -85,6 +88,10 @@ int main(int argc, char** argv) {
   }
   if (args.resume.provided() && args.resume.value().empty()) {
     std::cerr << "--resume requires a non-empty session ID.\n";
+    return 1;
+  }
+  if (args.prompt_file.provided() && args.prompt_file.value().empty()) {
+    std::cerr << "--prompt-file requires a non-empty path.\n";
     return 1;
   }
   if (args.protocol_log.provided() && args.protocol_log.value().empty()) {
@@ -147,6 +154,18 @@ int main(int argc, char** argv) {
     }
     roots = std::move(*resolved);
   }
+
+  // Read the whole input before the agent starts so a failed read never leaves a half-started session.
+  std::string startup_prompt;
+  if (args.prompt_file.provided()) {
+    auto prompt = mitten::read_prompt_file(args.prompt_file.value());
+    if (!prompt) {
+      std::cerr << "mitten: " << prompt.error() << '\n';
+      return 1;
+    }
+    if (!mitten::blank_prompt(*prompt)) startup_prompt = std::move(*prompt);
+  }
   return mitten::run_tui(std::move(*command), std::move(load_command), cwd.string(), std::move(args.resume.value()),
-                         std::move(args.protocol_log.value()), std::move(settings), std::move(roots));
+                         std::move(args.protocol_log.value()), std::move(settings), std::move(roots),
+                         std::move(startup_prompt));
 }

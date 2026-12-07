@@ -51,7 +51,8 @@ inline constexpr auto PREFIX_HINT_DELAY = std::chrono::milliseconds(500);
 class Tui {
 public:
   Tui(AgentCommand command, LoadAgentCommand load_command, std::string cwd, std::string resume_id,
-      std::string protocol_log_path, AppSettings settings, std::optional<std::vector<std::string>> startup_roots);
+      std::string protocol_log_path, AppSettings settings, std::optional<std::vector<std::string>> startup_roots,
+      std::string startup_prompt = {});
   int run();
 
 private:
@@ -381,6 +382,7 @@ private:
   void update_config_browser();
   void update_welcome(BufferView& view, std::optional<std::vector<acp_v1::SessionInfo>> sessions = {});
   void say(std::string text);
+  void say(BufferView& view, std::string text);
   std::string agent_name() const { return agent_name(active_session()); }
   std::string agent_name(const SessionSnapshot& snapshot) const;
   std::string context_label() const;
@@ -407,6 +409,12 @@ private:
   ftxui::Element render_auth_review(int width);
 
   void submit();
+  // Sends through the same path as the prompt input. Returns false when nothing was sent.
+  bool send_prompt(BufferView& view, std::string_view prompt, std::span<const acp_v1::Content> attachments);
+  void submit_startup_prompt();
+  // The startup draft is read-only until its automatic submission is sent or cancelled.
+  bool prompt_locked() const { return startup_submission_ && startup_submission_->handle == active_handle_; }
+  bool reject_locked_prompt();
   void edit_prompt();
   void insert_draft(std::string_view text);
   struct TextInput {
@@ -528,6 +536,13 @@ private:
   WorkspaceFileSearch workspace_file_search_{[this] { wake_ui(); }};
   BackgroundOpeners link_openers_{[this] { wake_ui(); }};
   std::uint64_t link_operation_ = 0;
+  // The --prompt-file text is the startup buffer's draft. Automatic submission stays bound to that buffer and the
+  // session it opens until the draft is sent once or the submission is cancelled.
+  struct StartupSubmission {
+    SessionHandle handle;
+    std::string session_id;
+  };
+  std::optional<StartupSubmission> startup_submission_;
   SessionManager manager_;
   SessionHandle active_handle_ = 0;
   std::map<SessionHandle, BufferView> views_;

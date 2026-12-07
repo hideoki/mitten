@@ -91,6 +91,13 @@ mitten -- codex-acp
 mitten -- claude-agent-acp
 ```
 
+To start with a prompt, such as a GitHub issue, read it from a file or
+process substitution:
+
+```sh
+mitten --prompt-file <(gh issue view 65) -- codex-acp
+```
+
 See the [usage guide](docs/user/usage.md) and
 [configuration guide](docs/user/configuration.md) for launching other agents,
 agent presets, and ACP version selection.

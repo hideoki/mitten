@@ -17,7 +17,7 @@ sys.dont_write_bytecode = True
 from acp_mock import send, send_update
 from pty_support import RUNNING
 from pty_support import (LEAVE_SCREEN, READY, SGR, SHOW_CURSOR, TerminalOutput, get_output, highlighted_text,
-                         last_complete_frame, mitten_pty, set_size, wait_for_file)
+                         last_complete_frame, mitten_pty, read_output, set_size, spawn_mitten, wait_for_file)
 
 
 def record_json(filename, value):
@@ -65,6 +65,41 @@ def agent(version):
             else:
                 update("agent_message_chunk", content=content)
                 result = {"stopReason": "end_turn"}
+        else:
+            raise AssertionError(method)
+        send({"id": request["id"], "result": result})
+
+
+def prompt_file_agent():
+    Path("agent-started").touch()
+    # Keep numbering across agent restarts.
+    recorded = Path("prompts.json")
+    prompts = json.loads(recorded.read_text(encoding="utf-8")) if recorded.exists() else []
+    for line in sys.stdin:
+        request = json.loads(line)
+        method = request["method"]
+        if method == "initialize":
+            result = {"protocolVersion": 1, "agentCapabilities": {"loadSession": True}}
+        elif method == "session/new":
+            if Path("hold-session").exists():
+                wait_for_file("release-session", timeout=10)
+            result = {"sessionId": "fresh"}
+        elif method == "session/load":
+            # Reject the first load of an unknown session once, as after a transient failure.
+            if request["params"]["sessionId"] != "saved" and not Path("load-rejected").exists():
+                Path("load-rejected").touch()
+                send({"id": request["id"], "error": {"code": -32002, "message": "Session not found"}})
+                continue
+            result = {}
+        elif method == "session/list":
+            result = {"sessions": []}
+        elif method == "session/prompt":
+            session_id = request["params"]["sessionId"]
+            prompts.append([session_id, request["params"]["prompt"][0]["text"]])
+            record_json("prompts.json", prompts)
+            send_update(session_id, "agent_message_chunk",
+                        content={"type": "text", "text": f"Received prompt {len(prompts)}"})
+            result = {"stopReason": "end_turn"}
         else:
             raise AssertionError(method)
         send({"id": request["id"], "result": result})
@@ -1013,11 +1048,145 @@ def test_settings(executable, version):
             ]
 
 
+PROMPT_FILE_TEXT = "Fix issue 91\n\n  - keep indentation\nnaïve 日本語\n"
+
+
+def test_prompt_file(executable):
+    def mitten_command(*options):
+        return [executable, "--acp-version", "1", *options, "--", sys.executable, __file__, "--prompt-file-agent"]
+
+    def prompts(directory):
+        path = Path(directory, "prompts.json")
+        return json.loads(path.read_text(encoding="utf-8")) if path.exists() else []
+
+    def quit_mitten(fd):
+        os.write(fd, b"\x18\x03")
+        get_output(fd, 4, LEAVE_SCREEN)
+
+    def send_when_ready(fd, marker, timeout=6):
+        # Enter is ignored until the session accepts prompts, and the draft stays in place.
+        deadline = time.monotonic() + timeout
+        output = bytearray()
+        while marker not in output:
+            assert time.monotonic() < deadline, output[-3000:]
+            os.write(fd, b"\r")
+            output.extend(get_output(fd, 0.3))
+
+    # Process substitution with deferred readiness: the prompt is the startup draft, is read-only until the new
+    # session is ready, is sent exactly once, and is recorded in prompt history like a typed prompt.
+    with TemporaryDirectory(prefix="mitten-prompt-file-") as directory:
+        Path(directory, "hold-session").touch()
+        command = ["/bin/bash", "-c", 'exec "$0" --prompt-file <(printf %s "$MITTEN_TEST_PROMPT") "$@"',
+                   executable, "--acp-version", "1", "--", sys.executable, __file__, "--prompt-file-agent"]
+        with mitten_pty(command, cwd=directory, size=(25, 108), MITTEN_TEST_PROMPT=PROMPT_FILE_TEXT,
+                        XDG_STATE_HOME=str(Path(directory, "state"))) as fd:
+            wait_for_file(Path(directory, "agent-started"))
+            get_output(fd, 4, b"keep indentation")
+            # Typing, a newline, kill, history search, the external editor, and Enter are all refused.
+            os.write(fd, b"typed\n\x15\x0b\x12\x18\x05\r")
+            get_output(fd, 4, b"The initial prompt is sent when the session is ready")
+            # Readiness during the discard confirmation waits for the decision. Keeping the buffer resumes it.
+            os.write(fd, b"\x18k")
+            get_output(fd, 4, b"Discard unsent draft and attachments and close this session?")
+            Path(directory, "release-session").touch()
+            get_output(fd, 1)
+            assert prompts(directory) == []
+            os.write(fd, b"n")
+            get_output(fd, 4, b"Received prompt 1")
+            assert prompts(directory) == [["fresh", PROMPT_FILE_TEXT]]
+            os.write(fd, b"after ready\r")
+            get_output(fd, 4, b"Received prompt 2")
+            assert prompts(directory) == [["fresh", PROMPT_FILE_TEXT], ["fresh", "after ready"]]
+            quit_mitten(fd)
+        archive = Path(directory, "state", "mitten", "prompt-history.json")
+        assert json.loads(archive.read_text(encoding="utf-8")) == [PROMPT_FILE_TEXT, "after ready"]
+
+    # Confirming the discard after readiness closes the buffer without sending the initial prompt.
+    with TemporaryDirectory(prefix="mitten-prompt-file-") as directory:
+        Path(directory, "hold-session").touch()
+        prompt_file = Path(directory, "prompt.txt")
+        prompt_file.write_text(PROMPT_FILE_TEXT, encoding="utf-8")
+        command = mitten_command("--no-prompt-history", "--prompt-file", str(prompt_file))
+        with mitten_pty(command, cwd=directory, size=(25, 108)) as fd:
+            wait_for_file(Path(directory, "agent-started"))
+            get_output(fd, 4, b"keep indentation")
+            os.write(fd, b"\x18k")
+            get_output(fd, 4, b"Discard unsent draft and attachments and close this session?")
+            Path(directory, "release-session").touch()
+            get_output(fd, 1)
+            os.write(fd, b"y")
+            output = get_output(fd, 1)
+            assert b"keep indentation" not in last_complete_frame(output), output[-3000:]
+            assert prompts(directory) == []
+            quit_mitten(fd)
+
+    # A resumed session receives the prompt once, and reconnecting the session does not send it again.
+    with TemporaryDirectory(prefix="mitten-prompt-file-") as directory:
+        prompt_file = Path(directory, "prompt.txt")
+        prompt_file.write_text(PROMPT_FILE_TEXT, encoding="utf-8")
+        command = mitten_command("--no-prompt-history", "--resume", "saved", "--prompt-file", str(prompt_file))
+        with mitten_pty(command, cwd=directory, size=(25, 108)) as fd:
+            get_output(fd, 4, b"Received prompt 1")
+            assert prompts(directory) == [["saved", PROMPT_FILE_TEXT]]
+            os.write(fd, b"\x1bxrestart-agent\r")
+            os.write(fd, b"after restart")
+            send_when_ready(fd, b"Received prompt 2")
+            assert prompts(directory) == [["saved", PROMPT_FILE_TEXT], ["saved", "after restart"]]
+            quit_mitten(fd)
+
+    # A failed resume keeps the unsent prompt in that buffer's input for explicit recovery in the same session.
+    with TemporaryDirectory(prefix="mitten-prompt-file-") as directory:
+        prompt_file = Path(directory, "prompt.txt")
+        prompt_file.write_text(PROMPT_FILE_TEXT, encoding="utf-8")
+        command = mitten_command("--no-prompt-history", "--resume", "missing", "--prompt-file", str(prompt_file))
+        with mitten_pty(command, cwd=directory, size=(25, 108)) as fd:
+            output = get_output(fd, 4, b"The initial prompt was not sent")
+            assert b"Fix issue 91" in output, output[-3000:]
+            assert prompts(directory) == []
+            os.write(fd, b"\x1bxreopen-session\r")
+            send_when_ready(fd, b"Received prompt 1")
+            assert prompts(directory) == [["missing", PROMPT_FILE_TEXT]]
+            quit_mitten(fd)
+
+    # Empty input starts normally without sending anything.
+    with TemporaryDirectory(prefix="mitten-prompt-file-") as directory:
+        prompt_file = Path(directory, "empty.txt")
+        prompt_file.write_text(" \n\t\n", encoding="utf-8")
+        command = mitten_command("--no-prompt-history", "--prompt-file", str(prompt_file))
+        with mitten_pty(command, cwd=directory, size=(25, 108)) as fd:
+            get_output(fd, 4, READY)
+            get_output(fd, 0.5)
+            assert prompts(directory) == []
+            os.write(fd, b"manual\r")
+            get_output(fd, 4, b"Received prompt 1")
+            assert prompts(directory) == [["fresh", "manual"]]
+            quit_mitten(fd)
+
+    # An unreadable path exits before the agent starts or the screen changes.
+    with TemporaryDirectory(prefix="mitten-prompt-file-") as directory:
+        command = mitten_command("--prompt-file", str(Path(directory, "missing.txt")))
+        child, fd = spawn_mitten(command, cwd=directory, size=(25, 108))
+        try:
+            output = bytearray()
+            deadline = time.monotonic() + 4
+            while data := read_output(fd, deadline):
+                output.extend(data)
+            _, status = os.waitpid(child, 0)
+        finally:
+            os.close(fd)
+        assert os.WIFEXITED(status) and os.WEXITSTATUS(status) == 1, status
+        assert b"Could not read the prompt file" in output and b"missing.txt" in output, output
+        assert b"\x1b[?1049h" not in output, output
+        assert not Path(directory, "agent-started").exists()
+
+
 if __name__ == "__main__":
     if sys.argv[1] == "--agent":
         agent(int(sys.argv[2]) if len(sys.argv) > 2 else 1)
     elif sys.argv[1] == "--text-input-agent":
         text_input_agent()
+    elif sys.argv[1] == "--prompt-file-agent":
+        prompt_file_agent()
     elif sys.argv[1] == "--workspace-roots-agent":
         workspace_roots_agent(int(sys.argv[2]) if len(sys.argv) > 2 else 1)
     elif len(sys.argv) > 2 and sys.argv[2] == "--text-inputs":
@@ -1038,6 +1207,8 @@ if __name__ == "__main__":
         test_workspace_roots(sys.argv[1])
     elif len(sys.argv) > 2 and sys.argv[2] == "--system-prompts":
         test_system_prompts(sys.argv[1], int(sys.argv[3]))
+    elif len(sys.argv) > 2 and sys.argv[2] == "--prompt-file":
+        test_prompt_file(sys.argv[1])
     elif len(sys.argv) > 2 and sys.argv[2] == "--prompt-history":
         test_persistent_prompt_history(sys.argv[1])
     elif len(sys.argv) > 2:
