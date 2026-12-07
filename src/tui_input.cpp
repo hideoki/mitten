@@ -121,6 +121,8 @@ void Tui::submit_startup_prompt() {
   };
   if (session.state() == State::Failed || session.agent_stopped() || other_session) return cancel();
   if (session_id.empty() || session.state() != State::Ready || !session.can_submit()) return;
+  // Wait for the user's discard decision. Keeping the buffer resumes submission, and closing it discards the draft.
+  if (close_confirmation_ && close_confirmation_->handle == found->first) return;
   const bool active = found->first == active_handle_;
   auto& draft = active ? draft_ : view.draft;
   auto& cursor = active ? cursor_ : view.cursor;

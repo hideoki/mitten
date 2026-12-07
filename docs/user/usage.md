@@ -61,7 +61,8 @@ session setup finishes, and you can then edit and send prompts as usual.
 If the session cannot start or reopen, the text stays in its draft and
 becomes editable. Recover the session, for example with
 `M-x reopen-session`, and press Enter to send it. Closing the session
-before the prompt is sent asks you to confirm discarding the draft.
+before the prompt is sent asks you to confirm discarding the draft. Mitten
+waits for your answer before sending it.
 
 Press Enter to send a prompt and `C-j` or `C-o` to insert a newline. `C-x C-c`
 or `M-x quit` exits Mitten and stops its agent processes. If any open session

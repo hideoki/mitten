@@ -1085,12 +1085,13 @@ def test_prompt_file(executable):
             # Typing, a newline, kill, history search, the external editor, and Enter are all refused.
             os.write(fd, b"typed\n\x15\x0b\x12\x18\x05\r")
             get_output(fd, 4, b"The initial prompt is sent when the session is ready")
+            # Readiness during the discard confirmation waits for the decision. Keeping the buffer resumes it.
             os.write(fd, b"\x18k")
             get_output(fd, 4, b"Discard unsent draft and attachments and close this session?")
-            os.write(fd, b"n")
-            get_output(fd, 0.5)
-            assert prompts(directory) == []
             Path(directory, "release-session").touch()
+            get_output(fd, 1)
+            assert prompts(directory) == []
+            os.write(fd, b"n")
             get_output(fd, 4, b"Received prompt 1")
             assert prompts(directory) == [["fresh", PROMPT_FILE_TEXT]]
             os.write(fd, b"after ready\r")
@@ -1099,6 +1100,25 @@ def test_prompt_file(executable):
             quit_mitten(fd)
         archive = Path(directory, "state", "mitten", "prompt-history.json")
         assert json.loads(archive.read_text(encoding="utf-8")) == [PROMPT_FILE_TEXT, "after ready"]
+
+    # Confirming the discard after readiness closes the buffer without sending the initial prompt.
+    with TemporaryDirectory(prefix="mitten-prompt-file-") as directory:
+        Path(directory, "hold-session").touch()
+        prompt_file = Path(directory, "prompt.txt")
+        prompt_file.write_text(PROMPT_FILE_TEXT, encoding="utf-8")
+        command = mitten_command("--no-prompt-history", "--prompt-file", str(prompt_file))
+        with mitten_pty(command, cwd=directory, size=(25, 108)) as fd:
+            wait_for_file(Path(directory, "agent-started"))
+            get_output(fd, 4, b"keep indentation")
+            os.write(fd, b"\x18k")
+            get_output(fd, 4, b"Discard unsent draft and attachments and close this session?")
+            Path(directory, "release-session").touch()
+            get_output(fd, 1)
+            os.write(fd, b"y")
+            output = get_output(fd, 1)
+            assert b"keep indentation" not in last_complete_frame(output), output[-3000:]
+            assert prompts(directory) == []
+            quit_mitten(fd)
 
     # A resumed session receives the prompt once, and reconnecting the session does not send it again.
     with TemporaryDirectory(prefix="mitten-prompt-file-") as directory:

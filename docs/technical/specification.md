@@ -46,7 +46,8 @@ resizes.
   stops, the buffer opens a different session first, or the submission is
   refused, automatic submission is cancelled and the text stays in the
   editable draft. It is never sent to another buffer or resent after a
-  reconnect. Closing the buffer uses the ordinary draft-discard confirmation.
+  reconnect. Closing the buffer uses the ordinary draft-discard confirmation,
+  and submission waits until the user keeps or discards the draft.
 
 [Configuration reference](../user/configuration.md) ·
 [CLI and settings](../../src/main.cpp) ·

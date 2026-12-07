@@ -395,7 +395,12 @@ void Tui::close_buffer(SessionHandle handle, bool discard) {
     close_confirmation_ = buffer.snapshot->target();
     return;
   }
-  if (auto result = manager_.close(buffer.snapshot->target()); !result) binding_notice_ = std::move(result.error());
+  if (auto result = manager_.close(buffer.snapshot->target()); !result) {
+    binding_notice_ = std::move(result.error());
+    return;
+  }
+  // A closed startup buffer discards its pending initial prompt with the draft.
+  if (startup_submission_ && startup_submission_->handle == handle) startup_submission_.reset();
 }
 
 Tui::WorkspaceEditor::WorkspaceEditor(Mode mode, std::string cwd, std::span<const std::string> roots,
