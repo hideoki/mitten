@@ -293,6 +293,7 @@ void Tui::update() {
     }
   }
   update_welcome(active_view());
+  submit_startup_prompt();
 }
 
 std::expected<void, std::string> Tui::request_open(std::string_view path, std::optional<acp_v1::SessionInfo> saved,

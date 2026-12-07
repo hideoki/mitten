@@ -11,6 +11,7 @@ add_executable(mitten_tests
     markdown_link_test.cpp
     prompt_attachment_test.cpp
     prompt_editor_test.cpp
+    prompt_file_test.cpp
     prompt_history_test.cpp
     prompt_snippet_test.cpp
     session_manager_test.cpp
@@ -91,6 +92,11 @@ if(Python3_Interpreter_FOUND)
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_keybindings_test.py"
             "$<TARGET_FILE:mitten>" --prompt-history)
     set_tests_properties(Mitten.PersistentPromptHistory PROPERTIES TIMEOUT 30)
+
+    add_test(NAME Mitten.PromptFile
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_keybindings_test.py"
+            "$<TARGET_FILE:mitten>" --prompt-file)
+    set_tests_properties(Mitten.PromptFile PROPERTIES TIMEOUT 40)
 
     add_test(NAME Mitten.TextInputKeybindings
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_keybindings_test.py"
@@ -289,7 +295,7 @@ if(Python3_Interpreter_FOUND)
         Mitten.AgentJobControl.restart
         Mitten.ExternalTerminal.editor-screen)
     set(MITTEN_PLATFORM_SENSITIVE_PATTERN
-        "^Mitten[.](AgentJobControl[.]|ExternalTerminal[.]|Spinner[.]braille$|Spinner[.]Monochrome$|MultiSession[.]Matrix[.]v2[.]shared$|PromptKeybindings$|TextInputKeybindings$|PrefixKeyHints$|TranscriptDetails$)")
+        "^Mitten[.](AgentJobControl[.]|ExternalTerminal[.]|Spinner[.]braille$|Spinner[.]Monochrome$|MultiSession[.]Matrix[.]v2[.]shared$|PromptKeybindings$|TextInputKeybindings$|PrefixKeyHints$|PromptFile$|TranscriptDetails$)")
 
     get_property(terminal_tests DIRECTORY PROPERTY TESTS)
     list(FILTER terminal_tests INCLUDE REGEX "^Mitten[.]")

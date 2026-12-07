@@ -6,6 +6,7 @@
 #include <utility>
 
 #include "clipboard.hpp"
+#include "prompt_file.hpp"
 #include "tui_app.hpp"
 
 namespace mitten::tui {
@@ -70,25 +71,68 @@ int Tui::move_selection(const Event& event, int selected, int count, int page_si
 }
 
 void Tui::submit() {
-  if (active_session().agent_stopped()) return;
-  const bool empty_prompt = draft_.find_first_not_of(" \r\n\t") == std::string::npos;
-  const bool starts_turn = active_session().state() == State::Ready;
-  if ((empty_prompt && active_view().attachments.empty()) ||
-      !report_session_result(
-          manager_.submit_prompt(active_session().target(), empty_prompt ? "" : draft_, active_view().attachments))) {
-    return;
+  if (send_prompt(active_view(), draft_, active_view().attachments)) {
+    active_view().attachments.clear();
+    draft_.clear();
+    cursor_ = 0;
   }
-  const auto sent = empty_prompt ? std::string_view{} : std::string_view(draft_);
-  active_view().prompt_history.submitted(sent);
+}
+
+bool Tui::send_prompt(BufferView& view, std::string_view prompt, std::span<const acp_v1::Content> attachments) {
+  const auto& session = *view.snapshot;
+  if (session.agent_stopped()) return false;
+  const bool empty_prompt = blank_prompt(prompt);
+  if (empty_prompt && attachments.empty()) return false;
+  const bool starts_turn = session.state() == State::Ready;
+  auto result = manager_.submit_prompt(session.target(), empty_prompt ? "" : std::string(prompt), attachments);
+  if (!result) {
+    say(view, std::move(result.error()));
+    return false;
+  }
+  if (!*result) return false;
+  const auto sent = empty_prompt ? std::string_view{} : prompt;
+  view.prompt_history.submitted(sent);
   if (settings_.prompt_history && prompt_archive_) {
     if (const auto saved = prompt_archive_->record(sent); !saved) binding_notice_ = saved.error();
   }
-  active_view().welcome.reset();
-  active_view().attachments.clear();
-  if (starts_turn) active_view().transcript.await_prompt();
-  active_view().transcript.follow();
-  draft_.clear();
-  cursor_ = 0;
+  view.welcome.reset();
+  if (starts_turn) view.transcript.await_prompt();
+  view.transcript.follow();
+  return true;
+}
+
+void Tui::submit_startup_prompt() {
+  if (!startup_prompt_) return;
+  const auto found = views_.find(startup_prompt_->handle);
+  if (found == views_.end()) {
+    // The startup buffer was closed. Its draft went with it, so there is nowhere to recover the text.
+    startup_prompt_.reset();
+    return;
+  }
+  auto& view = found->second;
+  const auto& session = *view.snapshot;
+  const auto session_id = session.session_id();
+  if (!session_id.empty() && startup_prompt_->session_id.empty()) startup_prompt_->session_id = session_id;
+  const bool other_session = !session_id.empty() && session_id != startup_prompt_->session_id;
+  if (session.state() == State::Failed || session.agent_stopped() || other_session) {
+    restore_startup_prompt(view, std::move(std::exchange(startup_prompt_, std::nullopt)->text));
+    return;
+  }
+  if (session_id.empty() || session.state() != State::Ready || !session.can_submit()) return;
+  // Clear first so a repeated Ready publication or a later reconnect can never send it again.
+  auto text = std::move(std::exchange(startup_prompt_, std::nullopt)->text);
+  if (!send_prompt(view, text, {})) restore_startup_prompt(view, std::move(text));
+}
+
+void Tui::restore_startup_prompt(BufferView& view, std::string text) {
+  const bool active = &view == &active_view();
+  auto& draft = active ? draft_ : view.draft;
+  auto& cursor = active ? cursor_ : view.cursor;
+  // Keep any draft typed while the session was starting and add the unsent prompt after it.
+  if (!draft.empty()) draft += "\n\n";
+  draft += text;
+  cursor = static_cast<int>(draft.size());
+  say(view, "The initial prompt was not sent. It is in the prompt input for this session.");
 }
 
 void Tui::insert_draft(std::string_view text) {

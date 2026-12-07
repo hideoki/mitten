@@ -91,6 +91,7 @@ add_library(mitten_core STATIC
     src/prompt_archive.cpp
     src/prompt_attachment.cpp
     src/prompt_editor.cpp
+    src/prompt_file.cpp
     src/prompt_history.cpp
     src/prompt_snippet.cpp
     src/session_manager.cpp

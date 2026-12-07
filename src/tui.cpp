@@ -87,15 +87,19 @@ private:
 }  // namespace
 
 Tui::Tui(AgentCommand command, LoadAgentCommand load_command, std::string cwd, std::string resume_id,
-         std::string protocol_log_path, AppSettings settings, std::optional<std::vector<std::string>> startup_roots)
+         std::string protocol_log_path, AppSettings settings, std::optional<std::vector<std::string>> startup_roots,
+         std::string startup_prompt)
     : load_command_(std::move(load_command)),
       command_(std::move(command)),
       settings_(std::move(settings)),
       startup_cwd_(cwd),
+      startup_prompt_(startup_prompt.empty() ? std::nullopt
+                                             : std::optional<StartupPrompt>{{0, resume_id, std::move(startup_prompt)}}),
       manager_(command_, std::move(cwd), std::move(resume_id), std::move(protocol_log_path),
                settings_.acp_version == 2, {}, std::move(startup_roots)) {
   auto initial = manager_.snapshot();
   active_handle_ = initial->target().handle;
+  if (startup_prompt_) startup_prompt_->handle = active_handle_;
   auto& startup_view = views_.try_emplace(0, settings_.transcript_detail_level).first->second;
   startup_view.snapshot = std::make_shared<SessionSnapshot>(startup_cwd_);
   startup_view.welcome.emplace();
@@ -265,10 +269,12 @@ bool Tui::report_session_result(std::expected<bool, std::string> result) {
   return false;
 }
 
-void Tui::say(std::string text) {
-  active_view().welcome.reset();
-  active_view().transcript.add(Message{Message::Role::System, std::move(text)});
-  active_view().transcript.follow();
+void Tui::say(std::string text) { say(active_view(), std::move(text)); }
+
+void Tui::say(BufferView& view, std::string text) {
+  view.welcome.reset();
+  view.transcript.add(Message{Message::Role::System, std::move(text)});
+  view.transcript.follow();
 }
 
 }  // namespace mitten::tui
@@ -277,9 +283,10 @@ namespace mitten {
 
 int run_tui(AgentCommand command, LoadAgentCommand load_command, std::string cwd, std::string resume_id,
             std::string protocol_log_path, AppSettings settings,
-            std::optional<std::vector<std::string>> startup_roots) {
+            std::optional<std::vector<std::string>> startup_roots, std::string startup_prompt) {
   return tui::Tui(std::move(command), std::move(load_command), std::move(cwd), std::move(resume_id),
-                  std::move(protocol_log_path), std::move(settings), std::move(startup_roots))
+                  std::move(protocol_log_path), std::move(settings), std::move(startup_roots),
+                  std::move(startup_prompt))
       .run();
 }
 

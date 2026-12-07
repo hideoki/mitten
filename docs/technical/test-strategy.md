@@ -83,7 +83,7 @@ exclude one with `-LE LABEL`.
 | `pty` | The Python PTY registrations, including `Mitten.TuiCheck` when `pyte` is available. |
 | `core` | Every `unit`, `protocol`, and `integration` test. |
 | `smoke` | `Mitten.PromptKeybindings`, `Mitten.MultiSession.DedicatedLifecycle`, `Mitten.MultiSession.Matrix.v2.shared`, `Mitten.AgentJobControl.restart`, and `Mitten.ExternalTerminal.editor-screen`. |
-| `platform-sensitive` | `Mitten.AgentJobControl.*`, `Mitten.ExternalTerminal.*`, `Mitten.Spinner.braille`, `Mitten.Spinner.Monochrome`, `Mitten.MultiSession.Matrix.v2.shared`, `Mitten.PromptKeybindings`, `Mitten.TextInputKeybindings`, `Mitten.PrefixKeyHints`, and `Mitten.TranscriptDetails`. |
+| `platform-sensitive` | `Mitten.AgentJobControl.*`, `Mitten.ExternalTerminal.*`, `Mitten.Spinner.braille`, `Mitten.Spinner.Monochrome`, `Mitten.MultiSession.Matrix.v2.shared`, `Mitten.PromptKeybindings`, `Mitten.TextInputKeybindings`, `Mitten.PrefixKeyHints`, `Mitten.PromptFile`, and `Mitten.TranscriptDetails`. |
 
 [Registration](../../tests/CMakeLists.txt) assigns GoogleTest labels through
 disjoint `TEST_FILTER` patterns, so each case is discovered once. It assigns

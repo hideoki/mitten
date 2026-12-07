@@ -30,6 +30,34 @@ mitten codex
 The first two examples pass everything after `--` directly to the agent.
 The third uses a named [agent preset](configuration.md#agent-presets).
 
+### Start with a prompt from a file
+
+Use `--prompt-file PATH` to send an initial prompt as soon as the startup
+session is ready, then continue in the normal interactive view. Put the
+option before the preset or `--`.
+
+```sh
+mitten --prompt-file prompt.txt codex
+mitten --prompt-file prompt.txt -- codex-acp
+mitten --prompt-file <(gh issue view 65) codex
+mitten --resume SESSION_ID --prompt-file prompt.txt codex
+```
+
+Mitten reads the whole file or pipe before starting the agent and exits
+with an error if it cannot. The `<(...)` form is process substitution and
+requires a shell that supports it, such as Bash or Zsh. Mitten sends the
+text as if you had typed it and pressed Enter, including
+[file mentions](#mention-or-attach-files), and never treats it as a Mitten
+command. Empty or whitespace-only input starts Mitten without
+sending a prompt. The prompt is recorded in prompt history like a typed
+prompt unless you also pass `--no-prompt-history`.
+
+Mitten sends the prompt only to the startup session, after any sign-in or
+session setup finishes. A draft you type while waiting stays in the prompt
+input. If the session cannot start or reopen, Mitten adds the unsent text
+to that session's draft. Recover the session, for example with
+`M-x reopen-session`, and press Enter to send it.
+
 Press Enter to send a prompt and `C-j` or `C-o` to insert a newline. `C-x C-c`
 or `M-x quit` exits Mitten and stops its agent processes. If any open session
 has a running turn, is still cancelling a turn, or is waiting for a
