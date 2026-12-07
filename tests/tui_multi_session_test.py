@@ -220,7 +220,7 @@ def agent():
                               "params": {"requestId": request["id"], "mode": "form",
                                          "message": "Confirm catalog query?",
                                          "requestedSchema": {"type": "object"}}})
-                    elif (root / "hold-catalog").exists():
+                    elif params == {} and (root / "hold-catalog").exists():
                         catalog_queries.append(request)
                         if len(catalog_queries) == 2:
                             for old in catalog_queries[:-1]:
