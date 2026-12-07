@@ -28,6 +28,7 @@ std::vector<CommandSuggestion> Tui::agent_suggestions() const {
 }
 
 void Tui::attach(std::string_view file) {
+  if (reject_locked_prompt()) return;
   if (!active_session().can_submit()) {
     say("Wait until the agent is ready to attach a file.");
     return;
@@ -84,6 +85,9 @@ void Tui::request_quit() {
 void Tui::run_local_command(LocalCommandId command, std::string_view argument) {
   using enum LocalCommandId;
   auto& transcript = active_view().transcript;
+  if ((command == Attachments || command == Detach || command == Snippet || command == RetryPrompt) &&
+      reject_locked_prompt())
+    return;
   if (command != ToggleDetails && command != Quit) transcript.leave_details();
   const auto set_detail_level = [&](TranscriptDetailLevel level, std::string_view label) {
     transcript.set_detail_level(level);
@@ -243,6 +247,7 @@ void Tui::run_local_command(LocalCommandId command, std::string_view argument) {
 }
 
 void Tui::open_snippet(const std::filesystem::path& path) {
+  if (reject_locked_prompt()) return;
   auto snippet = load_prompt_snippet(path);
   if (!snippet) {
     say(snippet.error());
@@ -264,6 +269,7 @@ PromptSnippetContext Tui::snippet_context() const {
 }
 
 void Tui::edit_prompt() {
+  if (reject_locked_prompt()) return;
   const auto handle = active_handle_;
   const auto operation = ++active_view().edited;
   const auto original = draft_;

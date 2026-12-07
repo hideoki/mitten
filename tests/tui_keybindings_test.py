@@ -1072,8 +1072,8 @@ def test_prompt_file(executable):
             os.write(fd, b"\r")
             output.extend(get_output(fd, 0.3))
 
-    # Process substitution with deferred readiness: the prompt waits for the new session, leaves a draft typed
-    # meanwhile untouched, is sent exactly once, and is recorded in prompt history like a typed prompt.
+    # Process substitution with deferred readiness: the prompt is the startup draft, is read-only until the new
+    # session is ready, is sent exactly once, and is recorded in prompt history like a typed prompt.
     with TemporaryDirectory(prefix="mitten-prompt-file-") as directory:
         Path(directory, "hold-session").touch()
         command = ["/bin/bash", "-c", 'exec "$0" --prompt-file <(printf %s "$MITTEN_TEST_PROMPT") "$@"',
@@ -1081,18 +1081,24 @@ def test_prompt_file(executable):
         with mitten_pty(command, cwd=directory, size=(25, 108), MITTEN_TEST_PROMPT=PROMPT_FILE_TEXT,
                         XDG_STATE_HOME=str(Path(directory, "state"))) as fd:
             wait_for_file(Path(directory, "agent-started"))
-            os.write(fd, b"typed draft")
-            get_output(fd, 4, b"typed draft")
+            get_output(fd, 4, b"keep indentation")
+            # Typing, a newline, kill, history search, the external editor, and Enter are all refused.
+            os.write(fd, b"typed\n\x15\x0b\x12\x18\x05\r")
+            get_output(fd, 4, b"The initial prompt is sent when the session is ready")
+            os.write(fd, b"\x18k")
+            get_output(fd, 4, b"Discard unsent draft and attachments and close this session?")
+            os.write(fd, b"n")
+            get_output(fd, 0.5)
             assert prompts(directory) == []
             Path(directory, "release-session").touch()
             get_output(fd, 4, b"Received prompt 1")
             assert prompts(directory) == [["fresh", PROMPT_FILE_TEXT]]
-            os.write(fd, b"\r")
+            os.write(fd, b"after ready\r")
             get_output(fd, 4, b"Received prompt 2")
-            assert prompts(directory) == [["fresh", PROMPT_FILE_TEXT], ["fresh", "typed draft"]]
+            assert prompts(directory) == [["fresh", PROMPT_FILE_TEXT], ["fresh", "after ready"]]
             quit_mitten(fd)
         archive = Path(directory, "state", "mitten", "prompt-history.json")
-        assert json.loads(archive.read_text(encoding="utf-8")) == [PROMPT_FILE_TEXT, "typed draft"]
+        assert json.loads(archive.read_text(encoding="utf-8")) == [PROMPT_FILE_TEXT, "after ready"]
 
     # A resumed session receives the prompt once, and reconnecting the session does not send it again.
     with TemporaryDirectory(prefix="mitten-prompt-file-") as directory:

@@ -71,6 +71,7 @@ int Tui::move_selection(const Event& event, int selected, int count, int page_si
 }
 
 void Tui::submit() {
+  if (reject_locked_prompt()) return;
   if (send_prompt(active_view(), draft_, active_view().attachments)) {
     active_view().attachments.clear();
     draft_.clear();
@@ -102,37 +103,38 @@ bool Tui::send_prompt(BufferView& view, std::string_view prompt, std::span<const
 }
 
 void Tui::submit_startup_prompt() {
-  if (!startup_prompt_) return;
-  const auto found = views_.find(startup_prompt_->handle);
+  if (!startup_submission_) return;
+  const auto found = views_.find(startup_submission_->handle);
   if (found == views_.end()) {
-    // The startup buffer was closed. Its draft went with it, so there is nowhere to recover the text.
-    startup_prompt_.reset();
+    // The buffer was closed through the ordinary draft-discard confirmation.
+    startup_submission_.reset();
     return;
   }
   auto& view = found->second;
   const auto& session = *view.snapshot;
   const auto session_id = session.session_id();
-  if (!session_id.empty() && startup_prompt_->session_id.empty()) startup_prompt_->session_id = session_id;
-  const bool other_session = !session_id.empty() && session_id != startup_prompt_->session_id;
-  if (session.state() == State::Failed || session.agent_stopped() || other_session) {
-    restore_startup_prompt(view, std::move(std::exchange(startup_prompt_, std::nullopt)->text));
-    return;
-  }
+  if (!session_id.empty() && startup_submission_->session_id.empty()) startup_submission_->session_id = session_id;
+  const bool other_session = !session_id.empty() && session_id != startup_submission_->session_id;
+  const auto cancel = [&] {
+    startup_submission_.reset();
+    say(view, "The initial prompt was not sent. It remains in the draft for this session.");
+  };
+  if (session.state() == State::Failed || session.agent_stopped() || other_session) return cancel();
   if (session_id.empty() || session.state() != State::Ready || !session.can_submit()) return;
-  // Clear first so a repeated Ready publication or a later reconnect can never send it again.
-  auto text = std::move(std::exchange(startup_prompt_, std::nullopt)->text);
-  if (!send_prompt(view, text, {})) restore_startup_prompt(view, std::move(text));
-}
-
-void Tui::restore_startup_prompt(BufferView& view, std::string text) {
-  const bool active = &view == &active_view();
+  const bool active = found->first == active_handle_;
   auto& draft = active ? draft_ : view.draft;
   auto& cursor = active ? cursor_ : view.cursor;
-  // Keep any draft typed while the session was starting and add the unsent prompt after it.
-  if (!draft.empty()) draft += "\n\n";
-  draft += text;
-  cursor = static_cast<int>(draft.size());
-  say(view, "The initial prompt was not sent. It is in the prompt input for this session.");
+  // Release the lock first so a repeated Ready publication or a later reconnect can never send it again.
+  startup_submission_.reset();
+  if (!send_prompt(view, draft, {})) return cancel();
+  draft.clear();
+  cursor = 0;
+}
+
+bool Tui::reject_locked_prompt() {
+  if (!prompt_locked()) return false;
+  binding_notice_ = "The initial prompt is sent when the session is ready";
+  return true;
 }
 
 void Tui::insert_draft(std::string_view text) {
@@ -555,7 +557,7 @@ Tui::ViewContext Tui::view_context() {
     context.text_input.emplace(search.text, search.cursor, search.input);
   } else if (target == ViewSurface::Palette) {
     context.text_input.emplace(palette_query_, palette_cursor_, palette_input_);
-  } else if (layers.prompt() && !layers.searching()) {
+  } else if (layers.prompt() && !layers.searching() && !prompt_locked()) {
     context.text_input.emplace(draft_, cursor_, input_, true);
   }
   return context;
@@ -595,7 +597,7 @@ bool Tui::keybinding_available(const NamedValues::value_type& binding, const Vie
            session_browser_->can_delete() && !highlighted_buffer();
   }
   if (is_text_binding(command)) return context.text_input.has_value();
-  if (command == HISTORY_SEARCH_BINDING) return layers.prompt();
+  if (command == HISTORY_SEARCH_BINDING) return layers.prompt() && (!prompt_locked() || layers.transcript_search());
   if (command == SELECT_MODEL_BINDING) return layers.prompt() && !layers.history_searching;
   return command == ESCAPE_BINDING && layers.escape_allowed();
 }
@@ -794,7 +796,7 @@ bool Tui::handle(Event event) {
     return true;
   }
   if (newline && !(shift_enter && layers.sessions && !layers.url && !layers.form && !layers.auth_review)) {
-    if (layers.prompt() && !layers.searching()) {
+    if (layers.prompt() && !layers.searching() && !reject_locked_prompt()) {
       if (active_view().welcome) active_view().welcome->selected.reset();
       insert_draft("\n");
     }
@@ -923,6 +925,8 @@ bool Tui::handle(Event event) {
     if (event == Event::Escape) active_view().transcript.leave_details();
     return true;
   }
+  // Every remaining event edits, completes, or submits the draft.
+  if (reject_locked_prompt()) return true;
   if (event == Event::Character('?') && draft_.empty()) {
     run_local_command(LocalCommandId::Help, {});
     return true;

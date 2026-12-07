@@ -46,17 +46,22 @@ mitten --resume SESSION_ID --prompt-file prompt.txt codex
 Mitten reads the whole file or pipe before starting the agent and exits
 with an error if it cannot. The `<(...)` form is process substitution and
 requires a shell that supports it, such as Bash or Zsh. Mitten sends the
-text as if you had typed it and pressed Enter, including
+text as if you had pressed Enter on it, including
 [file mentions](#mention-or-attach-files), and never treats it as a Mitten
 command. Empty or whitespace-only input starts Mitten without
 sending a prompt. The prompt is recorded in prompt history like a typed
 prompt unless you also pass `--no-prompt-history`.
 
-Mitten sends the prompt only to the startup session, after any sign-in or
-session setup finishes. A draft you type while waiting stays in the prompt
-input. If the session cannot start or reopen, Mitten adds the unsent text
-to that session's draft. Recover the session, for example with
-`M-x reopen-session`, and press Enter to send it.
+The text appears as the startup session's draft. Until Mitten sends it,
+the draft is read-only: you cannot edit, complete, or send it, search
+prompt history, or change attachments in that session. Sign-in, permission
+and question answers, root review, and switching sessions remain available.
+Mitten sends the draft only to the startup session, after any sign-in or
+session setup finishes, and you can then edit and send prompts as usual.
+If the session cannot start or reopen, the text stays in its draft and
+becomes editable. Recover the session, for example with
+`M-x reopen-session`, and press Enter to send it. Closing the session
+before the prompt is sent asks you to confirm discarding the draft.
 
 Press Enter to send a prompt and `C-j` or `C-o` to insert a newline. `C-x C-c`
 or `M-x quit` exits Mitten and stops its agent processes. If any open session

@@ -412,7 +412,9 @@ private:
   // Sends through the same path as the prompt input. Returns false when nothing was sent.
   bool send_prompt(BufferView& view, std::string_view prompt, std::span<const acp_v1::Content> attachments);
   void submit_startup_prompt();
-  void restore_startup_prompt(BufferView& view, std::string text);
+  // The startup draft is read-only until its automatic submission is sent or cancelled.
+  bool prompt_locked() const { return startup_submission_ && startup_submission_->handle == active_handle_; }
+  bool reject_locked_prompt();
   void edit_prompt();
   void insert_draft(std::string_view text);
   struct TextInput {
@@ -534,14 +536,13 @@ private:
   WorkspaceFileSearch workspace_file_search_{[this] { wake_ui(); }};
   BackgroundOpeners link_openers_{[this] { wake_ui(); }};
   std::uint64_t link_operation_ = 0;
-  // The --prompt-file text stays bound to the startup buffer and the session it opens until it is sent once or
-  // restored to that buffer's draft.
-  struct StartupPrompt {
+  // The --prompt-file text is the startup buffer's draft. Automatic submission stays bound to that buffer and the
+  // session it opens until the draft is sent once or the submission is cancelled.
+  struct StartupSubmission {
     SessionHandle handle;
     std::string session_id;
-    std::string text;
   };
-  std::optional<StartupPrompt> startup_prompt_;
+  std::optional<StartupSubmission> startup_submission_;
   SessionManager manager_;
   SessionHandle active_handle_ = 0;
   std::map<SessionHandle, BufferView> views_;

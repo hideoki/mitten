@@ -93,13 +93,17 @@ Tui::Tui(AgentCommand command, LoadAgentCommand load_command, std::string cwd, s
       command_(std::move(command)),
       settings_(std::move(settings)),
       startup_cwd_(cwd),
-      startup_prompt_(startup_prompt.empty() ? std::nullopt
-                                             : std::optional<StartupPrompt>{{0, resume_id, std::move(startup_prompt)}}),
+      startup_submission_(startup_prompt.empty() ? std::nullopt
+                                                 : std::optional<StartupSubmission>{{0, resume_id}}),
       manager_(command_, std::move(cwd), std::move(resume_id), std::move(protocol_log_path),
                settings_.acp_version == 2, {}, std::move(startup_roots)) {
   auto initial = manager_.snapshot();
   active_handle_ = initial->target().handle;
-  if (startup_prompt_) startup_prompt_->handle = active_handle_;
+  if (startup_submission_) {
+    startup_submission_->handle = active_handle_;
+    draft_ = std::move(startup_prompt);
+    cursor_ = static_cast<int>(draft_.size());
+  }
   auto& startup_view = views_.try_emplace(0, settings_.transcript_detail_level).first->second;
   startup_view.snapshot = std::make_shared<SessionSnapshot>(startup_cwd_);
   startup_view.welcome.emplace();

@@ -38,13 +38,15 @@ resizes.
   disables persistent prompt history for that launch.
 - `--prompt-file PATH` reads an initial prompt to EOF before the agent
   starts, including from FIFOs and `/dev/fd/N` paths. A read failure exits
-  before the agent starts or the screen changes. Blank input sends nothing.
-  The text belongs to the startup buffer and the session it creates or
-  resumes. It is sent once through the ordinary prompt path when that
-  session first accepts prompts, without replacing the draft. If startup
-  fails, the agent stops, or the buffer opens a different session first,
-  the text is appended to that buffer's draft instead. It is never sent to
-  another buffer or resent after a reconnect.
+  before the agent starts or the screen changes. Blank input leaves the
+  startup unchanged. Otherwise the text becomes the startup buffer's draft,
+  which is read-only while automatic submission is pending. The draft is
+  sent once through the ordinary prompt path when the session that buffer
+  creates or resumes first accepts prompts. If startup fails, the agent
+  stops, the buffer opens a different session first, or the submission is
+  refused, automatic submission is cancelled and the text stays in the
+  editable draft. It is never sent to another buffer or resent after a
+  reconnect. Closing the buffer uses the ordinary draft-discard confirmation.
 
 [Configuration reference](../user/configuration.md) ·
 [CLI and settings](../../src/main.cpp) ·
