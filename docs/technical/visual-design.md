@@ -13,14 +13,17 @@ Use these rules when designing or reviewing a Mitten view. “Must” marks a re
 
 ## Focus and changing state
 
+- When an asynchronous update changes a list, preserve selection by item identity. If the selected item disappears, show the new selection before accepting a key that acts on it.
 - In a form, the keyboard target and the recorded answer must be distinguishable at the same time. Keep the focus marker separate from the choice mark and scroll the focused action into view before accepting confirmation.
+- Reuse [existing bindings](../user/keybindings.md) for equivalent actions in similar views. Show shortcut hints only for actions available to the [current input target](tui.md#components-and-data-flow).
+- Use the same [named glyph](../../src/tui_glyphs.hpp) for the same UI meaning across views. Define new UI markers in that header.
 - Tool outcomes shown in multiple views must use the shared activity presentation. Keep the outcome word or established glyph visible in monochrome, and retain the change sign on diff lines.
 - Put routine active-session state in the prompt separator. Reserve the echo message for feedback the user can act on or needs to read after an operation.
 - A spinner must occupy the same cell on every frame. Reserve its width before fitting the neighboring text so animation cannot move the input or truncate a different label on each tick.
 
 ## Fitting the screen
 
-- At 80 × 24, the active field or selected item and its action must remain identifiable. Give optional metadata the remaining columns and scroll long review content within its own region.
+- At 80 × 24, reserve space to identify the active field or selected item and its action. Truncate or omit optional metadata first, and scroll long review content within its own region.
 - A shortened list preview may omit text when the full value is available in details. For approval, keep the subject inspectable and require the complete focused action to be visible before confirmation.
 
 Check changed layouts with the [TUI screen tool](tui-check.md) at 80 × 24 and at a wider size if the arrangement changes. [Sources and maintenance](design-sources.md)
