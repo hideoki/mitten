@@ -8,7 +8,7 @@ Use these rules when designing or reviewing a Mitten view. “Must” marks a re
 - Add a frame only when it identifies a separate interaction surface, such as a review over the transcript.
 - Prefer one row per candidate in a picker. Align comparable fields across candidates, reserve the marker column on every row, and put long descriptions in the selected item's details.
 - Between populated table columns, reserve at least one blank cell before truncating content. A title that fills its column must still be visibly separate from its status.
-- For groups of short key-value fields, align values after the widest label. If the group includes paths, commands, or free-form values, prefer a consistent stacked layout with each value indented two cells below its label.
+- For groups of short key-value fields, align values after the widest label. If the group includes paths, commands, or free-form values, stack each value below its label and align both to the same left edge.
 - Alignment, clipping, and wrapping must use terminal cell widths. Wrapped list text must start under the item text so continuation lines cannot be mistaken for new items.
 
 ## Focus and changing state

@@ -756,16 +756,20 @@ ftxui::Element Tui::render_buffers(int width) {
   const int selected_choice = selected_buffer_choice(choices);
   const int detail_width = width >= 104 ? std::min(48, width / 3) : 0;
   const int list_width = width - (detail_width ? detail_width + 1 : 0);
-  const int title_width = list_width - 29;
+  constexpr int MARKER_WIDTH = 2;
+  constexpr int STATUS_WIDTH = 20;
+  constexpr int AGE_WIDTH = 7;
+  const int title_width = list_width - MARKER_WIDTH - STATUS_WIDTH - AGE_WIDTH;
   const auto column = [](std::string value, int width) {
-    value = fit_head(display_text(value, false), width);
+    constexpr int COLUMN_GAP = 2;
+    value = fit_head(display_text(value, false), width - COLUMN_GAP);
     value.append(std::max(0, width - string_width(value)), ' ');
     return value;
   };
   const auto now = std::time(nullptr);
   const auto age = [now](const auto& timestamp) { return relative_age(timestamp, now); };
   std::vector<Row> rows{
-      {"  " + column("Session", title_width) + column("Status", 20) + "Updated", StyleRole::Secondary},
+      {"  " + column("Session", title_width) + column("Status", STATUS_WIDTH) + "Updated", StyleRole::Secondary},
       {"Open sessions", StyleRole::Heading}};
   std::vector<RowSuffix> spinners;
   int selected = -1;
@@ -800,14 +804,15 @@ ftxui::Element Tui::render_buffers(int width) {
                                : waiting ? "Action required"
                                : unseen  ? "Ready · unseen"
                                          : std::string(snapshot.status()),
-                               20);
+                               STATUS_WIDTH);
     row.spans.push_back({row.text.size(), status.size(), role});
-    row.text += status + std::format("{:>7}", age(snapshot.session_metadata().updated_at));
+    row.text += status + std::format("{:>{}}", age(snapshot.session_metadata().updated_at), AGE_WIDTH);
     if (index == selected_choice) selected = static_cast<int>(rows.size());
     rows.push_back(std::move(row));
   }
   if (index == 0)
     rows.push_back({filter.filtering() ? "No matching open sessions" : "No open sessions", StyleRole::Secondary});
+  rows.emplace_back();
   rows.push_back({"Saved sessions", StyleRole::Heading});
   std::optional<std::string_view> group;
   const auto* home = std::getenv("HOME");
@@ -828,6 +833,7 @@ ftxui::Element Tui::render_buffers(int width) {
     if (choice.saved) {
       const auto& entry = *choice.saved;
       if (group != choice.directory) {
+        if (group) rows.emplace_back();
         group = choice.directory;
         const auto heading = choice.directory.empty() ? "Unknown directory" : abbreviate_home(choice.directory, home ? home : "");
         rows.push_back({fit_tail(display_text(heading, false), list_width), StyleRole::Secondary});
@@ -835,7 +841,7 @@ ftxui::Element Tui::render_buffers(int width) {
       if (index == selected_choice) selected = static_cast<int>(rows.size());
       const auto title = entry.title && !entry.title->empty() ? *entry.title : "Untitled session";
       rows.push_back(
-          {"  " + column(title, title_width) + std::string(20, ' ') + std::format("{:>7}", age(entry.updated_at))});
+          {"  " + column(title, title_width) + std::string(STATUS_WIDTH, ' ') + std::format("{:>{}}", age(entry.updated_at), AGE_WIDTH)});
     } else {
       if (index == selected_choice) selected = static_cast<int>(rows.size());
       const auto action =
@@ -850,7 +856,7 @@ ftxui::Element Tui::render_buffers(int width) {
       if (value.empty()) return;
       if (!details.empty()) details.emplace_back();
       wrap(details, label, detail_width, StyleRole::Heading);
-      wrap(details, display_text(value, false), detail_width, StyleRole::Plain, "  ");
+      wrap(details, display_text(value, false), detail_width);
     };
     const auto choice = choices[selected_choice];
     const auto* snap = choice.handle ? views_.at(choice.handle).snapshot.get() : nullptr;

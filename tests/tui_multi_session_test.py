@@ -944,9 +944,11 @@ def combined_switcher(executable, version):
             assert b"Updated" in plain and b"Open sessions" in plain
             divider = "│".encode()
             details = [line.split(divider, 1)[1].rstrip() for line in lines if divider in line]
-            assert details[:4] == [b"Title", b"  Second workspace", b"", b"Directory"], details
+            assert details[:4] == [b"Title", b"Second workspace", b"", b"Directory"], details
             agent = details.index(b"Agent")
-            assert details[agent - 1] == b"" and all(row.startswith(b"  ") for row in details[4:agent - 1]), details
+            directory_rows = details[4:agent - 1]
+            assert directory_rows and all(row and row == row.lstrip() for row in directory_rows), details
+            assert details[agent - 1] == b"", details
             tty.send(b"\x1b")
             tty.wait(SHOW_CURSOR.decode())
             tty.send(b"Background work\r")
@@ -983,6 +985,7 @@ def combined_switcher(executable, version):
             assert sum(b"Second workspace" in line.split("│".encode())[0] for line in re.sub(SGR, b"", frame).splitlines()) == 1, frame
             lines = re.sub(rb"\x1b\[[0-9;?]*[A-Za-z]", b"", frame).split(b"\r\n")
             saved_heading = next(i for i, line in enumerate(lines) if b"Saved sessions" in line)
+            assert not lines[saved_heading - 1].split(divider, 1)[0].strip(), frame
             assert b"~/saved folder" in lines[saved_heading + 1], frame
             assert any(b"Second workspace" in line and b"Running" in line for line in lines)
             assert b"Ready \xc2\xb7 unseen" not in b"\n".join(lines), frame
