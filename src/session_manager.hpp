@@ -50,19 +50,19 @@ public:
   std::optional<DebugSnapshot> take_debug_snapshot();
   EventTrace& event_trace();
   std::expected<SessionHandle, std::string> open(SessionTarget invoking, std::string cwd,
-                                                 std::optional<acp_v1::SessionInfo> saved = {},
+                                                 std::optional<acp::SessionInfo> saved = {},
                                                  SessionOpenOptions options = {});
   std::expected<void, std::string> complete_root_review(SessionTarget target,
                                                         std::optional<std::vector<std::string>> roots);
   std::expected<bool, std::string> submit_prompt(SessionTarget target, std::string prompt,
-                                                 std::span<const acp_v1::Content> attachments = {});
+                                                 std::span<const acp::Content> attachments = {});
   std::expected<bool, std::string> retry_prompt(SessionTarget target, std::uint64_t number);
   std::expected<void, std::string> cancel_turn(SessionTarget target);
-  std::expected<bool, std::string> cancel_activity(SessionTarget target, const acp_v1::ActivityId& activity);
+  std::expected<bool, std::string> cancel_activity(SessionTarget target, const acp::ActivityId& activity);
   std::expected<void, std::string> cancel_creation(SessionTarget target);
   std::expected<bool, std::string> confirm_options(SessionTarget target);
   std::expected<bool, std::string> set_config(SessionTarget target, std::string_view id,
-                                              const acp_v1::ConfigValue& value);
+                                              const acp::ConfigValue& value);
   std::expected<rpc::Id, std::string> list_sessions(SessionTarget target, bool all,
                                                     const std::optional<std::string>& cursor = {},
                                                     std::string_view directory = {});
@@ -85,8 +85,8 @@ public:
   std::expected<void, std::string> choose_permission(SessionTarget target, std::uint64_t sequence,
                                                      std::optional<std::size_t> option);
   std::expected<void, std::string> answer_elicitation(SessionTarget target, std::uint64_t sequence,
-                                                      acp_v1::FormAction action,
-                                                      std::optional<acp_v1::FormValues> values);
+                                                      acp::FormAction action,
+                                                      std::optional<acp::FormValues> values);
 
 private:
   class Impl;

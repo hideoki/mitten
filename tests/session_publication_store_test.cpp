@@ -12,7 +12,7 @@
 namespace mitten {
 namespace {
 
-using acp_v1::Message;
+using acp::Message;
 
 constexpr SessionHandle FIRST = 1;
 constexpr SessionHandle SECOND = 2;
@@ -22,7 +22,7 @@ TEST(AttachedSessionTest, ScopesOverlappingIdsToPresetOrFullArgvEvenWithoutDirec
   const AgentIdentity command{std::vector<std::string>{"agent", "--model", "a"}};
   const AgentIdentity other_command{std::vector<std::string>{"agent", "--model", "b"}};
   const AttachedSession open{command, "same-id", "/work"};
-  acp_v1::SessionInfo saved{"same-id", "/work"};
+  acp::SessionInfo saved{"same-id", "/work"};
   for (const auto& cwd : {"/work", ""}) {
     saved.cwd = cwd;
     EXPECT_TRUE(open.matches(command, saved));
@@ -71,14 +71,14 @@ TEST_F(SessionPublicationStoreTest, ResetsUnreadTranscriptAndConsumesOneShotRepl
   store.publish(FIRST,
                 {.snapshot = snapshot,
                  .events = {Message{Message::Role::Agent, "discarded chunk"}},
-                 .catalog_reply = acp_v1::CatalogReply{1, acp_v1::SessionPage{}},
+                 .catalog_reply = acp::CatalogReply{1, acp::SessionPage{}},
                  .deleted_session = "deleted"},
                 trace);
   store.publish(FIRST,
                 {.snapshot = snapshot,
                  .events = {Message{Message::Role::Agent, "replayed chunk"}},
                  .reset_transcript = true,
-                 .catalog_reply = acp_v1::CatalogReply{2, acp_v1::SessionPage{}}},
+                 .catalog_reply = acp::CatalogReply{2, acp::SessionPage{}}},
                 trace);
   publish(FIRST, snapshot, "following chunk");
 

@@ -4,9 +4,9 @@
 namespace mitten::test {
 namespace {
 
-using acp_v1::ActivityId;
-using acp_v1::ActivityKind;
-using acp_v1::Message;
+using acp::ActivityId;
+using acp::ActivityKind;
+using acp::Message;
 
 constexpr auto V2_INITIALIZE = R"({"protocolVersion":2,"info":{"name":"fixture","version":"2"},)"
                                R"("capabilities":{"session":{}}})";
@@ -94,7 +94,7 @@ TEST_F(AcpV2, PublishesInterleavedMessageEventsAndSettlesTurn) {
   EXPECT_EQ(client.state(), State::Running);
   state_update("idle");
 
-  acp_v1::TranscriptContent transcript;
+  acp::TranscriptContent transcript;
   drain_transcript_events(transcript);
   const auto& entries = transcript.entries();
   ASSERT_EQ(entries.size(), 2);
@@ -180,7 +180,7 @@ TEST_F(AcpV2, SendsAppendModeOnNewAndResumeWhenSystemPromptsAreAdvertised) {
   EXPECT_EQ(create->params.str, R"({"cwd":"/workspace",)" + prompt + "}");
   reply(R"({"sessionId":"session"})");
 
-  const acp_v1::SessionInfo saved{"session", "/workspace", {}, {}};
+  const acp::SessionInfo saved{"session", "/workspace", {}, {}};
   client.prepare_reopen(connection, saved, {}, {}, true);
   client.begin_open(saved);
   const auto resume = rpc::parse(sent.back());
@@ -201,7 +201,7 @@ TEST_F(AcpV2, ReportsAnExplicitSystemPromptWithoutCapabilityBeforeOpening) {
 }
 
 TEST_F(AcpV2, ExplicitOmissionAllowsReopenWithoutSystemPromptSupport) {
-  const acp_v1::SessionInfo saved{"old", "/old", {}, {}};
+  const acp::SessionInfo saved{"old", "/old", {}, {}};
   const AgentCommand command{.argv = {}, .env = {}, .session = {.mcp_servers = {}, .system_prompt = "Default"}};
   client.prepare_reopen(connection, saved, command, OmitSystemPrompt{});
   initialize(V2_INITIALIZE);
@@ -261,9 +261,9 @@ TEST_F(AcpV2, AppliesToolPatchesAndStreamsStructuredContentWhileIdle) {
 
   const auto events = client.take_events();
   ASSERT_EQ(events.size(), 4);
-  ASSERT_TRUE(std::holds_alternative<acp_v1::ToolContentChunk>(events[1]))
+  ASSERT_TRUE(std::holds_alternative<acp::ToolContentChunk>(events[1]))
       << (std::holds_alternative<Message>(events[1]) ? std::get<Message>(events[1]).text : "Unexpected event");
-  const auto& chunk = std::get<acp_v1::ToolContentChunk>(events[1]);
+  const auto& chunk = std::get<acp::ToolContentChunk>(events[1]);
   EXPECT_EQ(chunk.tool_call_id, "edit");
   ASSERT_TRUE(chunk.content.changes);
   ASSERT_EQ(chunk.content.changes->size(), 2);
@@ -271,7 +271,7 @@ TEST_F(AcpV2, AppliesToolPatchesAndStreamsStructuredContentWhileIdle) {
   EXPECT_EQ(chunk.content.changes->back().file_type, "binary");
   ASSERT_TRUE(chunk.content.patch);
   EXPECT_EQ(chunk.content.patch->format, "git_patch");
-  const auto& tool = std::get<acp_v1::ToolCall>(events[2]);
+  const auto& tool = std::get<acp::ToolCall>(events[2]);
   EXPECT_EQ(tool.title, "Edit files");
   EXPECT_EQ(tool.status, "completed");
   EXPECT_FALSE(tool.raw_input);
@@ -279,7 +279,7 @@ TEST_F(AcpV2, AppliesToolPatchesAndStreamsStructuredContentWhileIdle) {
   EXPECT_EQ(tool.raw_output->str, R"("done")");
   ASSERT_TRUE(tool.content);
   EXPECT_EQ(tool.content->size(), 2);
-  EXPECT_FALSE(std::get<acp_v1::ToolCall>(events[3]).content);
+  EXPECT_FALSE(std::get<acp::ToolCall>(events[3]).content);
   EXPECT_EQ(client.state(), State::Ready);
 }
 
@@ -377,7 +377,7 @@ TEST_F(AcpV2, RejectsAnOfferedCommandAndDismissesARequestWithoutRejectOptions) {
                                     R"("toolCallId":null,"terminalId":"terminal"},)"
                                     R"("options":[{"optionId":"deny","name":"Decline","kind":"reject_always"}]})");
   ASSERT_TRUE(client.permission());
-  const auto* command = std::get_if<acp_v1::PermissionCommand>(&client.permission()->subject);
+  const auto* command = std::get_if<acp::PermissionCommand>(&client.permission()->subject);
   ASSERT_TRUE(command);
   EXPECT_EQ(command->command, "printf fixture");
   EXPECT_EQ(command->cwd, "/workspace");
@@ -620,13 +620,13 @@ TEST_F(AcpV2, DecodesTerminalSnapshotsAndFiltersEscapeSequencesAcrossChunks) {
   update(R"({"sessionUpdate":"terminal_output_chunk","terminalId":"term","data":"YWZ0ZXIK"})");
   const auto events = client.take_events();
   ASSERT_EQ(events.size(), 5);
-  EXPECT_EQ(std::get<acp_v1::ToolCall>(events[0]).terminal_output, "init");
-  EXPECT_EQ(std::get<acp_v1::TerminalOutputChunk>(events[1]).text, "日本\n");
-  EXPECT_EQ(std::get<acp_v1::ToolCall>(events[2]).terminal_output, "replacement\n");
-  const auto& exit = std::get<acp_v1::ToolCall>(events[3]);
+  EXPECT_EQ(std::get<acp::ToolCall>(events[0]).terminal_output, "init");
+  EXPECT_EQ(std::get<acp::TerminalOutputChunk>(events[1]).text, "日本\n");
+  EXPECT_EQ(std::get<acp::ToolCall>(events[2]).terminal_output, "replacement\n");
+  const auto& exit = std::get<acp::ToolCall>(events[3]);
   EXPECT_EQ(exit.status, "exited SIGTERM");
   EXPECT_FALSE(exit.terminal_output);
-  EXPECT_EQ(std::get<acp_v1::TerminalOutputChunk>(events[4]).text, "after\n");
+  EXPECT_EQ(std::get<acp::TerminalOutputChunk>(events[4]).text, "after\n");
 }
 
 TEST_F(AcpV2, ResetsTerminalEscapeStateForOutputClearsButNotMissingOrInvalidSnapshots) {
@@ -642,13 +642,13 @@ TEST_F(AcpV2, ResetsTerminalEscapeStateForOutputClearsButNotMissingOrInvalidSnap
 
   const auto events = client.take_events();
   ASSERT_EQ(events.size(), 8);
-  EXPECT_FALSE(std::get<acp_v1::ToolCall>(events[1]).terminal_output);
-  EXPECT_FALSE(std::get<acp_v1::ToolCall>(events[2]).terminal_output);
-  EXPECT_TRUE(std::get<acp_v1::TerminalOutputChunk>(events[3]).text.empty());
-  EXPECT_EQ(std::get<acp_v1::ToolCall>(events[4]).terminal_output, "");
-  EXPECT_EQ(std::get<acp_v1::TerminalOutputChunk>(events[5]).text, "init");
-  EXPECT_EQ(std::get<acp_v1::ToolCall>(events[6]).terminal_output, "");
-  EXPECT_EQ(std::get<acp_v1::TerminalOutputChunk>(events[7]).text, "after\n");
+  EXPECT_FALSE(std::get<acp::ToolCall>(events[1]).terminal_output);
+  EXPECT_FALSE(std::get<acp::ToolCall>(events[2]).terminal_output);
+  EXPECT_TRUE(std::get<acp::TerminalOutputChunk>(events[3]).text.empty());
+  EXPECT_EQ(std::get<acp::ToolCall>(events[4]).terminal_output, "");
+  EXPECT_EQ(std::get<acp::TerminalOutputChunk>(events[5]).text, "init");
+  EXPECT_EQ(std::get<acp::ToolCall>(events[6]).terminal_output, "");
+  EXPECT_EQ(std::get<acp::TerminalOutputChunk>(events[7]).text, "after\n");
 }
 
 TEST_F(AcpV2, PreservesTerminalReferencesAcrossToolCompletionAndContentUpdates) {
@@ -660,7 +660,7 @@ TEST_F(AcpV2, PreservesTerminalReferencesAcrossToolCompletionAndContentUpdates) 
   update(R"({"sessionUpdate":"terminal_update","terminalId":"display","exitStatus":{"exitCode":2}})");
   update(R"({"sessionUpdate":"tool_call_update","toolCallId":"command","status":"failed"})");
 
-  acp_v1::TranscriptContent transcript;
+  acp::TranscriptContent transcript;
   drain_transcript_events(transcript);
   const auto* terminal = transcript.tool({ActivityKind::Terminal, "display"});
   const auto* call = transcript.tool({ActivityKind::Tool, "command"});
@@ -824,7 +824,7 @@ TEST_F(AcpV2, ReadsInitialSettingsAndSendsTypedConfigValues) {
   reply(R"({"configOptions":[{"type":"boolean","configId":"verbose","name":"Verbose","currentValue":false}]})");
   EXPECT_EQ(client.state(), State::Running);
   ASSERT_EQ(client.config_options().size(), 1);
-  EXPECT_EQ(client.config_options()[0].current, acp_v1::ConfigValue{false});
+  EXPECT_EQ(client.config_options()[0].current, acp::ConfigValue{false});
 }
 
 class AcpV2PresetSettings : public AcpV2 {
@@ -919,7 +919,7 @@ TEST_F(AcpV2, TracksSharedSessionUpdatesAndResumedSettings) {
   ASSERT_TRUE(client.context_usage());
   EXPECT_EQ(client.context_usage()->size, 300u);
   ASSERT_EQ(client.config_options().size(), 1);
-  EXPECT_EQ(client.config_options()[0].current, acp_v1::ConfigValue{false});
+  EXPECT_EQ(client.config_options()[0].current, acp::ConfigValue{false});
 }
 
 class AcpV2Resume : public AcpV2 {
@@ -950,9 +950,9 @@ TEST_F(AcpV2Resume, ReestablishesPermissionsAfterReplayWithTheToolContextAtReque
   EXPECT_EQ(client.permission()->tool()->kind, "read");
   const auto events = client.take_events();
   ASSERT_EQ(events.size(), 4);
-  EXPECT_EQ(std::get<acp_v1::ToolCall>(events.back()).title, "Later title");
-  const auto& history = std::get<acp_v1::InteractionStarted>(events[2]);
-  EXPECT_EQ(std::get<acp_v1::PermissionRequest>(history.context).tool()->title, "Live title");
+  EXPECT_EQ(std::get<acp::ToolCall>(events.back()).title, "Later title");
+  const auto& history = std::get<acp::InteractionStarted>(events[2]);
+  EXPECT_EQ(std::get<acp::PermissionRequest>(history.context).tool()->title, "Live title");
 }
 
 TEST_F(AcpV2Resume, RejectsMalformedPermissionToolPatchesBeforeStaging) {
@@ -982,8 +982,8 @@ TEST_F(AcpV2Resume, RejectsMalformedPermissionToolPatchesBeforeStaging) {
   EXPECT_FALSE(client.choose_permission(0));
   const auto events = client.take_events();
   ASSERT_EQ(events.size(), 1);
-  ASSERT_TRUE(std::holds_alternative<acp_v1::ToolCall>(events.front()));
-  EXPECT_EQ(std::get<acp_v1::ToolCall>(events.front()).title, "Replayed title");
+  ASSERT_TRUE(std::holds_alternative<acp::ToolCall>(events.front()));
+  EXPECT_EQ(std::get<acp::ToolCall>(events.front()).title, "Replayed title");
   request_permission("43", R"({"sessionId":"existing","title":"Review operation",)"
                            R"("subject":{"type":"tool_call","toolCall":{"toolCallId":"t"}},)"
                            R"("options":[{"optionId":"yes","name":"Allow","kind":"allow_once"}]})");
@@ -1069,7 +1069,7 @@ TEST_F(AcpV2, KeepsWaitingWhenAcceptancePrecedesForegroundWork) {
 
 TEST_F(AcpV2, SupportsResourceLinksWithoutImageCapability) {
   ready_v2();
-  const std::vector attachments{acp_v1::Content{"resource_link", {}, "file:///workspace/notes.txt", "notes.txt"}};
+  const std::vector attachments{acp::Content{"resource_link", {}, "file:///workspace/notes.txt", "notes.txt"}};
   EXPECT_FALSE(client.supports_images());
   EXPECT_FALSE(client.submit(""));
   ASSERT_TRUE(client.submit("", attachments));
@@ -1084,7 +1084,7 @@ TEST_F(AcpV2, SupportsResourceLinksWithoutImageCapability) {
 }
 
 TEST_F(AcpV2, SendsImagesOnlyWhenAdvertised) {
-  const std::vector attachments{acp_v1::Content{"image", {}, {}, {}, "image/png", "AAAA"}};
+  const std::vector attachments{acp::Content{"image", {}, {}, {}, "image/png", "AAAA"}};
   ready_v2();
   EXPECT_FALSE(client.submit("image", attachments));
   EXPECT_EQ(sent.size(), 2);
@@ -1095,7 +1095,7 @@ TEST_F(AcpV2, UsesV2ImageCapabilityObject) {
              R"("capabilities":{"session":{"prompt":{"image":{}}}}})");
   reply(R"({"sessionId":"session"})");
   ASSERT_TRUE(client.supports_images());
-  const std::vector attachments{acp_v1::Content{"image", {}, {}, {}, "image/png", "AAAA"}};
+  const std::vector attachments{acp::Content{"image", {}, {}, {}, "image/png", "AAAA"}};
   ASSERT_TRUE(client.submit("image", attachments));
   const auto request = rpc::parse(sent.back());
   ASSERT_TRUE(request);
@@ -1328,7 +1328,7 @@ TEST_F(AcpV2, ShowsUnansweredPromptAfterDisconnectionWithoutResending) {
 
 TEST_F(AcpV2, ResendsTheOriginalPromptAndKeyOnlyOnRequestAfterReconnecting) {
   ready_v2();
-  const std::vector attachments{acp_v1::Content{"resource_link", {}, "file:///workspace/test.txt", "test.txt"}};
+  const std::vector attachments{acp::Content{"resource_link", {}, "file:///workspace/test.txt", "test.txt"}};
   ASSERT_TRUE(client.submit("run", attachments));
   const auto original = rpc::parse(sent.back());
   ASSERT_TRUE(original && original->id);

@@ -2,7 +2,7 @@
 
 #include <algorithm>
 
-namespace mitten::acp_v1 {
+namespace mitten::acp {
 namespace {
 
 void keep_terminal_tail(std::string& text) {
@@ -15,7 +15,7 @@ void keep_terminal_tail(std::string& text) {
 
 }  // namespace
 
-TranscriptContent::Change TranscriptContent::add(acp_v1::Event event) {
+TranscriptContent::Change TranscriptContent::add(acp::Event event) {
   if (auto* request = std::get_if<InteractionStarted>(&event)) {
     const auto [entry, inserted] = interactions_.try_emplace(request->id, entries_.size());
     if (inserted) return add_entry(InteractionEntry{std::move(*request)});
@@ -33,9 +33,9 @@ TranscriptContent::Change TranscriptContent::add(acp_v1::Event event) {
     }
     return add_message(std::move(*message));
   }
-  if (auto* chunk = std::get_if<acp_v1::TerminalOutputChunk>(&event)) {
+  if (auto* chunk = std::get_if<acp::TerminalOutputChunk>(&event)) {
     const auto [entry, inserted] =
-        tools_.try_emplace(acp_v1::ActivityId{ActivityKind::Terminal, chunk->terminal_id}, entries_.size());
+        tools_.try_emplace(acp::ActivityId{ActivityKind::Terminal, chunk->terminal_id}, entries_.size());
     if (inserted) {
       add_entry(ToolCall{.tool_call_id = std::move(chunk->terminal_id), .source = ActivityKind::Terminal});
     }
@@ -45,9 +45,9 @@ TranscriptContent::Change TranscriptContent::add(acp_v1::Event event) {
     keep_terminal_tail(*output);
     return {entry->second};
   }
-  if (auto* chunk = std::get_if<acp_v1::ToolContentChunk>(&event)) {
+  if (auto* chunk = std::get_if<acp::ToolContentChunk>(&event)) {
     const auto [entry, inserted] =
-        tools_.try_emplace(acp_v1::ActivityId{ActivityKind::Tool, chunk->tool_call_id}, entries_.size());
+        tools_.try_emplace(acp::ActivityId{ActivityKind::Tool, chunk->tool_call_id}, entries_.size());
     if (inserted) add_entry(ToolCall{.tool_call_id = chunk->tool_call_id, .join_content_text = true});
     auto& tool = std::get<ToolCall>(entries_[entry->second]);
     if (!tool.content) tool.content.emplace();
@@ -56,12 +56,12 @@ TranscriptContent::Change TranscriptContent::add(acp_v1::Event event) {
     tool.content->push_back(std::move(chunk->content));
     return {.entry = entry->second, .related_activity = related};
   }
-  if (auto* update = std::get_if<acp_v1::Compaction>(&event)) {
+  if (auto* update = std::get_if<acp::Compaction>(&event)) {
     const auto [entry, inserted] = compactions_.try_emplace(update->compaction_id, entries_.size());
     if (inserted) {
-      add_entry(acp_v1::Compaction{update->compaction_id, "in_progress", {}, {}});
+      add_entry(acp::Compaction{update->compaction_id, "in_progress", {}, {}});
     }
-    std::get<acp_v1::Compaction>(entries_[entry->second]).apply(std::move(*update));
+    std::get<acp::Compaction>(entries_[entry->second]).apply(std::move(*update));
     return {entry->second};
   }
   if (auto* tool = std::get_if<ToolCall>(&event)) {
@@ -81,7 +81,7 @@ TranscriptContent::Change TranscriptContent::add(acp_v1::Event event) {
     }
     return {.entry = entry->second, .related_activity = related};
   }
-  return add_entry(std::move(std::get<acp_v1::Notice>(event)));
+  return add_entry(std::move(std::get<acp::Notice>(event)));
 }
 
 std::optional<std::size_t> TranscriptContent::update_terminal_references(std::size_t tool, const ToolCall* previous,
@@ -124,7 +124,7 @@ std::optional<std::size_t> TranscriptContent::adjust_terminal_references(std::st
 }
 
 TranscriptContent::Change TranscriptContent::add_entry(Entry entry) {
-  if (!std::holds_alternative<Message>(entry) && !std::holds_alternative<acp_v1::Notice>(entry)) {
+  if (!std::holds_alternative<Message>(entry) && !std::holds_alternative<acp::Notice>(entry)) {
     detail_entries_.push_back(entries_.size());
   }
   entries_.push_back(std::move(entry));
@@ -186,8 +186,8 @@ TranscriptContent::Change TranscriptContent::append_message(std::size_t index, c
   return {index, start};
 }
 
-std::vector<acp_v1::ActivityId> TranscriptContent::tools() const {
-  std::vector<acp_v1::ActivityId> result;
+std::vector<acp::ActivityId> TranscriptContent::tools() const {
+  std::vector<acp::ActivityId> result;
   for (const auto& event : entries_) {
     if (const auto* tool = std::get_if<ToolCall>(&event)) result.push_back(tool->activity_id());
   }
@@ -211,4 +211,4 @@ std::optional<std::size_t> TranscriptContent::terminal_owner(std::string_view id
   return found->second.begin()->first;
 }
 
-}  // namespace mitten::acp_v1
+}  // namespace mitten::acp

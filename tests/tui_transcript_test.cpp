@@ -13,8 +13,8 @@
 namespace mitten::tui {
 namespace {
 
-using acp_v1::Message;
-using acp_v1::ToolCall;
+using acp::Message;
+using acp::ToolCall;
 using Role = Message::Role;
 
 ftxui::Screen screen_for(Transcript& transcript, int width, int height, bool working = false) {
@@ -58,7 +58,7 @@ TEST(TuiRows, AlignsContinuationAndTracksPrefixBytesSeparately) {
 }
 
 TEST(Transcript, SummarizesPartialDiffsAndAlignsWrappedChanges) {
-  ToolCall tool{.tool_call_id = "edit", .content = {{acp_v1::ToolContent{
+  ToolCall tool{.tool_call_id = "edit", .content = {{acp::ToolContent{
       .type = "diff", .path = "a.cc", .old_text = "context\n    old\n",
       .new_text = "context\n    界界界界\n    next\n"}}}};
   std::vector<Row> rows;
@@ -77,9 +77,9 @@ TEST(Transcript, SummarizesPartialDiffsAndAlignsWrappedChanges) {
 }
 
 TEST(Transcript, NumbersGitPatchLinesFromExplicitHunkRanges) {
-  ToolCall tool{.tool_call_id = "edit", .content = {{acp_v1::ToolContent{
-      .type = "diff", .changes = {{acp_v1::FileChange{.operation = "modify", .path = "a.cc"}}},
-      .patch = acp_v1::ToolPatch{"git_patch", "@@ -40,2 +70,3 @@\n same\n-old\n+new\n+more\n"}}}}};
+  ToolCall tool{.tool_call_id = "edit", .content = {{acp::ToolContent{
+      .type = "diff", .changes = {{acp::FileChange{.operation = "modify", .path = "a.cc"}}},
+      .patch = acp::ToolPatch{"git_patch", "@@ -40,2 +70,3 @@\n same\n-old\n+new\n+more\n"}}}}};
   std::vector<Row> rows;
   describe_tool(rows, tool, 80);
   const auto text = std::views::transform(rows, &Row::text);
@@ -98,7 +98,7 @@ TEST(PermissionToolDetails, EscapesControlsAndKeepsLiteralEscapeSequencesDistinc
   EXPECT_EQ(permission_value(std::string_view{"\0\xff", 2}), R"("\u{0}\x{ff}")");
 
   std::vector<Row> rows;
-  describe_permission(rows, {.subject = acp_v1::PermissionCommand{"long\tcmd\nnext", "/tmp", {}, {}}}, 12);
+  describe_permission(rows, {.subject = acp::PermissionCommand{"long\tcmd\nnext", "/tmp", {}, {}}}, 12);
   ASSERT_GE(rows.size(), 3u);
   EXPECT_EQ(rows[0].text, R"(Command  "lo)");
   EXPECT_EQ(rows[1].text, R"(ng\tcmd\n)");
@@ -109,12 +109,12 @@ TEST(PermissionToolDetails, EscapesToolCommandsAndStructuredPathsOnlyForApproval
   const ToolCall tool{
       .tool_call_id = "approval",
       .kind = "execute",
-      .locations = {{acp_v1::Location{.path = "/dir/location\tname", .line = 5}}},
-      .content = {{acp_v1::ToolContent{.type = "content", .path = "/dir/entry\\tname"},
-                   acp_v1::ToolContent{.type = "diff", .path = "/dir/diff\rname", .new_text = "added\t\\t\n"},
-                   acp_v1::ToolContent{
+      .locations = {{acp::Location{.path = "/dir/location\tname", .line = 5}}},
+      .content = {{acp::ToolContent{.type = "content", .path = "/dir/entry\\tname"},
+                   acp::ToolContent{.type = "diff", .path = "/dir/diff\rname", .new_text = "added\t\\t\n"},
+                   acp::ToolContent{
                        .type = "diff",
-                       .changes = {{acp_v1::FileChange{
+                       .changes = {{acp::FileChange{
                            .operation = "move", .path = "/dir/new\nname", .old_path = "/dir/old\x1b[31mname"}}}}}},
       .raw_input = rpc::Raw{R"({"cmd":"printf\tvalue\r\u001b[31m\nnext\\t","unrecognized":true})"},
   };
@@ -143,7 +143,7 @@ TEST(PermissionToolDetails, EscapesToolCommandsAndStructuredPathsOnlyForApproval
 }
 
 TEST(Transcript, ResolvesInteractionsInPlaceAcrossDetailLevels) {
-  using namespace acp_v1;
+  using namespace acp;
   const InteractionId id{InteractionId::Kind::Permission, 1};
   const InteractionStarted request{id, PermissionRequest{.title = "Review example"}};
   Transcript transcript(TranscriptDetailLevel::Compact);
@@ -178,10 +178,10 @@ TEST(Transcript, ShowsColoredLineCountsWhenAnEditCompletes) {
       .title = "Edited",
       .kind = "edit",
       .status = "in_progress",
-      .content = {{acp_v1::ToolContent{.type = "diff", .old_text = "old\n", .new_text = "new\n"},
-                   acp_v1::ToolContent{.type = "diff",
-                                       .changes = {{acp_v1::FileChange{.operation = "modify", .path = "b.cc"}}},
-                                       .patch = acp_v1::ToolPatch{"git_patch",
+      .content = {{acp::ToolContent{.type = "diff", .old_text = "old\n", .new_text = "new\n"},
+                   acp::ToolContent{.type = "diff",
+                                       .changes = {{acp::FileChange{.operation = "modify", .path = "b.cc"}}},
+                                       .patch = acp::ToolPatch{"git_patch",
                                                                   "--- a/b.cc\n+++ b/b.cc\n"
                                                                   "@@ -1,2 +1,3 @@\n"
                                                                   "-a\n-b\n+c\n+d\n+e\n"}}}}};
@@ -208,9 +208,9 @@ TEST(Transcript, OmitsLineCountsForIncompletePatches) {
       .title = "Edited",
       .kind = "edit",
       .status = "completed",
-      .content = {{acp_v1::ToolContent{.type = "diff",
-                                       .changes = {{acp_v1::FileChange{.path = "a.cc"}}},
-                                       .patch = acp_v1::ToolPatch{"git_patch", "@@ -1,2 +1,3 @@\n-old\n+new\n"}}}}});
+      .content = {{acp::ToolContent{.type = "diff",
+                                       .changes = {{acp::FileChange{.path = "a.cc"}}},
+                                       .patch = acp::ToolPatch{"git_patch", "@@ -1,2 +1,3 @@\n-old\n+new\n"}}}}});
   EXPECT_TRUE(draw(transcript, 50, 1).starts_with("+ Edit Edited  ✓ completed"));
 }
 
@@ -420,13 +420,13 @@ TEST(Transcript, KeepsTheTerminalTailAtACompleteUtf8Character) {
   constexpr std::size_t LIMIT = 256 * 1024;
   const std::string filler(LIMIT - 3, 'x');
   Transcript transcript;
-  const acp_v1::ActivityId id{acp_v1::ActivityKind::Terminal, "terminal"};
-  transcript.add(acp_v1::ToolCall{
+  const acp::ActivityId id{acp::ActivityKind::Terminal, "terminal"};
+  transcript.add(acp::ToolCall{
       .tool_call_id = id.id, .source = id.kind, .terminal_output = "a界" + filler});
   ASSERT_NE(transcript.tool(id), nullptr);
   EXPECT_EQ(transcript.tool(id)->terminal_output, "界" + filler);
 
-  transcript.add(acp_v1::TerminalOutputChunk{id.id, "!"});
+  transcript.add(acp::TerminalOutputChunk{id.id, "!"});
   EXPECT_EQ(transcript.tool(id)->terminal_output, filler + "!");
 }
 
@@ -497,8 +497,8 @@ TEST(Transcript, FormatsCommandAndActivityStatusInSingleLineHeadings) {
   transcript.add(ToolCall{.tool_call_id = "job",
                           .title = "cmake --build a-very-long-build-directory",
                           .status = "exited (2)",
-                          .source = acp_v1::ActivityKind::Terminal});
-  transcript.add(acp_v1::Compaction{"context", "failed", {}, "Could not compact the session"});
+                          .source = acp::ActivityKind::Terminal});
+  transcript.add(acp::Compaction{"context", "failed", {}, "Could not compact the session"});
   const auto output = draw(transcript, 42);
   EXPECT_NE(output.find("+ Run ctest --output-on-failure  ✓ exit 0"), std::string::npos);
   EXPECT_NE(output.find("+ Run cmake --build a-very-long…  ✗ exit 2"), std::string::npos);
@@ -519,7 +519,7 @@ TEST(Transcript, LabelsFileReadsAndBothRowsOfPairedCommands) {
     const auto terminal = ToolCall{.tool_call_id = "paired",
                                    .title = "printf hello",
                                    .status = "exited (0)",
-                                   .source = acp_v1::ActivityKind::Terminal};
+                                   .source = acp::ActivityKind::Terminal};
     const auto call = ToolCall{.tool_call_id = "paired",
                                .title = "printf hello",
                                .kind = "execute",
@@ -543,7 +543,7 @@ TEST(Transcript, LabelsFileReadsAndBothRowsOfPairedCommands) {
 }
 
 TEST(Transcript, CompactCountsExplicitlyLinkedShellRecordsOnceInTheirOutcome) {
-  using acp_v1::ActivityKind;
+  using acp::ActivityKind;
   Transcript transcript(TranscriptDetailLevel::Compact);
   auto terminal = ToolCall{.tool_call_id = "display-terminal",
                            .title = "printf hello",
@@ -555,12 +555,12 @@ TEST(Transcript, CompactCountsExplicitlyLinkedShellRecordsOnceInTheirOutcome) {
 
   auto execute = ToolCall{
       .tool_call_id = "shell-call", .title = "/bin/zsh -lc 'printf hello'", .kind = "execute", .status = "completed"};
-  const acp_v1::ToolContent link{.type = "terminal", .terminal_id = terminal.tool_call_id};
+  const acp::ToolContent link{.type = "terminal", .terminal_id = terminal.tool_call_id};
   transcript.add(execute);
-  transcript.add(acp_v1::ToolContentChunk{execute.tool_call_id, link});
+  transcript.add(acp::ToolContentChunk{execute.tool_call_id, link});
   execute.content = std::vector{link};
   transcript.add(execute);
-  transcript.add(acp_v1::TerminalOutputChunk{terminal.tool_call_id, "original terminal output"});
+  transcript.add(acp::TerminalOutputChunk{terminal.tool_call_id, "original terminal output"});
   auto independent = execute;
   independent.tool_call_id = "repeat";
   independent.content.reset();
@@ -604,9 +604,9 @@ TEST(Transcript, CompactCountsExplicitlyLinkedShellRecordsOnceInTheirOutcome) {
 }
 
 TEST(Transcript, CompactUsesLateTerminalFailureForTheFirstReferencingTool) {
-  using acp_v1::ActivityKind;
+  using acp::ActivityKind;
   Transcript transcript(TranscriptDetailLevel::Compact);
-  const std::vector content{acp_v1::ToolContent{.type = "terminal", .terminal_id = "display"}};
+  const std::vector content{acp::ToolContent{.type = "terminal", .terminal_id = "display"}};
   auto command = ToolCall{.tool_call_id = "command", .kind = "execute", .status = "completed", .content = content};
   transcript.add(command);
   transcript.add(reply("boundary", "An intervening reply"));
@@ -641,7 +641,7 @@ TEST(Transcript, CompactSummarizesExitFailuresCancellationsAndUnspecifiedOutcome
                           .raw_output = rpc::Raw{R"({"exitCode":1})"}});
   transcript.add(ToolCall{.tool_call_id = "edit", .kind = "edit", .status = "failed"});
   transcript.add(ToolCall{.tool_call_id = "cancelled", .kind = "write", .status = "cancelled"});
-  transcript.add(ToolCall{.tool_call_id = "terminal", .status = "exited", .source = acp_v1::ActivityKind::Terminal});
+  transcript.add(ToolCall{.tool_call_id = "terminal", .status = "exited", .source = acp::ActivityKind::Terminal});
   const auto previous_palette = ftxui::Terminal::ColorSupport();
   ftxui::Terminal::SetColorSupport(ftxui::Terminal::Palette16);
   const ftxui::Color success = ftxui::Color::GreenLight;
@@ -708,8 +708,8 @@ TEST(Transcript, CompactKeepsConcurrentWorkLatestThoughtAndConversation) {
   transcript.add(write);
   transcript.add(reply("limited", "Usage limit reached"));
   transcript.add(reply("limited", " for this turn", true));
-  transcript.add(acp_v1::Notice{"error", "Usage limit reached", "Try again later"});
-  transcript.add(acp_v1::Notice{"warning", "Work suspended", {}});
+  transcript.add(acp::Notice{"error", "Usage limit reached", "Try again later"});
+  transcript.add(acp::Notice{"warning", "Work suspended", {}});
   transcript.add(ToolCall{.tool_call_id = "edit", .kind = "edit", .status = "completed"});
   output = draw(transcript, 85);
   EXPECT_TRUE(output.contains("Succeeded - Read(1) Write(1)"));
@@ -733,7 +733,7 @@ TEST(Transcript, OpensCompactGroupsIndependentlyAndShowsStreamingOutput) {
   const auto terminal = ToolCall{.tool_call_id = "second",
                                  .title = "Second command",
                                  .status = "exited (0)",
-                                 .source = acp_v1::ActivityKind::Terminal,
+                                 .source = acp::ActivityKind::Terminal,
                                  .terminal_output = "Second group output"};
   transcript.add(terminal);
   auto output = draw(transcript, 90);
@@ -754,7 +754,7 @@ TEST(Transcript, OpensCompactGroupsIndependentlyAndShowsStreamingOutput) {
   EXPECT_TRUE(output.contains("- Succeeded - Run(1)")) << output;
   EXPECT_TRUE(output.contains("First group output"));
   EXPECT_TRUE(output.contains("Second group output"));
-  transcript.add(acp_v1::TerminalOutputChunk{terminal.tool_call_id, " streamed"});
+  transcript.add(acp::TerminalOutputChunk{terminal.tool_call_id, " streamed"});
   EXPECT_TRUE(draw(transcript, 90).contains("Second group output streamed"));
   auto running = terminal;
   running.status.reset();
@@ -902,7 +902,7 @@ TEST(Transcript, ColorsTerminalCommandsByStateAndKeepsStatusCyanAtNarrowWidths) 
     transcript.add(ToolCall{.tool_call_id = "job",
                             .title = "build",
                             .status = std::string(status),
-                            .source = acp_v1::ActivityKind::Terminal});
+                            .source = acp::ActivityKind::Terminal});
     const auto wide = screen_for(transcript, 30, 1);
     EXPECT_NE(screen_text(wide).find(std::string("+ Run build  ") + std::string(result)), std::string::npos);
     EXPECT_EQ(wide.CellAt(0, 0).foreground_color, foreground);
@@ -919,13 +919,13 @@ TEST(Transcript, ColorsTerminalCommandsByStateAndKeepsStatusCyanAtNarrowWidths) 
 
 TEST(Transcript, PreservesExpansionWhileAnActivityStreamsAndLimitsItsInlineOutput) {
   Transcript transcript;
-  auto terminal = ToolCall{.tool_call_id = "job", .title = "build", .source = acp_v1::ActivityKind::Terminal};
+  auto terminal = ToolCall{.tool_call_id = "job", .title = "build", .source = acp::ActivityKind::Terminal};
   transcript.add(terminal);
   draw(transcript, 55);
   ASSERT_TRUE(transcript.toggle_details_at(0, 0));
   EXPECT_NE(draw(transcript, 55).find("- Run build  … running"), std::string::npos);
   for (int line = 1; line < 20; ++line) {
-    transcript.add(acp_v1::TerminalOutputChunk{"job", "output " + std::to_string(line) + "\n"});
+    transcript.add(acp::TerminalOutputChunk{"job", "output " + std::to_string(line) + "\n"});
   }
   terminal.status = "exited (0)";
   transcript.add(terminal);

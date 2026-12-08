@@ -26,7 +26,7 @@ std::string file_uri(const std::filesystem::path& path) {
   return uri;
 }
 
-std::optional<acp_v1::Content> file_reference(const std::filesystem::path& cwd, std::string_view value) {
+std::optional<acp::Content> file_reference(const std::filesystem::path& cwd, std::string_view value) {
   if (value.empty() || std::ranges::any_of(value, [](unsigned char ch) { return ch < 32 || ch == 127; })) return {};
   std::error_code error;
   const auto path = std::filesystem::canonical(cwd / std::filesystem::path(value), error);
@@ -35,7 +35,7 @@ std::optional<acp_v1::Content> file_reference(const std::filesystem::path& cwd, 
   if (error || (!std::filesystem::is_regular_file(status) && !std::filesystem::is_directory(status))) return {};
   auto uri = file_uri(path);
   if (std::filesystem::is_directory(status) && !uri.ends_with('/')) uri += '/';
-  return acp_v1::Content{.type = "resource_link",
+  return acp::Content{.type = "resource_link",
                          .text = {},
                          .uri = std::move(uri),
                          .name = path.has_filename() ? path.filename().string() : path.string()};
@@ -106,8 +106,8 @@ std::expected<std::string, std::string> format_file_mention(const std::filesyste
   return mention.str();
 }
 
-std::vector<acp_v1::Content> prompt_with_file_mentions(const std::filesystem::path& cwd, std::string_view text) {
-  std::vector<acp_v1::Content> blocks;
+std::vector<acp::Content> prompt_with_file_mentions(const std::filesystem::path& cwd, std::string_view text) {
+  std::vector<acp::Content> blocks;
   std::size_t segment = 0;
   std::size_t search = 0;
   while (true) {
@@ -137,7 +137,7 @@ std::vector<acp_v1::Content> prompt_with_file_mentions(const std::filesystem::pa
   return blocks;
 }
 
-std::expected<acp_v1::Content, std::string> prepare_attachment(const std::filesystem::path& cwd,
+std::expected<acp::Content, std::string> prepare_attachment(const std::filesystem::path& cwd,
                                                                const std::filesystem::path& file, bool embed_image) {
   if (file.empty() || file.native().contains('\0')) {
     return std::unexpected("Enter a path to a file.");
@@ -150,7 +150,7 @@ std::expected<acp_v1::Content, std::string> prepare_attachment(const std::filesy
 
   const auto mime_type = image_mime_type(path);
   if (!embed_image || mime_type.empty()) {
-    return acp_v1::Content{
+    return acp::Content{
         .type = "resource_link", .text = {}, .uri = file_uri(path), .name = path.filename().string()};
   }
 
@@ -164,7 +164,7 @@ std::expected<acp_v1::Content, std::string> prepare_attachment(const std::filesy
   if (!input.read(bytes.data(), static_cast<std::streamsize>(bytes.size())) || input.peek() != EOF) {
     return std::unexpected("Could not read the complete image at " + file.string());
   }
-  return acp_v1::Content{
+  return acp::Content{
       .type = "image", .text = {}, .uri = file_uri(path), .mime_type = std::string(mime_type), .data = base64(bytes)};
 }
 

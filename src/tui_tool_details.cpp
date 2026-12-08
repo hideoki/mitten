@@ -37,8 +37,8 @@ struct glz::meta<mitten::tui::tool_detail::Output> {
 
 namespace mitten::tui {
 
-using acp_v1::ActivityKind;
-using acp_v1::ToolCall;
+using acp::ActivityKind;
+using acp::ToolCall;
 using ftxui::string_width;
 
 namespace {
@@ -350,7 +350,7 @@ std::string detail_path(std::string_view path, ToolDetailMode mode) {
   return mode == ToolDetailMode::Permission ? permission_value(path) : std::string(path);
 }
 
-void describe_file_changes(std::vector<Row>& rows, const acp_v1::ToolContent& diff, int width, ToolDetailMode mode) {
+void describe_file_changes(std::vector<Row>& rows, const acp::ToolContent& diff, int width, ToolDetailMode mode) {
   for (const auto& change : *diff.changes) {
     auto label = mode == ToolDetailMode::Permission ? permission_label(change.operation) : change.operation;
     if (change.file_type) {
@@ -627,7 +627,7 @@ void describe_subject_fields(std::vector<Row>& rows, const rpc::Raw& subject, bo
 
 }  // namespace
 
-void describe_permission(std::vector<Row>& rows, const acp_v1::PermissionRequest& request, int width,
+void describe_permission(std::vector<Row>& rows, const acp::PermissionRequest& request, int width,
                          bool raw_details) {
   wrap(rows, permission_label(request.title), width);
   if (request.description) wrap(rows, permission_value(*request.description, true), width);
@@ -644,7 +644,7 @@ void describe_permission(std::vector<Row>& rows, const acp_v1::PermissionRequest
     }
     describe_tool_content(rows, *tool, width, ToolDetailMode::Permission);
     if (raw_details && tool->raw_output) describe_permission_field(rows, "Output", *tool->raw_output, width);
-  } else if (const auto* command = std::get_if<acp_v1::PermissionCommand>(&request.subject)) {
+  } else if (const auto* command = std::get_if<acp::PermissionCommand>(&request.subject)) {
     wrap(rows, "Command  " + permission_value(command->command, true), width);
     wrap(rows, "Directory  " + permission_value(command->cwd), width);
     if (command->tool_call_id)

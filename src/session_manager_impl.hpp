@@ -36,18 +36,18 @@ public:
   std::optional<DebugSnapshot> take_debug_snapshot();
   EventTrace& event_trace() { return event_trace_; }
   std::expected<SessionHandle, std::string> open(SessionTarget invoking, std::string cwd,
-                                                 std::optional<acp_v1::SessionInfo> saved, SessionOpenOptions options);
+                                                 std::optional<acp::SessionInfo> saved, SessionOpenOptions options);
   std::expected<void, std::string> complete_root_review(SessionTarget target,
                                                         std::optional<std::vector<std::string>> roots);
   std::expected<bool, std::string> submit_prompt(SessionTarget target, std::string prompt,
-                                                 std::span<const acp_v1::Content> attachments);
+                                                 std::span<const acp::Content> attachments);
   std::expected<bool, std::string> retry_prompt(SessionTarget target, std::uint64_t number);
   std::expected<void, std::string> cancel_turn(SessionTarget target);
-  std::expected<bool, std::string> cancel_activity(SessionTarget target, const acp_v1::ActivityId& activity);
+  std::expected<bool, std::string> cancel_activity(SessionTarget target, const acp::ActivityId& activity);
   std::expected<void, std::string> cancel_creation(SessionTarget target);
   std::expected<bool, std::string> confirm_options(SessionTarget target);
   std::expected<bool, std::string> set_config(SessionTarget target, std::string_view id,
-                                              const acp_v1::ConfigValue& value);
+                                              const acp::ConfigValue& value);
   std::expected<rpc::Id, std::string> list_sessions(SessionTarget target, bool all,
                                                     const std::optional<std::string>& cursor,
                                                     std::string_view directory);
@@ -67,18 +67,18 @@ public:
   std::expected<void, std::string> choose_permission(SessionTarget target, std::uint64_t sequence,
                                                      std::optional<std::size_t> option);
   std::expected<void, std::string> answer_elicitation(SessionTarget target, std::uint64_t sequence,
-                                                      acp_v1::FormAction action,
-                                                      std::optional<acp_v1::FormValues> values);
+                                                      acp::FormAction action,
+                                                      std::optional<acp::FormValues> values);
 
 private:
   static SessionHandle next_handle();
   static ConnectionGeneration next_generation();
 
-  static acp_v1::SessionInfo saved_info(const acp_v1::Session& session);
+  static acp::SessionInfo saved_info(const acp::Session& session);
 
   enum class TransitionKind { TerminalAuth, Logout };
   enum class TransitionAccess { None, Owner, RestartStopped, ForceRestart };
-  using Clock = acp_v1::AgentConnection::Clock;
+  using Clock = acp::AgentConnection::Clock;
   struct Transition {
     SessionHandle owner;
     TransitionKind kind;
@@ -86,7 +86,7 @@ private:
 
   struct Open {
     SessionHandle handle;
-    std::optional<acp_v1::SessionInfo> saved;
+    std::optional<acp::SessionInfo> saved;
     bool retaining_buffer = false;
     SystemPromptSelection system_prompt{};
   };
@@ -98,7 +98,7 @@ private:
     ConnectionGeneration generation;
     AgentCommand command;
     AgentIdentity identity;
-    acp_v1::AgentConnection protocol;
+    acp::AgentConnection protocol;
     bool catalog_only;
     bool active = false;
     bool agent_stopped = false;
@@ -117,7 +117,7 @@ private:
 
     SessionTarget target;
     std::shared_ptr<Connection> connection;
-    acp_v1::Session session;
+    acp::Session session;
     std::uint64_t transcript_epoch = 0;
     AgentIdentity identity;
     bool close_requested = false;
@@ -181,7 +181,7 @@ private:
   void apply_batch(Connection& connection, StdioTransport::Batch& batch);
   // Returns true when a fatal protocol error disconnected the connection.
   bool route(Connection& connection, std::string_view line);
-  void route_response(Connection& connection, const acp_v1::AgentConnection::PendingRpc& request,
+  void route_response(Connection& connection, const acp::AgentConnection::PendingRpc& request,
                       const rpc::Incoming& message);
   void route_update(Connection& connection, const rpc::Incoming& message);
   void route_request(Connection& connection, const rpc::Incoming& message);
@@ -192,12 +192,12 @@ private:
   void start_open(Buffer& buffer, bool terminal_auth);
   void start_next_open(Connection& connection);
   SessionHandle open_on_new_connection(const AgentCommand& command, std::string cwd,
-                                       const std::optional<acp_v1::SessionInfo>& saved = {},
+                                       const std::optional<acp::SessionInfo>& saved = {},
                                        SessionOpenOptions options = {});
   std::expected<SessionHandle, std::string> reserve_open(const AgentCommand& command, std::string cwd,
-                                                         std::optional<acp_v1::SessionInfo> saved,
+                                                         std::optional<acp::SessionInfo> saved,
                                                          SessionOpenOptions options);
-  std::optional<SessionHandle> find_saved_buffer(const AgentIdentity& agent, const acp_v1::SessionInfo& saved,
+  std::optional<SessionHandle> find_saved_buffer(const AgentIdentity& agent, const acp::SessionInfo& saved,
                                                  const Connection* shared, SessionHandle except = 0) const;
   void disconnect(Connection& connection, std::string reason,
                   DebugSnapshot::Failure failure = DebugSnapshot::Failure::None);

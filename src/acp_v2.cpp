@@ -7,15 +7,15 @@
 #include "acp_v1.hpp"
 #include "acp_v1_wire.hpp"
 
-namespace mitten::acp_v2::wire {
+namespace mitten::acp::wire::v2 {
 
 struct Empty {};
 
 struct NewSessionParams {
   std::string_view cwd;
   std::optional<std::vector<std::string>> additional_directories;
-  std::optional<acp_v1::wire::SystemPrompt> system_prompt;
-  std::optional<std::vector<acp_v1::wire::InitialConfig>> config_options;
+  std::optional<wire::SystemPrompt> system_prompt;
+  std::optional<std::vector<wire::InitialConfig>> config_options;
 };
 
 struct ResumeSessionParams {
@@ -25,7 +25,7 @@ struct ResumeSessionParams {
     std::string_view type = "start";
   } replay_from{};
   std::optional<std::vector<std::string>> additional_directories;
-  std::optional<acp_v1::wire::SystemPrompt> system_prompt;
+  std::optional<wire::SystemPrompt> system_prompt;
 };
 
 struct SessionSetupResult {
@@ -42,7 +42,7 @@ struct CommandEntry {
   std::string type;
   std::string name;
   std::string description;
-  std::optional<acp_v1::CommandInput> input;
+  std::optional<acp::CommandInput> input;
 };
 
 struct PromptResult {
@@ -51,7 +51,7 @@ struct PromptResult {
 
 struct PromptParams {
   std::string_view session_id;
-  std::span<const acp_v1::Content> prompt;
+  std::span<const acp::Content> prompt;
   std::string_view idempotency_key;
 };
 
@@ -71,31 +71,31 @@ struct MessageUpdate {
   rpc::Raw content;
 };
 
-}  // namespace mitten::acp_v2::wire
+}  // namespace mitten::acp::wire::v2
 
 template <>
-struct glz::meta<mitten::acp_v2::wire::NewSessionParams> : glz::camel_case {};
+struct glz::meta<mitten::acp::wire::v2::NewSessionParams> : glz::camel_case {};
 template <>
-struct glz::meta<mitten::acp_v2::wire::ResumeSessionParams> : glz::camel_case {};
+struct glz::meta<mitten::acp::wire::v2::ResumeSessionParams> : glz::camel_case {};
 template <>
-struct glz::meta<mitten::acp_v2::wire::SessionSetupResult> : glz::camel_case {};
+struct glz::meta<mitten::acp::wire::v2::SessionSetupResult> : glz::camel_case {};
 template <>
-struct glz::meta<mitten::acp_v2::wire::CommandsUpdate> : glz::camel_case {};
+struct glz::meta<mitten::acp::wire::v2::CommandsUpdate> : glz::camel_case {};
 template <>
-struct glz::meta<mitten::acp_v2::wire::PromptResult> : glz::camel_case {};
+struct glz::meta<mitten::acp::wire::v2::PromptResult> : glz::camel_case {};
 template <>
-struct glz::meta<mitten::acp_v2::wire::PromptParams> : glz::camel_case {};
+struct glz::meta<mitten::acp::wire::v2::PromptParams> : glz::camel_case {};
 template <>
-struct glz::meta<mitten::acp_v2::wire::UpdateKind> : glz::camel_case {};
+struct glz::meta<mitten::acp::wire::v2::UpdateKind> : glz::camel_case {};
 template <>
-struct glz::meta<mitten::acp_v2::wire::StateUpdate> : glz::camel_case {};
+struct glz::meta<mitten::acp::wire::v2::StateUpdate> : glz::camel_case {};
 template <>
-struct glz::meta<mitten::acp_v2::wire::MessageUpdate> : glz::camel_case {};
+struct glz::meta<mitten::acp::wire::v2::MessageUpdate> : glz::camel_case {};
 
-namespace mitten::acp_v1 {
+namespace mitten::acp {
 namespace {
 
-namespace v2 = acp_v2::wire;
+namespace v2 = wire::v2;
 
 std::string error_text(const rpc::Error& error) {
   return "Agent error " + std::to_string(error.code) + ": " + error.message;
@@ -500,4 +500,4 @@ void Session::on_v2_update(const SessionUpdate& update, bool replaying) {
   emit(Message{*role, std::move(text), append, std::move(message->message_id), true});
 }
 
-}  // namespace mitten::acp_v1
+}  // namespace mitten::acp

@@ -12,7 +12,7 @@
 namespace mitten::tui {
 namespace {
 
-bool valid_terminal_method(const acp_v1::AuthMethod& method) {
+bool valid_terminal_method(const acp::AuthMethod& method) {
   if (method.args && std::ranges::any_of(*method.args, [](const auto& arg) { return arg.contains('\0'); })) {
     return false;
   }
@@ -47,7 +47,7 @@ void Tui::authenticate(std::string_view id) {
     return;
   }
 
-  const auto method = std::ranges::find(methods, id, &acp_v1::AuthMethod::id);
+  const auto method = std::ranges::find(methods, id, &acp::AuthMethod::id);
   if (method == methods.end() || method->type != "terminal" || !snapshot.can_authenticate()) {
     auto result = manager_.authenticate(snapshot.target(), id);
     if (!result) report_auth_review(std::move(result.error()));
@@ -63,9 +63,9 @@ void Tui::authenticate(std::string_view id) {
   }
 }
 
-std::vector<const acp_v1::AuthMethod*> Tui::catalog_auth_methods() const {
+std::vector<const acp::AuthMethod*> Tui::catalog_auth_methods() const {
   const auto* snapshot = session_browser_->snapshot();
-  std::vector<const acp_v1::AuthMethod*> methods;
+  std::vector<const acp::AuthMethod*> methods;
   if (snapshot && snapshot->catalog_only() && snapshot->state() == State::AuthenticationRequired) {
     for (const auto& method : snapshot->auth_methods()) {
       if (method.type != "terminal" || valid_terminal_method(method)) methods.push_back(&method);

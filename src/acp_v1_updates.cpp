@@ -5,7 +5,7 @@
 #include "acp_v1.hpp"
 #include "acp_v1_wire.hpp"
 
-namespace mitten::acp_v1::wire {
+namespace mitten::acp::wire {
 
 struct UpdateKind {
   std::string session_update;
@@ -68,26 +68,26 @@ struct UsageCost {
   std::string currency;
 };
 
-}  // namespace mitten::acp_v1::wire
+}  // namespace mitten::acp::wire
 
 template <>
-struct glz::meta<mitten::acp_v1::wire::UpdateKind> : glz::camel_case {};
+struct glz::meta<mitten::acp::wire::UpdateKind> : glz::camel_case {};
 template <>
-struct glz::meta<mitten::acp_v1::wire::ContentUpdate> : glz::camel_case {};
+struct glz::meta<mitten::acp::wire::ContentUpdate> : glz::camel_case {};
 template <>
-struct glz::meta<mitten::acp_v1::wire::SessionInfoUpdate> : glz::camel_case {};
+struct glz::meta<mitten::acp::wire::SessionInfoUpdate> : glz::camel_case {};
 template <>
-struct glz::meta<mitten::acp_v1::wire::CompactionUpdate> : glz::camel_case {};
+struct glz::meta<mitten::acp::wire::CompactionUpdate> : glz::camel_case {};
 template <>
-struct glz::meta<mitten::acp_v1::wire::CompactionSummaryChunk> : glz::camel_case {};
+struct glz::meta<mitten::acp::wire::CompactionSummaryChunk> : glz::camel_case {};
 template <>
-struct glz::meta<mitten::acp_v1::wire::CommandsUpdate> : glz::camel_case {};
+struct glz::meta<mitten::acp::wire::CommandsUpdate> : glz::camel_case {};
 template <>
-struct glz::meta<mitten::acp_v1::wire::PlanContent> : glz::camel_case {};
+struct glz::meta<mitten::acp::wire::PlanContent> : glz::camel_case {};
 template <>
-struct glz::meta<mitten::acp_v1::wire::PlanRemoved> : glz::camel_case {};
+struct glz::meta<mitten::acp::wire::PlanRemoved> : glz::camel_case {};
 
-namespace mitten::acp_v1 {
+namespace mitten::acp {
 namespace {
 
 std::string content_text(const Content& content) {
@@ -290,4 +290,4 @@ void Session::update_tool(const ToolCall& update, bool initial) {
   emit(tool);
 }
 
-}  // namespace mitten::acp_v1
+}  // namespace mitten::acp

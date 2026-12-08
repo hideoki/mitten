@@ -10,7 +10,7 @@
 
 #include "json_rpc.hpp"
 
-namespace mitten::acp_v1::form_wire {
+namespace mitten::acp::form_wire {
 
 struct Choice {
   std::optional<std::string> value;
@@ -46,31 +46,31 @@ struct Schema {
   std::optional<std::vector<std::string>> required;
 };
 
-}  // namespace mitten::acp_v1::form_wire
+}  // namespace mitten::acp::form_wire
 
 template <>
-struct glz::meta<mitten::acp_v1::form_wire::Choice> {
-  using T = mitten::acp_v1::form_wire::Choice;
+struct glz::meta<mitten::acp::form_wire::Choice> {
+  using T = mitten::acp::form_wire::Choice;
   static constexpr auto value = glz::object("const", &T::value, "title", &T::title);
 };
 
 template <>
-struct glz::meta<mitten::acp_v1::form_wire::Choices> {
-  using T = mitten::acp_v1::form_wire::Choices;
+struct glz::meta<mitten::acp::form_wire::Choices> {
+  using T = mitten::acp::form_wire::Choices;
   static constexpr auto value =
       glz::object("type", &T::type, "enum", &T::values, "oneOf", &T::one_of, "anyOf", &T::any_of);
 };
 
 template <>
-struct glz::meta<mitten::acp_v1::form_wire::Field> {
-  using T = mitten::acp_v1::form_wire::Field;
+struct glz::meta<mitten::acp::form_wire::Field> {
+  using T = mitten::acp::form_wire::Field;
   static constexpr auto value = glz::object(
       "type", &T::type, "title", &T::title, "description", &T::description, "default", &T::initial, "format",
       &T::format, "minLength", &T::min_length, "maxLength", &T::max_length, "minItems", &T::min_items, "maxItems",
       &T::max_items, "enum", &T::values, "oneOf", &T::one_of, "items", &T::items, "writeOnly", &T::write_only);
 };
 
-namespace mitten::acp_v1 {
+namespace mitten::acp {
 namespace {
 
 using Type = FormField::Type;
@@ -219,7 +219,7 @@ std::optional<FormField> read_field(const std::string& name, const rpc::Raw& val
 
 std::string form_value_label(const FormField& field, const FormValue& value) {
   const auto choice_label = [&](const std::string& item) {
-    const auto found = std::ranges::find(field.choices, item, &acp_v1::FormChoice::value);
+    const auto found = std::ranges::find(field.choices, item, &acp::FormChoice::value);
     return found == field.choices.end() ? item : found->title;
   };
   if (const auto* text = std::get_if<std::string>(&value)) return choice_label(*text);
@@ -334,4 +334,4 @@ std::expected<void, std::string> validate_form(const ElicitationForm& form, cons
   return {};
 }
 
-}  // namespace mitten::acp_v1
+}  // namespace mitten::acp

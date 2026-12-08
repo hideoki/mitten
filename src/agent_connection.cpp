@@ -7,7 +7,7 @@
 #define MITTEN_VERSION "1.0.0"
 #endif
 
-namespace mitten::acp_v1::wire {
+namespace mitten::acp::wire {
 
 inline constexpr int PROTOCOL_VERSION = 1;
 
@@ -94,9 +94,9 @@ struct InitializeResult {
 
 struct EmptySessionResult {};
 
-}  // namespace mitten::acp_v1::wire
+}  // namespace mitten::acp::wire
 
-namespace mitten::acp_v2::wire {
+namespace mitten::acp::wire::v2 {
 
 struct Empty {};
 
@@ -109,7 +109,7 @@ struct Implementation {
 struct InitializeParams {
   int protocol_version = 2;
   struct Capabilities {
-    acp_v1::wire::ElicitationCapabilities elicitation;
+    wire::ElicitationCapabilities elicitation;
   } capabilities;
   Implementation info{"mitten", "mitten", MITTEN_VERSION};
 };
@@ -153,38 +153,38 @@ struct InvalidRequestResponse {
   rpc::Error error;
 };
 
-}  // namespace mitten::acp_v2::wire
+}  // namespace mitten::acp::wire::v2
 
 template <>
-struct glz::meta<mitten::acp_v1::wire::InitializeParams> : glz::camel_case {};
+struct glz::meta<mitten::acp::wire::InitializeParams> : glz::camel_case {};
 template <>
-struct glz::meta<mitten::acp_v1::wire::ClientSessionCapabilities> : glz::camel_case {};
+struct glz::meta<mitten::acp::wire::ClientSessionCapabilities> : glz::camel_case {};
 template <>
-struct glz::meta<mitten::acp_v1::wire::SessionCapabilities> {
-  using T = mitten::acp_v1::wire::SessionCapabilities;
+struct glz::meta<mitten::acp::wire::SessionCapabilities> {
+  using T = mitten::acp::wire::SessionCapabilities;
   static constexpr auto value =
       glz::object("list", &T::list, "close", &T::close, "delete", &T::delete_, "resume", &T::resume, "systemPrompt",
                   &T::system_prompt, "options", &T::options, "additionalDirectories", &T::additional_directories);
 };
 template <>
-struct glz::meta<mitten::acp_v1::wire::AgentCapabilities> : glz::camel_case {};
+struct glz::meta<mitten::acp::wire::AgentCapabilities> : glz::camel_case {};
 template <>
-struct glz::meta<mitten::acp_v1::wire::InitializeResult> : glz::camel_case {};
+struct glz::meta<mitten::acp::wire::InitializeResult> : glz::camel_case {};
 template <>
-struct glz::meta<mitten::acp_v2::wire::InitializeParams> : glz::camel_case {};
+struct glz::meta<mitten::acp::wire::v2::InitializeParams> : glz::camel_case {};
 template <>
-struct glz::meta<mitten::acp_v2::wire::Version> : glz::camel_case {};
+struct glz::meta<mitten::acp::wire::v2::Version> : glz::camel_case {};
 template <>
-struct glz::meta<mitten::acp_v2::wire::SessionCapabilities> {
-  using T = mitten::acp_v2::wire::SessionCapabilities;
+struct glz::meta<mitten::acp::wire::v2::SessionCapabilities> {
+  using T = mitten::acp::wire::v2::SessionCapabilities;
   static constexpr auto value =
       glz::object("delete", &T::delete_, "prompt", &T::prompt, "additionalDirectories", &T::additional_directories,
                   "options", &T::options, "systemPrompt", &T::system_prompt);
 };
-namespace mitten::acp_v1 {
+namespace mitten::acp {
 namespace {
 
-namespace v2 = acp_v2::wire;
+namespace v2 = wire::v2;
 
 std::vector<AuthMethod> read_auth_methods(const std::optional<rpc::Raw>& raw, bool terminal_auth) {
   std::vector<AuthMethod> methods;
@@ -477,4 +477,4 @@ std::expected<void, std::string> AgentConnection::negotiate_v2(std::string_view 
   return {};
 }
 
-}  // namespace mitten::acp_v1
+}  // namespace mitten::acp

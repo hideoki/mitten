@@ -5,7 +5,7 @@
 
 #include "acp_v1_wire.hpp"
 
-namespace mitten::acp_v1 {
+namespace mitten::acp {
 namespace {
 
 constexpr int AUTH_REQUIRED = -32000;
@@ -102,26 +102,26 @@ struct AuthenticateParams {
 };
 
 }  // namespace wire
-}  // namespace mitten::acp_v1
+}  // namespace mitten::acp
 
 template <>
-struct glz::meta<mitten::acp_v1::wire::NewSessionParams> : glz::camel_case {};
+struct glz::meta<mitten::acp::wire::NewSessionParams> : glz::camel_case {};
 template <>
-struct glz::meta<mitten::acp_v1::wire::ReopenSessionParams> : glz::camel_case {};
+struct glz::meta<mitten::acp::wire::ReopenSessionParams> : glz::camel_case {};
 template <>
-struct glz::meta<mitten::acp_v1::SessionInfo> : glz::camel_case {};
+struct glz::meta<mitten::acp::SessionInfo> : glz::camel_case {};
 template <class Entry>
-struct glz::meta<mitten::acp_v1::wire::ListSessionsResult<Entry>> : glz::camel_case {};
+struct glz::meta<mitten::acp::wire::ListSessionsResult<Entry>> : glz::camel_case {};
 template <>
-struct glz::meta<mitten::acp_v1::wire::NewSessionResult> : glz::camel_case {};
+struct glz::meta<mitten::acp::wire::NewSessionResult> : glz::camel_case {};
 template <>
-struct glz::meta<mitten::acp_v1::wire::ConfigEntry> : glz::camel_case {};
+struct glz::meta<mitten::acp::wire::ConfigEntry> : glz::camel_case {};
 template <class T>
-struct glz::meta<mitten::acp_v1::wire::SetConfigParams<T>> : glz::camel_case {};
+struct glz::meta<mitten::acp::wire::SetConfigParams<T>> : glz::camel_case {};
 template <>
-struct glz::meta<mitten::acp_v1::wire::AuthenticateParams> : glz::camel_case {};
+struct glz::meta<mitten::acp::wire::AuthenticateParams> : glz::camel_case {};
 
-namespace mitten::acp_v1 {
+namespace mitten::acp {
 namespace {
 
 std::vector<wire::McpVariable> wire_variables(const NamedValues& entries) {
@@ -1191,4 +1191,4 @@ void Session::clear_transcript() {
 
 std::vector<Event> Session::take_events() { return std::exchange(events_, {}); }
 
-}  // namespace mitten::acp_v1
+}  // namespace mitten::acp

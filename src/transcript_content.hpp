@@ -4,7 +4,7 @@
 
 #include "acp_types.hpp"
 
-namespace mitten::acp_v1 {
+namespace mitten::acp {
 
 struct ThoughtGroup {
   std::vector<Message> messages;
@@ -57,4 +57,4 @@ private:
   std::vector<std::size_t> detail_entries_;
 };
 
-}  // namespace mitten::acp_v1
+}  // namespace mitten::acp

@@ -79,7 +79,7 @@ void Tui::submit() {
   }
 }
 
-bool Tui::send_prompt(BufferView& view, std::string_view prompt, std::span<const acp_v1::Content> attachments) {
+bool Tui::send_prompt(BufferView& view, std::string_view prompt, std::span<const acp::Content> attachments) {
   const auto& session = *view.snapshot;
   if (session.agent_stopped()) return false;
   const bool empty_prompt = blank_prompt(prompt);
@@ -243,7 +243,7 @@ void Tui::update_config_browser() {
   const auto selected =
       browser.selected >= static_cast<int>(browser.options.size())
           ? options.end()
-          : std::ranges::find(options, browser.options[browser.selected].id, &acp_v1::ConfigOption::id);
+          : std::ranges::find(options, browser.options[browser.selected].id, &acp::ConfigOption::id);
   if (selected == options.end()) {
     const auto completion = static_cast<int>(options.size());
     browser.selected = browser.selected == static_cast<int>(browser.options.size()) || options.empty()
@@ -253,7 +253,7 @@ void Tui::update_config_browser() {
   } else {
     if (browser.choice) {
       const auto& value = browser.options[browser.selected].choices[*browser.choice].value;
-      const auto choice = std::ranges::find(selected->choices, value, &acp_v1::ConfigChoice::value);
+      const auto choice = std::ranges::find(selected->choices, value, &acp::ConfigChoice::value);
       if (choice != selected->choices.end()) {
         browser.choice = static_cast<int>(choice - selected->choices.begin());
       } else {
@@ -322,7 +322,7 @@ void Tui::select_config_option(int index) {
   auto& browser = *active_view().config_browser;
   browser.selected = index;
   const auto& selected = browser.options[index];
-  const auto current = std::ranges::find(selected.choices, selected.current, &acp_v1::ConfigChoice::value);
+  const auto current = std::ranges::find(selected.choices, selected.current, &acp::ConfigChoice::value);
   browser.choice = current == selected.choices.end() ? 0 : static_cast<int>(current - selected.choices.begin());
 }
 
@@ -346,7 +346,7 @@ void Tui::handle_agent_setting_shortcut(bool cycle_mode) {
     return;
   }
   const auto& choices = option->choices;
-  const auto current = std::ranges::find(choices, option->current, &acp_v1::ConfigChoice::value);
+  const auto current = std::ranges::find(choices, option->current, &acp::ConfigChoice::value);
   const auto next = current == choices.end() || current + 1 == choices.end() ? choices.begin() : current + 1;
   report_session_result(manager_.set_config(active_session().target(), option->id, next->value));
 }

@@ -24,9 +24,9 @@ class Transcript {
 public:
   explicit Transcript(TranscriptDetailLevel level = TranscriptDetailLevel::Collapsed) : detail_level_(level) {}
 
-  void add(acp_v1::Event event);
+  void add(acp::Event event);
   bool empty() const { return content_.entries().empty(); }
-  const acp_v1::TranscriptContent& content() const { return content_; }
+  const acp::TranscriptContent& content() const { return content_; }
   void scroll(int lines);
   void follow();
   bool following() const;
@@ -55,8 +55,8 @@ public:
   void clear_text_selection() { text_selection_.reset(); }
   std::optional<std::string> selected_text() const;
   std::optional<std::string_view> reply_text(bool code_only) const;
-  std::vector<acp_v1::ActivityId> tools() const { return content_.tools(); }
-  const acp_v1::ToolCall* tool(const acp_v1::ActivityId& id) const { return content_.tool(id); }
+  std::vector<acp::ActivityId> tools() const { return content_.tools(); }
+  const acp::ToolCall* tool(const acp::ActivityId& id) const { return content_.tool(id); }
   TranscriptLinks file_links() const;
   ftxui::Element render(int width, int height, bool working = false);
 
@@ -94,7 +94,7 @@ private:
   void start_entry(std::size_t index, StyleRole role = StyleRole::Plain);
   void render_entry(std::size_t index, int width);
   void render_compact_activity(std::size_t first, int width);
-  void render_message(const acp_v1::Message& message, int width);
+  void render_message(const acp::Message& message, int width);
   void render_details(std::size_t index, int width, bool expanded, bool nested = false);
   std::vector<Row> prompt_preview(int width, int height, int top) const;
   std::size_t entry_end(std::size_t index) const;
@@ -112,7 +112,7 @@ private:
     bool dragging = true;
   };
 
-  acp_v1::TranscriptContent content_;
+  acp::TranscriptContent content_;
   std::optional<std::size_t> preview_prompt_;
   std::vector<Row> rows_;
   std::vector<EntryRows> entry_rows_;

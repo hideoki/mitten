@@ -44,7 +44,7 @@ bool Tui::CatalogFilter::matches(std::string_view id, std::string_view directory
          contains_ignoring_case(title, search->text);
 }
 
-bool Tui::same_catalog_entry(const acp_v1::SessionInfo& left, const acp_v1::SessionInfo& right) {
+bool Tui::same_catalog_entry(const acp::SessionInfo& left, const acp::SessionInfo& right) {
   return left.session_id == right.session_id && left.cwd == right.cwd;
 }
 

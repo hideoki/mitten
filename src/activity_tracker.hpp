@@ -6,7 +6,7 @@
 #include "acp_types.hpp"
 #include "terminal_text_filter.hpp"
 
-namespace mitten::acp_v1 {
+namespace mitten::acp {
 
 // An absent patch leaves the field alone. A present patch may clear it.
 template <class T>
@@ -56,4 +56,4 @@ private:
   std::map<rpc::Id, ActivityId> pending_cancellations_;
 };
 
-}  // namespace mitten::acp_v1
+}  // namespace mitten::acp

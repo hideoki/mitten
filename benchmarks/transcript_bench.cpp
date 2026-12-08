@@ -24,7 +24,7 @@
 namespace {
 
 using namespace mitten;
-using namespace mitten::acp_v1;
+using namespace mitten::acp;
 using Clock = std::chrono::steady_clock;
 
 constexpr std::size_t REPLY_CHUNKS = 8;

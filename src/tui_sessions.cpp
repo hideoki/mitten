@@ -107,7 +107,7 @@ void Tui::select_buffer(SessionHandle handle) {
   git_branch_status_.set_directory(active_session().cwd(), active_handle_);
 }
 
-const acp_v1::Elicitation* Tui::InteractionView::question() const {
+const acp::Elicitation* Tui::InteractionView::question() const {
   if (!snapshot) return nullptr;
   if (catalog) {
     if (const auto* question = snapshot->catalog_elicitation()) return question;
@@ -116,7 +116,7 @@ const acp_v1::Elicitation* Tui::InteractionView::question() const {
   return snapshot->elicitation();
 }
 
-const acp_v1::UrlElicitation* Tui::InteractionView::url() const {
+const acp::UrlElicitation* Tui::InteractionView::url() const {
   const auto* pending = question();
   return pending ? pending->url() : nullptr;
 }
@@ -311,7 +311,7 @@ void Tui::update() {
   submit_startup_prompt();
 }
 
-std::expected<void, std::string> Tui::request_open(std::string_view path, std::optional<acp_v1::SessionInfo> saved,
+std::expected<void, std::string> Tui::request_open(std::string_view path, std::optional<acp::SessionInfo> saved,
                                                    SessionOpenOptions options) {
   auto directory = resolve_directory(active_session().cwd(), path);
   if (!directory) return std::unexpected(std::move(directory.error()));
@@ -341,18 +341,18 @@ std::expected<void, std::string> Tui::request_open(std::string_view path, std::o
   return {};
 }
 
-void Tui::open_buffer(std::string_view path, std::optional<acp_v1::SessionInfo> saved) {
+void Tui::open_buffer(std::string_view path, std::optional<acp::SessionInfo> saved) {
   if (auto result = request_open(path, std::move(saved)); !result) say(std::move(result.error()));
 }
 
-Tui::DirectoryEditor::DirectoryEditor(acp_v1::SessionInfo entry, bool edit)
+Tui::DirectoryEditor::DirectoryEditor(acp::SessionInfo entry, bool edit)
     : saved(std::move(entry)),
       edit_options(edit),
       form{"Enter the directory for saved session " + saved.session_id,
            {FormField{"path", "Directory", {}, FormField::Type::Text, true, {}}}},
       editor(form) {}
 
-void Tui::open_saved(acp_v1::SessionInfo session, bool all, bool edit_options, const AgentIdentity* identity) {
+void Tui::open_saved(acp::SessionInfo session, bool all, bool edit_options, const AgentIdentity* identity) {
   if (identity && *identity != (active_handle_ ? active_session().identity() : command_.identity())) {
     say("The session agent changed. Open the switcher again.");
     return;
@@ -438,7 +438,7 @@ void Tui::close_buffer(SessionHandle handle, bool discard) {
 }
 
 Tui::WorkspaceEditor::WorkspaceEditor(Mode mode, std::string cwd, std::span<const std::string> roots,
-                                      std::optional<acp_v1::SessionInfo> saved)
+                                      std::optional<acp::SessionInfo> saved)
     : mode(mode),
       cwd(std::move(cwd)),
       saved(std::move(saved)),
@@ -456,7 +456,7 @@ Tui::WorkspaceEditor::WorkspaceEditor(Mode mode, std::string cwd, std::span<cons
       snippets = std::move(*files);
     else
       editor.error = std::move(files.error());
-    std::vector<acp_v1::FormChoice> choices{{"preset", "Use preset default"}, {"omit", "Send no system prompt"}};
+    std::vector<acp::FormChoice> choices{{"preset", "Use preset default"}, {"omit", "Send no system prompt"}};
     for (const auto& [name, path] : snippets) choices.push_back({std::string(SNIPPET_FIELD_PREFIX) + name, name});
     form.fields.push_back(
         {std::string(SYSTEM_PROMPT_FIELD), "System prompt", {}, FormField::Type::Select, false, std::move(choices)});
@@ -512,7 +512,7 @@ void Tui::edit_new_workspace(std::string_view path) {
                                          startup_roots_.value_or(command_.session.additional_directories));
 }
 
-void Tui::edit_saved_workspace(acp_v1::SessionInfo saved) {
+void Tui::edit_saved_workspace(acp::SessionInfo saved) {
   const auto roots = saved.additional_directories.value_or(std::vector<std::string>{});
   const auto cwd = saved.cwd;
   active_view().workspace_editor.emplace(WorkspaceEditor::Mode::Saved, cwd, roots, std::move(saved));
@@ -538,12 +538,12 @@ void Tui::finish_workspace(FormEditor& editor, FormAction action) {
     }
     SessionOpenOptions options{.roots = std::move(*roots)};
     if (workspace.snippet) {
-      acp_v1::FormValues values;
+      acp::FormValues values;
       for (const auto& field : workspace.snippet->form.fields) {
         const auto found = editor.values.find(std::string(SNIPPET_FIELD_PREFIX) + field.name);
         if (found != editor.values.end()) values.emplace(field.name, found->second);
       }
-      if (const auto valid = acp_v1::validate_form(workspace.snippet->form, values); !valid) {
+      if (const auto valid = acp::validate_form(workspace.snippet->form, values); !valid) {
         editor.error = valid.error();
         return;
       }

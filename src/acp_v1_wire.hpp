@@ -8,16 +8,16 @@
 #include "acp_types.hpp"
 #include "json_rpc.hpp"
 
-namespace mitten::acp_v1 {
+namespace mitten::acp {
 
 struct SessionUpdate {
   std::string session_id;
   rpc::Raw update;
 };
 
-}  // namespace mitten::acp_v1
+}  // namespace mitten::acp
 
-namespace mitten::acp_v1::wire {
+namespace mitten::acp::wire {
 
 struct SystemPrompt {
   std::string_view mode = "append";
@@ -57,30 +57,30 @@ struct ElicitationComplete {
   std::string elicitation_id;
 };
 
-}  // namespace mitten::acp_v1::wire
+}  // namespace mitten::acp::wire
 
 template <>
-struct glz::meta<mitten::acp_v1::Content> : glz::camel_case {};
+struct glz::meta<mitten::acp::Content> : glz::camel_case {};
 template <>
-struct glz::meta<mitten::acp_v1::FileChange> : glz::camel_case {};
+struct glz::meta<mitten::acp::FileChange> : glz::camel_case {};
 template <>
-struct glz::meta<mitten::acp_v1::ToolContent> : glz::camel_case {};
+struct glz::meta<mitten::acp::ToolContent> : glz::camel_case {};
 template <>
-struct glz::meta<mitten::acp_v1::ToolCall> : glz::camel_case {};
+struct glz::meta<mitten::acp::ToolCall> : glz::camel_case {};
 template <>
-struct glz::meta<mitten::acp_v1::PermissionOption> : glz::camel_case {};
+struct glz::meta<mitten::acp::PermissionOption> : glz::camel_case {};
 template <>
-struct glz::meta<mitten::acp_v1::SessionUpdate> : glz::camel_case {};
+struct glz::meta<mitten::acp::SessionUpdate> : glz::camel_case {};
 
 template <>
-struct glz::meta<mitten::acp_v1::wire::InitialConfig> : glz::camel_case {};
+struct glz::meta<mitten::acp::wire::InitialConfig> : glz::camel_case {};
 template <>
-struct glz::meta<mitten::acp_v1::wire::OptionsRequest> : glz::camel_case {};
+struct glz::meta<mitten::acp::wire::OptionsRequest> : glz::camel_case {};
 template <>
-struct glz::meta<mitten::acp_v1::wire::SessionConfig> : glz::camel_case {};
+struct glz::meta<mitten::acp::wire::SessionConfig> : glz::camel_case {};
 template <>
-struct glz::meta<mitten::acp_v1::wire::SessionId> : glz::camel_case {};
+struct glz::meta<mitten::acp::wire::SessionId> : glz::camel_case {};
 template <>
-struct glz::meta<mitten::acp_v1::wire::RequestAddress> : glz::camel_case {};
+struct glz::meta<mitten::acp::wire::RequestAddress> : glz::camel_case {};
 template <>
-struct glz::meta<mitten::acp_v1::wire::ElicitationComplete> : glz::camel_case {};
+struct glz::meta<mitten::acp::wire::ElicitationComplete> : glz::camel_case {};

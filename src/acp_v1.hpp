@@ -23,12 +23,12 @@
 #include "prompt_snippet.hpp"
 #include "session_types.hpp"
 
-namespace mitten::acp_v1 {
+namespace mitten::acp {
 
 class Session {
 public:
   using State = SessionState;
-  using TurnTiming = acp_v1::TurnTiming;
+  using TurnTiming = acp::TurnTiming;
 
   Session(AgentConnection& connection, std::string cwd, std::string resume_id = {}, SessionOptions options = {},
           std::vector<UnansweredPrompt> unanswered = {}, SessionHandle handle = 0);
@@ -340,4 +340,4 @@ private:
   std::vector<Event> events_;
 };
 
-}  // namespace mitten::acp_v1
+}  // namespace mitten::acp

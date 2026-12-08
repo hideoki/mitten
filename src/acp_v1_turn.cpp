@@ -6,7 +6,7 @@
 #include "http_url.hpp"
 #include "prompt_attachment.hpp"
 
-namespace mitten::acp_v1::wire {
+namespace mitten::acp::wire {
 
 struct PromptParams {
   std::string_view session_id;
@@ -47,20 +47,20 @@ struct FormAnswer {
   std::optional<FormValues> content;
 };
 
-}  // namespace mitten::acp_v1::wire
+}  // namespace mitten::acp::wire
 
 template <>
-struct glz::meta<mitten::acp_v1::wire::PromptParams> : glz::camel_case {};
+struct glz::meta<mitten::acp::wire::PromptParams> : glz::camel_case {};
 template <>
-struct glz::meta<mitten::acp_v1::wire::PromptResult> : glz::camel_case {};
+struct glz::meta<mitten::acp::wire::PromptResult> : glz::camel_case {};
 template <>
-struct glz::meta<mitten::acp_v1::wire::PermissionParams> : glz::camel_case {};
+struct glz::meta<mitten::acp::wire::PermissionParams> : glz::camel_case {};
 template <>
-struct glz::meta<mitten::acp_v1::wire::PermissionOutcome> : glz::camel_case {};
+struct glz::meta<mitten::acp::wire::PermissionOutcome> : glz::camel_case {};
 template <>
-struct glz::meta<mitten::acp_v1::wire::ElicitationRequest> : glz::camel_case {};
+struct glz::meta<mitten::acp::wire::ElicitationRequest> : glz::camel_case {};
 
-namespace mitten::acp_v1 {
+namespace mitten::acp {
 namespace {
 
 using InteractionOutcome = InteractionResolved::Outcome;
@@ -484,4 +484,4 @@ void Session::respond_error(const rpc::Id& id, int code, std::string message) {
   connection_->send_reply(rpc::ErrorResponse{.id = id, .error = {code, std::move(message)}});
 }
 
-}  // namespace mitten::acp_v1
+}  // namespace mitten::acp

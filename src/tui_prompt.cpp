@@ -19,7 +19,7 @@ namespace {
 using namespace ftxui;
 using Clock = std::chrono::steady_clock;
 
-const acp_v1::ConfigOption* config_option(const std::vector<acp_v1::ConfigOption>& options, std::string_view category) {
+const acp::ConfigOption* config_option(const std::vector<acp::ConfigOption>& options, std::string_view category) {
   const auto categorized =
       std::ranges::find_if(options, [category](const auto& option) { return option.category == category; });
   if (categorized != options.end()) return &*categorized;
@@ -29,16 +29,16 @@ const acp_v1::ConfigOption* config_option(const std::vector<acp_v1::ConfigOption
   return legacy == options.end() ? nullptr : &*legacy;
 }
 
-std::string config_label(const acp_v1::ConfigOption* option) {
+std::string config_label(const acp::ConfigOption* option) {
   if (!option) return {};
-  const auto choice = std::ranges::find(option->choices, option->current, &acp_v1::ConfigChoice::value);
+  const auto choice = std::ranges::find(option->choices, option->current, &acp::ConfigChoice::value);
   if (choice != option->choices.end() && !choice->name.empty()) return display_text(choice->name, false);
   if (const auto* value = std::get_if<std::string>(&option->current)) return display_text(*value, false);
   return {};
 }
 
 // A boolean speed option reads as a feature toggle, so show only its name while enabled.
-std::string speed_label(const acp_v1::ConfigOption* option) {
+std::string speed_label(const acp::ConfigOption* option) {
   if (!option) return {};
   if (const auto* enabled = std::get_if<bool>(&option->current)) {
     return *enabled ? display_text(option->name, false) : std::string{};
@@ -98,7 +98,7 @@ Element rule(int width, std::string_view glyph, StyleRole role) {
   return text(std::move(line)) | style(role);
 }
 
-std::string elapsed_label(const std::optional<acp_v1::TurnTiming>& timing, Clock::time_point now) {
+std::string elapsed_label(const std::optional<acp::TurnTiming>& timing, Clock::time_point now) {
   if (!timing) return {};
   using namespace std::chrono;
   const auto seconds_elapsed = duration_cast<seconds>(timing->finished_at.value_or(now) - timing->started_at).count();

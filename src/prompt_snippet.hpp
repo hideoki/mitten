@@ -10,7 +10,7 @@
 
 #include "elicitation.hpp"
 
-namespace mitten::acp_v1 {
+namespace mitten::acp {
 struct ConfigOption;
 }
 
@@ -20,7 +20,7 @@ using PromptSnippetFiles = std::map<std::string, std::filesystem::path, std::les
 
 struct PromptSnippet {
   std::string text;
-  acp_v1::ElicitationForm form;
+  acp::ElicitationForm form;
 };
 
 struct PromptSnippetContext {
@@ -35,7 +35,7 @@ struct UsePresetSystemPrompt {};
 struct OmitSystemPrompt {};
 struct FilledPromptSnippet {
   PromptSnippet snippet;
-  acp_v1::FormValues values;
+  acp::FormValues values;
 };
 
 using SystemPromptSelection = std::variant<UsePresetSystemPrompt, OmitSystemPrompt, FilledPromptSnippet>;
@@ -45,9 +45,9 @@ std::expected<PromptSnippet, std::string> load_prompt_snippet(const std::filesys
 std::expected<PromptSnippet, std::string> load_named_prompt_snippet(const std::filesystem::path& directory,
                                                                     std::string_view name);
 PromptSnippetContext prompt_snippet_context(std::string_view agent_name, std::string_view preset_name,
-                                            std::string_view cwd, std::span<const acp_v1::ConfigOption> settings);
+                                            std::string_view cwd, std::span<const acp::ConfigOption> settings);
 std::expected<std::string, std::string> expand_prompt_snippet(const PromptSnippet& snippet,
                                                               const PromptSnippetContext& context,
-                                                              const acp_v1::FormValues& values = {});
+                                                              const acp::FormValues& values = {});
 
 }  // namespace mitten

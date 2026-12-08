@@ -5,7 +5,7 @@
 #include "acp_v1.hpp"
 #include "acp_v1_wire.hpp"
 
-namespace mitten::acp_v2::wire {
+namespace mitten::acp::wire::v2 {
 
 struct ToolUpdate {
   std::string tool_call_id;
@@ -26,7 +26,7 @@ struct PermissionParams {
   std::string title;
   std::optional<std::string> description;
   std::optional<rpc::Raw> subject;
-  std::vector<acp_v1::PermissionOption> options;
+  std::vector<acp::PermissionOption> options;
 };
 
 struct PermissionSubject {
@@ -102,42 +102,42 @@ struct CancelTerminal {
   std::string_view terminal_id;
 };
 
-}  // namespace mitten::acp_v2::wire
+}  // namespace mitten::acp::wire::v2
 
 template <>
-struct glz::meta<mitten::acp_v2::wire::ToolUpdate> {
+struct glz::meta<mitten::acp::wire::v2::ToolUpdate> {
   static constexpr std::string rename_key(std::string_view key) {
     return key == "_meta" ? std::string(key) : glz::to_camel_case(key);
   }
 };
 template <>
-struct glz::meta<mitten::acp_v2::wire::PermissionParams> : glz::camel_case {};
+struct glz::meta<mitten::acp::wire::v2::PermissionParams> : glz::camel_case {};
 template <>
-struct glz::meta<mitten::acp_v2::wire::ToolPermissionSubject> {
-  using T = mitten::acp_v2::wire::ToolPermissionSubject;
+struct glz::meta<mitten::acp::wire::v2::ToolPermissionSubject> {
+  using T = mitten::acp::wire::v2::ToolPermissionSubject;
   static constexpr auto value = glz::object("toolCall", &T::tool_call, "_meta", &T::_meta);
 };
 template <>
-struct glz::meta<mitten::acp_v2::wire::CommandPermissionSubject> : glz::camel_case {};
+struct glz::meta<mitten::acp::wire::v2::CommandPermissionSubject> : glz::camel_case {};
 template <>
-struct glz::meta<mitten::acp_v2::wire::BackgroundItem> : glz::camel_case {};
+struct glz::meta<mitten::acp::wire::v2::BackgroundItem> : glz::camel_case {};
 template <>
-struct glz::meta<mitten::acp_v2::wire::TerminalUpdate> : glz::camel_case {};
+struct glz::meta<mitten::acp::wire::v2::TerminalUpdate> : glz::camel_case {};
 template <>
-struct glz::meta<mitten::acp_v2::wire::TerminalChunk> : glz::camel_case {};
+struct glz::meta<mitten::acp::wire::v2::TerminalChunk> : glz::camel_case {};
 template <>
-struct glz::meta<mitten::acp_v2::wire::ExitStatus> : glz::camel_case {};
+struct glz::meta<mitten::acp::wire::v2::ExitStatus> : glz::camel_case {};
 template <>
-struct glz::meta<mitten::acp_v2::wire::SubagentUpdate> : glz::camel_case {};
+struct glz::meta<mitten::acp::wire::v2::SubagentUpdate> : glz::camel_case {};
 template <>
-struct glz::meta<mitten::acp_v2::wire::CancelTool> : glz::camel_case {};
+struct glz::meta<mitten::acp::wire::v2::CancelTool> : glz::camel_case {};
 template <>
-struct glz::meta<mitten::acp_v2::wire::CancelTerminal> : glz::camel_case {};
+struct glz::meta<mitten::acp::wire::v2::CancelTerminal> : glz::camel_case {};
 
-namespace mitten::acp_v1 {
+namespace mitten::acp {
 namespace {
 
-namespace v2 = acp_v2::wire;
+namespace v2 = wire::v2;
 
 template <class T>
 ActivityField<T> decode_patch(const rpc::Raw& patch) {
@@ -444,4 +444,4 @@ bool Session::on_v2_activity_response(const rpc::Incoming& message) {
   return true;
 }
 
-}  // namespace mitten::acp_v1
+}  // namespace mitten::acp
