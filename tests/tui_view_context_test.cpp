@@ -15,10 +15,9 @@ TEST(TuiViewContext, TranscriptOrIntroSharesPromptInput) {
   EXPECT_FALSE(layers.escape_allowed());
 
   layers.session_intro = true;
-  layers.welcome_selection = true;
   EXPECT_EQ(layers.pane(), SessionIntro);
   EXPECT_EQ(layers.input_target(), Prompt);
-  EXPECT_TRUE(layers.escape_allowed());
+  EXPECT_FALSE(layers.escape_allowed());
 
   layers.history_searching = true;
   EXPECT_EQ(layers.input_target(), HistorySearch);

@@ -53,7 +53,8 @@ void SessionManager::Impl::remove_buffer(SessionHandle handle) {
   for (const auto& request : buffer.inbound_requests) connection->inbound_routes.erase(request);
   // AuthenticationRequired follows a completed handshake response. Other abandoned handshakes
   // keep their reservation until the outstanding response arrives.
-  if (connection->opening == handle && buffer.session.state() == State::AuthenticationRequired) {
+  if (connection->opening == handle &&
+      (buffer.session.state() == State::AuthenticationRequired || buffer.session.state() == State::ReviewingOptions)) {
     connection->opening.reset();
   }
   if (buffer.reopening_detached_id && connection->active) {
@@ -67,6 +68,26 @@ void SessionManager::Impl::remove_buffer(SessionHandle handle) {
     start_next_open(*connection);
   }
   publication_store_.remove(handle);
+}
+
+std::expected<void, std::string> SessionManager::cancel_creation(SessionTarget target) {
+  return impl_->cancel_creation(target);
+}
+
+std::expected<void, std::string> SessionManager::Impl::cancel_creation(SessionTarget target) {
+  return execute(target, [this](Buffer& buffer) -> std::expected<void, std::string> {
+    const auto handle = buffer.target.handle;
+    auto& session = buffer.session;
+    if (!session.reviewing_creation()) return std::unexpected("The session setup has changed.");
+    if (session.state() == State::CreatingSession || session.state() == State::SettingConfig ||
+        (session.state() == State::Ready && session.can_close_remotely() && session.close_session())) {
+      buffer.abandoned_creation = true;
+      publication_store_.remove(handle);
+    } else {
+      remove_buffer(handle);
+    }
+    return {};
+  });
 }
 
 std::expected<void, std::string> SessionManager::Impl::close(SessionTarget target) {
@@ -123,6 +144,10 @@ std::expected<SessionHandle, std::string> SessionManager::Impl::restart(SessionT
               previous &&
               std::ranges::none_of(buffers_, [&](const auto& entry) { return entry.second.connection == previous; })) {
             retire_connection(*previous);
+          }
+          for (auto it = buffers_.begin(); it != buffers_.end();) {
+            const auto candidate = it++;
+            if (candidate->second.connection->catalog_only) remove_buffer(candidate->first);
           }
           command_ = std::move(command);
           terminal_auth_ = terminal_auth;
@@ -238,31 +263,43 @@ std::expected<SessionTarget, std::string> SessionManager::Impl::open_catalog(Ses
                               ? origin->second.connection->command
                               : command_;
     const auto usable = [&](const Buffer& buffer) {
-      return buffer.connection->active && !buffer.remote_id.empty() && buffer.identity == command.identity();
+      return !buffer.abandoned_creation && !buffer.close_requested && buffer.connection->active &&
+             !buffer.remote_id.empty() && buffer.identity == command.identity();
     };
     if (origin != buffers_.end() && usable(origin->second)) return invoking;
     for (const auto& [handle, buffer] : buffers_) {
-      if (usable(buffer)) return buffer.target;
+      if (usable(buffer) || (buffer.connection->catalog_only && buffer.identity == command.identity()))
+        return buffer.target;
     }
 
-    auto connection = make_connection(command, true);
+    auto connection = find_shared_connection(command.identity());
+    const bool idle =
+        connection && !connection->opening && !connection->transition &&
+        std::ranges::none_of(buffers_, [&](const auto& item) { return item.second.connection == connection; });
+    if (!idle) connection = make_connection(command, true);
+    connection->catalog_only = true;
     const auto handle = next_handle();
     auto& buffer = buffers_.try_emplace(handle, handle, connection, std::move(cwd), std::string{}).first->second;
-    connection->opening = handle;
-    start_transport(*connection);
-    buffer.session.start_catalog(terminal_auth_);
+    if (idle) {
+      buffer.session.use_initialized_catalog();
+    } else {
+      connection->opening = handle;
+      start_transport(*connection);
+      buffer.session.start_catalog(terminal_auth_);
+    }
     publish(buffer);
     return buffer.target;
   });
 }
 
-void SessionManager::Impl::close_catalog(SessionTarget target, std::optional<rpc::Id> query) {
-  post([this, target, query = std::move(query)] {
+void SessionManager::Impl::close_catalog(SessionTarget target, std::optional<rpc::Id> query, bool retain) {
+  post([this, target, retain, query = std::move(query)] {
     const auto found = buffers_.find(target.handle);
     if (found == buffers_.end()) return;
     auto& buffer = found->second;
-    if (query && buffer.target == target) buffer.session.cancel_catalog(*query);
-    if (buffer.connection->catalog_only) {
+    if (buffer.target != target) return;
+    if (query) buffer.session.cancel_catalog(*query);
+    if (buffer.connection->catalog_only && !retain) {
       remove_buffer(target.handle);
     } else if (query && buffer.target == target) {
       command_applied(target.handle);
@@ -359,8 +396,8 @@ std::expected<SessionTarget, std::string> SessionManager::open_catalog(SessionTa
   return impl_->open_catalog(invoking, std::move(cwd));
 }
 
-void SessionManager::close_catalog(SessionTarget target, std::optional<rpc::Id> query) {
-  impl_->close_catalog(target, std::move(query));
+void SessionManager::close_catalog(SessionTarget target, std::optional<rpc::Id> query, bool retain) {
+  impl_->close_catalog(target, std::move(query), retain);
 }
 
 std::expected<AgentCommand, std::string> SessionManager::connection_command(SessionTarget target) {

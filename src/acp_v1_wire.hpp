@@ -29,6 +29,17 @@ inline std::optional<SystemPrompt> system_prompt(const std::string& text) {
   return SystemPrompt{.content = {Content{"text", text, {}}}};
 }
 
+struct OptionsRequest {
+  std::string_view cwd;
+  std::optional<std::vector<std::string>> additional_directories;
+};
+
+struct InitialConfig {
+  std::string config_id;
+  std::optional<std::string> type;
+  ConfigValue value;
+};
+
 struct SessionConfig {
   std::optional<std::vector<rpc::Raw>> config_options;
 };
@@ -61,6 +72,10 @@ struct glz::meta<mitten::acp_v1::PermissionOption> : glz::camel_case {};
 template <>
 struct glz::meta<mitten::acp_v1::SessionUpdate> : glz::camel_case {};
 
+template <>
+struct glz::meta<mitten::acp_v1::wire::InitialConfig> : glz::camel_case {};
+template <>
+struct glz::meta<mitten::acp_v1::wire::OptionsRequest> : glz::camel_case {};
 template <>
 struct glz::meta<mitten::acp_v1::wire::SessionConfig> : glz::camel_case {};
 template <>

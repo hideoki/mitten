@@ -96,7 +96,6 @@ bool Tui::send_prompt(BufferView& view, std::string_view prompt, std::span<const
   if (settings_.prompt_history && prompt_archive_) {
     if (const auto saved = prompt_archive_->record(sent); !saved) binding_notice_ = saved.error();
   }
-  view.welcome.reset();
   if (starts_turn) view.transcript.await_prompt();
   view.transcript.follow();
   return true;
@@ -233,17 +232,20 @@ void Tui::move_choice(int step) {
 
 void Tui::update_config_browser() {
   if (!active_view().config_browser) return;
-  if (active_session().state() != State::Ready && active_session().state() != State::SettingConfig) {
-    active_view().config_browser.reset();
+  if (active_session().state() != State::Ready && active_session().state() != State::ReviewingOptions &&
+      active_session().state() != State::SettingConfig) {
+    if (!active_view().config_browser->creation_origin || active_session().state() == State::Failed)
+      active_view().config_browser.reset();
     return;
   }
   auto& browser = *active_view().config_browser;
   const auto& options = active_session().config_options();
-  const auto selected = browser.options.empty() ? options.end()
-                                                : std::ranges::find(options, browser.options[browser.selected].id,
-                                                                    &acp_v1::ConfigOption::id);
+  const auto selected =
+      browser.selected >= static_cast<int>(browser.options.size())
+          ? options.end()
+          : std::ranges::find(options, browser.options[browser.selected].id, &acp_v1::ConfigOption::id);
   if (selected == options.end()) {
-    browser.selected = std::min(browser.selected, std::max(0, static_cast<int>(options.size()) - 1));
+    browser.selected = static_cast<int>(options.size());
     browser.choice.reset();
   } else {
     if (browser.choice) {
@@ -263,14 +265,27 @@ void Tui::update_config_browser() {
 void Tui::handle_config(const Event& event) {
   auto& browser = *active_view().config_browser;
   if (event == Event::CtrlC || (event == Event::Escape && (browser.direct || !browser.choice))) {
-    active_view().config_browser.reset();
+    const auto origin = browser.creation_origin;
+    const bool switcher = browser.from_switcher;
+    const auto target = active_session().target();
+    if (origin) {
+      if (auto result = manager_.cancel_creation(target); !result) {
+        say(result.error());
+        return;
+      }
+      active_view().config_browser.reset();
+      select_buffer(views_.contains(*origin) ? *origin : 0);
+      if (switcher || !active_handle_) show_buffers(false);
+    } else {
+      active_view().config_browser.reset();
+    }
     return;
   }
   if (event == Event::Escape) {
     browser.choice.reset();
     return;
   }
-  if (active_session().state() != State::Ready || browser.options.empty()) return;
+  if (active_session().state() != State::Ready && active_session().state() != State::ReviewingOptions) return;
   const int page = std::max(1, pane_height_ - 1);
   if (browser.choice) {
     const auto& option = browser.options[browser.selected];
@@ -283,8 +298,21 @@ void Tui::handle_config(const Event& event) {
     }
     return;
   }
-  browser.selected = move_selection(event, browser.selected, static_cast<int>(browser.options.size()), page);
-  if (event == Event::Return) select_config_option(browser.selected);
+  browser.selected = move_selection(event, browser.selected, static_cast<int>(browser.options.size()) + 1, page);
+  if (event == Event::Return) {
+    if (browser.selected == static_cast<int>(browser.options.size())) {
+      if (browser.creation_origin) {
+        auto result = manager_.confirm_options(active_session().target());
+        if (!result || !*result) {
+          report_session_result(std::move(result));
+          return;
+        }
+        startup_roots_.reset();
+      }
+      active_view().config_browser.reset();
+    } else
+      select_config_option(browser.selected);
+  }
 }
 
 void Tui::select_config_option(int index) {
@@ -530,7 +558,8 @@ Tui::ViewContext Tui::view_context() {
               .auth_review = interaction && interaction->auth_review,
               .sessions = session_browser_.has_value(),
               .closing = session.state() == State::ClosingSession,
-              .config = view.config_browser.has_value(),
+              .config = view.config_browser.has_value() && session.state() != State::AuthenticationRequired &&
+                        session.state() != State::Authenticating,
               .tools = view.tool_browser.has_value(),
               .links = view.link_browser.has_value(),
               .attachments = view.attachment_selection.has_value(),
@@ -542,7 +571,6 @@ Tui::ViewContext Tui::view_context() {
               .transcript_searching = view.transcript.searching(),
               .history_searching = view.prompt_history.searching(),
               .selecting_details = view.transcript.selecting_details(),
-              .welcome_selection = view.welcome && view.welcome->selected,
               .palette_open = palette_open_,
               .palette_mode = palette_mode_,
           },
@@ -735,11 +763,15 @@ bool Tui::handle(Event event) {
       return true;
     }
   }
+  const bool leave_settings = target == Config && event == Event::CtrlG;
   if (modal || !event.is_mouse()) transcript.clear_text_selection();
   if (handle_keybinding(event, context)) return true;
+  if (leave_settings && event == Event::Escape) {
+    handle_config(Event::CtrlC);
+    return true;
+  }
   int scroll = 0;
-  const int page =
-      std::max(1, (modal || active_view().welcome ? pane_height_ : transcript.viewport_height()) - 1);
+  const int page = std::max(1, (modal ? pane_height_ : transcript.viewport_height()) - 1);
   if (event == Event::PageUp || event == Event::AltV) scroll = -page;
   if (event == Event::PageDown || event == Event::CtrlV) scroll = page;
   if (event.is_mouse() && event.mouse().button == Mouse::WheelUp) scroll = -3;
@@ -762,6 +794,12 @@ bool Tui::handle(Event event) {
   }
   if (target == Debug) {
     handle_information(event, scroll);
+    return true;
+  }
+  if (target == BufferControls && !active_handle_ && showing_buffer_picker() && event == Event::AltX) {
+    buffer_picker_.reset();
+    dismiss_catalog();
+    open_palette();
     return true;
   }
   if (target == BufferControls) return handle_buffers(event);
@@ -799,7 +837,6 @@ bool Tui::handle(Event event) {
   }
   if (newline && !(shift_enter && layers.sessions && !layers.url && !layers.form && !layers.auth_review)) {
     if (layers.prompt() && !layers.searching() && !reject_locked_prompt()) {
-      if (active_view().welcome) active_view().welcome->selected.reset();
       insert_draft("\n");
     }
     return true;
@@ -914,7 +951,6 @@ bool Tui::handle(Event event) {
     active_view().transcript.scroll(scroll);
     return true;
   }
-  if (handle_welcome(event)) return true;
 
   if (event == Event::Special("\x1b>")) {
     active_view().transcript.follow();

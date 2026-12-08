@@ -36,6 +36,7 @@ struct NewSessionParams {
   std::vector<McpServerParams> mcp_servers;
   std::optional<SystemPrompt> system_prompt;
   std::optional<std::vector<std::string>> additional_directories;
+  std::optional<std::vector<InitialConfig>> config_options;
 };
 
 struct ReopenSessionParams {
@@ -373,7 +374,21 @@ std::optional<std::string> Session::reconnect_after_terminal_authentication(Agen
   return load_target_ ? load_target_->session_id : std::string{};
 }
 
+bool Session::confirm_options() {
+  if (!review_options_ || (state_ != State::ReviewingOptions && state_ != State::Ready)) return false;
+  review_options_ = false;
+  if (state_ == State::Ready) return true;
+  open_session();
+  return state_ == State::CreatingSession;
+}
+
 void Session::open_session() {
+  if (!load_target_ && review_options_ && connection_->capabilities().session_options) {
+    state_ = State::LoadingOptions;
+    status_ = "Loading session settings";
+    if (!request("session/options", wire::OptionsRequest{cwd_, wire_workspace_roots()})) transport_error();
+    return;
+  }
   if (load_target_ && !load_target_->additional_directories && connection_->capabilities().additional_directories) {
     state_ = State::ReviewingRoots;
     if (connection_->capabilities().list && workspace_lookup_pages_ == 0) {
@@ -393,8 +408,8 @@ void Session::open_session() {
   if (!load_target_) {
     state_ = State::CreatingSession;
     status_ = "Creating session";
-    if (!request("session/new",
-                 NewSessionParams{cwd_, std::move(servers), std::move(system_prompt), std::move(directories)})) {
+    if (!request("session/new", NewSessionParams{cwd_, std::move(servers), std::move(system_prompt),
+                                                 std::move(directories), initial_config_})) {
       transport_error();
     }
     return;
@@ -462,20 +477,13 @@ void Session::cancel_catalog(const rpc::Id& query) {
 
 std::optional<CatalogReply> Session::take_catalog_reply() { return std::exchange(catalog_reply_, {}); }
 
-bool Session::list_recent_sessions() {
-  if (state_ != State::Ready || !connection_->capabilities().list || !can_reopen_sessions() || pending_recent_sessions_)
-    return false;
-  return request("session/list", ListSessionsParams{cwd_, {}}, pending_recent_sessions_);
-}
-
-std::optional<std::vector<SessionInfo>> Session::take_recent_sessions() { return std::exchange(recent_sessions_, {}); }
 
 bool Session::set_config(std::string_view id, const ConfigValue& value) {
   return set_config(id, value, false);
 }
 
 bool Session::set_config(std::string_view id, const ConfigValue& value, bool initial) {
-  if (state_ != State::Ready) {
+  if (state_ != State::Ready && state_ != State::ReviewingOptions) {
     report("Wait until the agent is ready to change settings.");
     return false;
   }
@@ -489,6 +497,13 @@ bool Session::set_config(std::string_view id, const ConfigValue& value, bool ini
   }
   auto type = use_v2() ? std::optional<std::string_view>{"id"} : std::nullopt;
   if (std::holds_alternative<bool>(value)) type = "boolean";
+  if (state_ == State::ReviewingOptions) {
+    auto& entries = *initial_config_;
+    std::erase_if(entries, [&](const auto& entry) { return entry.config_id == id; });
+    entries.push_back({std::string(id), type ? std::optional<std::string>(*type) : std::nullopt, value});
+    option->current = value;
+    return true;
+  }
   const bool sent = std::visit(
       [&](const auto& choice) {
         return request("session/set_config_option", SetConfigParams{session_id_, id, choice, type});
@@ -537,6 +552,10 @@ void Session::replace_config(const std::vector<rpc::Raw>& options) {
 }
 
 void Session::start_initial_settings() {
+  if (initial_config_) {
+    initial_config_.reset();
+    return;
+  }
   initial_settings_ = options_.agent_settings;
   apply_initial_settings();
 }
@@ -762,6 +781,24 @@ void Session::receive(std::string_view line) {
 
 void Session::apply(const rpc::Incoming& message) {
   if (!message.method) {
+    if (state_ == State::LoadingOptions && pending_ && message.id == pending_ && !message.error) {
+      pending_.reset();
+      if (!cancel_elicitations(message.id, false)) return;
+      auto result = rpc::read<wire::SessionConfig>(message.result.str);
+      if (!result) {
+        session_setup_failed("Invalid session/options response");
+        return;
+      }
+      if (result->config_options) replace_config(*result->config_options);
+      state_ = State::ReviewingOptions;
+      status_ = "Review session settings";
+      initial_config_.emplace();
+      for (const auto& option : config_options_) {
+        const auto preset = options_.agent_settings.find(option.id);
+        if (preset != options_.agent_settings.end()) set_config(option.id, preset->second);
+      }
+      return;
+    }
     if (on_workspace_roots_response(message)) return;
     if (use_v2())
       on_v2_response(message);
@@ -837,16 +874,6 @@ bool Session::on_workspace_roots_response(const rpc::Incoming& message) {
     }
   }
   status_ = "Review additional workspace roots";
-  return true;
-}
-
-bool Session::on_recent_sessions_response(const rpc::Incoming& message) {
-  if (!pending_recent_sessions_ || message.id != pending_recent_sessions_) return false;
-  pending_recent_sessions_.reset();
-  if (!cancel_elicitations(message.id, false)) return true;
-  if (!message.error) {
-    if (auto page = read_session_page(message.result.str, use_v2())) recent_sessions_ = std::move(page->sessions);
-  }
   return true;
 }
 
@@ -955,7 +982,7 @@ void Session::on_logout_response(const rpc::Incoming& message) {
 }
 
 void Session::on_response(const rpc::Incoming& message) {
-  if (on_recent_sessions_response(message) || on_session_list_response(message)) return;
+  if (on_session_list_response(message)) return;
   if (!pending_ || message.id != pending_) {
     return;
   }
@@ -1094,10 +1121,8 @@ void Session::disconnected(std::string reason) {
   pending_.reset();
   connection_->clear_pending(handle_);
   initial_settings_.clear();
-  pending_recent_sessions_.reset();
   pending_catalog_.reset();
   catalog_reply_.reset();
-  recent_sessions_.reset();
   for (const auto& pending : permissions_) {
     if (pending.recorded)
       emit(InteractionResolved{{InteractionId::Kind::Permission, pending.sequence},

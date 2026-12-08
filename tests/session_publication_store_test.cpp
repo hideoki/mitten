@@ -72,15 +72,13 @@ TEST_F(SessionPublicationStoreTest, ResetsUnreadTranscriptAndConsumesOneShotRepl
                 {.snapshot = snapshot,
                  .events = {Message{Message::Role::Agent, "discarded chunk"}},
                  .catalog_reply = acp_v1::CatalogReply{1, acp_v1::SessionPage{}},
-                 .recent_sessions = std::vector<acp_v1::SessionInfo>{{"recent", "/workspace", {}, {}}},
                  .deleted_session = "deleted"},
                 trace);
   store.publish(FIRST,
                 {.snapshot = snapshot,
                  .events = {Message{Message::Role::Agent, "replayed chunk"}},
                  .reset_transcript = true,
-                 .catalog_reply = acp_v1::CatalogReply{2, acp_v1::SessionPage{}},
-                 .recent_sessions = std::vector<acp_v1::SessionInfo>{}},
+                 .catalog_reply = acp_v1::CatalogReply{2, acp_v1::SessionPage{}}},
                 trace);
   publish(FIRST, snapshot, "following chunk");
 
@@ -91,15 +89,12 @@ TEST_F(SessionPublicationStoreTest, ResetsUnreadTranscriptAndConsumesOneShotRepl
   EXPECT_EQ(std::get<Message>(publication.events[1]).text, "following chunk");
   ASSERT_TRUE(publication.catalog_reply);
   EXPECT_EQ(publication.catalog_reply->query, rpc::Id{2});
-  ASSERT_TRUE(publication.recent_sessions);
-  EXPECT_TRUE(publication.recent_sessions->empty());
   EXPECT_EQ(publication.deleted_session, "deleted");
 
   const auto next = store.read(FIRST);
   EXPECT_FALSE(next.reset_transcript);
   EXPECT_TRUE(next.events.empty());
   EXPECT_FALSE(next.catalog_reply);
-  EXPECT_FALSE(next.recent_sessions);
   EXPECT_FALSE(next.deleted_session);
 }
 

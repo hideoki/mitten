@@ -47,7 +47,6 @@ void SessionPublicationStore::publish(SessionHandle handle, Publication next, Ev
   publication.events.insert(publication.events.end(), std::make_move_iterator(next.events.begin()),
                             std::make_move_iterator(next.events.end()));
   if (next.catalog_reply) publication.catalog_reply = std::move(next.catalog_reply);
-  if (next.recent_sessions) publication.recent_sessions = std::move(next.recent_sessions);
   if (next.deleted_session) publication.deleted_session = std::move(next.deleted_session);
   notify_subscriber();
 }

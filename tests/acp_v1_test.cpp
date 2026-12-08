@@ -286,48 +286,6 @@ TEST_F(AcpV1, DiscardsSupersededCatalogRepliesAndCancelsOnlyTheirQuestions) {
   EXPECT_EQ(client.state(), State::Running);
 }
 
-TEST_F(AcpV1, ReceivesRecentSessionsWithoutInterruptingAPrompt) {
-  initialize(R"({"protocolVersion":1,"agentCapabilities":{"loadSession":true,"sessionCapabilities":{"list":{}}}})");
-  reply(R"({"sessionId":"session"})");
-  ASSERT_TRUE(client.list_recent_sessions());
-  EXPECT_FALSE(client.list_recent_sessions());
-  EXPECT_EQ(client.state(), State::Ready);
-  const auto list = rpc::parse(sent.back());
-  ASSERT_TRUE(list && list->id);
-  EXPECT_EQ(list->method, "session/list");
-  EXPECT_EQ(list->params.str, R"({"cwd":"/workspace"})");
-
-  ASSERT_TRUE(client.submit("Continue working"));
-  reply_to(*list->id, R"({"sessions":[{"sessionId":"past","cwd":"/workspace","title":"Past"}]})");
-  EXPECT_EQ(client.state(), State::Running);
-  const auto recent = client.take_recent_sessions();
-  ASSERT_TRUE(recent);
-  ASSERT_EQ(recent->size(), 1);
-  EXPECT_EQ(recent->front().session_id, "past");
-  EXPECT_FALSE(take_session_page());
-  reply(R"({"stopReason":"end_turn"})");
-  EXPECT_EQ(client.state(), State::Ready);
-}
-
-TEST_F(AcpV1, SkipsRecentSessionsWithoutReopenSupport) {
-  initialize(R"({"protocolVersion":1,"agentCapabilities":{"sessionCapabilities":{"list":{}}}})");
-  reply(R"({"sessionId":"session"})");
-  EXPECT_FALSE(client.list_recent_sessions());
-  EXPECT_EQ(sent.size(), 2);
-  EXPECT_TRUE(client.take_events().empty());
-}
-
-TEST_F(AcpV1, KeepsInvalidRecentSessionsOutOfTheConversation) {
-  initialize(R"({"protocolVersion":1,"agentCapabilities":{"loadSession":true,"sessionCapabilities":{"list":{}}}})");
-  reply(R"({"sessionId":"session"})");
-  ASSERT_TRUE(client.list_recent_sessions());
-  reply(R"({"sessions":[false]})");
-  EXPECT_EQ(client.state(), State::Ready);
-  EXPECT_FALSE(client.take_recent_sessions());
-  EXPECT_TRUE(client.take_events().empty());
-  EXPECT_TRUE(client.list_recent_sessions());
-}
-
 TEST_F(AcpV1, PresentsAndChangesAgentSuppliedConfigOptions) {
   initialize();
   reply(R"({"sessionId":"session","configOptions":[

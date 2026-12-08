@@ -137,7 +137,12 @@ def main():
             raw_path = raw.name
             session = Session(args, Path(directory), raw)
             try:
-                session.wait(session.screen.ready, "Mitten to be ready")
+                session.wait(lambda: "Tab scope" in session.screen.text(), "session switcher")
+                session.send(b"\r")
+                session.wait(lambda: session.screen.highlighted("Create session"), "session settings")
+                session.send(b"\r")
+                session.wait(lambda: session.screen.ready() and "Session settings" not in session.screen.text(),
+                             "Mitten to be ready")
                 interact(session)
             finally:
                 status = session.close()

@@ -152,12 +152,19 @@ SessionManager::Impl::Impl(AgentCommand command, std::string cwd, std::string re
 
 SessionManager::Impl::~Impl() { shutdown(); }
 
-void SessionManager::Impl::start(bool terminal_auth) {
-  post([this, terminal_auth] {
+void SessionManager::Impl::start(bool terminal_auth, bool catalog_only) {
+  post([this, terminal_auth, catalog_only] {
     auto& buffer = buffers_.at(primary_handle_);
     if (buffer.connection->active) return;
     terminal_auth_ = terminal_auth;
-    start_open(buffer, terminal_auth);
+    if (catalog_only) {
+      buffer.connection->catalog_only = true;
+      buffer.connection->opening = primary_handle_;
+      start_transport(*buffer.connection);
+      buffer.session.start_catalog(terminal_auth);
+    } else {
+      start_open(buffer, terminal_auth);
+    }
     publish(buffer);
   });
 }
@@ -343,6 +350,9 @@ void SessionManager::Impl::disconnect(Connection& connection, std::string reason
     buffer.remote_id.clear();
     changed_.insert(handle);
   }
+  std::erase_if(buffers_, [&](const auto& item) {
+    return item.second.connection.get() == &connection && item.second.abandoned_creation;
+  });
   connection.protocol.clear_pending();
 }
 
@@ -399,6 +409,18 @@ void SessionManager::Impl::route_response(Connection& connection, const acp_v1::
   }
   session.apply(message);
   if (connection.protocol.reply_failure()) return;
+  if (buffer.abandoned_creation) {
+    update_routes(buffer);
+    if (request.method != "session/close" && session.state() == State::Ready && session.can_close_remotely() &&
+        session.close_session()) {
+      if (connection.opening == request.owner) connection.opening.reset();
+      start_next_open(connection);
+    } else if (session.state() != State::SettingConfig && session.state() != State::ClosingSession) {
+      if (connection.opening == request.owner) connection.opening.reset();
+      remove_buffer(request.owner);
+    }
+    return;
+  }
   if (buffer.close_requested && request.method == "session/close") {
     buffer.close_requested = false;
     if (session.state() == State::Closed) {
@@ -585,16 +607,16 @@ std::expected<bool, std::string> SessionManager::Impl::cancel_activity(SessionTa
   });
 }
 
+std::expected<bool, std::string> SessionManager::Impl::confirm_options(SessionTarget target) {
+  return execute(target,
+                 [](Buffer& buffer) -> std::expected<bool, std::string> { return buffer.session.confirm_options(); });
+}
+
 std::expected<bool, std::string> SessionManager::Impl::set_config(SessionTarget target, std::string_view id,
                                                                   const acp_v1::ConfigValue& value) {
   return execute(target, [id, &value](Buffer& buffer) -> std::expected<bool, std::string> {
     return buffer.session.set_config(id, value);
   });
-}
-
-std::expected<bool, std::string> SessionManager::Impl::list_recent_sessions(SessionTarget target) {
-  return execute(
-      target, [](Buffer& buffer) -> std::expected<bool, std::string> { return buffer.session.list_recent_sessions(); });
 }
 
 std::expected<rpc::Id, std::string> SessionManager::Impl::list_sessions(SessionTarget target, bool all,
@@ -639,9 +661,25 @@ std::expected<SessionHandle, std::string> SessionManager::Impl::reserve_open(con
     if (const auto existing = find_saved_buffer(agent, *saved, connection.get())) return *existing;
   }
   if (connection && connection->transition) return std::unexpected("The agent connection is changing.");
+  if (!connection) {
+    for (auto it = buffers_.begin(); it != buffers_.end(); ++it) {
+      auto& catalog = it->second;
+      if (!catalog.connection->catalog_only || catalog.identity != agent) continue;
+      if (!catalog.connection->active || catalog.session.state() != State::Closed || catalog.connection->transition)
+        return std::unexpected("Wait for the agent to initialize and finish signing in.");
+      catalog.session.cancel_catalog();
+      connection = catalog.connection;
+      connection->protocol.clear_pending(it->first);
+      publication_store_.remove(it->first);
+      buffers_.erase(it);
+      connection->catalog_only = false;
+      break;
+    }
+  }
   if (!connection) return open_on_new_connection(command, std::move(cwd), saved, std::move(options));
   const auto handle = next_handle();
   auto& buffer = buffers_.try_emplace(handle, handle, connection, std::move(cwd), std::string{}).first->second;
+  if (options.review_settings && !saved) buffer.session.review_new_session();
   if (saved)
     buffer.session.prepare_reopen(connection->protocol, *saved, command, std::move(options.system_prompt));
   else
@@ -666,6 +704,7 @@ SessionHandle SessionManager::Impl::open_on_new_connection(const AgentCommand& c
   auto connection = make_connection(command);
   const auto handle = next_handle();
   auto& buffer = buffers_.try_emplace(handle, handle, connection, std::move(cwd), std::string{}).first->second;
+  if (options.review_settings && !saved) buffer.session.review_new_session();
   if (saved)
     buffer.session.prepare_reopen(connection->protocol, *saved, command, std::move(options.system_prompt));
   else
@@ -788,8 +827,8 @@ void SessionManager::Impl::expire_deadlines() {
       auto& [id, request] = *expired;
       event_trace_.record(Trace::RpcTimeout, request.owner, generation, std::get<std::int64_t>(id), request.method);
       auto reason = "No response to " + request.method + " before its deadline.";
-      if (request.method == "session/list") {
-        // Listing is read-only. Fail the query and let the connection finish other work.
+      if (request.method == "session/list" || request.method == "session/options") {
+        // Read-only queries can fail without disconnecting other sessions.
         route_response(*connection, request,
                        rpc::Incoming{.jsonrpc = "2.0", .id = id, .method = {}, .params = {}, .result = {},
                                      .error = rpc::Error{.code = -32001, .message = std::move(reason)}});
@@ -847,6 +886,7 @@ void SessionManager::Impl::run() {
 }
 
 void SessionManager::Impl::publish(Buffer& buffer) {
+  if (buffer.abandoned_creation) return;
   if (buffer.session.state() != State::Cancelling) {
     buffer.cancel_deadline.reset();
     buffer.cancel_timed_out = false;
@@ -862,7 +902,6 @@ void SessionManager::Impl::publish(Buffer& buffer) {
                    .reset_transcript = std::exchange(buffer.transcript_epoch, buffer.session.transcript_epoch()) !=
                                        buffer.session.transcript_epoch(),
                    .catalog_reply = buffer.session.take_catalog_reply(),
-                   .recent_sessions = buffer.session.take_recent_sessions(),
                    .deleted_session = buffer.session.take_deleted_session()};
   if (buffer.reset_after_open && !buffer.session.session_id().empty()) {
     next.reset_transcript |= *buffer.reset_after_open || buffer.session.replays_session_history();
@@ -939,7 +978,7 @@ SessionManager::SessionManager(AgentCommand command, std::string cwd, std::strin
 
 SessionManager::~SessionManager() = default;
 
-void SessionManager::start(bool terminal_auth) { impl_->start(terminal_auth); }
+void SessionManager::start(bool terminal_auth, bool catalog_only) { impl_->start(terminal_auth, catalog_only); }
 
 void SessionManager::shutdown() { impl_->shutdown(); }
 
@@ -990,13 +1029,13 @@ std::expected<bool, std::string> SessionManager::cancel_activity(SessionTarget t
   return impl_->cancel_activity(target, activity);
 }
 
+std::expected<bool, std::string> SessionManager::confirm_options(SessionTarget target) {
+  return impl_->confirm_options(target);
+}
+
 std::expected<bool, std::string> SessionManager::set_config(SessionTarget target, std::string_view id,
                                                             const acp_v1::ConfigValue& value) {
   return impl_->set_config(target, id, value);
-}
-
-std::expected<bool, std::string> SessionManager::list_recent_sessions(SessionTarget target) {
-  return impl_->list_recent_sessions(target);
 }
 
 std::expected<rpc::Id, std::string> SessionManager::list_sessions(SessionTarget target, bool all,

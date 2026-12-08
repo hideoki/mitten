@@ -7,6 +7,7 @@ from tempfile import TemporaryDirectory
 import time
 
 sys.dont_write_bytecode = True
+from pty_support import begin_session
 from pty_support import ANSI_CSI, LEAVE_SCREEN, SYNC_BEGIN, TerminalOutput, last_complete_frame, mitten_pty, wait_for_file
 
 
@@ -124,6 +125,7 @@ def test(executable):
                                            encoding="utf-8")
         command = [executable, "--acp-version", "1", "--", sys.executable, __file__, "--agent"]
         with mitten_pty(command, cwd=directory, size=(25, columns), XDG_STATE_HOME=str(Path(directory, "state"))) as fd:
+            begin_session(fd)
             terminal = TerminalOutput(fd)
             frame = frame_with(terminal, idle)
             lines = frame.strip("\r\n").split("\n")
@@ -202,6 +204,8 @@ def test(executable):
             frame_with(terminal, "next draft")
 
             os.write(fd, b"\x1bxnew-session\r")
+            frame_with(terminal, "Create session")
+            os.write(fd, b"\r")
             frame_with(terminal, "Type a prompt")
             os.write(fd, b"Second question\r")
             frame = frame_with(terminal, "A second buffer reply")

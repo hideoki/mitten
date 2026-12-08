@@ -15,7 +15,9 @@ import time
 
 sys.dont_write_bytecode = True
 from acp_mock import send, send_update
+from pty_support import begin_session
 from pty_support import RUNNING
+from pty_support import begin_session
 from pty_support import (LEAVE_SCREEN, READY, SGR, SHOW_CURSOR, TerminalOutput, get_output, highlighted_text,
                          last_complete_frame, mitten_pty, read_output, set_size, spawn_mitten, wait_for_file)
 
@@ -346,6 +348,8 @@ def running_mitten(executable, directory, version=1, agent_args=("--agent",), op
     if path is not None:
         env["PATH"] = path
     with mitten_pty(command, cwd=directory, size=(25, 108), **env) as fd:
+        if "--resume" not in options:
+            begin_session(fd, confirm=first_screen == READY)
         get_output(fd, 4, first_screen)
         yield fd
         os.write(fd, b"\x18\x03")
@@ -826,9 +830,12 @@ def test_workspace_roots(executable):
             wait_for_frame(b"Session options for new session")
             os.write(fd, b"\x0e\r../first\r\x0e\r../second root\r\x0e\x0e\r")
             assert read("roots-2.json")["additionalDirectories"] == [str(first), str(second)]
-            wait_for_frame(b"New session")
+            wait_for_frame(b"Create session")
+            os.write(fd, b"\r")
             os.write(fd, b"\x1bxnew-session\r")
             assert read("roots-3.json")["additionalDirectories"] == []
+            wait_for_frame(b"Create session")
+            os.write(fd, b"\r")
             wait_for_frame(b"Type a prompt")
             os.write(fd, b"@only-in-first\r")
             wait_for_frame(b"Could not find a file or directory at only-in-first")
@@ -928,13 +935,15 @@ def test_system_prompts(executable, version):
             automatic = f"Use workspace-fixture via demo in {root}."
             expect_prompt("roots-1.json", automatic)
             send(b"\x1bxsnippet settings\r", b"Settings Quartz at Standard")
-            send(b"\x07\x1bxnew-session\r", b"New session")
+            send(b"\x07\x1bxnew-session\r", b"Create session")
+            os.write(fd, b"\r")
             expect_prompt("roots-2.json", automatic)
 
             send(b"\x1bxnew-session-with-options\r", b"Session options for new session")
             assert not (root / "roots-3.json").exists()
             send(b"\r\x0e\r", b"Send no system prompt")
-            send(b"\x0e\x0e\r", b"New session")
+            send(b"\x0e\x0e\r", b"Create session")
+            os.write(fd, b"\r")
             expect_prompt("roots-3.json", None)
             send(b"\x1bxrestart-agent\r", READY)
             expect_prompt("load-roots-3.json", None)
@@ -1023,7 +1032,7 @@ def test_settings(executable, version):
             send(b"\x1b[Z", b"Quartz (current)")
             send(b"\x07", b"saved draft")
             send(b"\x03c", b"Session settings")
-            send(b"\x1b[B\x1b[B\r", b"Quartz (current)")
+            send(b"\x1b[A\r", b"Quartz (current)")
             send(b"\x1b[B\r", b"Reasoning effort  Standard")
             send(b"\x1b[B\r", b"Standard (current)")
             send(b"\x1b[B\x1b[B\r", b"setting failed")
@@ -1032,7 +1041,7 @@ def test_settings(executable, version):
             send(b"\x1b[B\r", b"Off (current)")
             send(b"\x1b[A\r", b"Fast mode  On")
             send(b"\r", b"On (current)")
-            send(b"\x07", b"Session settings")
+            send(b"\x1b", b"Session settings")
             send(b"\x07", b"saved draft")
 
             send(b"\x1bp", b"Garnet (current)")
@@ -1155,6 +1164,8 @@ def test_prompt_file(executable):
         command = mitten_command("--no-prompt-history", "--prompt-file", str(prompt_file))
         with mitten_pty(command, cwd=directory, size=(25, 108)) as fd:
             get_output(fd, 4, READY)
+            os.write(fd, b"\x0c")
+            begin_session(fd)
             get_output(fd, 0.5)
             assert prompts(directory) == []
             os.write(fd, b"manual\r")

@@ -112,7 +112,7 @@ adapter versions and features.
 ### Open and switch sessions
 
 Use `M-x new-session` to start a conversation in the current session's
-directory or, from the welcome screen, in the startup directory. To work in a
+directory or, from the switcher with no open session, in the startup directory. To work in a
 different directory, run a command such as `M-x new-session ../another project`.
 Mitten treats the entire argument as a path and resolves it from the session
 where you ran the command.
@@ -209,16 +209,16 @@ the list when the search field is closed, including during a request.
 If listing requires an answer or sign-in, select **Answer question to list
 sessions** or **Sign in to list sessions**, then press Enter. Unfinished
 answers in the conversation stay with that session. The switcher reuses an
-available connection for the same agent, including from the welcome screen.
+available connection for the same agent, including from the switcher with no open session.
 If it needs a temporary agent process, Mitten stops that process when you
 leave the switcher.
 
-The startup screen shows the Mitten version, agent, ACP version, and working
-directory. It can show up to five recent sessions from that directory if the
-agent supports listing and reopening. It shows the last activity in UTC when
-available. With an empty prompt, select a session with Up and Down or C-p and C-n and
-press Enter. A new session shows the agent's current settings until you send the
-first prompt. A reopened session returns to the conversation view after setup.
+Ordinary startup opens the switcher and initializes the agent. Select **New
+session** to review the agent's settings. **Create session** has initial focus.
+Press Enter to accept the values, or move up to change a setting. Agents with
+pre-creation settings support receive the selected values when you confirm.
+Other agents create a provisional session when you start setup. Cancelling
+detaches it and can leave an unused entry in the agent's saved history.
 
 To find a session's ID, run `M-x status` while viewing that session. Start
 Mitten from that session's working directory with the same agent and the ID.
@@ -239,7 +239,7 @@ the session locally. Closing a session with a dedicated connection also
 stops its agent process.
 
 After closing the active session, Mitten selects the most recently visited
-remaining session or returns to the welcome screen. You can reopen saved
+remaining session or returns to the switcher. You can reopen saved
 history if the agent supports it.
 
 To remove a saved entry, close the session if it is open. Highlight it in the
@@ -252,7 +252,8 @@ retain.
 When the agent is ready, press `C-c c` or run `M-x session-settings` to view
 options such as model, reasoning effort, and mode. Press Enter to open a
 setting, then choose a value and press Enter to apply it. The list stays
-open with the agent's updated choices. Escape goes back one level.
+open with the agent's updated choices. **Done** has initial focus. Escape
+goes back one level. Press `C-g` to leave settings.
 
 From the prompt, `C-c m` cycles modes and `C-c p` opens the model picker
 when the agent provides the corresponding settings. `M-x cycle-mode` and
@@ -664,7 +665,7 @@ directory.
 
 Run `M-x restart-agent new` to restart into a new session and keep the
 previous sessions readable. Changes to `connection-mode` apply to newly
-started agent processes. From the empty welcome screen, either restart
+started agent processes. From the empty switcher, either restart
 command starts a fresh session in the startup directory.
 
 Mitten waits up to 30 seconds for control replies such as initialization,
@@ -691,8 +692,7 @@ idempotency key. The agent may run a resent prompt again.
 ### Check the build and protocol log
 
 Run `mitten --build-info` or `M-x build-info` to see the version, Git revision
-and branch, build type, and compiler. The welcome screen shows the same
-version. A clean checkout at the `v<version>` release tag uses the plain version.
+and branch, build type, and compiler. A clean checkout at the `v<version>` release tag uses the plain version.
 Other revisions add `-dev`, including when the tag is missing or unreachable.
 With no usable Git metadata, the version ends in `-unknown`.
 

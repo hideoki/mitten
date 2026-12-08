@@ -7,6 +7,7 @@ from tempfile import TemporaryDirectory
 import time
 
 sys.dont_write_bytecode = True
+from pty_support import begin_session
 from pty_support import (ANSI_CSI, ENTER_SCREEN, HIDE_CURSOR, LEAVE_SCREEN, READY, RESET_CURSOR_COLOR, SGR,
                          SHOW_CURSOR, SYNC_BEGIN, SYNC_END, WHITE_CURSOR, TerminalOutput, find_marker_end, get_output,
                          last_complete_frame, mitten_pty, read_output, set_size, wait_for_file)
@@ -153,7 +154,7 @@ def test(executable, spinner, palette="color"):
         with mitten_pty(command, cwd=directory, size=(24, 89), NO_COLOR="1" if monochrome else "",
                         XDG_STATE_HOME=str(Path(directory, "state"))) as fd:
             terminal = TerminalOutput(fd)
-            terminal.read_through(WHITE_CURSOR, time.monotonic() + 4, after=ENTER_SCREEN)
+            begin_session(fd)
             rows = check_prompt_frame(terminal, READY, prompt_style)
             assert "Ctx" not in rows[-4] and rows[-2:] == [f"{agent_name} : Jade", ""], rows[-4:]
             os.write(fd, b"probe\r")
@@ -226,6 +227,8 @@ def check_session_timing(fd, terminal, directory, prompt_style, cancelled_status
     other_header = b"other\x1b[22m" + branch_color + b" [layout-probe]"
     Path(directory, "other").mkdir()
     os.write(fd, b"\x1bxnew-session other\r")
+    check_frame(terminal, b"Create session", cursor=False)
+    os.write(fd, b"\r")
     rows = check_prompt_frame(terminal, other_header, prompt_style)
     assert rows[-2:] == ["Fixture", ""], rows[-4:]
     switch(b"\x1b[A")
