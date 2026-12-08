@@ -827,6 +827,41 @@ TEST_F(AcpV2, ReadsInitialSettingsAndSendsTypedConfigValues) {
   EXPECT_EQ(client.config_options()[0].current, acp::ConfigValue{false});
 }
 
+TEST_F(AcpV2, SendsASpeedCategoryToggleAsABooleanSetting) {
+  initialize(V2_INITIALIZE);
+  reply(R"({"sessionId":"session","configOptions":[
+    {"type":"boolean","configId":"fast_mode","name":"Fast mode","category":"speed","currentValue":false}
+  ]})");
+  ASSERT_EQ(client.config_options().size(), 1);
+  EXPECT_EQ(client.config_options()[0].category, "speed");
+  EXPECT_EQ(client.config_options()[0].choices.size(), 2);
+  ASSERT_TRUE(client.set_config("fast_mode", true));
+  const auto request = rpc::parse(sent.back());
+  ASSERT_TRUE(request);
+  EXPECT_EQ(request->params.str, R"({"sessionId":"session","configId":"fast_mode","value":true,"type":"boolean"})");
+}
+
+// Schema beta.5 adds these agent capabilities, notifications, and error code. Mitten implements none of them.
+TEST_F(AcpV2, IgnoresUnimplementedStatusNotificationsAndReportsQuotaErrorsAsAgentErrors) {
+  initialize(R"({"protocolVersion":2,"info":{"name":"fixture","version":"2"},)"
+             R"("capabilities":{"session":{},"auth":{"status":{}},"quota":{}}})");
+  reply(R"({"sessionId":"session"})");
+  ASSERT_EQ(client.state(), State::Ready);
+  const auto sent_before = sent.size();
+  client.receive(R"({"jsonrpc":"2.0","method":"auth/status_update","params":{"state":"authenticated"}})");
+  client.receive(R"({"jsonrpc":"2.0","method":"quota/status_update","params":{"pools":[]}})");
+  EXPECT_EQ(sent.size(), sent_before);
+  EXPECT_TRUE(client.take_events().empty());
+  EXPECT_EQ(client.state(), State::Ready);
+
+  EXPECT_TRUE(client.submit("Over quota"));
+  error_reply(-32003, "Quota exceeded", rpc::Raw{R"({"resetsAt":"2026-12-09T00:00:00Z"})"});
+  EXPECT_EQ(client.state(), State::Ready);
+  const auto events = client.take_events();
+  ASSERT_EQ(events.size(), 1);
+  EXPECT_EQ(std::get<Message>(events.front()).text, "Agent error -32003: Quota exceeded\nRejected prompt:\nOver quota");
+}
+
 class AcpV2PresetSettings : public AcpV2 {
 protected:
   AcpV2PresetSettings()

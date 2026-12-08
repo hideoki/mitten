@@ -7,12 +7,40 @@ Mitten uses ACP v1 by default and can opt in to the draft ACP v2 protocol.
 Both versions use the same stdio transport, session manager, and terminal
 interface. Each connection selects its protocol before opening a session.
 
-This reference describes v2 negotiation and wire behavior. The initial
-implementation used `schema-v2.0.0-beta.3` as its wire reference. See
+This reference describes v2 negotiation and wire behavior. See
 [session lifecycle](session-lifecycle.md) for routing, operation eligibility,
 and interaction requirements shared across versions.
-[Draft schema release](https://github.com/agentclientprotocol/agent-client-protocol/releases/tag/schema-v2.0.0-beta.3),
 [ACP v2 migration guide](https://agentclientprotocol.com/protocol/v2/migration).
+
+## Schema compatibility
+
+The initial implementation used `schema-v2.0.0-beta.3` as its wire
+reference. Each later review compares the stable `schema.json` and the
+`schema.unstable.json` of a release with the previous reviewed release.
+A schema review checks only the shapes that Mitten sends and decodes.
+It does not test interoperability with an agent. See the
+[agent compatibility matrix](../user/agent-compatibility.md) for observed
+adapter behavior.
+
+The `schema-v2.0.0-beta.5` review against beta.4 found only additions and
+description changes. No implemented feature needs a wire change. Definitions
+for permission requests, options, and outcomes, session setup, configuration
+values, session updates, and prompts are unchanged.
+
+| Beta.5 change | Effect on Mitten |
+| --- | --- |
+| The stable schema adds the `auth.status` agent capability, the `auth/status` request, and the `auth/status_update` notification. These were unstable in beta.4. | Mitten ignores the capability and does not send `auth/status`. The session manager does not route the notification, so the notification has no effect. V2 sign-in stays outside Mitten. |
+| The stable schema adds the `speed` configuration option category. | Categories are optional strings. The settings line already shows a speed option, and boolean values are sent with `"type":"boolean"`. |
+| The unstable schema adds the `quota` agent capability, the `quota/status` request, the `quota/status_update` notification, and error code `-32003` with `QuotaExceededErrorData`. | Mitten does not request quota status and ignores the notification. A `-32003` error is reported like other agent errors, and its data is ignored. Quota support is tracked in [#105](https://github.com/hideoki/mitten/issues/105). |
+
+The v1 schemas in the same release add the same authentication status,
+speed category, and unstable quota definitions. They do not affect the v1
+implementation either.
+[Release notes](https://github.com/agentclientprotocol/agent-client-protocol/releases/tag/schema-v2.0.0-beta.5) ·
+[Beta.5 schema](https://github.com/agentclientprotocol/agent-client-protocol/blob/schema-v2.0.0-beta.5/schema/v2/schema.json) ·
+[Beta.5 unstable schema](https://github.com/agentclientprotocol/agent-client-protocol/blob/schema-v2.0.0-beta.5/schema/v2/schema.unstable.json) ·
+[Compatibility tests](../../tests/acp_v2_test.cpp) ·
+[Notification routing](../../src/session_manager.cpp)
 
 ## Negotiate a connection
 
@@ -128,7 +156,7 @@ remote session ID, working directory, and image capability. It resends
 the original content and v2 key. An agent that has forgotten the key can
 execute the prompt again. An accepted retry can refer to an earlier
 insertion and require no new foreground work.
-[Uncertain submissions](../../src/acp_v1.cpp), [Retry checks](../../src/acp_v2.cpp).
+[Uncertain submissions](../../src/acp_session.cpp), [Retry checks](../../src/acp_v2.cpp).
 
 ## Transcript and background activity
 
@@ -173,7 +201,7 @@ result.
 
 `session/request_permission` is available on a negotiated v2 connection
 without a separate permission capability. The permission request, subject,
-options, and outcomes use the same wire shape in schema beta.3 and beta.4
+options, and outcomes use the same wire shape in schema beta.3 through beta.5
 and in the [ACP v2 preview specification](https://agentclientprotocol.com/protocol/v2/tool-calls#requesting-permission).
 The v2 decoder maps the request into the approval view shared with v1.
 The view shows the request title and optional description separately from
@@ -213,6 +241,7 @@ the agent can reestablish them on resume.
 
 [Pinned beta.3 schema](https://github.com/agentclientprotocol/agent-client-protocol/blob/schema-v2.0.0-beta.3/schema/v2/schema.json) ·
 [Beta.4 schema](https://github.com/agentclientprotocol/agent-client-protocol/blob/schema-v2.0.0-beta.4/schema/v2/schema.json) ·
+[Beta.5 schema](https://github.com/agentclientprotocol/agent-client-protocol/blob/schema-v2.0.0-beta.5/schema/v2/schema.json) ·
 [ACP v2 cancellation](https://agentclientprotocol.com/protocol/v2/cancellation) ·
 [Permission decoder](../../src/acp_v2_tools.cpp)
 
@@ -227,8 +256,8 @@ request-scoped form and URL elicitations.
 Use ACP v1 for Mitten-managed sign-in and sign-out and preset MCP servers.
 V2 session setup reports when direct agent sign-in is required and rejects
 presets with MCP servers.
-[Session setup](../../src/acp_v1.cpp), [Configuration requests](../../src/acp_v1_turn.cpp),
-[Elicitation dispatch](../../src/acp_v1_turn.cpp).
+[Session setup](../../src/acp_session.cpp), [Configuration requests](../../src/acp_session_config.cpp),
+[Elicitation dispatch](../../src/acp_turn.cpp).
 
 ## Verification
 
