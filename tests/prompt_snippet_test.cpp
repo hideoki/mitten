@@ -66,7 +66,7 @@ TEST_F(PromptSnippets, AsksOncePerNameInFirstOccurrenceOrder) {
   EXPECT_EQ(snippet->form.fields[0].name, "file");
   EXPECT_EQ(snippet->form.fields[1].name, "concern");
   EXPECT_TRUE(snippet->form.fields[0].required);
-  EXPECT_EQ(snippet->form.fields[1].type, acp_v1::FormField::Type::Text);
+  EXPECT_EQ(snippet->form.fields[1].type, acp::FormField::Type::Text);
 
   const PromptSnippetContext context{.model_name = "Garnet"};
   const auto expanded = expand_prompt_snippet(
@@ -97,7 +97,7 @@ TEST_F(PromptSnippets, ExpandsBuiltInsWithoutEditableFieldsOrOverrides) {
   const auto snippet = load_prompt_snippet(path);
   ASSERT_TRUE(snippet) << snippet.error();
   EXPECT_TRUE(snippet->form.fields.empty());
-  const std::vector<acp_v1::ConfigOption> settings{
+  const std::vector<acp::ConfigOption> settings{
       {.id = "engine",
        .name = "Model",
        .category = "model",

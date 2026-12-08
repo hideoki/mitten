@@ -23,7 +23,7 @@ struct AgentDeadlines {
   std::chrono::milliseconds cancellation{10'000};
 };
 
-namespace acp_v1 {
+namespace acp {
 
 enum class SessionState {
   Starting,
@@ -50,5 +50,5 @@ struct TurnTiming {
   std::optional<std::chrono::steady_clock::time_point> finished_at;
 };
 
-}  // namespace acp_v1
+}  // namespace acp
 }  // namespace mitten

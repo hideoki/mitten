@@ -36,13 +36,13 @@ void visit_placeholders(std::string_view text, Visit visit) {
   }
 }
 
-std::string_view setting_name(std::span<const acp_v1::ConfigOption> settings, std::string_view category) {
+std::string_view setting_name(std::span<const acp::ConfigOption> settings, std::string_view category) {
   const auto option =
       std::ranges::find_if(settings, [category](const auto& entry) { return entry.category == category; });
   if (option == settings.end()) return {};
   const auto* value = std::get_if<std::string>(&option->current);
   if (!value || value->empty()) return {};
-  const auto choice = std::ranges::find(option->choices, option->current, &acp_v1::ConfigChoice::value);
+  const auto choice = std::ranges::find(option->choices, option->current, &acp::ConfigChoice::value);
   return choice == option->choices.end() || choice->name.empty() ? *value : choice->name;
 }
 
@@ -63,7 +63,7 @@ std::expected<std::string_view, std::string> built_in_value(const PromptSnippetC
 
 std::expected<std::string_view, std::string> placeholder_value(std::string_view name,
                                                                const PromptSnippetContext& context,
-                                                               const acp_v1::FormValues& values) {
+                                                               const acp::FormValues& values) {
   if (name.starts_with('_')) return built_in_value(context, name);
   if (const auto found = values.find(name); found != values.end()) {
     if (const auto* value = std::get_if<std::string>(&found->second)) return *value;
@@ -122,7 +122,7 @@ std::expected<PromptSnippet, std::string> load_prompt_snippet(const std::filesys
       snippet.form.fields.push_back({.name = std::string(name),
                                      .title = std::string(name),
                                      .description = {},
-                                     .type = acp_v1::FormField::Type::Text,
+                                     .type = acp::FormField::Type::Text,
                                      .required = true,
                                      .choices = {}});
     }
@@ -140,14 +140,14 @@ std::expected<PromptSnippet, std::string> load_named_prompt_snippet(const std::f
 }
 
 PromptSnippetContext prompt_snippet_context(std::string_view agent_name, std::string_view preset_name,
-                                            std::string_view cwd, std::span<const acp_v1::ConfigOption> settings) {
+                                            std::string_view cwd, std::span<const acp::ConfigOption> settings) {
   return {agent_name, setting_name(settings, "model"), setting_name(settings, "thought_level"), preset_name, cwd};
 }
 
 std::expected<std::string, std::string> expand_prompt_snippet(const PromptSnippet& snippet,
                                                               const PromptSnippetContext& context,
-                                                              const acp_v1::FormValues& values) {
-  if (const auto valid = acp_v1::validate_form(snippet.form, values); !valid) {
+                                                              const acp::FormValues& values) {
+  if (const auto valid = acp::validate_form(snippet.form, values); !valid) {
     return std::unexpected(valid.error());
   }
 

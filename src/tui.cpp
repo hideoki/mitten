@@ -261,7 +261,7 @@ void Tui::choose_permission(std::optional<std::size_t> index) {
   }
 }
 
-std::expected<void, std::string> Tui::answer_elicitation(FormAction action, std::optional<acp_v1::FormValues> values) {
+std::expected<void, std::string> Tui::answer_elicitation(FormAction action, std::optional<acp::FormValues> values) {
   const auto& interaction = *interaction_view();
   const auto sequence = interaction.question_sequence();
   if (!sequence) return std::unexpected("This question is no longer pending.");

@@ -37,12 +37,12 @@ struct CommandSuggestion {
   bool accepts_argument = false;
 };
 
-using acp_v1::ElicitationForm;
-using acp_v1::FormAction;
-using acp_v1::FormField;
-using acp_v1::FormValue;
-using acp_v1::Message;
-using State = acp_v1::SessionState;
+using acp::ElicitationForm;
+using acp::FormAction;
+using acp::FormField;
+using acp::FormValue;
+using acp::Message;
+using State = acp::SessionState;
 
 inline constexpr auto SPINNER_INTERVAL = std::chrono::milliseconds(120);
 inline constexpr auto SEPARATOR_INTERVAL = std::chrono::milliseconds(80);
@@ -57,7 +57,7 @@ public:
 
 private:
   struct ConfigBrowser {
-    std::vector<acp_v1::ConfigOption> options;
+    std::vector<acp::ConfigOption> options;
     int selected = 0;
     std::optional<int> choice = std::nullopt;
     bool direct = false;
@@ -68,8 +68,8 @@ private:
   struct ToolBrowser {
     int selected = 0;
     bool background_only = false;
-    std::optional<acp_v1::ActivityId> selection;
-    std::optional<acp_v1::ActivityId> details;
+    std::optional<acp::ActivityId> selection;
+    std::optional<acp::ActivityId> details;
     int top = 0;
     int bottom = 0;
   };
@@ -108,7 +108,7 @@ private:
 
     enum class Mode { Review, Text, Choices };
     Mode mode = Mode::Review;
-    acp_v1::FormValues values;
+    acp::FormValues values;
     int selected = 0;
     int choice = 0;
     std::vector<std::string> checked;
@@ -137,8 +137,8 @@ private:
   };
 
   struct DirectoryEditor {
-    DirectoryEditor(acp_v1::SessionInfo saved, bool edit_options);
-    acp_v1::SessionInfo saved;
+    DirectoryEditor(acp::SessionInfo saved, bool edit_options);
+    acp::SessionInfo saved;
     bool edit_options;
     ElicitationForm form;
     FormEditor editor;
@@ -148,13 +148,13 @@ private:
     static constexpr std::string_view SYSTEM_PROMPT_FIELD = "system_prompt";
     enum class Mode { New, Saved, Disconnected, Pending };
     WorkspaceEditor(Mode mode, std::string cwd, std::span<const std::string> roots,
-                    std::optional<acp_v1::SessionInfo> saved = {});
+                    std::optional<acp::SessionInfo> saved = {});
     void add_directory_field();
     bool select_system_prompt(const std::string& choice);
     Mode mode;
     bool from_switcher = false;
     std::string cwd;
-    std::optional<acp_v1::SessionInfo> saved;
+    std::optional<acp::SessionInfo> saved;
     PromptSnippetFiles snippets;
     std::optional<PromptSnippet> snippet;
     std::size_t directories = 0;
@@ -167,7 +167,7 @@ private:
   };
 
   struct AuthReview {
-    acp_v1::AuthMethod method;
+    acp::AuthMethod method;
     AgentCommand command;
     ReviewCoverage coverage{};
   };
@@ -179,8 +179,8 @@ private:
     std::optional<AuthReview> auth_review{};
     bool catalog = false;
 
-    const acp_v1::Elicitation* question() const;
-    const acp_v1::UrlElicitation* url() const;
+    const acp::Elicitation* question() const;
+    const acp::UrlElicitation* url() const;
     std::optional<std::uint64_t> question_sequence() const;
     void apply_snapshot(std::shared_ptr<const SessionSnapshot> next);
   };
@@ -215,7 +215,7 @@ private:
     std::optional<ToolBrowser> tool_browser;
     std::optional<LinkBrowser> link_browser;
     std::optional<int> attachment_selection;
-    std::vector<acp_v1::Content> attachments;
+    std::vector<acp::Content> attachments;
     std::optional<SnippetEditor> snippet_editor;
     std::optional<DirectoryEditor> directory_editor;
     std::optional<WorkspaceEditor> workspace_editor;
@@ -272,12 +272,12 @@ private:
   };
 
   struct CatalogEntry {
-    acp_v1::SessionInfo session;
+    acp::SessionInfo session;
     bool in_current_directory;
     std::string directory;
   };
 
-  static bool same_catalog_entry(const acp_v1::SessionInfo& left, const acp_v1::SessionInfo& right);
+  static bool same_catalog_entry(const acp::SessionInfo& left, const acp::SessionInfo& right);
 
   struct SessionBrowser {
     SessionTarget target;
@@ -287,7 +287,7 @@ private:
     std::optional<std::string> request_cursor{};
     std::string error{};
     bool waiting = true;
-    std::optional<acp_v1::SessionInfo> confirm_delete{};
+    std::optional<acp::SessionInfo> confirm_delete{};
     bool deleting = false;
     std::vector<CatalogEntry> entries{};
     std::optional<std::string> next_cursor{};
@@ -307,14 +307,14 @@ private:
 
   struct BufferChoice {
     SessionHandle handle = 0;
-    const acp_v1::SessionInfo* saved = nullptr;
+    const acp::SessionInfo* saved = nullptr;
     std::string_view directory{};
     bool create = false;
   };
 
   struct BufferPicker {
     SessionHandle selected_handle;
-    std::optional<acp_v1::SessionInfo> selected_saved{};
+    std::optional<acp::SessionInfo> selected_saved{};
     bool selected_create = false;
     bool catalog_interaction = false;
     std::string error{};
@@ -323,13 +323,13 @@ private:
 
   void select_buffer(SessionHandle handle);
   void apply_publication(BufferView& view, SessionManager::Publication& publication);
-  std::expected<void, std::string> request_open(std::string_view path, std::optional<acp_v1::SessionInfo> saved,
+  std::expected<void, std::string> request_open(std::string_view path, std::optional<acp::SessionInfo> saved,
                                                 SessionOpenOptions options = {});
-  void open_buffer(std::string_view path, std::optional<acp_v1::SessionInfo> saved = {});
+  void open_buffer(std::string_view path, std::optional<acp::SessionInfo> saved = {});
   void close_buffer(SessionHandle handle, bool discard = false);
   void reopen_buffer(bool edit_options = false);
   void edit_new_workspace(std::string_view path);
-  void edit_saved_workspace(acp_v1::SessionInfo session);
+  void edit_saved_workspace(acp::SessionInfo session);
   void show_buffers(bool edit_options = false);
   bool handle_buffers(const ftxui::Event& event);
   ftxui::Element render_buffers(int width);
@@ -344,7 +344,7 @@ private:
   BackgroundNotice background_notice(int width) const;
   int selected_buffer_choice(std::span<const BufferChoice> choices) const;
   SessionHandle highlighted_buffer() const;
-  void open_saved(acp_v1::SessionInfo session, bool all, bool edit_options = false,
+  void open_saved(acp::SessionInfo session, bool all, bool edit_options = false,
                   const AgentIdentity* identity = nullptr);
   void finish_directory(FormEditor& editor, FormAction action);
   void finish_workspace(FormEditor& editor, FormAction action);
@@ -361,11 +361,11 @@ private:
   ftxui::Elements render_catalog_filter(std::string_view heading, int width, int& height) const;
   void update_session_browser(SessionManager::Publication& publication);
   InteractionView* interaction_view();
-  std::vector<const acp_v1::AuthMethod*> catalog_auth_methods() const;
+  std::vector<const acp::AuthMethod*> catalog_auth_methods() const;
 
   bool report_session_result(std::expected<bool, std::string> result);
   void choose_permission(std::optional<std::size_t> index);
-  std::expected<void, std::string> answer_elicitation(FormAction action, std::optional<acp_v1::FormValues> values);
+  std::expected<void, std::string> answer_elicitation(FormAction action, std::optional<acp::FormValues> values);
   void restart_agent(std::string_view argument);
   void perform_restart(SessionTarget target, SessionManager::RestartMode mode, bool force);
 
@@ -406,7 +406,7 @@ private:
 
   void submit();
   // Sends through the same path as the prompt input. Returns false when nothing was sent.
-  bool send_prompt(BufferView& view, std::string_view prompt, std::span<const acp_v1::Content> attachments);
+  bool send_prompt(BufferView& view, std::string_view prompt, std::span<const acp::Content> attachments);
   void submit_startup_prompt();
   // The startup draft is read-only until its automatic submission is sent or cancelled.
   bool prompt_locked() const { return startup_submission_ && startup_submission_->handle == active_handle_; }
@@ -423,8 +423,8 @@ private:
   struct ViewContext {
     const SessionSnapshot* session;
     InteractionView* interaction;
-    const acp_v1::PermissionRequest* permission;
-    const acp_v1::UrlElicitation* url;
+    const acp::PermissionRequest* permission;
+    const acp::UrlElicitation* url;
     FormEditor* editor;
     ViewLayers layers;
     bool catalog_search;
@@ -452,7 +452,7 @@ private:
   void select_config_option(int index);
   void handle_agent_setting_shortcut(bool cycle_mode);
   void handle_tools(const ftxui::Event& event, int scroll);
-  std::vector<acp_v1::ActivityId> tool_choices() const;
+  std::vector<acp::ActivityId> tool_choices() const;
   void handle_links(const ftxui::Event& event);
   void update_link_openers();
   void handle_attachments(const ftxui::Event& event);
@@ -465,7 +465,7 @@ private:
   void finish_form(FormEditor& editor, FormAction action);
   void handle_form(const ftxui::Event& event, FormEditor& editor);
   void handle_inline_form(const ftxui::Event& event, FormEditor& editor, int scroll);
-  void handle_url(const ftxui::Event& event, const acp_v1::UrlElicitation& request, int scroll);
+  void handle_url(const ftxui::Event& event, const acp::UrlElicitation& request, int scroll);
 
   ftxui::Element render();
   ftxui::Element render_pane(int width, bool working, const ViewContext& context);
@@ -494,7 +494,7 @@ private:
     StyleRole role;
   };
   InteractionHeading interaction_heading(ViewSurface surface);
-  ftxui::Element render_permission(const acp_v1::PermissionRequest& request, int width, int& height, bool framed);
+  ftxui::Element render_permission(const acp::PermissionRequest& request, int width, int& height, bool framed);
   void review_permission_frame(std::optional<RenderedPermission>& previous, int height);
   ftxui::Element render_sessions(int width) const;
   ftxui::Element render_config() const;
@@ -517,7 +517,7 @@ private:
   void poll_event_trace_export();
   ftxui::Element render_form(int width, const FormEditor& editor);
   ftxui::Element render_inline_form(int width, FormEditor& editor, int& height, bool framed);
-  ftxui::Element render_url(int width, const acp_v1::UrlElicitation& request, int& height, bool framed);
+  ftxui::Element render_url(int width, const acp::UrlElicitation& request, int& height, bool framed);
 
   ftxui::App screen_ = ftxui::App::Fullscreen();
   LoadAgentCommand load_command_;

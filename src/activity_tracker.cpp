@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <utility>
 
-namespace mitten::acp_v1 {
+namespace mitten::acp {
 namespace {
 
 template <class T>
@@ -114,4 +114,4 @@ void ActivityTracker::clear() {
   clear_pending_cancellations();
 }
 
-}  // namespace mitten::acp_v1
+}  // namespace mitten::acp

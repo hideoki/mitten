@@ -74,6 +74,7 @@ Mitten applies preset agent settings with the model first. Reopening uses
 the saved settings.
 
 [ACP v2 preview](acp-v2.md) ·
+[Session settings](../../src/acp_session_config.cpp) ·
 [ACP v1 session setup](../../src/acp_v1.cpp) ·
 [Observed adapter compatibility](../user/agent-compatibility.md)
 
@@ -127,7 +128,7 @@ See [Session lifecycle](session-lifecycle.md) ·
 | Transcript retention | Ordinary transcript history and unread transcript events have no aggregate size cap. Compaction entries preserve prior displayed history. |
 
 [Request deadlines](../../src/agent_connection.hpp) ·
-[Replay limits](../../src/acp_v1.cpp) ·
+[Replay limits](../../src/acp_session.cpp) ·
 [Transport](../../src/stdio_transport.hpp) ·
 [Transcript measurements](../benchmarks/transcript-benchmark.md)
 

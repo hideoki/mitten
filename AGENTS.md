@@ -22,7 +22,7 @@ Use the [documentation index](docs/README.md) to find the references for the tas
 
 - `src/` contains application code and private headers. Keep each component's header beside its implementation. Use the documentation index for component and source navigation.
 - `tests/` contains tests. Register new test sources in `tests/CMakeLists.txt`.
-- Define dependencies and application targets in the root `CMakeLists.txt`. Keep FTXUI and CLI20 on the executable side of the `mitten_core` boundary. The shared `acp_v1::Session` serves both ACP versions.
+- Define dependencies and application targets in the root `CMakeLists.txt`. Keep FTXUI and CLI20 on the executable side of the `mitten_core` boundary. The shared `acp::Session` serves both ACP versions.
 
 ## Coding style
 

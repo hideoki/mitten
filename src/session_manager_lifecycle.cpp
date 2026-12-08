@@ -6,12 +6,12 @@
 namespace mitten {
 namespace {
 
-using acp_v1::Session;
+using acp::Session;
 using State = Session::State;
 
 }  // namespace
 
-acp_v1::SessionInfo SessionManager::Impl::saved_info(const Session& session) {
+acp::SessionInfo SessionManager::Impl::saved_info(const Session& session) {
   return {std::string(session.session_id()), std::string(session.cwd()), session.session_metadata().title,
           session.session_metadata().updated_at, session.additional_directories()};
 }
@@ -166,7 +166,7 @@ std::expected<SessionHandle, std::string> SessionManager::Impl::restart(SessionT
           }
         }
         auto& session = buffer.session;
-        std::optional<acp_v1::SessionInfo> saved;
+        std::optional<acp::SessionInfo> saved;
         if (mode == RestartMode::Reopen) {
           saved = session.load_target();
           if (!saved && !session.session_id().empty()) saved = saved_info(session);
@@ -376,8 +376,8 @@ std::expected<void, std::string> SessionManager::Impl::choose_permission(Session
 }
 
 std::expected<void, std::string> SessionManager::Impl::answer_elicitation(SessionTarget target, std::uint64_t sequence,
-                                                                          acp_v1::FormAction action,
-                                                                          std::optional<acp_v1::FormValues> values) {
+                                                                          acp::FormAction action,
+                                                                          std::optional<acp::FormValues> values) {
   return execute(
       target,
       [sequence, action, values = std::move(values)](Buffer& buffer) mutable -> std::expected<void, std::string> {
@@ -430,8 +430,8 @@ std::expected<void, std::string> SessionManager::choose_permission(SessionTarget
 }
 
 std::expected<void, std::string> SessionManager::answer_elicitation(SessionTarget target, std::uint64_t sequence,
-                                                                    acp_v1::FormAction action,
-                                                                    std::optional<acp_v1::FormValues> values) {
+                                                                    acp::FormAction action,
+                                                                    std::optional<acp::FormValues> values) {
   return impl_->answer_elicitation(target, sequence, action, std::move(values));
 }
 

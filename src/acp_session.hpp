@@ -14,7 +14,7 @@
 #include <vector>
 
 #include "acp_types.hpp"
-#include "acp_v1_wire.hpp"
+#include "acp_wire.hpp"
 #include "activity_tracker.hpp"
 #include "agent_config.hpp"
 #include "agent_connection.hpp"
@@ -23,12 +23,12 @@
 #include "prompt_snippet.hpp"
 #include "session_types.hpp"
 
-namespace mitten::acp_v1 {
+namespace mitten::acp {
 
 class Session {
 public:
   using State = SessionState;
-  using TurnTiming = acp_v1::TurnTiming;
+  using TurnTiming = acp::TurnTiming;
 
   Session(AgentConnection& connection, std::string cwd, std::string resume_id = {}, SessionOptions options = {},
           std::vector<UnansweredPrompt> unanswered = {}, SessionHandle handle = 0);
@@ -197,6 +197,7 @@ private:
   bool on_session_list_response(const rpc::Incoming& message);
   void on_session_end_response(const rpc::Incoming& message);
   void on_config_response(const rpc::Incoming& message);
+  void open_v1_session();
   void open_v2_session();
   std::expected<void, std::string> resolve_system_prompt();
   bool on_workspace_roots_response(const rpc::Incoming& message);
@@ -340,4 +341,4 @@ private:
   std::vector<Event> events_;
 };
 
-}  // namespace mitten::acp_v1
+}  // namespace mitten::acp

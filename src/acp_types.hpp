@@ -13,7 +13,7 @@
 #include "elicitation.hpp"
 #include "rpc_types.hpp"
 
-namespace mitten::acp_v1 {
+namespace mitten::acp {
 
 struct Content {
   std::string type;
@@ -266,4 +266,4 @@ struct UnansweredPrompt {
   int protocol_version = 2;
 };
 
-}  // namespace mitten::acp_v1
+}  // namespace mitten::acp

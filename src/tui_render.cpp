@@ -51,13 +51,13 @@ std::string Tui::plan_summary() const {
   }
   std::size_t total = 0;
   std::size_t done = 0;
-  const acp_v1::PlanEntry* current = nullptr;
+  const acp::PlanEntry* current = nullptr;
   bool has_markdown = false;
   for (const auto& plan : active_session().plans()) {
-    if (const auto* entries = std::get_if<std::vector<acp_v1::PlanEntry>>(&plan.content)) {
+    if (const auto* entries = std::get_if<std::vector<acp::PlanEntry>>(&plan.content)) {
       total += entries->size();
-      done += std::ranges::count(*entries, "completed", &acp_v1::PlanEntry::status);
-      if (const auto first = std::ranges::find(*entries, "in_progress", &acp_v1::PlanEntry::status);
+      done += std::ranges::count(*entries, "completed", &acp::PlanEntry::status);
+      if (const auto first = std::ranges::find(*entries, "in_progress", &acp::PlanEntry::status);
           !current && first != entries->end()) {
         current = &*first;
       }
@@ -76,7 +76,7 @@ Tui::InteractionHeading Tui::interaction_heading(ViewSurface surface) {
   return {"Browser request from " + agent, StyleRole::Heading};
 }
 
-Element Tui::render_permission(const acp_v1::PermissionRequest& request, int width, int& height, bool framed) {
+Element Tui::render_permission(const acp::PermissionRequest& request, int width, int& height, bool framed) {
   constexpr std::string_view heading = "Permission request";
   if (height < 2 || width < string_width(heading)) {
     height = 1;
@@ -202,7 +202,7 @@ Element Tui::render_config() const {
 
     for (const auto& option : browser.options) {
       auto line = display_text(option.name, false);
-      const auto selected = std::ranges::find(option.choices, option.current, &acp_v1::ConfigChoice::value);
+      const auto selected = std::ranges::find(option.choices, option.current, &acp::ConfigChoice::value);
       if (selected != option.choices.end()) line += "  " + display_text(selected->name, false);
       rows.push_back({std::move(line)});
     }
@@ -211,9 +211,9 @@ Element Tui::render_config() const {
   return render_menu(rows, pane_height_, browser.choice.value_or(browser.selected) + 1);
 }
 
-std::vector<acp_v1::ActivityId> Tui::tool_choices() const {
+std::vector<acp::ActivityId> Tui::tool_choices() const {
   if (!active_view().tool_browser->background_only) return active_view().transcript.tools();
-  return active_session().background().value_or(std::vector<acp_v1::ActivityId>{});
+  return active_session().background().value_or(std::vector<acp::ActivityId>{});
 }
 
 Element Tui::render_tools(int width) {
@@ -725,7 +725,7 @@ std::string Tui::view_hint(const ViewContext& context) {
     append_echo_hint(hint, "M-x background");
   }
   const auto& files = active_view().attachments;
-  const auto links = std::ranges::count(files, "resource_link", &acp_v1::Content::type);
+  const auto links = std::ranges::count(files, "resource_link", &acp::Content::type);
   if (links > 0) append_echo_hint(hint, std::format("{} linked", links));
   if (const auto images = std::ssize(files) - links; images > 0)
     append_echo_hint(hint, std::format("{} attached", images));

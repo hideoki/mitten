@@ -3,11 +3,24 @@
 #include <algorithm>
 #include <utility>
 
+#include "acp_wire.hpp"
+
 #ifndef MITTEN_VERSION
 #define MITTEN_VERSION "1.0.0"
 #endif
 
-namespace mitten::acp_v1::wire {
+namespace mitten::acp::wire {
+
+struct ElicitationCapabilities {
+  struct Form {
+  } form;
+  struct Url {
+  } url;
+};
+
+}  // namespace mitten::acp::wire
+
+namespace mitten::acp::wire::v1 {
 
 inline constexpr int PROTOCOL_VERSION = 1;
 
@@ -28,13 +41,6 @@ struct ClientSessionCapabilities {
   } notices;
   struct Compaction {
   } compaction;
-};
-
-struct ElicitationCapabilities {
-  struct Form {
-  } form;
-  struct Url {
-  } url;
 };
 
 struct ClientCapabilities {
@@ -92,11 +98,9 @@ struct InitializeResult {
   std::optional<AgentCapabilities> agent_capabilities;
 };
 
-struct EmptySessionResult {};
+}  // namespace mitten::acp::wire::v1
 
-}  // namespace mitten::acp_v1::wire
-
-namespace mitten::acp_v2::wire {
+namespace mitten::acp::wire::v2 {
 
 struct Empty {};
 
@@ -109,7 +113,7 @@ struct Implementation {
 struct InitializeParams {
   int protocol_version = 2;
   struct Capabilities {
-    acp_v1::wire::ElicitationCapabilities elicitation;
+    wire::ElicitationCapabilities elicitation;
   } capabilities;
   Implementation info{"mitten", "mitten", MITTEN_VERSION};
 };
@@ -153,38 +157,39 @@ struct InvalidRequestResponse {
   rpc::Error error;
 };
 
-}  // namespace mitten::acp_v2::wire
+}  // namespace mitten::acp::wire::v2
 
 template <>
-struct glz::meta<mitten::acp_v1::wire::InitializeParams> : glz::camel_case {};
+struct glz::meta<mitten::acp::wire::v1::InitializeParams> : glz::camel_case {};
 template <>
-struct glz::meta<mitten::acp_v1::wire::ClientSessionCapabilities> : glz::camel_case {};
+struct glz::meta<mitten::acp::wire::v1::ClientSessionCapabilities> : glz::camel_case {};
 template <>
-struct glz::meta<mitten::acp_v1::wire::SessionCapabilities> {
-  using T = mitten::acp_v1::wire::SessionCapabilities;
+struct glz::meta<mitten::acp::wire::v1::SessionCapabilities> {
+  using T = mitten::acp::wire::v1::SessionCapabilities;
   static constexpr auto value =
       glz::object("list", &T::list, "close", &T::close, "delete", &T::delete_, "resume", &T::resume, "systemPrompt",
                   &T::system_prompt, "options", &T::options, "additionalDirectories", &T::additional_directories);
 };
 template <>
-struct glz::meta<mitten::acp_v1::wire::AgentCapabilities> : glz::camel_case {};
+struct glz::meta<mitten::acp::wire::v1::AgentCapabilities> : glz::camel_case {};
 template <>
-struct glz::meta<mitten::acp_v1::wire::InitializeResult> : glz::camel_case {};
+struct glz::meta<mitten::acp::wire::v1::InitializeResult> : glz::camel_case {};
 template <>
-struct glz::meta<mitten::acp_v2::wire::InitializeParams> : glz::camel_case {};
+struct glz::meta<mitten::acp::wire::v2::InitializeParams> : glz::camel_case {};
 template <>
-struct glz::meta<mitten::acp_v2::wire::Version> : glz::camel_case {};
+struct glz::meta<mitten::acp::wire::v2::Version> : glz::camel_case {};
 template <>
-struct glz::meta<mitten::acp_v2::wire::SessionCapabilities> {
-  using T = mitten::acp_v2::wire::SessionCapabilities;
+struct glz::meta<mitten::acp::wire::v2::SessionCapabilities> {
+  using T = mitten::acp::wire::v2::SessionCapabilities;
   static constexpr auto value =
       glz::object("delete", &T::delete_, "prompt", &T::prompt, "additionalDirectories", &T::additional_directories,
                   "options", &T::options, "systemPrompt", &T::system_prompt);
 };
-namespace mitten::acp_v1 {
+namespace mitten::acp {
 namespace {
 
-namespace v2 = acp_v2::wire;
+namespace v1 = wire::v1;
+namespace v2 = wire::v2;
 
 std::vector<AuthMethod> read_auth_methods(const std::optional<rpc::Raw>& raw, bool terminal_auth) {
   std::vector<AuthMethod> methods;
@@ -383,7 +388,7 @@ std::optional<rpc::Id> AgentConnection::initialize(bool terminal_auth, SessionHa
   agent_.clear();
   agent_name_.clear();
   if (use_v2_) return request("initialize", v2::InitializeParams{}, owner);
-  InitializeParams params;
+  v1::InitializeParams params;
   if (terminal_auth_) params.client_capabilities.auth.emplace();
   return request("initialize", params, owner);
 }
@@ -398,11 +403,11 @@ std::expected<void, std::string> AgentConnection::negotiate(const rpc::Incoming&
     return std::unexpected("Agent error " + std::to_string(response.error->code) + ": " + response.error->message);
   }
   if (use_v2_) return negotiate_v2(response.result.str);
-  auto result = rpc::read<InitializeResult>(response.result.str);
+  auto result = rpc::read<v1::InitializeResult>(response.result.str);
   if (!result || result->protocol_version == 0) {
     return std::unexpected("Invalid initialize response");
   }
-  if (result->protocol_version != PROTOCOL_VERSION) {
+  if (result->protocol_version != v1::PROTOCOL_VERSION) {
     return std::unexpected("Agent selected unsupported ACP v" + std::to_string(result->protocol_version));
   }
   if (result->agent_info) {
@@ -411,17 +416,17 @@ std::expected<void, std::string> AgentConnection::negotiate(const rpc::Incoming&
     agent_name_ = info.name;
   }
   auth_methods_ = read_auth_methods(result->auth_methods, terminal_auth_);
-  const auto capabilities = result->agent_capabilities.value_or(AgentCapabilities{});
+  const auto capabilities = result->agent_capabilities.value_or(v1::AgentCapabilities{});
   capabilities_.logout = false;
   if (capabilities.auth) {
-    const auto auth = rpc::read<AgentCapabilities::Auth>(capabilities.auth->str);
+    const auto auth = rpc::read<v1::AgentCapabilities::Auth>(capabilities.auth->str);
     capabilities_.logout = auth && auth->logout && rpc::read<EmptySessionResult>(auth->logout->str).has_value();
   }
   capabilities_.load = capabilities.load_session;
-  capabilities_.images = capabilities.prompt_capabilities.value_or(PromptCapabilities{}).image;
+  capabilities_.images = capabilities.prompt_capabilities.value_or(v1::PromptCapabilities{}).image;
   const auto& session = capabilities.session_capabilities;
   capabilities_.resume =
-      session && session->resume && rpc::read<SessionCapabilities::Resume>(session->resume->str).has_value();
+      session && session->resume && rpc::read<v1::SessionCapabilities::Resume>(session->resume->str).has_value();
   capabilities_.close = session && session->close && rpc::read<EmptySessionResult>(session->close->str).has_value();
   capabilities_.delete_session =
       session && session->delete_ && rpc::read<EmptySessionResult>(session->delete_->str).has_value();
@@ -433,7 +438,7 @@ std::expected<void, std::string> AgentConnection::negotiate(const rpc::Incoming&
   capabilities_.additional_directories =
       session && session->additional_directories &&
       rpc::read<EmptySessionResult>(session->additional_directories->str).has_value();
-  const auto mcp = capabilities.mcp_capabilities.value_or(McpCapabilities{});
+  const auto mcp = capabilities.mcp_capabilities.value_or(v1::McpCapabilities{});
   capabilities_.http_mcp = mcp.http;
   capabilities_.sse_mcp = mcp.sse;
   return {};
@@ -477,4 +482,4 @@ std::expected<void, std::string> AgentConnection::negotiate_v2(std::string_view 
   return {};
 }
 
-}  // namespace mitten::acp_v1
+}  // namespace mitten::acp

@@ -2,14 +2,14 @@
 
 #include <gtest/gtest.h>
 
-#include "acp_v1.hpp"
+#include "acp_session.hpp"
 #include "agent_connection.hpp"
 #include "json_rpc.hpp"
 #include "transcript_content.hpp"
 
 namespace mitten::test {
 
-using acp_v1::Session;
+using acp::Session;
 using State = Session::State;
 
 class AcpV1 : public testing::Test {
@@ -50,13 +50,13 @@ protected:
     client.receive(*response);
   }
 
-  std::optional<acp_v1::SessionPage> take_session_page() {
+  std::optional<acp::SessionPage> take_session_page() {
     auto reply = client.take_catalog_reply();
     if (!reply || !reply->result) return {};
     return std::move(*reply->result);
   }
 
-  void drain_transcript_events(acp_v1::TranscriptContent& transcript) {
+  void drain_transcript_events(acp::TranscriptContent& transcript) {
     for (auto& event : client.take_events()) transcript.add(std::move(event));
   }
 
@@ -74,7 +74,7 @@ protected:
 
   std::vector<std::string> sent;
   bool accepting_sends = true;
-  acp_v1::AgentConnection connection;
+  acp::AgentConnection connection;
   Session client;
 };
 

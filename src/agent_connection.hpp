@@ -20,7 +20,7 @@
 #include "session_types.hpp"
 #include "stdio_transport.hpp"
 
-namespace mitten::acp_v1 {
+namespace mitten::acp {
 
 class AgentConnection {
 public:
@@ -154,4 +154,4 @@ private:
   std::optional<StdioTransport> transport_;
 };
 
-}  // namespace mitten::acp_v1
+}  // namespace mitten::acp

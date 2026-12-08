@@ -76,8 +76,8 @@ void field_row(std::vector<Row>& rows, std::string_view label, std::string_view 
   if (first < rows.size()) rows[first].spans.push_back({0, label.size(), StyleRole::Secondary});
 }
 
-std::string config_value(const acp_v1::ConfigOption& option) {
-  const auto choice = std::ranges::find(option.choices, option.current, &acp_v1::ConfigChoice::value);
+std::string config_value(const acp::ConfigOption& option) {
+  const auto choice = std::ranges::find(option.choices, option.current, &acp::ConfigChoice::value);
   if (choice != option.choices.end() && !choice->name.empty()) return choice->name;
   if (const auto* value = std::get_if<std::string>(&option.current)) return *value;
   if (const auto* value = std::get_if<bool>(&option.current)) return *value ? "On" : "Off";
@@ -174,13 +174,13 @@ void Tui::append_plan_rows(std::vector<Row>& rows, int width) const {
   for (const auto& plan : plans) {
     if (!rows.empty()) rows.emplace_back();
     if (!plan.id.empty()) wrap(rows, "Plan " + plan.id, width, StyleRole::Heading);
-    if (const auto* entries = std::get_if<std::vector<acp_v1::PlanEntry>>(&plan.content)) {
+    if (const auto* entries = std::get_if<std::vector<acp::PlanEntry>>(&plan.content)) {
       for (const auto& entry : *entries) {
         const auto prefix = "[" + display_text(entry.status, false) + "] ";
         wrap(rows, entry.content, width, StyleRole::Plain, prefix);
       }
     } else {
-      const auto& markdown = std::get<acp_v1::PlanMarkdown>(plan.content);
+      const auto& markdown = std::get<acp::PlanMarkdown>(plan.content);
       if (markdown.path) wrap(rows, *markdown.path, width, StyleRole::Secondary);
       wrap(rows, markdown.content, width);
     }

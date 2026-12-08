@@ -90,7 +90,7 @@ work. Check eligibility for the specific operation.
 
 | Concept | Meaning |
 | --- | --- |
-| `acp_v1::SessionState` | Local lifecycle state shared by the session and its published snapshots. Use it with the operation's other guards. |
+| `acp::SessionState` | Local lifecycle state shared by the session and its published snapshots. Use it with the operation's other guards. |
 | V2 foreground state and pending insertions | Agent-reported work and client-tracked submissions determine turn progress. See [v2 prompt delivery](acp-v2.md#deliver-a-prompt-and-follow-foreground-work). |
 | `Session::can_submit()` | Requires no pending initial settings. It accepts `Ready` in both versions and also accepts `Running` or `Cancelling` in v2. |
 | `Session::can_cancel()` | Allows cancellation of a running turn and, in v2, further cancellation when new work or uncancelled submissions remain while cancelling. |
@@ -101,8 +101,8 @@ work. Check eligibility for the specific operation.
 Use snapshots to present the available actions in the TUI and named manager
 operations to apply the guards on the executor.
 
-[Session predicates](../../src/acp_v1.cpp) ·
-[Turn predicates](../../src/acp_v1_turn.cpp) ·
+[Session predicates](../../src/acp_session.cpp) ·
+[Turn predicates](../../src/acp_turn.cpp) ·
 [Snapshot](../../src/session_manager.cpp) ·
 [Manager guards](../../src/session_manager_impl.hpp) ·
 [Connection-wide work checks](../../src/session_manager_lifecycle.cpp)
@@ -128,7 +128,8 @@ session state unchanged. See [routing](#route-wire-messages) for unowned
 requests and [ACP v2 negotiation](acp-v2.md#negotiate-a-connection)
 for malformed responses on a v2 connection.
 
-[State enumeration](../../src/acp_v1.hpp),
+[State enumeration](../../src/session_types.hpp),
+[Shared transitions](../../src/acp_session.cpp),
 [ACP v1 transitions](../../src/acp_v1.cpp),
 [ACP v2 replay and turn state](../../src/acp_v2.cpp),
 [Generation and message validation](../../src/agent_connection.cpp).
@@ -197,7 +198,7 @@ TUI obtains consent before launching a browser, and a detached waiter
 reaps the launcher without holding the terminal. The manager routes
 withdrawals by inbound request ID and URL completions by the accepted
 elicitation ID.
-[Prompt and interaction state](../../src/acp_v1_turn.cpp),
+[Prompt and interaction state](../../src/acp_turn.cpp),
 [URL review](../../src/tui_form.cpp), [Catalog interactions](../../src/tui_catalog.cpp).
 
 ## Interaction safety
@@ -397,7 +398,7 @@ before replacing the transcript. A delayed successful open is available in
 the switcher. The TUI focuses it only if the original navigation is still
 current.
 [Open queue and routing](../../src/session_manager.cpp),
-[Staging and failure cleanup](../../src/acp_v1.cpp),
+[Staging and failure cleanup](../../src/acp_session.cpp),
 [Buffer focus](../../src/tui_sessions.cpp).
 
 ## Browse or close sessions
@@ -485,7 +486,7 @@ generation and retries the blocked setup or restores the invoking buffer
 as appropriate. Other buffers on the replaced child become disconnected.
 
 [Connection-wide operations](../../src/session_manager_lifecycle.cpp),
-[Activity and disconnect state](../../src/acp_v1.cpp),
+[Activity and disconnect state](../../src/acp_session.cpp),
 [Retry rules](acp-v2.md#retry-uncertain-delivery).
 
 ## Invariants and regression coverage

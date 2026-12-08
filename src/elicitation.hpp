@@ -11,7 +11,7 @@
 #include <variant>
 #include <vector>
 
-namespace mitten::acp_v1 {
+namespace mitten::acp {
 
 using FormValue = std::variant<std::string, std::int64_t, double, bool, std::vector<std::string>>;
 using FormValues = std::map<std::string, FormValue, std::less<>>;
@@ -75,4 +75,4 @@ std::expected<void, std::string> validate_form(const ElicitationForm& form, cons
 std::string form_value_label(const FormField& field, const FormValue& value);
 bool sensitive_form_field(const FormField& field);
 
-}  // namespace mitten::acp_v1
+}  // namespace mitten::acp

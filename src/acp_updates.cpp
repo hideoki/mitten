@@ -2,18 +2,30 @@
 #include <cmath>
 #include <utility>
 
-#include "acp_v1.hpp"
-#include "acp_v1_wire.hpp"
+#include "acp_session.hpp"
+#include "acp_wire.hpp"
 
-namespace mitten::acp_v1::wire {
-
-struct UpdateKind {
-  std::string session_update;
-};
+namespace mitten::acp::wire::v1 {
 
 struct ContentUpdate {
   Content content;
   std::optional<std::string> message_id;
+};
+
+struct CommandsUpdate {
+  std::vector<Command> available_commands;
+};
+
+struct PlanItems {
+  std::optional<std::vector<rpc::Raw>> entries;
+};
+
+}  // namespace mitten::acp::wire::v1
+
+namespace mitten::acp::wire {
+
+struct UpdateKind {
+  std::string session_update;
 };
 
 struct SessionInfoUpdate {
@@ -31,14 +43,6 @@ struct CompactionUpdate {
 struct CompactionSummaryChunk {
   std::string compaction_id;
   Content content;
-};
-
-struct CommandsUpdate {
-  std::vector<Command> available_commands;
-};
-
-struct PlanItems {
-  std::optional<std::vector<rpc::Raw>> entries;
 };
 
 struct PlanContent {
@@ -68,26 +72,26 @@ struct UsageCost {
   std::string currency;
 };
 
-}  // namespace mitten::acp_v1::wire
+}  // namespace mitten::acp::wire
 
 template <>
-struct glz::meta<mitten::acp_v1::wire::UpdateKind> : glz::camel_case {};
+struct glz::meta<mitten::acp::wire::UpdateKind> : glz::camel_case {};
 template <>
-struct glz::meta<mitten::acp_v1::wire::ContentUpdate> : glz::camel_case {};
+struct glz::meta<mitten::acp::wire::v1::ContentUpdate> : glz::camel_case {};
 template <>
-struct glz::meta<mitten::acp_v1::wire::SessionInfoUpdate> : glz::camel_case {};
+struct glz::meta<mitten::acp::wire::SessionInfoUpdate> : glz::camel_case {};
 template <>
-struct glz::meta<mitten::acp_v1::wire::CompactionUpdate> : glz::camel_case {};
+struct glz::meta<mitten::acp::wire::CompactionUpdate> : glz::camel_case {};
 template <>
-struct glz::meta<mitten::acp_v1::wire::CompactionSummaryChunk> : glz::camel_case {};
+struct glz::meta<mitten::acp::wire::CompactionSummaryChunk> : glz::camel_case {};
 template <>
-struct glz::meta<mitten::acp_v1::wire::CommandsUpdate> : glz::camel_case {};
+struct glz::meta<mitten::acp::wire::v1::CommandsUpdate> : glz::camel_case {};
 template <>
-struct glz::meta<mitten::acp_v1::wire::PlanContent> : glz::camel_case {};
+struct glz::meta<mitten::acp::wire::PlanContent> : glz::camel_case {};
 template <>
-struct glz::meta<mitten::acp_v1::wire::PlanRemoved> : glz::camel_case {};
+struct glz::meta<mitten::acp::wire::PlanRemoved> : glz::camel_case {};
 
-namespace mitten::acp_v1 {
+namespace mitten::acp {
 namespace {
 
 std::string content_text(const Content& content) {
@@ -179,7 +183,7 @@ void Session::on_session_update(const SessionUpdate& update, bool replaying) {
     return;
   }
   if (kind->session_update == "available_commands_update") {
-    if (auto data = rpc::read<CommandsUpdate>(update.update.str)) {
+    if (auto data = rpc::read<v1::CommandsUpdate>(update.update.str)) {
       commands_ = std::move(data->available_commands);
     }
   } else if (kind->session_update == "config_option_update") {
@@ -187,7 +191,7 @@ void Session::on_session_update(const SessionUpdate& update, bool replaying) {
       replace_config(*data->config_options);
     }
   } else if (kind->session_update == "plan") {
-    if (auto data = rpc::read<PlanItems>(update.update.str); data && data->entries) {
+    if (auto data = rpc::read<v1::PlanItems>(update.update.str); data && data->entries) {
       if (data->entries->empty()) {
         std::erase_if(plans_, [](const Plan& plan) { return plan.id.empty(); });
       } else {
@@ -257,7 +261,7 @@ void Session::on_session_update(const SessionUpdate& update, bool replaying) {
     }
   } else if (kind->session_update == "agent_message_chunk" || kind->session_update == "agent_thought_chunk" ||
              (replaying && kind->session_update == "user_message_chunk")) {
-    if (auto data = rpc::read<ContentUpdate>(update.update.str); data && !data->content.type.empty()) {
+    if (auto data = rpc::read<v1::ContentUpdate>(update.update.str); data && !data->content.type.empty()) {
       auto role = Message::Role::Agent;
       if (kind->session_update == "agent_thought_chunk") {
         role = Message::Role::Thought;
@@ -290,4 +294,4 @@ void Session::update_tool(const ToolCall& update, bool initial) {
   emit(tool);
 }
 
-}  // namespace mitten::acp_v1
+}  // namespace mitten::acp

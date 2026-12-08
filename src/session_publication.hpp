@@ -19,15 +19,15 @@
 
 namespace mitten {
 
-namespace acp_v1 {
+namespace acp {
 class Session;
-}  // namespace acp_v1
+}  // namespace acp
 
 struct AttachedSession {
   const AgentIdentity& agent;
   std::string_view id;
   std::string_view cwd;
-  bool matches(const AgentIdentity& catalog_agent, const acp_v1::SessionInfo& entry,
+  bool matches(const AgentIdentity& catalog_agent, const acp::SessionInfo& entry,
                bool same_shared_connection = false) const {
     return !id.empty() && id == entry.session_id && agent == catalog_agent &&
            (entry.cwd.empty() || cwd == entry.cwd || same_shared_connection);
@@ -37,12 +37,12 @@ struct AttachedSession {
 class SessionSnapshot {
 public:
   explicit SessionSnapshot(std::string cwd);
-  SessionSnapshot(SessionTarget target, std::uint64_t revision, const acp_v1::Session& session,
+  SessionSnapshot(SessionTarget target, std::uint64_t revision, const acp::Session& session,
                   const AgentCommand& command, bool catalog_only, bool agent_stopped, bool cancel_timed_out);
 
   SessionTarget target() const { return target_; }
   std::uint64_t revision() const { return revision_; }
-  acp_v1::SessionState state() const { return state_; }
+  acp::SessionState state() const { return state_; }
   std::uint64_t completed_turns() const { return completed_turns_; }
   const auto& turn_timing() const { return turn_timing_; }
   bool awaiting_first_prompt() const { return awaiting_first_prompt_; }
@@ -72,7 +72,7 @@ public:
   bool supports_images() const { return supports_images_; }
   std::size_t pending_prompt_count() const { return pending_prompt_count_; }
   const auto& background() const { return background_; }
-  bool can_cancel_activity(const acp_v1::ActivityId& id) const { return cancellable_activities_.contains(id); }
+  bool can_cancel_activity(const acp::ActivityId& id) const { return cancellable_activities_.contains(id); }
   const auto& commands() const { return commands_; }
   const auto& auth_methods() const { return auth_methods_; }
   const auto& config_options() const { return config_options_; }
@@ -81,13 +81,13 @@ public:
   const auto& session_cost() const { return session_cost_; }
   const auto& session_metadata() const { return session_metadata_; }
   const auto& unanswered_prompts() const { return unanswered_prompts_; }
-  const acp_v1::PermissionRequest* permission() const { return permission_ ? &*permission_ : nullptr; }
-  const acp_v1::Elicitation* elicitation() const { return elicitation_ ? &*elicitation_ : nullptr; }
-  const acp_v1::Elicitation* catalog_elicitation() const {
+  const acp::PermissionRequest* permission() const { return permission_ ? &*permission_ : nullptr; }
+  const acp::Elicitation* elicitation() const { return elicitation_ ? &*elicitation_ : nullptr; }
+  const acp::Elicitation* catalog_elicitation() const {
     return catalog_elicitation_ ? &*catalog_elicitation_ : nullptr;
   }
-  const acp_v1::ElicitationForm* form() const { return elicitation_ ? elicitation_->form() : nullptr; }
-  const acp_v1::UrlElicitation* url_elicitation() const { return elicitation_ ? elicitation_->url() : nullptr; }
+  const acp::ElicitationForm* form() const { return elicitation_ ? elicitation_->form() : nullptr; }
+  const acp::UrlElicitation* url_elicitation() const { return elicitation_ ? elicitation_->url() : nullptr; }
   std::optional<std::uint64_t> permission_sequence() const { return permission_sequence_; }
   std::optional<std::uint64_t> elicitation_sequence() const {
     return elicitation_ ? std::optional{elicitation_->sequence} : std::nullopt;
@@ -103,9 +103,9 @@ public:
 private:
   SessionTarget target_;
   std::uint64_t revision_ = 0;
-  acp_v1::SessionState state_ = acp_v1::SessionState::Closed;
+  acp::SessionState state_ = acp::SessionState::Closed;
   std::uint64_t completed_turns_ = 0;
-  std::optional<acp_v1::TurnTiming> turn_timing_;
+  std::optional<acp::TurnTiming> turn_timing_;
   bool awaiting_first_prompt_ = false;
   std::string status_;
   std::string cwd_;
@@ -131,19 +131,19 @@ private:
   bool can_authenticate_ = false;
   bool supports_images_ = false;
   std::size_t pending_prompt_count_ = 0;
-  std::optional<std::vector<acp_v1::ActivityId>> background_;
-  std::set<acp_v1::ActivityId> cancellable_activities_;
-  std::vector<acp_v1::Command> commands_;
-  std::vector<acp_v1::AuthMethod> auth_methods_;
-  std::vector<acp_v1::ConfigOption> config_options_;
-  std::vector<acp_v1::Plan> plans_;
-  std::optional<acp_v1::ContextUsage> context_usage_;
-  std::optional<acp_v1::SessionCost> session_cost_;
-  acp_v1::SessionMetadata session_metadata_;
+  std::optional<std::vector<acp::ActivityId>> background_;
+  std::set<acp::ActivityId> cancellable_activities_;
+  std::vector<acp::Command> commands_;
+  std::vector<acp::AuthMethod> auth_methods_;
+  std::vector<acp::ConfigOption> config_options_;
+  std::vector<acp::Plan> plans_;
+  std::optional<acp::ContextUsage> context_usage_;
+  std::optional<acp::SessionCost> session_cost_;
+  acp::SessionMetadata session_metadata_;
   std::vector<UnansweredSummary> unanswered_prompts_;
-  std::optional<acp_v1::PermissionRequest> permission_;
-  std::optional<acp_v1::Elicitation> elicitation_;
-  std::optional<acp_v1::Elicitation> catalog_elicitation_;
+  std::optional<acp::PermissionRequest> permission_;
+  std::optional<acp::Elicitation> elicitation_;
+  std::optional<acp::Elicitation> catalog_elicitation_;
   std::optional<std::uint64_t> permission_sequence_;
 };
 
@@ -151,7 +151,7 @@ struct SessionDebugSnapshot {
   enum class Failure { None, Transport, Protocol, Timeout, Setup };
   struct BufferInfo {
     SessionTarget target;
-    acp_v1::SessionState state;
+    acp::SessionState state;
     bool catalog;
   };
   struct ConnectionInfo {
@@ -182,9 +182,9 @@ struct SessionDebugSnapshot {
 
 struct SessionPublication {
   std::shared_ptr<const SessionSnapshot> snapshot;
-  std::vector<acp_v1::Event> events;
+  std::vector<acp::Event> events;
   bool reset_transcript = false;
-  std::optional<acp_v1::CatalogReply> catalog_reply{};
+  std::optional<acp::CatalogReply> catalog_reply{};
   std::optional<std::string> deleted_session{};
 };
 

@@ -3,8 +3,8 @@
 namespace mitten {
 namespace {
 
-using acp_v1::Message;
-using acp_v1::ToolCall;
+using acp::Message;
+using acp::ToolCall;
 using test::AcpV1;
 using test::State;
 
@@ -75,13 +75,13 @@ TEST_F(AcpV1, PublishesTranscriptEventsAndSettlesPermissionState) {
   EXPECT_EQ(*answer->id, rpc::Id{std::string("approval")});
   reply_to(*prompt->id, R"({"stopReason":"end_turn"})");
 
-  acp_v1::TranscriptContent transcript;
+  acp::TranscriptContent transcript;
   drain_transcript_events(transcript);
   const auto& entries = transcript.entries();
   ASSERT_EQ(entries.size(), 4);
   EXPECT_EQ(std::get<Message>(entries[0]).text, "Input");
   EXPECT_EQ(std::get<Message>(entries[1]).text, "First reply");
-  const auto& history = std::get<acp_v1::InteractionEntry>(entries[3]);
+  const auto& history = std::get<acp::InteractionEntry>(entries[3]);
   ASSERT_TRUE(history.response && history.response->option);
   EXPECT_EQ(history.response->option->option_id, "allow");
   EXPECT_EQ(client.permission(), nullptr);
@@ -138,10 +138,10 @@ TEST_F(AcpV1, FailedFormCancellationPreservesInteractionsUntilDisconnect) {
   EXPECT_EQ(client.permission(), nullptr);
   const auto events = client.take_events();
   ASSERT_EQ(events.size(), 3);
-  EXPECT_EQ(std::get<acp_v1::InteractionResolved>(events[0]).outcome,
-            acp_v1::InteractionResolved::Outcome::Interrupted);
-  EXPECT_EQ(std::get<acp_v1::InteractionResolved>(events[1]).outcome,
-            acp_v1::InteractionResolved::Outcome::Interrupted);
+  EXPECT_EQ(std::get<acp::InteractionResolved>(events[0]).outcome,
+            acp::InteractionResolved::Outcome::Interrupted);
+  EXPECT_EQ(std::get<acp::InteractionResolved>(events[1]).outcome,
+            acp::InteractionResolved::Outcome::Interrupted);
   EXPECT_EQ(std::get<Message>(events.back()).text, "The agent transport is closed.");
   EXPECT_TRUE(client.unanswered_prompts().empty());
 
@@ -181,7 +181,7 @@ TEST_F(AcpV1, RejectsAnOversizedReplyWithoutClearingTheForm) {
   const auto sequence = client.elicitation()->sequence;
   const auto sent_count = sent.size();
   const auto rejected = client.answer_elicitation(
-      sequence, acp_v1::FormAction::Accept, acp_v1::FormValues{{"text", std::string(StdioTransport::MAX_FRAME_BYTES, 'x')}});
+      sequence, acp::FormAction::Accept, acp::FormValues{{"text", std::string(StdioTransport::MAX_FRAME_BYTES, 'x')}});
 
   ASSERT_FALSE(rejected);
   EXPECT_TRUE(rejected.error().contains("8 MiB transport limit"));
@@ -229,8 +229,8 @@ TEST_F(AcpV1, SendsAttachmentsAsPromptContentBlocks) {
   initialize(R"({"protocolVersion":1,"agentCapabilities":{"promptCapabilities":{"image":true}}})");
   reply(R"({"sessionId":"session"})");
   const std::array attachments{
-      acp_v1::Content{.type = "resource_link", .text = {}, .uri = "file:///workspace/a", .name = "a"},
-      acp_v1::Content{.type = "image", .text = {}, .uri = {}, .mime_type = "image/png", .data = "YQ=="},
+      acp::Content{.type = "resource_link", .text = {}, .uri = "file:///workspace/a", .name = "a"},
+      acp::Content{.type = "image", .text = {}, .uri = {}, .mime_type = "image/png", .data = "YQ=="},
   };
   ASSERT_TRUE(client.submit("Compare", attachments));
   const auto request = rpc::parse(sent.back());
@@ -253,15 +253,15 @@ TEST_F(AcpV1, ValidatesAndAnswersStructuredQuestions) {
     },"required":["strategy","tags"]}}})");
   ASSERT_TRUE(client.form());
   ASSERT_EQ(client.form()->fields.size(), 5);
-  EXPECT_EQ(client.form()->fields[2].initial, acp_v1::FormValue{false});
+  EXPECT_EQ(client.form()->fields[2].initial, acp::FormValue{false});
   const auto count = sent.size();
-  EXPECT_FALSE(client.answer_form(acp_v1::FormAction::Accept));
-  EXPECT_FALSE(client.answer_form(acp_v1::FormAction::Accept,
+  EXPECT_FALSE(client.answer_form(acp::FormAction::Accept));
+  EXPECT_FALSE(client.answer_form(acp::FormAction::Accept,
                                   {{"strategy", std::string("unknown")}, {"tags", std::vector<std::string>{"a"}}}));
-  EXPECT_FALSE(client.answer_form(acp_v1::FormAction::Accept,
+  EXPECT_FALSE(client.answer_form(acp::FormAction::Accept,
                                   {{"strategy", std::string("safe")}, {"tags", std::vector<std::string>{"a", "a"}}}));
   EXPECT_EQ(sent.size(), count);
-  ASSERT_TRUE(client.answer_form(acp_v1::FormAction::Accept, {{"copies", std::int64_t{2}},
+  ASSERT_TRUE(client.answer_form(acp::FormAction::Accept, {{"copies", std::int64_t{2}},
                                                               {"email", std::string("a@example.test")},
                                                               {"notify", true},
                                                               {"strategy", std::string("safe")},
@@ -273,11 +273,11 @@ TEST_F(AcpV1, ValidatesAndAnswersStructuredQuestions) {
 }
 
 TEST(Elicitation, AcceptsSchemaDefaultsAndRejectsUnknownChoiceItemTypes) {
-  const auto empty = acp_v1::read_form_schema(R"({"required":null})");
+  const auto empty = acp::read_form_schema(R"({"required":null})");
   ASSERT_TRUE(empty);
   EXPECT_TRUE(empty->empty());
-  EXPECT_FALSE(acp_v1::read_form_schema(R"({"required":["missing"]})"));
-  EXPECT_FALSE(acp_v1::read_form_schema(R"({"properties":{"items":{"type":"array",
+  EXPECT_FALSE(acp::read_form_schema(R"({"required":["missing"]})"));
+  EXPECT_FALSE(acp::read_form_schema(R"({"properties":{"items":{"type":"array",
     "items":{"type":"_future","enum":["a"]}}}})"));
 }
 
@@ -291,12 +291,12 @@ TEST_F(AcpV1, PreservesIntegerFormDefaultsBoundsAndAnswersExactly) {
   const auto& field = client.form()->fields.at(0);
   ASSERT_TRUE(field.initial);
   EXPECT_EQ(std::get<std::int64_t>(*field.initial), 9007199254740993LL);
-  EXPECT_FALSE(client.answer_form(acp_v1::FormAction::Accept, {{"id", std::int64_t{9007199254740992LL}}}));
-  EXPECT_FALSE(acp_v1::read_form_value(field.type, "9223372036854775808"));
-  EXPECT_FALSE(acp_v1::read_form_value(field.type, "1.25"));
-  const auto value = acp_v1::read_form_value(field.type, "9223372036854775807");
+  EXPECT_FALSE(client.answer_form(acp::FormAction::Accept, {{"id", std::int64_t{9007199254740992LL}}}));
+  EXPECT_FALSE(acp::read_form_value(field.type, "9223372036854775808"));
+  EXPECT_FALSE(acp::read_form_value(field.type, "1.25"));
+  const auto value = acp::read_form_value(field.type, "9223372036854775807");
   ASSERT_TRUE(value);
-  ASSERT_TRUE(client.answer_form(acp_v1::FormAction::Accept, {{"id", *value}}));
+  ASSERT_TRUE(client.answer_form(acp::FormAction::Accept, {{"id", *value}}));
   EXPECT_EQ(sent.back(),
             R"({"jsonrpc":"2.0","id":9,"result":{"action":"accept","content":{"id":9223372036854775807}}})");
 }
@@ -319,7 +319,7 @@ TEST_F(AcpV1, ScopesQuestionsAndClearsThemOnCancellation) {
   client.receive(R"({"jsonrpc":"2.0","id":44,"method":"elicitation/create","params":{
     "mode":"form","requestId":2,"message":"Try again","requestedSchema":{"type":"object","properties":{}}}})");
   ASSERT_TRUE(client.form());
-  ASSERT_TRUE(client.answer_form(acp_v1::FormAction::Decline));
+  ASSERT_TRUE(client.answer_form(acp::FormAction::Decline));
   EXPECT_EQ(sent.back(), R"({"jsonrpc":"2.0","id":44,"result":{"action":"decline"}})");
   EXPECT_EQ(client.form(), nullptr);
   client.receive(R"({"jsonrpc":"2.0","id":2,"result":{"sessionId":"session"}})");
@@ -328,8 +328,8 @@ TEST_F(AcpV1, ScopesQuestionsAndClearsThemOnCancellation) {
 }
 
 TEST_F(AcpV1, RecordsAnswersOnlyAfterValidationAndQueueAcceptance) {
-  using acp_v1::InteractionResolved;
-  using acp_v1::InteractionStarted;
+  using acp::InteractionResolved;
+  using acp::InteractionStarted;
   ready();
   const auto question = R"({"jsonrpc":"2.0","id":51,"method":"elicitation/create","params":{
     "mode":"form","sessionId":"session","message":"Supply values","requestedSchema":{"type":"object","properties":{
@@ -342,11 +342,11 @@ TEST_F(AcpV1, RecordsAnswersOnlyAfterValidationAndQueueAcceptance) {
   const auto& request = std::get<InteractionStarted>(pending.front());
   const auto id = request.id;
   EXPECT_EQ(request.field_labels, (std::vector<std::string>{"Description", "login"}));
-  EXPECT_FALSE(client.answer_form(acp_v1::FormAction::Accept, {}));
+  EXPECT_FALSE(client.answer_form(acp::FormAction::Accept, {}));
   EXPECT_TRUE(client.take_events().empty());
 
-  const acp_v1::FormValues values{{"description", "Visible answer"}, {"login", "Fixture secret"}};
-  ASSERT_TRUE(client.answer_form(acp_v1::FormAction::Accept, values));
+  const acp::FormValues values{{"description", "Visible answer"}, {"login", "Fixture secret"}};
+  ASSERT_TRUE(client.answer_form(acp::FormAction::Accept, values));
   ASSERT_NE(sent.back().find("Fixture secret"), std::string::npos);
   const auto accepted = client.take_events();
   ASSERT_EQ(accepted.size(), 1);
@@ -355,7 +355,7 @@ TEST_F(AcpV1, RecordsAnswersOnlyAfterValidationAndQueueAcceptance) {
   EXPECT_EQ(answer.outcome, InteractionResolved::Outcome::Answered);
   ASSERT_EQ(answer.fields.size(), 2);
   EXPECT_EQ(answer.fields[0].field, 0);
-  EXPECT_EQ(answer.fields[0].value, acp_v1::FormValue{std::string{"Visible answer"}});
+  EXPECT_EQ(answer.fields[0].value, acp::FormValue{std::string{"Visible answer"}});
   EXPECT_EQ(answer.fields[1].field, 1);
   EXPECT_FALSE(answer.fields[1].value);
 
@@ -365,7 +365,7 @@ TEST_F(AcpV1, RecordsAnswersOnlyAfterValidationAndQueueAcceptance) {
   const auto replacement_id = std::get<InteractionStarted>(replacement.front()).id;
   EXPECT_NE(replacement_id, id);
   accepting_sends = false;
-  EXPECT_FALSE(client.answer_form(acp_v1::FormAction::Accept, values));
+  EXPECT_FALSE(client.answer_form(acp::FormAction::Accept, values));
   EXPECT_TRUE(client.take_events().empty());
   client.disconnected("Fixture disconnected");
   const auto interrupted = client.take_events();
@@ -400,17 +400,17 @@ TEST_F(AcpV1, QueuesUrlElicitationsWithFormsAndTracksCompletionAfterConsent) {
     "requestedSchema":{"type":"object","properties":{}}}})");
   const auto opened = client.take_events();
   ASSERT_EQ(opened.size(), 2);
-  EXPECT_EQ(std::get<std::string>(std::get<acp_v1::InteractionStarted>(opened.front()).context), "login.example.test");
+  EXPECT_EQ(std::get<std::string>(std::get<acp::InteractionStarted>(opened.front()).context), "login.example.test");
   ASSERT_TRUE(client.url_elicitation());
   EXPECT_EQ(client.url_elicitation()->host, "login.example.test");
   EXPECT_EQ(client.url_elicitation()->url, "https://login.example.test:8443/oauth?state=one");
   EXPECT_FALSE(client.form());
-  EXPECT_FALSE(client.answer_form(acp_v1::FormAction::Accept));
+  EXPECT_FALSE(client.answer_form(acp::FormAction::Accept));
 
   const auto complete = R"({"jsonrpc":"2.0","method":"elicitation/complete","params":{"elicitationId":"login"}})";
   client.receive(complete);
   EXPECT_TRUE(client.take_events().empty());
-  ASSERT_TRUE(client.answer_url(acp_v1::FormAction::Accept));
+  ASSERT_TRUE(client.answer_url(acp::FormAction::Accept));
   EXPECT_EQ(sent.back(), R"({"jsonrpc":"2.0","id":51,"result":{"action":"accept"}})");
   EXPECT_TRUE(client.form());
   EXPECT_FALSE(client.url_elicitation());
@@ -419,8 +419,8 @@ TEST_F(AcpV1, QueuesUrlElicitationsWithFormsAndTracksCompletionAfterConsent) {
   client.receive(complete);
   const auto events = client.take_events();
   ASSERT_EQ(events.size(), 2);
-  EXPECT_EQ(std::get<acp_v1::InteractionResolved>(events.front()).outcome,
-            acp_v1::InteractionResolved::Outcome::OpenApproved);
+  EXPECT_EQ(std::get<acp::InteractionResolved>(events.front()).outcome,
+            acp::InteractionResolved::Outcome::OpenApproved);
   EXPECT_TRUE(std::get<Message>(events.back()).text.contains("browser interaction completed"));
 }
 
@@ -448,7 +448,7 @@ TEST_F(AcpV1, RejectsUnsafeBrowserDestinationsAndDuplicateElicitationIds) {
   const auto reply = rpc::parse(sent.back());
   ASSERT_TRUE(reply && reply->error);
   EXPECT_EQ(reply->error->code, -32602);
-  ASSERT_TRUE(client.answer_url(acp_v1::FormAction::Decline));
+  ASSERT_TRUE(client.answer_url(acp::FormAction::Decline));
   EXPECT_EQ(sent.back(), R"({"jsonrpc":"2.0","id":51,"result":{"action":"decline"}})");
 }
 
@@ -505,10 +505,10 @@ TEST_F(AcpV1, CancelsAllPendingPermissionsAndStillAcceptsToolUpdates) {
   const auto cancelled = client.take_events();
   ASSERT_EQ(cancelled.size(), 3);
   EXPECT_EQ(std::get<ToolCall>(cancelled[0]).status, "cancelled");
-  EXPECT_EQ(std::get<acp_v1::InteractionResolved>(cancelled[1]).outcome,
-            acp_v1::InteractionResolved::Outcome::Cancelled);
-  EXPECT_EQ(std::get<acp_v1::InteractionResolved>(cancelled[2]).outcome,
-            acp_v1::InteractionResolved::Outcome::Cancelled);
+  EXPECT_EQ(std::get<acp::InteractionResolved>(cancelled[1]).outcome,
+            acp::InteractionResolved::Outcome::Cancelled);
+  EXPECT_EQ(std::get<acp::InteractionResolved>(cancelled[2]).outcome,
+            acp::InteractionResolved::Outcome::Cancelled);
   update(R"({"sessionUpdate":"tool_call_update","toolCallId":"tool","status":"failed"})");
   const auto updated = client.take_events();
   ASSERT_EQ(updated.size(), 1);

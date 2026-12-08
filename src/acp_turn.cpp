@@ -1,12 +1,12 @@
 #include <algorithm>
 #include <utility>
 
-#include "acp_v1.hpp"
-#include "acp_v1_wire.hpp"
+#include "acp_session.hpp"
+#include "acp_wire.hpp"
 #include "http_url.hpp"
 #include "prompt_attachment.hpp"
 
-namespace mitten::acp_v1::wire {
+namespace mitten::acp::wire::v1 {
 
 struct PromptParams {
   std::string_view session_id;
@@ -22,6 +22,10 @@ struct PermissionParams {
   rpc::Raw tool_call;
   std::vector<PermissionOption> options;
 };
+
+}  // namespace mitten::acp::wire::v1
+
+namespace mitten::acp::wire {
 
 struct PermissionOutcome {
   std::string_view outcome;
@@ -47,20 +51,20 @@ struct FormAnswer {
   std::optional<FormValues> content;
 };
 
-}  // namespace mitten::acp_v1::wire
+}  // namespace mitten::acp::wire
 
 template <>
-struct glz::meta<mitten::acp_v1::wire::PromptParams> : glz::camel_case {};
+struct glz::meta<mitten::acp::wire::v1::PromptParams> : glz::camel_case {};
 template <>
-struct glz::meta<mitten::acp_v1::wire::PromptResult> : glz::camel_case {};
+struct glz::meta<mitten::acp::wire::v1::PromptResult> : glz::camel_case {};
 template <>
-struct glz::meta<mitten::acp_v1::wire::PermissionParams> : glz::camel_case {};
+struct glz::meta<mitten::acp::wire::v1::PermissionParams> : glz::camel_case {};
 template <>
-struct glz::meta<mitten::acp_v1::wire::PermissionOutcome> : glz::camel_case {};
+struct glz::meta<mitten::acp::wire::PermissionOutcome> : glz::camel_case {};
 template <>
-struct glz::meta<mitten::acp_v1::wire::ElicitationRequest> : glz::camel_case {};
+struct glz::meta<mitten::acp::wire::ElicitationRequest> : glz::camel_case {};
 
-namespace mitten::acp_v1 {
+namespace mitten::acp {
 namespace {
 
 using InteractionOutcome = InteractionResolved::Outcome;
@@ -88,18 +92,18 @@ bool Session::submit(std::string prompt, std::span<const Content> attachments) {
     report("The agent does not accept image prompts.");
     return false;
   }
-  PromptParams params{session_id_, {}};
+  std::vector<Content> content;
   if (!prompt.empty() || attachments.empty()) {
-    params.prompt = prompt_with_file_mentions(cwd_, prompt);
+    content = prompt_with_file_mentions(cwd_, prompt);
   }
-  for (const auto& attachment : attachments) params.prompt.push_back(attachment);
+  for (const auto& attachment : attachments) content.push_back(attachment);
   for (const auto& attachment : attachments) {
     if (!prompt.empty()) prompt += '\n';
     prompt += attachment.type == "resource_link" ? "[Linked: " : "[Attached: ";
     prompt += attachment.name.value_or(attachment.mime_type.value_or(attachment.type)) + "]";
   }
   if (use_v2()) {
-    return submit_v2(std::move(params.prompt), std::move(prompt));
+    return submit_v2(std::move(content), std::move(prompt));
   }
   return start_v1_prompt({next_prompt_number(),
                           session_id_,
@@ -107,12 +111,12 @@ bool Session::submit(std::string prompt, std::span<const Content> attachments) {
                           connection_->agent_name(),
                           {},
                           std::move(prompt),
-                          std::move(params.prompt),
+                          std::move(content),
                           1});
 }
 
 bool Session::start_v1_prompt(UnansweredPrompt prompt) {
-  pending_ = request_prompt(PromptParams{session_id_, prompt.content});
+  pending_ = request_prompt(v1::PromptParams{session_id_, prompt.content});
   if (!pending_) return false;
   turn_tools_.clear();
   state_ = State::Running;
@@ -159,7 +163,7 @@ std::expected<void, std::string> Session::cancel() {
 
 void Session::on_prompt_response(std::string_view payload) {
   if (!cancel_permissions()) return;
-  const auto result = rpc::read<PromptResult>(payload);
+  const auto result = rpc::read<v1::PromptResult>(payload);
   set_turn_ready();
   if (!result || result->stop_reason.empty()) {
     status_ = "Ready · invalid prompt response";
@@ -325,9 +329,9 @@ void Session::on_request(const rpc::Id& id, std::string_view method, std::string
     return;
   }
 
-  auto permission = rpc::read<PermissionParams>(params);
-  const auto subject =
-      permission.and_then([](const PermissionParams& request) { return rpc::read<ToolCall>(request.tool_call.str); });
+  auto permission = rpc::read<v1::PermissionParams>(params);
+  const auto subject = permission.and_then(
+      [](const v1::PermissionParams& request) { return rpc::read<ToolCall>(request.tool_call.str); });
   if (!permission || permission->session_id.empty() ||
       (permission->session_id != session_id_ && permission->session_id != opening_id()) || !subject ||
       subject->tool_call_id.empty() || permission->options.empty() ||
@@ -484,4 +488,4 @@ void Session::respond_error(const rpc::Id& id, int code, std::string message) {
   connection_->send_reply(rpc::ErrorResponse{.id = id, .error = {code, std::move(message)}});
 }
 
-}  // namespace mitten::acp_v1
+}  // namespace mitten::acp

@@ -5,7 +5,7 @@
 #include <filesystem>
 #include <utility>
 
-#include "acp_v1_wire.hpp"
+#include "acp_wire.hpp"
 #include "session_manager_impl.hpp"
 
 namespace mitten {
@@ -22,7 +22,7 @@ SessionHandle SessionManager::Impl::next_handle() {
 
 namespace {
 
-using acp_v1::Session;
+using acp::Session;
 using State = Session::State;
 using Trace = EventTrace::Kind;
 
@@ -387,7 +387,7 @@ SessionManager::Impl::Buffer* SessionManager::Impl::find_remote(const Connection
   return entry == connection.remote_routes.end() ? nullptr : &buffers_.at(entry->second);
 }
 
-void SessionManager::Impl::route_response(Connection& connection, const acp_v1::AgentConnection::PendingRpc& request,
+void SessionManager::Impl::route_response(Connection& connection, const acp::AgentConnection::PendingRpc& request,
                                           const rpc::Incoming& message) {
   const auto found = buffers_.find(request.owner);
   if (found == buffers_.end()) {
@@ -401,7 +401,7 @@ void SessionManager::Impl::route_response(Connection& connection, const acp_v1::
   if (buffer.connection.get() != &connection) return;
   auto& session = buffer.session;
   if (!message.error && request.method == "session/new" && session.opening()) {
-    const auto result = rpc::read<acp_v1::wire::SessionId>(message.result.str);
+    const auto result = rpc::read<acp::wire::SessionId>(message.result.str);
     if (result && find_remote(connection, result->session_id)) {
       session.reject_open("The agent returned an already attached session ID.");
       if (connection.protocol.reply_failure()) return;
@@ -451,7 +451,7 @@ void SessionManager::Impl::route_response(Connection& connection, const acp_v1::
 }
 
 void SessionManager::Impl::route_update(Connection& connection, const rpc::Incoming& message) {
-  auto update = rpc::read<acp_v1::SessionUpdate>(message.params.str);
+  auto update = rpc::read<acp::SessionUpdate>(message.params.str);
   if (!update || update->session_id.empty() || update->update.str.empty()) {
     if (!connection.protocol.use_v2()) {
       report_connection(connection, "Invalid session/update notification");
@@ -484,7 +484,7 @@ void SessionManager::Impl::route_update(Connection& connection, const rpc::Incom
 void SessionManager::Impl::route_request(Connection& connection, const rpc::Incoming& message) {
   const auto& id = *message.id;
   if (connection.inbound_routes.contains(id)) return;
-  const auto address = rpc::read<acp_v1::wire::RequestAddress>(message.params.str);
+  const auto address = rpc::read<acp::wire::RequestAddress>(message.params.str);
   Buffer* buffer = nullptr;
   if (address && address->session_id) {
     buffer = find_remote(connection, *address->session_id);
@@ -519,7 +519,7 @@ void SessionManager::Impl::route_request(Connection& connection, const rpc::Inco
 
 void SessionManager::Impl::route_notification(Connection& connection, const rpc::Incoming& message) {
   if (message.method == "$/cancel_request") {
-    const auto address = rpc::read<acp_v1::wire::RequestAddress>(message.params.str);
+    const auto address = rpc::read<acp::wire::RequestAddress>(message.params.str);
     if (!address || !address->request_id) return;
     const auto owner = connection.inbound_routes.find(*address->request_id);
     if (owner == connection.inbound_routes.end()) return;
@@ -528,7 +528,7 @@ void SessionManager::Impl::route_notification(Connection& connection, const rpc:
     update_routes(buffer);
     changed_.insert(buffer.target.handle);
   } else if (message.method == "elicitation/complete") {
-    const auto complete = rpc::read<acp_v1::wire::ElicitationComplete>(message.params.str);
+    const auto complete = rpc::read<acp::wire::ElicitationComplete>(message.params.str);
     if (!complete) return;
     for (auto& [handle, buffer] : buffers_) {
       if (buffer.connection.get() == &connection && buffer.session.has_url_elicitation(complete->elicitation_id)) {
@@ -579,7 +579,7 @@ void SessionManager::Impl::publish_changed() {
 }
 
 std::expected<bool, std::string> SessionManager::Impl::submit_prompt(SessionTarget target, std::string prompt,
-                                                                     std::span<const acp_v1::Content> attachments) {
+                                                                     std::span<const acp::Content> attachments) {
   return execute(target,
                  [prompt = std::move(prompt), attachments](Buffer& buffer) mutable -> std::expected<bool, std::string> {
                    return buffer.session.submit(std::move(prompt), attachments);
@@ -601,7 +601,7 @@ std::expected<void, std::string> SessionManager::Impl::cancel_turn(SessionTarget
 }
 
 std::expected<bool, std::string> SessionManager::Impl::cancel_activity(SessionTarget target,
-                                                                       const acp_v1::ActivityId& activity) {
+                                                                       const acp::ActivityId& activity) {
   return execute(target, [&activity](Buffer& buffer) -> std::expected<bool, std::string> {
     return buffer.session.cancel_activity(activity);
   });
@@ -618,7 +618,7 @@ std::expected<bool, std::string> SessionManager::Impl::confirm_options(SessionTa
 }
 
 std::expected<bool, std::string> SessionManager::Impl::set_config(SessionTarget target, std::string_view id,
-                                                                  const acp_v1::ConfigValue& value) {
+                                                                  const acp::ConfigValue& value) {
   return execute(target, [id, &value](Buffer& buffer) -> std::expected<bool, std::string> {
     return buffer.session.set_config(id, value);
   });
@@ -640,7 +640,7 @@ std::expected<void, std::string> SessionManager::Impl::authenticate(SessionTarge
 }
 
 std::expected<SessionHandle, std::string> SessionManager::Impl::open(SessionTarget invoking, std::string cwd,
-                                                                     std::optional<acp_v1::SessionInfo> saved,
+                                                                     std::optional<acp::SessionInfo> saved,
                                                                      SessionOpenOptions options) {
   if (saved && options.roots) saved->additional_directories = std::exchange(options.roots, std::nullopt);
   if (!invoking.handle) {
@@ -657,7 +657,7 @@ std::expected<SessionHandle, std::string> SessionManager::Impl::open(SessionTarg
 
 std::expected<SessionHandle, std::string> SessionManager::Impl::reserve_open(const AgentCommand& command,
                                                                              std::string cwd,
-                                                                             std::optional<acp_v1::SessionInfo> saved,
+                                                                             std::optional<acp::SessionInfo> saved,
                                                                              SessionOpenOptions options) {
   if (saved && saved->session_id.empty()) return std::unexpected("A saved session ID is required.");
   const auto agent = command.identity();
@@ -702,7 +702,7 @@ void SessionManager::Impl::start_open(Buffer& buffer, bool terminal_auth) {
 }
 
 SessionHandle SessionManager::Impl::open_on_new_connection(const AgentCommand& command, std::string cwd,
-                                                           const std::optional<acp_v1::SessionInfo>& saved,
+                                                           const std::optional<acp::SessionInfo>& saved,
                                                            SessionOpenOptions options) {
   auto connection = make_connection(command);
   const auto handle = next_handle();
@@ -738,7 +738,7 @@ std::expected<void, std::string> SessionManager::Impl::complete_root_review(
 }
 
 std::optional<SessionHandle> SessionManager::Impl::find_saved_buffer(const AgentIdentity& agent,
-                                                                     const acp_v1::SessionInfo& saved,
+                                                                     const acp::SessionInfo& saved,
                                                                      const Connection* shared,
                                                                      SessionHandle except) const {
   const auto matches = [&](std::string_view id, std::string_view cwd, const Connection* connection) {
@@ -1004,7 +1004,7 @@ std::optional<SessionDebugSnapshot> SessionManager::take_debug_snapshot() { retu
 EventTrace& SessionManager::event_trace() { return impl_->event_trace(); }
 
 std::expected<SessionHandle, std::string> SessionManager::open(SessionTarget invoking, std::string cwd,
-                                                               std::optional<acp_v1::SessionInfo> saved,
+                                                               std::optional<acp::SessionInfo> saved,
                                                                SessionOpenOptions options) {
   return impl_->open(invoking, std::move(cwd), std::move(saved), std::move(options));
 }
@@ -1015,7 +1015,7 @@ std::expected<void, std::string> SessionManager::complete_root_review(SessionTar
 }
 
 std::expected<bool, std::string> SessionManager::submit_prompt(SessionTarget target, std::string prompt,
-                                                               std::span<const acp_v1::Content> attachments) {
+                                                               std::span<const acp::Content> attachments) {
   return impl_->submit_prompt(target, std::move(prompt), attachments);
 }
 
@@ -1028,7 +1028,7 @@ std::expected<void, std::string> SessionManager::cancel_turn(SessionTarget targe
 }
 
 std::expected<bool, std::string> SessionManager::cancel_activity(SessionTarget target,
-                                                                 const acp_v1::ActivityId& activity) {
+                                                                 const acp::ActivityId& activity) {
   return impl_->cancel_activity(target, activity);
 }
 
@@ -1037,7 +1037,7 @@ std::expected<bool, std::string> SessionManager::confirm_options(SessionTarget t
 }
 
 std::expected<bool, std::string> SessionManager::set_config(SessionTarget target, std::string_view id,
-                                                            const acp_v1::ConfigValue& value) {
+                                                            const acp::ConfigValue& value) {
   return impl_->set_config(target, id, value);
 }
 

@@ -2,7 +2,7 @@
 
 #include <gtest/gtest.h>
 
-namespace mitten::acp_v1 {
+namespace mitten::acp {
 namespace {
 
 TEST(ActivityTracker, MergesFieldsAndAppendsContentInUpdateOrder) {
@@ -131,4 +131,4 @@ TEST(ActivityTracker, ClearsRecordsCandidatesPendingIdsAndTerminalStateTogether)
 }
 
 }  // namespace
-}  // namespace mitten::acp_v1
+}  // namespace mitten::acp

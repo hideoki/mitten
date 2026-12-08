@@ -15,14 +15,14 @@ namespace mitten::tui {
 
 using namespace ftxui;
 
-using acp_v1::ActivityKind;
-using acp_v1::Message;
-using acp_v1::ToolCall;
+using acp::ActivityKind;
+using acp::Message;
+using acp::ToolCall;
 
 namespace {
 
-std::string interaction_outcome(const acp_v1::InteractionEntry& entry) {
-  using enum acp_v1::InteractionResolved::Outcome;
+std::string interaction_outcome(const acp::InteractionEntry& entry) {
+  using enum acp::InteractionResolved::Outcome;
   if (!entry.response) return "Pending";
   switch (entry.response->outcome) {
     case Answered:
@@ -49,7 +49,7 @@ std::string interaction_outcome(const acp_v1::InteractionEntry& entry) {
   std::unreachable();
 }
 
-std::string interaction_value(const acp_v1::FormValue& value) {
+std::string interaction_value(const acp::FormValue& value) {
   return std::visit(
       [](const auto& item) -> std::string {
         using T = std::remove_cvref_t<decltype(item)>;
@@ -76,19 +76,19 @@ bool search_equal(char a, char b) {
   return lower(a) == lower(b);
 }
 
-bool is_user_message(const acp_v1::TranscriptContent::Entry& entry) {
+bool is_user_message(const acp::TranscriptContent::Entry& entry) {
   const auto* message = std::get_if<Message>(&entry);
   return message && message->role == Message::Role::User;
 }
 
-bool is_compact_activity(const acp_v1::TranscriptContent::Entry& entry) {
+bool is_compact_activity(const acp::TranscriptContent::Entry& entry) {
   if (const auto* tool = std::get_if<ToolCall>(&entry)) {
     return tool->source == ActivityKind::Tool || tool->source == ActivityKind::Terminal;
   }
-  return std::holds_alternative<acp_v1::ThoughtGroup>(entry);
+  return std::holds_alternative<acp::ThoughtGroup>(entry);
 }
 
-ToolOutcome compact_tool_outcome(const acp_v1::TranscriptContent& content, std::size_t index, const ToolCall& tool,
+ToolOutcome compact_tool_outcome(const acp::TranscriptContent& content, std::size_t index, const ToolCall& tool,
                                  ToolOutcome outcome) {
   if (outcome != ToolOutcome::Succeeded || !tool.content) return outcome;
   for (const auto& item : *tool.content) {
@@ -106,7 +106,7 @@ std::optional<ActivityKind> command_counterpart(ActivityKind source) {
   return std::nullopt;
 }
 
-Row thought_heading(const acp_v1::ThoughtGroup& group, std::string_view arrow, int width, bool expanded) {
+Row thought_heading(const acp::ThoughtGroup& group, std::string_view arrow, int width, bool expanded) {
   if (width == string_width(arrow)) return {std::string(arrow), StyleRole::Thinking, true};
   std::string title = std::string(arrow) + " Thinking(" + std::to_string(group.messages.size()) + ")";
   if (!expanded && width - string_width(title) > 2) {
@@ -118,13 +118,13 @@ Row thought_heading(const acp_v1::ThoughtGroup& group, std::string_view arrow, i
 
 }  // namespace
 
-void Transcript::add(acp_v1::Event event) {
+void Transcript::add(acp::Event event) {
   const auto& entries = content_.entries();
   const auto previous_size = entries.size();
   const bool user_message =
       std::holds_alternative<Message>(event) && std::get<Message>(event).role == Message::Role::User;
-  const bool output_chunk = std::holds_alternative<acp_v1::TerminalOutputChunk>(event) ||
-                            std::holds_alternative<acp_v1::ToolContentChunk>(event);
+  const bool output_chunk = std::holds_alternative<acp::TerminalOutputChunk>(event) ||
+                            std::holds_alternative<acp::ToolContentChunk>(event);
   const auto [index, append, related_activity] = content_.add(std::move(event));
   if (index == entries.size()) return;
   const bool added = entries.size() != previous_size;
@@ -137,7 +137,7 @@ void Transcript::add(acp_v1::Event event) {
     }
     if (related_activity) invalidate_compact_activity(*related_activity);
     if (added && index > 0 && is_compact_activity(entries[index - 1]) &&
-        (is_compact_activity(entries[index]) || std::holds_alternative<acp_v1::ThoughtGroup>(entries[index - 1]))) {
+        (is_compact_activity(entries[index]) || std::holds_alternative<acp::ThoughtGroup>(entries[index - 1]))) {
       invalidate_compact_activity(index - 1);
     } else if (!added && is_compact_activity(entries[index])) {
       if (!output_chunk || (!detail_overrides_.empty() && details_expanded(compact_activity_start(index)))) {
@@ -282,7 +282,7 @@ void Transcript::set_detail_level(TranscriptDetailLevel level) {
 
 bool Transcript::details_expanded(std::size_t entry) const {
   if (compact_thought_heading_ == entry) return compact_thought_expanded_;
-  if (const auto* interaction = std::get_if<acp_v1::InteractionEntry>(&content_.entries()[entry]);
+  if (const auto* interaction = std::get_if<acp::InteractionEntry>(&content_.entries()[entry]);
       interaction && !interaction->response)
     return detail_overrides_.contains(entry);
   return (detail_level_ == TranscriptDetailLevel::Expanded) != detail_overrides_.contains(entry);
@@ -632,7 +632,7 @@ void Transcript::render_entry(std::size_t index, int width) {
     } else {
       render_message(*message, width);
     }
-  } else if (const auto* notice = std::get_if<acp_v1::Notice>(&entry)) {
+  } else if (const auto* notice = std::get_if<acp::Notice>(&entry)) {
     const bool error = notice->severity == "error";
     const bool warning = notice->severity == "warning";
     const auto label = error ? "Error" : warning ? "Warning" : "Notice";
@@ -731,7 +731,7 @@ void Transcript::render_compact_activity(std::size_t first, int width) {
       rows_.push_back(describe_tool_heading(std::get<ToolCall>(entries[index]), glyph::ACTIVITY_HEADING,
                                             std::move(running->second), width));
       ++running;
-    } else if (index + 1 == entries.size() && std::holds_alternative<acp_v1::ThoughtGroup>(entries[index])) {
+    } else if (index + 1 == entries.size() && std::holds_alternative<acp::ThoughtGroup>(entries[index])) {
       if (!heading_started) start_entry(index);
       compact_thought_heading_ = index;
       compact_headings_.push_back(index);
@@ -760,7 +760,7 @@ void Transcript::render_message(const Message& message, int width) {
 void Transcript::render_details(std::size_t index, int width, bool expanded, bool nested) {
   const auto& entry = content_.entries()[index];
   const bool compact = detail_level_ == TranscriptDetailLevel::Compact;
-  const auto* interaction = std::get_if<acp_v1::InteractionEntry>(&entry);
+  const auto* interaction = std::get_if<acp::InteractionEntry>(&entry);
   const bool toggleable = !compact || interaction || compact_thought_heading_ == index;
   const auto arrow = toggleable ? (expanded ? glyph::EXPANDED : glyph::COLLAPSED) : glyph::ACTIVITY_HEADING;
   const int heading_indent = nested ? std::min(2, std::max(0, width - 4)) : 0;
@@ -768,7 +768,7 @@ void Transcript::render_details(std::size_t index, int width, bool expanded, boo
   const int indent = std::min(4, std::max(0, width - 4));
   const int inner_width = width - indent;
   const auto heading = rows_.size();
-  if (const auto* group = std::get_if<acp_v1::ThoughtGroup>(&entry)) {
+  if (const auto* group = std::get_if<acp::ThoughtGroup>(&entry)) {
     rows_.push_back(thought_heading(*group, arrow, width, expanded));
     if (expanded) {
       const auto bullet = std::format("{} ", glyph::THINKING_BULLET);
@@ -796,7 +796,7 @@ void Transcript::render_details(std::size_t index, int width, bool expanded, boo
     }
   } else if (interaction) {
     if (compact) compact_headings_.push_back(index);
-    using enum acp_v1::InteractionId::Kind;
+    using enum acp::InteractionId::Kind;
     const auto kind = interaction->request.id.kind;
     const auto title = kind == Permission ? "Permission request" : kind == Form ? "Elicitation" : "URL elicitation";
     const auto role = kind == Permission ? StyleRole::Permission : StyleRole::Elicitation;
@@ -804,7 +804,7 @@ void Transcript::render_details(std::size_t index, int width, bool expanded, boo
     rows_.push_back(
         {fit_head(std::format("{} {} {} {}", arrow, title, glyph::DETAIL_SEPARATOR, outcome), width), role});
     if (expanded) {
-      if (const auto* permission = std::get_if<acp_v1::PermissionRequest>(&interaction->request.context)) {
+      if (const auto* permission = std::get_if<acp::PermissionRequest>(&interaction->request.context)) {
         describe_permission(rows_, *permission, inner_width);
       } else {
         const auto& context = std::get<std::string>(interaction->request.context);
@@ -829,7 +829,7 @@ void Transcript::render_details(std::size_t index, int width, bool expanded, boo
       }
     }
   } else {
-    const auto& compaction = std::get<acp_v1::Compaction>(entry);
+    const auto& compaction = std::get<acp::Compaction>(entry);
     rows_.push_back(describe_section_heading(arrow, "Context compaction", compaction.status, width));
     if (expanded && compaction.summary) {
       for (const auto& block : *compaction.summary) wrap(rows_, block, inner_width);

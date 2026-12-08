@@ -70,9 +70,11 @@ include(cmake/FtxuiDistinctReturn.cmake)
 # ------------------------------------------------------------------------------
 
 add_library(mitten_core STATIC
+    src/acp_session.cpp
+    src/acp_session_config.cpp
+    src/acp_turn.cpp
+    src/acp_updates.cpp
     src/acp_v1.cpp
-    src/acp_v1_turn.cpp
-    src/acp_v1_updates.cpp
     src/acp_v2.cpp
     src/acp_v2_tools.cpp
     src/activity_tracker.cpp

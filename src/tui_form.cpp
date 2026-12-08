@@ -14,7 +14,7 @@ namespace mitten::tui {
 
 using namespace ftxui;
 
-using acp_v1::form_value_label;
+using acp::form_value_label;
 
 namespace {
 
@@ -53,7 +53,7 @@ void Tui::FormEditor::focus(const ElicitationForm& form, bool from_below) {
   if (from_below && !field.choices.empty()) choice = static_cast<int>(field.choices.size()) - 1;
   if (field.type == FormField::Type::Select && value != values.end()) {
     choice = static_cast<int>(
-        std::ranges::find(field.choices, std::get<std::string>(value->second), &acp_v1::FormChoice::value) -
+        std::ranges::find(field.choices, std::get<std::string>(value->second), &acp::FormChoice::value) -
         field.choices.begin());
   }
   if (is_text_field(field)) {
@@ -61,14 +61,14 @@ void Tui::FormEditor::focus(const ElicitationForm& form, bool from_below) {
     text = value == values.end() ? "" : form_value_label(field, value->second);
     cursor = static_cast<int>(text.size());
     auto options = text_input_options(cursor);
-    sensitive = acp_v1::sensitive_form_field(field);
+    sensitive = acp::sensitive_form_field(field);
     options.password = sensitive;
     input = Input(&text, "Enter a value", std::move(options));
   }
 }
 
 void Tui::store_form_value(FormEditor& editor, const FormField& field, FormValue value) {
-  if (!acp_v1::valid_form_value(field, value)) {
+  if (!acp::valid_form_value(field, value)) {
     editor.error = "Check the value for " + field.title;
     return;
   }
@@ -93,7 +93,7 @@ void Tui::handle_form_edit(const Event& event, FormEditor& editor, const FormFie
       if (!handle_text_editing(event, {editor.text, editor.cursor, editor.input})) editor.input->OnEvent(event);
     } else if (field.type == FormField::Type::Text) {
       store_form_value(editor, field, editor.text);
-    } else if (const auto number = acp_v1::read_form_value(field.type, editor.text)) {
+    } else if (const auto number = acp::read_form_value(field.type, editor.text)) {
       store_form_value(editor, field, *number);
     } else {
       editor.error = field.type == FormField::Type::Integer ? "Enter a 64-bit integer" : "Enter a number";
@@ -207,7 +207,7 @@ void Tui::handle_form(const Event& event, FormEditor& editor) {
     editor.checked.clear();
     if (current != editor.values.end()) {
       if (const auto* selected = std::get_if<std::string>(&current->second)) {
-        const auto choice = std::ranges::find(field.choices, *selected, &acp_v1::FormChoice::value);
+        const auto choice = std::ranges::find(field.choices, *selected, &acp::FormChoice::value);
         if (choice != field.choices.end()) editor.choice = static_cast<int>(choice - field.choices.begin());
       } else {
         editor.checked = std::get<std::vector<std::string>>(current->second);
@@ -267,8 +267,8 @@ void Tui::handle_inline_form(const Event& event, FormEditor& editor, int scroll)
           editor.values.erase(previous);
       } else {
         const auto value = field.type == FormField::Type::Text ? std::optional<FormValue>{editor.text}
-                                                               : acp_v1::read_form_value(field.type, editor.text);
-        if (!value || !acp_v1::valid_form_value(field, *value)) {
+                                                               : acp::read_form_value(field.type, editor.text);
+        if (!value || !acp::valid_form_value(field, *value)) {
           editor.error = "Check the value for " + field.title;
           editor.reveal_field = true;
           return;
@@ -321,7 +321,7 @@ void Tui::handle_inline_form(const Event& event, FormEditor& editor, int scroll)
   }
 }
 
-void Tui::handle_url(const Event& event, const acp_v1::UrlElicitation& request, int scroll) {
+void Tui::handle_url(const Event& event, const acp::UrlElicitation& request, int scroll) {
   auto& review = interaction_view()->url_review;
   if (scroll) review.top = std::clamp(review.top + scroll, 0, review.bottom);
   const auto [width, height] = Terminal::Size();
@@ -343,7 +343,7 @@ void Tui::handle_url(const Event& event, const acp_v1::UrlElicitation& request, 
   }
 }
 
-Element Tui::render_url(int width, const acp_v1::UrlElicitation& request, int& height, bool framed) {
+Element Tui::render_url(int width, const acp::UrlElicitation& request, int& height, bool framed) {
   auto& interaction = *interaction_view();
   std::vector<Row> rows;
   if (!framed) {
@@ -479,7 +479,7 @@ Element Tui::render_inline_form(int width, FormEditor& editor, int& height, bool
     } else {
       const bool answered = value != editor.values.end();
       const auto answer = !answered                              ? std::string(glyph::UNANSWERED_FIELD)
-                          : acp_v1::sensitive_form_field(field) ? std::string("[hidden]")
+                          : acp::sensitive_form_field(field) ? std::string("[hidden]")
                                                                 : form_value_label(field, value->second);
       const auto role = answered ? StyleRole::Plain : StyleRole::Secondary;
       if (is_text_field(field)) {

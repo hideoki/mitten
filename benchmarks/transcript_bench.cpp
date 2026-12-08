@@ -14,7 +14,7 @@
 #include <iostream>
 #include <stdexcept>
 
-#include "acp_v1.hpp"
+#include "acp_session.hpp"
 #include "agent_connection.hpp"
 #include "json_rpc.hpp"
 #include "session_publication.hpp"
@@ -24,7 +24,7 @@
 namespace {
 
 using namespace mitten;
-using namespace mitten::acp_v1;
+using namespace mitten::acp;
 using Clock = std::chrono::steady_clock;
 
 constexpr std::size_t REPLY_CHUNKS = 8;
