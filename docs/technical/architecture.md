@@ -58,7 +58,7 @@ flowchart TB
 | `Tui` and `BufferView` | Active buffer, drafts, attachments, prompt history, form input, transcript layout, and terminal handoff. See [tui_app.hpp](../../src/tui_app.hpp) and [tui.cpp](../../src/tui.cpp). |
 | `SessionManager` | Local handles, connection generations, saved-session reservations, message routing, deadlines, and snapshot construction. See [manager API](../../src/session_manager.hpp) and [private executor and routing state](../../src/session_manager_impl.hpp). |
 | `SessionPublicationStore` | Retains the latest immutable snapshot and unread updates for each buffer, stores diagnostic results, and coalesces subscriber notifications. See [publication types](../../src/session_publication.hpp) and [publication storage](../../src/session_publication_store.cpp). |
-| `acp_v1::Session` | Session state for both ACP versions, including effective settings, turns, replay, interactions, and uncertain submissions. Its `ActivityTracker` merges ACP v2 activity updates and maintains cancellation candidates. See [session](../../src/acp_v1.hpp) and [activity tracker](../../src/activity_tracker.hpp). |
+| `acp::Session` | Session state for both ACP versions, including effective settings, turns, replay, interactions, and uncertain submissions. Its `ActivityTracker` merges ACP v2 activity updates and maintains cancellation candidates. See [session](../../src/acp_session.hpp) and [activity tracker](../../src/activity_tracker.hpp). The implementation is split into [shared lifecycle](../../src/acp_session.cpp), [settings and authentication](../../src/acp_session_config.cpp), [turns and interactions](../../src/acp_turn.cpp), [session updates](../../src/acp_updates.cpp), [ACP v1 setup and responses](../../src/acp_v1.cpp), [ACP v2 setup, replay, and turns](../../src/acp_v2.cpp), and [ACP v2 activities](../../src/acp_v2_tools.cpp). |
 | `AgentConnection` and `rpc` | Connection-level negotiation and capabilities, JSON-RPC envelopes, and pending outbound calls with their owners, methods, and deadlines. See [agent_connection.hpp](../../src/agent_connection.hpp) and [json_rpc.hpp](../../src/json_rpc.hpp). |
 | `StdioTransport` | Child process, pipe I/O, frame assembly, queue limits, and diagnostics. Its interface carries strings and status. See [stdio_transport.hpp](../../src/stdio_transport.hpp) and [stdio_transport.cpp](../../src/stdio_transport.cpp). |
 
@@ -114,7 +114,7 @@ writes, and trace exports run on workers. Editor, pager, terminal sign-in,
 and foreground opener commands pause the UI event loop. The executor and
 stdio workers continue processing eligible work during those handoffs.
 [Command dispatch](../../src/session_manager_impl.hpp),
-[Prompt preparation](../../src/acp_v1_turn.cpp),
+[Prompt preparation](../../src/acp_turn.cpp),
 [File operations](../../src/prompt_attachment.cpp),
 [Workspace file search](../../src/workspace_file_search.cpp),
 [Prompt archive](../../src/prompt_archive.cpp),
@@ -172,14 +172,16 @@ incoming messages using the semantics of the negotiated protocol.
 ## Implementation constraints
 
 - **Session data and implementation headers.** The TUI uses the manager API,
-  published session types, and normalized `acp_v1` data for both protocol
+  published session types, and normalized `mitten::acp` data for both protocol
   versions. The manager keeps its executor, connection records, and dispatch
   templates in its private implementation. The normalized data headers carry
   raw JSON as owned text. Wire metadata and Glaze serialization live with the
-  protocol implementation. Targets that use Glaze declare it as a private
-  dependency. [Session types](../../src/session_types.hpp),
+  protocol implementation. `mitten::acp::wire` holds DTOs whose shape is the
+  same in both versions. `wire::v1` and `wire::v2` hold version-specific
+  shapes in the translation unit that encodes or decodes them. Targets that
+  use Glaze declare it as a private dependency. [Session types](../../src/session_types.hpp),
   [Published data](../../src/session_publication.hpp),
-  [ACP wire metadata](../../src/acp_v1_wire.hpp),
+  [ACP wire metadata](../../src/acp_wire.hpp),
   [Header dependency benchmark](../benchmarks/header-dependencies.md).
 - **Executor stalls cross connection boundaries.** Dedicated children isolate
   process failures. All connections still share the executor. See
