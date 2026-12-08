@@ -2,8 +2,8 @@
 #include <glaze/base64/base64.hpp>
 #include <set>
 
-#include "acp_v1.hpp"
-#include "acp_v1_wire.hpp"
+#include "acp_session.hpp"
+#include "acp_wire.hpp"
 
 namespace mitten::acp::wire::v2 {
 

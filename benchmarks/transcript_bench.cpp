@@ -14,7 +14,7 @@
 #include <iostream>
 #include <stdexcept>
 
-#include "acp_v1.hpp"
+#include "acp_session.hpp"
 #include "agent_connection.hpp"
 #include "json_rpc.hpp"
 #include "session_publication.hpp"

@@ -14,7 +14,7 @@
 #include <vector>
 
 #include "acp_types.hpp"
-#include "acp_v1_wire.hpp"
+#include "acp_wire.hpp"
 #include "activity_tracker.hpp"
 #include "agent_config.hpp"
 #include "agent_connection.hpp"

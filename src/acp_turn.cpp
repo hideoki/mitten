@@ -1,8 +1,8 @@
 #include <algorithm>
 #include <utility>
 
-#include "acp_v1.hpp"
-#include "acp_v1_wire.hpp"
+#include "acp_session.hpp"
+#include "acp_wire.hpp"
 #include "http_url.hpp"
 #include "prompt_attachment.hpp"
 

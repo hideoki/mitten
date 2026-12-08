@@ -10,7 +10,7 @@
 #include <utility>
 #include <variant>
 
-#include "acp_v1.hpp"
+#include "acp_session.hpp"
 #include "agent_connection.hpp"
 #include "event_trace.hpp"
 #include "json_rpc.hpp"

@@ -5,7 +5,7 @@
 #include <filesystem>
 #include <utility>
 
-#include "acp_v1_wire.hpp"
+#include "acp_wire.hpp"
 #include "session_manager_impl.hpp"
 
 namespace mitten {
