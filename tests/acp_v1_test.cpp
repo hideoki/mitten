@@ -304,12 +304,13 @@ TEST_F(AcpV1SetupReview, ReportsIgnoredInitialSettingsWithoutRetrying) {
            "options":[{"name":"Deep","value":"deep"},{"name":"Fast","value":"fast"}]}]})");
   ASSERT_EQ(client.state(), State::ReviewingOptions);
   EXPECT_FALSE(client.opening());
+  ASSERT_TRUE(client.set_config("model", std::string("fast")));
   ASSERT_TRUE(client.confirm_options());
   EXPECT_LT(sent.back().find(R"("configId":"model")"), sent.back().find(R"("configId":"effort")"));
   EXPECT_TRUE(sent.back().contains(R"("configId":"effort")"));
   const auto count = sent.size();
-  reply(R"({"sessionId":"new","configOptions":[{"id":"model","name":"Model","type":"select","currentValue":"fast",
-           "options":[{"name":"Fast","value":"fast"}]}]})");
+  reply(R"({"sessionId":"new","configOptions":[{"id":"model","name":"Model","type":"select","currentValue":"deep",
+           "options":[{"name":"Deep","value":"deep"}]}]})");
   EXPECT_EQ(sent.size(), count);
   EXPECT_EQ(client.state(), State::Ready);
   std::string diagnostics;

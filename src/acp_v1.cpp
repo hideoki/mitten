@@ -378,6 +378,10 @@ bool Session::confirm_options(bool defer) {
   if (!review_options_ || (state_ != State::ReviewingOptions && state_ != State::Ready)) return false;
   review_options_ = false;
   if (state_ == State::Ready) return true;
+  std::stable_partition(initial_config_->begin(), initial_config_->end(), [&](const auto& entry) {
+    const auto option = std::ranges::find(config_options_, entry.config_id, &ConfigOption::id);
+    return entry.config_id == "model" || (option != config_options_.end() && option->category == "model");
+  });
   if (defer) {
     state_ = State::Starting;
     status_ = "Waiting to create session";
@@ -822,10 +826,6 @@ void Session::on_options_response(const rpc::Incoming& message) {
     if (option != config_options_.end() && std::ranges::contains(option->choices, value, &ConfigChoice::value))
       option->current = value;
   }
-  std::stable_partition(initial_config_->begin(), initial_config_->end(), [&](const auto& entry) {
-    const auto option = std::ranges::find(config_options_, entry.config_id, &ConfigOption::id);
-    return entry.config_id == "model" || (option != config_options_.end() && option->category == "model");
-  });
 }
 
 void Session::apply(const rpc::Incoming& message) {

@@ -344,7 +344,8 @@ Interactive creation uses the unstable ACP session setup schema. It checks the n
 or `capabilities.session.options` (v2). The client requests `session/options`
 with the working directory and applicable additional directories. It keeps
 edits local until confirmation sends `configOptions` on `session/new`.
-Preset entries are sent model first, followed by user edits in selection order.
+At confirmation, model settings are sent first. Within each group, preset entries
+precede user edits, which retain their selection order.
 The new session's reported configuration is authoritative. Mitten reports missing
 or mismatched values without sending them again. The review releases the shared
 open reservation. Confirmation queues behind an open already in progress.
