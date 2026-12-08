@@ -259,7 +259,8 @@ does not send an empty title.
 Renaming works during a turn and leaves the turn and any pending request
 running. You can leave the switcher or open the session while the agent
 saves the title. Wait for one rename of a session to finish before starting
-another. Mitten shows the title the agent saved, which can differ from the
+another or closing the session. If the agent connection ends first, Mitten
+reports that the agent may have saved the title. Mitten shows the title the agent saved, which can differ from the
 typed text after the agent's normalization. If the agent rejects the title,
 the previous title stays and the echo line shows the error. The agent must
 advertise `session/set_title` support. It keeps the title and decides

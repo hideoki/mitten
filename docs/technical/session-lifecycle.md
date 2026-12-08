@@ -441,15 +441,23 @@ Dismissing a catalog-only buffer with a pending rename defers its removal and
 the child's retirement until the request settles. Reopening the catalog
 before then reuses that buffer. When an open promotes the catalog-only
 connection, the new buffer takes over the catalog's pending title requests.
+Closing a buffer with a pending rename is rejected until it settles. Pending
+renames do not count as session work, so prompts and turns continue. When a
+connection ends, each pending rename is reported as an uncertain failure
+before its owner is released, including a dismissed catalog. Mitten does not
+retry it.
 
 A response updates the sending buffer and each buffer for the same agent that
 is attached to, or opening, the same session. Like saved-session matching,
 the session ID must be on the sending connection or in the same directory. An
 unknown directory matches only on the sending connection. A buffer that is
-opening the session also updates the title it will install from the listing.
+opening the session, and a queued open's saved record, also update the title
+they will install from the listing.
 The manager publishes each outcome in a queue independent of buffers. The TUI
-updates catalog rows with the same session ID and directory and does not
-depend on `session_info_update`.
+applies outcomes after installing catalog pages and updates rows with the same
+session ID and directory. A title confirmed while a list query is outstanding
+is also applied to that query's reply, which can carry the older title. The
+TUI does not depend on `session_info_update`.
 [Catalog query state](../../src/tui_catalog.cpp),
 [Close, delete, and rename](../../src/session_manager_lifecycle.cpp),
 [Title propagation](../../src/session_manager.cpp).
@@ -529,7 +537,7 @@ as appropriate. Other buffers on the replaced child become disconnected.
 | On ordinary EOF, the last complete frames reach the session before the disconnect report. Unsubscribing from repaint notifications keeps protocol work and unread events available. | `SessionManager.ProcessesCompletionAndQuestionWhileSubscriberIsPausedAndDrainsBeforeEof` |
 | A fatal protocol decoding error stops dispatch of the receive batch and preserves the protocol failure classification. | `SessionManager.StopsRoutingAReceiveBatchAfterAFatalProtocolError` |
 | A title response updates only the same session on the sending connection or in the same directory. A title timeout cannot fail a turn on the same connection, and one session has at most one pending rename. | `SessionManager.AppliesAConfirmedTitleToTheMatchingBufferAndKeepsTitleTimeoutsLocal`, `SessionManager.AppliesATitleOnlyToTheSameSessionAcrossDedicatedConnections`, `AcpV1.SetsTitlesDuringATurnAndKeepsThePersistedTitle` |
-| A pending rename survives catalog dismissal and promotion, and the opened buffer installs the confirmed title. | `SessionManager.KeepsADismissedCatalogUntilItsTitleReplyArrives`, `SessionManager.HandsAPendingCatalogTitleToThePromotedOpen`, `Mitten.MultiSession.RenameSessions` |
+| A pending rename survives catalog dismissal and promotion, blocks close until it settles, and reports an uncertain failure on disconnect. Opened and queued buffers install the confirmed title. | `SessionManager.KeepsADismissedCatalogUntilItsTitleReplyArrives`, `SessionManager.HandsAPendingCatalogTitleToThePromotedOpen`, `SessionManager.RejectsClosingAPromotedBufferUntilItsRenameSettles`, `SessionManager.ReportsAPendingTitleWhenADismissedCatalogDisconnects`, `SessionManager.AppliesAConfirmedTitleToAQueuedOpen`, `Mitten.MultiSession.RenameSessions` |
 | A list timeout cannot fail an unrelated turn. Cancellation timeout preserves the ability to process a late completion. | `SessionManager.RetriesATimedOutListAndIgnoresItsLateResponse`, `SessionManager.ReportsStalledCancellationAndAcceptsLateCompletionInBothVersions` |
 | Closing or restarting one connection affects only its buffers. Reopening keeps the saved identity and local draft associated with the invoking handle. | `SessionManager.BlocksDisruptiveActionsOnAWhileBIsBusyAndReopensOnlyAAfterRestart`, [multi-session PTY tests](../../tests/tui_multi_session_test.py) |
 
