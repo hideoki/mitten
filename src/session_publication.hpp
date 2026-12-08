@@ -188,7 +188,12 @@ struct SessionPublication {
   bool reset_transcript = false;
   std::optional<acp::CatalogReply> catalog_reply{};
   std::optional<std::string> deleted_session{};
-  std::vector<acp::TitleChange> title_changes{};
+};
+
+// Title outcomes outlive the buffer that sent them, such as a dismissed or promoted catalog.
+struct SessionTitleChange {
+  AgentIdentity agent;
+  acp::TitleChange change;
 };
 
 }  // namespace mitten

@@ -410,19 +410,25 @@ bool Session::can_set_title() const {
          state_ != State::AuthenticationRequired && state_ != State::Authenticating && state_ != State::LoggingOut;
 }
 
-bool Session::set_title(std::string session_id, std::string title) {
-  if (!can_set_title() || session_id.empty() || title.empty()) return false;
-  auto sent = connection_->request("session/set_title", SetTitleParams{session_id, std::move(title)}, handle_);
+bool Session::set_title(TitleTarget target, std::string title) {
+  if (!can_set_title() || target.session_id.empty() || title.empty()) return false;
+  auto sent = connection_->request("session/set_title", SetTitleParams{target.session_id, std::move(title)}, handle_);
   if (!sent) {
     report("Could not send the session title to the agent.");
     return false;
   }
-  pending_titles_.emplace(std::move(*sent), std::move(session_id));
+  pending_titles_.emplace(std::move(*sent), std::move(target));
   return true;
 }
 
+bool Session::has_pending_title(std::string_view session_id) const {
+  return std::ranges::any_of(pending_titles_, [&](const auto& entry) { return entry.second.session_id == session_id; });
+}
+
 void Session::apply_title(std::string_view session_id, const std::string& title) {
-  if (!session_id.empty() && session_id == session_id_) session_metadata_.title = title;
+  if (session_id.empty()) return;
+  if (session_id == session_id_) session_metadata_.title = title;
+  if (load_target_ && load_target_->session_id == session_id) load_target_->title = title;
 }
 
 void Session::clear_session_data(bool preserve_turn_timing) {
@@ -652,18 +658,18 @@ bool Session::on_session_list_response(const rpc::Incoming& message) {
 bool Session::on_set_title_response(const rpc::Incoming& message) {
   const auto pending = message.id ? pending_titles_.find(*message.id) : pending_titles_.end();
   if (pending == pending_titles_.end()) return false;
-  auto session_id = std::move(pending->second);
+  auto target = std::move(pending->second);
   pending_titles_.erase(pending);
   if (!cancel_elicitations(message.id, false)) return true;
   if (message.error) {
-    title_changes_.push_back(
-        {std::move(session_id),
-         std::unexpected("Agent error " + std::to_string(message.error->code) + ": " + message.error->message)});
+    title_changes_.push_back({std::move(target), std::unexpected("Agent error " + std::to_string(message.error->code) +
+                                                                 ": " + message.error->message)});
   } else if (auto result = rpc::read<SetTitleResult>(message.result.str); result && result->title) {
-    apply_title(session_id, *result->title);
-    title_changes_.push_back({std::move(session_id), std::move(*result->title)});
+    // Session IDs are unambiguous on the sending connection. The manager applies the title to other buffers.
+    apply_title(target.session_id, *result->title);
+    title_changes_.push_back({std::move(target), std::move(*result->title)});
   } else {
-    title_changes_.push_back({std::move(session_id), std::unexpected("Invalid session/set_title response")});
+    title_changes_.push_back({std::move(target), std::unexpected("Invalid session/set_title response")});
   }
   return true;
 }

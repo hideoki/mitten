@@ -6,6 +6,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <vector>
 
 #include "session_publication.hpp"
 
@@ -18,6 +19,8 @@ public:
   void subscribe(std::function<void()> wake);
   void publish(SessionHandle handle, SessionPublication next, EventTrace& trace);
   void remove(SessionHandle handle);
+  void publish_title_change(SessionTitleChange change);
+  std::vector<SessionTitleChange> take_title_changes();
   SessionPublication read(SessionHandle handle);
   std::map<SessionHandle, SessionPublication> read_all();
   std::shared_ptr<const SessionSnapshot> snapshot(SessionHandle handle) const;
@@ -35,6 +38,7 @@ private:
   std::function<void()> subscriber_;
   bool repaint_pending_ = false;
   std::optional<SessionDebugSnapshot> debug_snapshot_;
+  std::vector<SessionTitleChange> title_changes_;
   std::atomic_bool debug_request_pending_ = false;
 };
 

@@ -351,8 +351,12 @@ void SessionManager::Impl::disconnect(Connection& connection, std::string reason
     buffer.remote_id.clear();
     changed_.insert(handle);
   }
+  for (const auto& [handle, buffer] : buffers_) {
+    if (buffer.connection.get() == &connection && buffer.close_after_titles) publication_store_.remove(handle);
+  }
   std::erase_if(buffers_, [&](const auto& item) {
-    return item.second.connection.get() == &connection && item.second.abandoned_creation;
+    return item.second.connection.get() == &connection &&
+           (item.second.abandoned_creation || item.second.close_after_titles);
   });
   connection.protocol.clear_pending();
 }
@@ -411,6 +415,10 @@ void SessionManager::Impl::route_response(Connection& connection, const acp::Age
   session.apply(message);
   if (connection.protocol.reply_failure()) return;
   share_title_changes(buffer);
+  if (buffer.close_after_titles && !session.has_pending_titles()) {
+    remove_buffer(request.owner);
+    return;
+  }
   if (buffer.abandoned_creation) {
     update_routes(buffer);
     if (request.method != "session/close" && session.state() == State::Ready && session.can_close_remotely() &&
@@ -454,16 +462,24 @@ void SessionManager::Impl::route_response(Connection& connection, const acp::Age
 
 void SessionManager::Impl::share_title_changes(Buffer& buffer) {
   for (auto& change : buffer.session.take_title_changes()) {
-    if (change.title) {
-      for (auto& [handle, candidate] : buffers_) {
-        if (handle == buffer.target.handle || candidate.identity != buffer.identity ||
-            candidate.session.session_id() != change.session_id)
-          continue;
-        candidate.session.apply_title(change.session_id, *change.title);
+    const auto& target = change.target;
+    // Like saved-session matching, a session ID identifies the same session on one connection or in one directory.
+    // An unknown directory is ambiguous across connections.
+    const auto same_session = [&](std::string_view id, std::string_view cwd, const Connection* connection) {
+      return id == target.session_id &&
+             (connection == buffer.connection.get() || (!target.cwd.empty() && cwd == target.cwd));
+    };
+    for (auto& [handle, candidate] : buffers_) {
+      if (!change.title || handle == buffer.target.handle || candidate.identity != buffer.identity) continue;
+      const auto* connection = candidate.connection.get();
+      const auto& opening = candidate.session.load_target();
+      if (same_session(candidate.session.session_id(), candidate.session.cwd(), connection) ||
+          (opening && same_session(opening->session_id, opening->cwd, connection))) {
+        candidate.session.apply_title(target.session_id, *change.title);
         changed_.insert(handle);
       }
     }
-    buffer.title_changes.push_back(std::move(change));
+    publication_store_.publish_title_change({buffer.identity, std::move(change)});
   }
 }
 
@@ -683,6 +699,8 @@ std::expected<SessionHandle, std::string> SessionManager::Impl::reserve_open(con
     if (const auto existing = find_saved_buffer(agent, *saved, connection.get())) return *existing;
   }
   if (connection && connection->transition) return std::unexpected("The agent connection is changing.");
+  const auto handle = next_handle();
+  std::map<rpc::Id, acp::TitleTarget> promoted_titles;
   if (!connection) {
     for (auto it = buffers_.begin(); it != buffers_.end(); ++it) {
       auto& catalog = it->second;
@@ -691,14 +709,17 @@ std::expected<SessionHandle, std::string> SessionManager::Impl::reserve_open(con
         return std::unexpected("Wait for the agent to initialize and finish signing in.");
       catalog.session.cancel_catalog();
       connection = catalog.connection;
+      // The new buffer receives the catalog's title replies before the catalog buffer is removed.
+      promoted_titles = catalog.session.take_pending_titles();
+      connection->protocol.reassign_pending(it->first, handle);
       remove_buffer(it->first, true);
       connection->catalog_only = false;
       break;
     }
   }
   if (!connection) return open_on_new_connection(command, std::move(cwd), saved, std::move(options));
-  const auto handle = next_handle();
   auto& buffer = buffers_.try_emplace(handle, handle, connection, std::move(cwd), std::string{}).first->second;
+  buffer.session.adopt_pending_titles(std::move(promoted_titles));
   if (options.review_settings && !saved) buffer.session.review_new_session();
   if (saved)
     buffer.session.prepare_reopen(connection->protocol, *saved, command, std::move(options.system_prompt));
@@ -924,8 +945,7 @@ void SessionManager::Impl::publish(Buffer& buffer) {
                    .reset_transcript = std::exchange(buffer.transcript_epoch, buffer.session.transcript_epoch()) !=
                                        buffer.session.transcript_epoch(),
                    .catalog_reply = buffer.session.take_catalog_reply(),
-                   .deleted_session = buffer.session.take_deleted_session(),
-                   .title_changes = std::exchange(buffer.title_changes, {})};
+                   .deleted_session = buffer.session.take_deleted_session()};
   if (buffer.reset_after_open && !buffer.session.session_id().empty()) {
     next.reset_transcript |= *buffer.reset_after_open || buffer.session.replays_session_history();
     buffer.reset_after_open.reset();

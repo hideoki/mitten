@@ -336,29 +336,27 @@ void Tui::handle_title_editor(const Event& event) {
     editor.error = "Enter a title.";
     return;
   }
-  auto sent = manager_.set_title(editor.sender, editor.session_id, editor.text);
+  auto sent = manager_.set_title(editor.sender, {editor.session_id, editor.directory}, editor.text);
   if (!sent || !*sent) {
     editor.error = sent ? "Could not send the title to the agent." : std::move(sent.error());
     return;
   }
   title_editor_.reset();
+  binding_notice_ = "Renaming the session…";
 }
 
-void Tui::apply_title_changes(const SessionManager::Publication& publication) {
-  if (publication.title_changes.empty()) return;
+void Tui::apply_title_change(const SessionTitleChange& outcome) {
+  const auto& [target, title] = outcome.change;
+  if (!title) {
+    binding_notice_ = "Could not rename the session. " + title.error();
+    return;
+  }
+  binding_notice_ = "Renamed the session to " + *title;
   const auto* catalog = session_browser_ ? session_browser_->snapshot() : nullptr;
-  const bool same_agent = catalog && catalog->identity() == publication.snapshot->identity();
-  for (const auto& [session_id, title] : publication.title_changes) {
-    if (!title) {
-      binding_notice_ = "Could not rename the session. " + title.error();
-      continue;
-    }
-    if (same_agent) {
-      for (auto& entry : session_browser_->entries) {
-        if (entry.session.session_id == session_id) entry.session.title = *title;
-      }
-    }
-    binding_notice_ = "Renamed the session to " + *title;
+  if (!catalog || catalog->identity() != outcome.agent) return;
+  // Catalog rows are keyed by session ID and directory.
+  for (auto& entry : session_browser_->entries) {
+    if (entry.session.session_id == target.session_id && entry.session.cwd == target.cwd) entry.session.title = *title;
   }
 }
 

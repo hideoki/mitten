@@ -212,7 +212,6 @@ void Tui::update() {
   }
   const auto previous = active_view().snapshot;
   auto publications = manager_.read_all();
-  for (const auto& [handle, publication] : publications) apply_title_changes(publication);
   for (auto& [handle, publication] : publications) {
     if (!publication.snapshot->catalog_only()) {
       auto& view = views_.try_emplace(handle, settings_.transcript_detail_level).first->second;
@@ -282,6 +281,7 @@ void Tui::update() {
   if (previous->target().handle == active_handle_ && previous->revision() != active_view().snapshot->revision()) update_config_browser();
   git_branch_status_.set_directory(active_session().cwd(), active_handle_);
 
+  for (const auto& change : manager_.take_title_changes()) apply_title_change(change);
   if (session_browser_) {
     if (const auto catalog = publications.find(session_browser_->target.handle); catalog != publications.end()) {
       update_session_browser(catalog->second);

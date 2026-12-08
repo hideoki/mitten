@@ -117,6 +117,11 @@ public:
   const PendingRpc* pending(const rpc::Id& id) const;
   void clear_pending(SessionHandle owner);
   void clear_pending() { pending_.clear(); }
+  void reassign_pending(SessionHandle from, SessionHandle to) {
+    for (auto& [id, request] : pending_) {
+      if (request.owner == from) request.owner = to;
+    }
+  }
   void forget_request(const rpc::Id& id) { pending_.erase(id); }
   std::optional<rpc::Id> initialize(bool terminal_auth, SessionHandle owner);
   std::expected<void, std::string> negotiate(const rpc::Incoming& response);

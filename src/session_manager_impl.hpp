@@ -60,7 +60,8 @@ public:
   void close_catalog(SessionTarget target, std::optional<rpc::Id> query, bool retain = false);
   std::expected<AgentCommand, std::string> connection_command(SessionTarget target);
   std::expected<bool, std::string> delete_history(SessionTarget target, std::string id);
-  std::expected<bool, std::string> set_title(SessionTarget target, std::string id, std::string title);
+  std::expected<bool, std::string> set_title(SessionTarget target, acp::TitleTarget title_target, std::string title);
+  std::vector<SessionTitleChange> take_title_changes();
   std::expected<void, std::string> reopen(SessionTarget target, bool terminal_auth, SessionOpenOptions options);
   std::expected<void, std::string> begin_terminal_auth(SessionTarget target);
   std::expected<void, std::string> finish_terminal_auth(SessionTarget target, bool success);
@@ -129,7 +130,8 @@ private:
     std::optional<bool> reset_after_open;
     std::string remote_id;
     std::vector<rpc::Id> inbound_requests;
-    std::vector<acp::TitleChange> title_changes;
+    // A dismissed catalog stays until its pending title requests settle.
+    bool close_after_titles = false;
   };
 
   template <class F>

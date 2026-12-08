@@ -366,7 +366,7 @@ private:
   void edit_choice_title(const BufferChoice& choice);
   void handle_title_editor(const ftxui::Event& event);
   ftxui::Element render_title_editor(int width) const;
-  void apply_title_changes(const SessionManager::Publication& publication);
+  void apply_title_change(const SessionTitleChange& outcome);
   void open_saved(acp::SessionInfo session, bool all, bool edit_options = false,
                   const AgentIdentity* identity = nullptr);
   void finish_directory(FormEditor& editor, FormAction action);
