@@ -197,6 +197,7 @@ private:
   bool on_session_list_response(const rpc::Incoming& message);
   void on_session_end_response(const rpc::Incoming& message);
   void on_config_response(const rpc::Incoming& message);
+  void open_v1_session();
   void open_v2_session();
   std::expected<void, std::string> resolve_system_prompt();
   bool on_workspace_roots_response(const rpc::Incoming& message);

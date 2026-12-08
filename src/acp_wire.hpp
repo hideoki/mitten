@@ -17,7 +17,15 @@ struct SessionUpdate {
 
 }  // namespace mitten::acp
 
+// DTOs whose wire shape is identical in ACP v1 and v2. Shapes specific to one version live in wire::v1 or wire::v2
+// beside the translation unit that encodes or decodes them.
 namespace mitten::acp::wire {
+
+inline constexpr int AUTH_REQUIRED = -32000;
+inline constexpr int SESSION_NOT_FOUND = -32002;
+inline constexpr int REQUEST_CANCELLED = -32800;
+
+struct EmptySessionResult {};
 
 struct SystemPrompt {
   std::string_view mode = "append";
