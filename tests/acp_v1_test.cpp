@@ -286,6 +286,54 @@ TEST_F(AcpV1, DiscardsSupersededCatalogRepliesAndCancelsOnlyTheirQuestions) {
   EXPECT_EQ(client.state(), State::Running);
 }
 
+class AcpV1SetupReview : public AcpV1 {
+protected:
+  AcpV1SetupReview()
+      : AcpV1({}, {.agent_settings = {{"effort", std::string("high")}, {"model", std::string("deep")}}}) {}
+
+  void begin_review() {
+    client.review_new_session();
+    initialize(R"({"protocolVersion":1,"agentCapabilities":{"sessionCapabilities":{"options":{}}}})");
+    ASSERT_EQ(client.state(), State::LoadingOptions);
+  }
+};
+
+TEST_F(AcpV1SetupReview, ReportsIgnoredInitialSettingsWithoutRetrying) {
+  begin_review();
+  reply(R"({"configOptions":[{"id":"model","name":"Model","type":"select","currentValue":"fast",
+           "options":[{"name":"Deep","value":"deep"},{"name":"Fast","value":"fast"}]}]})");
+  ASSERT_EQ(client.state(), State::ReviewingOptions);
+  EXPECT_FALSE(client.opening());
+  ASSERT_TRUE(client.confirm_options());
+  EXPECT_LT(sent.back().find(R"("configId":"model")"), sent.back().find(R"("configId":"effort")"));
+  EXPECT_TRUE(sent.back().contains(R"("configId":"effort")"));
+  const auto count = sent.size();
+  reply(R"({"sessionId":"new","configOptions":[{"id":"model","name":"Model","type":"select","currentValue":"fast",
+           "options":[{"name":"Fast","value":"fast"}]}]})");
+  EXPECT_EQ(sent.size(), count);
+  EXPECT_EQ(client.state(), State::Ready);
+  std::string diagnostics;
+  for (const auto& event : client.take_events())
+    if (const auto* message = std::get_if<Message>(&event)) diagnostics += message->text;
+  EXPECT_TRUE(diagnostics.contains("did not apply the requested value for 'model'"));
+  EXPECT_TRUE(diagnostics.contains("'effort' was not reported"));
+}
+
+TEST_F(AcpV1SetupReview, FallsBackWhenTheAdvertisedMethodDoesNotExist) {
+  begin_review();
+  client.receive(R"({"jsonrpc":"2.0","id":2,"error":{"code":-32601,"message":"Method not found"}})");
+  EXPECT_EQ(client.state(), State::CreatingSession);
+  EXPECT_TRUE(sent.back().contains(R"("method":"session/new")"));
+}
+
+TEST_F(AcpV1SetupReview, ReportsAnOptionsFailureWithoutCreatingASession) {
+  begin_review();
+  const auto count = sent.size();
+  client.receive(R"({"jsonrpc":"2.0","id":2,"error":{"code":-32603,"message":"Setup failed"}})");
+  EXPECT_EQ(client.state(), State::Failed);
+  EXPECT_EQ(sent.size(), count);
+}
+
 TEST_F(AcpV1, PresentsAndChangesAgentSuppliedConfigOptions) {
   initialize();
   reply(R"({"sessionId":"session","configOptions":[

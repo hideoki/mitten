@@ -245,7 +245,10 @@ void Tui::update_config_browser() {
           ? options.end()
           : std::ranges::find(options, browser.options[browser.selected].id, &acp_v1::ConfigOption::id);
   if (selected == options.end()) {
-    browser.selected = static_cast<int>(options.size());
+    const auto completion = static_cast<int>(options.size());
+    browser.selected = browser.selected == static_cast<int>(browser.options.size()) || options.empty()
+                           ? completion
+                           : std::min(browser.selected, completion - 1);
     browser.choice.reset();
   } else {
     if (browser.choice) {
@@ -766,6 +769,7 @@ bool Tui::handle(Event event) {
   const bool leave_settings = target == Config && event == Event::CtrlG;
   if (modal || !event.is_mouse()) transcript.clear_text_selection();
   if (handle_keybinding(event, context)) return true;
+  // The escape binding translates C-g before the settings handler sees it.
   if (leave_settings && event == Event::Escape) {
     handle_config(Event::CtrlC);
     return true;
@@ -871,6 +875,7 @@ bool Tui::handle(Event event) {
     case Closing:
       return true;
     case Config:
+      if (event == Event::Return && drawn->revision() != active_session().revision()) return true;
       handle_config(event);
       return true;
     case Links:

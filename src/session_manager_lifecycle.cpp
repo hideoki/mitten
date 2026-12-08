@@ -41,7 +41,7 @@ std::optional<std::string> SessionManager::Impl::busy_buffer(const Buffer& invok
   return {};
 }
 
-void SessionManager::Impl::remove_buffer(SessionHandle handle) {
+void SessionManager::Impl::remove_buffer(SessionHandle handle, bool retain_connection) {
   const auto found = buffers_.find(handle);
   auto& buffer = found->second;
   const auto connection = buffer.connection;
@@ -62,7 +62,8 @@ void SessionManager::Impl::remove_buffer(SessionHandle handle) {
   }
   if (connection->opening != handle) connection->protocol.clear_pending(handle);
   buffers_.erase(found);
-  if (connection->catalog_only || connection->command.connection_mode == ConnectionMode::PerSession) {
+  if (!retain_connection &&
+      (connection->catalog_only || connection->command.connection_mode == ConnectionMode::PerSession)) {
     retire_connection(*connection);
   } else {
     start_next_open(*connection);

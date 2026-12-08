@@ -217,6 +217,7 @@ Ordinary startup opens the switcher and initializes the agent. Select **New
 session** to review the agent's settings. **Create session** has initial focus.
 Press Enter to accept the values, or move up to change a setting. Agents with
 pre-creation settings support receive the selected values when you confirm.
+Mitten reports any requested value that the new session omits or changes.
 Other agents create a provisional session when you start setup. Cancelling
 detaches it and can leave an unused entry in the agent's saved history.
 

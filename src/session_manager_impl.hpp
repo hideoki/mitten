@@ -201,7 +201,7 @@ private:
                                                  const Connection* shared, SessionHandle except = 0) const;
   void disconnect(Connection& connection, std::string reason,
                   DebugSnapshot::Failure failure = DebugSnapshot::Failure::None);
-  void remove_buffer(SessionHandle handle);
+  void remove_buffer(SessionHandle handle, bool retain_connection = false);
   std::optional<std::string> busy_buffer(const Buffer& invoking) const;
   void report_connection(Connection& connection, std::string text);
   void bind_buffer(Buffer& buffer, std::shared_ptr<Connection> connection);

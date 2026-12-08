@@ -58,6 +58,109 @@ std::optional<SessionManager::DebugSnapshot> debug_snapshot(SessionManager& mana
   return {};
 }
 
+constexpr std::string_view OPTIONS_STARTUP = R"(
+  IFS= read -r initialize
+  echo '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{"sessionCapabilities":{"options":{}}}}}'
+  IFS= read -r first
+  echo '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"first"}}'
+  IFS= read -r options
+)";
+
+TEST(SessionManager, OptionsTimeoutLeavesTheSharedSessionUsable) {
+  const std::string script = std::string(OPTIONS_STARTUP) + R"(
+    IFS= read -r prompt
+    echo '{"jsonrpc":"2.0","id":4,"result":{"stopReason":"end_turn"}}'
+    IFS= read -r done
+  )";
+  SessionManager manager({{"/bin/sh", "-c", script}, {}}, "/workspace", {}, {}, false, {.control = 250ms});
+  manager.start(false);
+  const auto first = wait_for_snapshot(manager, [](const auto& s) { return s.state() == State::Ready; });
+  ASSERT_TRUE(first);
+  const auto failed = manager.open(first->target(), "/workspace", {}, {.review_settings = true});
+  ASSERT_TRUE(failed);
+  ASSERT_TRUE(wait_for_snapshot(manager, [](const auto& s) { return s.state() == State::Failed; }, *failed));
+  ASSERT_TRUE(manager.submit_prompt(first->target(), "continue").value_or(false));
+  EXPECT_TRUE(wait_for_snapshot(manager, [](const auto& s) { return s.completed_turns() == 1; }));
+}
+
+TEST(SessionManager, QueuesConfirmationBehindAnOpenStartedDuringReview) {
+  const std::string script = std::string(OPTIONS_STARTUP) + R"(
+    echo '{"jsonrpc":"2.0","id":3,"result":{"configOptions":[]}}'
+    IFS= read -r concurrent
+    IFS= read -r prompt
+    case "$prompt" in *session/prompt*) ;; *) exit 2 ;; esac
+    echo '{"jsonrpc":"2.0","id":4,"result":{"sessionId":"concurrent"}}'
+    echo '{"jsonrpc":"2.0","id":5,"result":{"stopReason":"end_turn"}}'
+    IFS= read -r confirmed
+    case "$confirmed" in *session/new*) ;; *) exit 3 ;; esac
+    echo '{"jsonrpc":"2.0","id":6,"result":{"sessionId":"confirmed"}}'
+    IFS= read -r done
+  )";
+  SessionManager manager({{"/bin/sh", "-c", script}, {}}, "/workspace", {}, {}, false);
+  manager.start(false);
+  const auto first = wait_for_snapshot(manager, [](const auto& s) { return s.state() == State::Ready; });
+  ASSERT_TRUE(first);
+  const auto reviewed = manager.open(first->target(), "/workspace", {}, {.review_settings = true});
+  ASSERT_TRUE(reviewed);
+  const auto settings =
+      wait_for_snapshot(manager, [](const auto& s) { return s.state() == State::ReviewingOptions; }, *reviewed);
+  ASSERT_TRUE(settings);
+  const auto concurrent = manager.open(first->target(), "/workspace", {});
+  ASSERT_TRUE(concurrent);
+  ASSERT_TRUE(
+      wait_for_snapshot(manager, [](const auto& s) { return s.state() == State::CreatingSession; }, *concurrent));
+  ASSERT_TRUE(manager.confirm_options(settings->target()).value_or(false));
+  ASSERT_TRUE(manager.submit_prompt(first->target(), "release").value_or(false));
+  ASSERT_TRUE(wait_for_snapshot(manager, [](const auto& s) { return s.session_id() == "confirmed"; }, *reviewed));
+  EXPECT_EQ(manager.snapshot(*concurrent)->session_id(), "concurrent");
+}
+
+TEST(SessionManager, DropsCancelledCreationsAfterTheirLateResponses) {
+  for (const bool can_close : {false, true}) {
+    SCOPED_TRACE(can_close);
+    const std::string startup =
+        can_close ? R"({"protocolVersion":1,"agentCapabilities":{"sessionCapabilities":{"close":{}}}})"
+                  : R"({"protocolVersion":1})";
+    const std::string script =
+        "IFS= read -r initialize\nprintf '%s\\n' '{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":" + startup + "}'\n" + R"(
+      IFS= read -r first
+      echo '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"first"}}'
+      IFS= read -r provisional
+      IFS= read -r prompt
+      echo '{"jsonrpc":"2.0","id":3,"result":{"sessionId":"abandoned"}}'
+    )" +
+        (can_close ? R"(
+      IFS= read -r close
+      case "$close" in *session/close*abandoned*) ;; *) exit 3 ;; esac
+      echo '{"jsonrpc":"2.0","id":5,"result":{}}'
+    )"
+                   : "") +
+        R"(
+      echo '{"jsonrpc":"2.0","id":4,"result":{"stopReason":"end_turn"}}'
+      IFS= read -r next
+      case "$next" in *session/new*) ;; *) exit 4 ;; esac
+    )" +
+        "echo '{\"jsonrpc\":\"2.0\",\"id\":" + (can_close ? "6" : "5") +
+        ",\"result\":{\"sessionId\":\"next\"}}'\nIFS= read -r done";
+    SessionManager manager({{"/bin/sh", "-c", script}, {}}, "/workspace", {}, {}, false);
+    manager.start(false);
+    const auto first = wait_for_snapshot(manager, [](const auto& s) { return s.state() == State::Ready; });
+    ASSERT_TRUE(first);
+    auto provisional = manager.open(first->target(), "/workspace", {}, {.review_settings = true});
+    ASSERT_TRUE(provisional);
+    const auto opening =
+        wait_for_snapshot(manager, [](const auto& s) { return s.state() == State::CreatingSession; }, *provisional);
+    ASSERT_TRUE(opening);
+    ASSERT_TRUE(manager.cancel_creation(opening->target()));
+    ASSERT_TRUE(manager.submit_prompt(first->target(), "continue").value_or(false));
+    ASSERT_TRUE(wait_for_snapshot(manager, [](const auto& s) { return s.completed_turns() == 1; }));
+    EXPECT_FALSE(manager.snapshot(*provisional));
+    auto next = manager.open(first->target(), "/workspace", {});
+    ASSERT_TRUE(next);
+    ASSERT_TRUE(wait_for_snapshot(manager, [](const auto& s) { return s.session_id() == "next"; }, *next));
+  }
+}
+
 TEST(SessionManager, DiagnosesUnansweredRequestsAndDisconnectedBuffers) {
   const std::string script = std::string(STARTUP) + R"(
     IFS= read -r prompt

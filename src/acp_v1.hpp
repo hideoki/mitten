@@ -34,7 +34,7 @@ public:
           std::vector<UnansweredPrompt> unanswered = {}, SessionHandle handle = 0);
   void review_new_session() { review_options_ = true; }
   bool reviewing_creation() const { return review_options_; }
-  bool confirm_options();
+  bool confirm_options(bool defer = false);
   void use_initialized_catalog() {
     session_closed_ = true;
     restore_idle_state();
@@ -47,8 +47,8 @@ public:
   bool has_pending_work() const;
   bool can_close_remotely() const { return connection_->capabilities().close; }
   bool opening() const {
-    return state_ == State::LoadingOptions || state_ == State::ReviewingOptions || state_ == State::CreatingSession ||
-           state_ == State::LoadingSession || state_ == State::ReviewingRoots;
+    return state_ == State::LoadingOptions || state_ == State::CreatingSession || state_ == State::LoadingSession ||
+           state_ == State::ReviewingRoots;
   }
   bool needs_root_review() const { return state_ == State::ReviewingRoots && !pending_; }
   void configure_workspace_roots(std::vector<std::string> roots);
@@ -176,6 +176,7 @@ private:
   bool finish_negotiation(const rpc::Incoming& message);
   bool validate_open();
   void open_session();
+  void on_options_response(const rpc::Incoming& message);
   std::string_view reopen_method() const;
   void session_ready(std::string session_id);
   void clear_session_data(bool preserve_turn_timing = false);
@@ -325,6 +326,7 @@ private:
   std::vector<ConfigOption> config_options_;
   AgentSettings initial_settings_;
   bool review_options_ = false;
+  bool options_unavailable_ = false;
   std::optional<std::vector<wire::InitialConfig>> initial_config_;
   std::vector<Plan> plans_;
   std::optional<ContextUsage> context_usage_;

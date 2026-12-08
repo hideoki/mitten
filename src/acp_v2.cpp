@@ -198,10 +198,6 @@ void Session::on_v2_response(const rpc::Incoming& message) {
     return;
   }
 
-  if (state_ == State::LoadingOptions && message.error) {
-    session_setup_failed(error_text(*message.error));
-    return;
-  }
   if (state_ == State::CreatingSession || state_ == State::LoadingSession) {
     on_v2_session_setup(message);
     return;

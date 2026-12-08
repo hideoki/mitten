@@ -608,8 +608,13 @@ std::expected<bool, std::string> SessionManager::Impl::cancel_activity(SessionTa
 }
 
 std::expected<bool, std::string> SessionManager::Impl::confirm_options(SessionTarget target) {
-  return execute(target,
-                 [](Buffer& buffer) -> std::expected<bool, std::string> { return buffer.session.confirm_options(); });
+  return execute(target, [](Buffer& buffer) -> std::expected<bool, std::string> {
+    auto& connection = *buffer.connection;
+    const bool defer = buffer.session.state() == State::ReviewingOptions && connection.opening.has_value();
+    if (!buffer.session.confirm_options(defer)) return false;
+    if (defer) connection.pending_opens.push_back({buffer.target.handle, {}});
+    return true;
+  });
 }
 
 std::expected<bool, std::string> SessionManager::Impl::set_config(SessionTarget target, std::string_view id,
@@ -669,9 +674,7 @@ std::expected<SessionHandle, std::string> SessionManager::Impl::reserve_open(con
         return std::unexpected("Wait for the agent to initialize and finish signing in.");
       catalog.session.cancel_catalog();
       connection = catalog.connection;
-      connection->protocol.clear_pending(it->first);
-      publication_store_.remove(it->first);
-      buffers_.erase(it);
+      remove_buffer(it->first, true);
       connection->catalog_only = false;
       break;
     }

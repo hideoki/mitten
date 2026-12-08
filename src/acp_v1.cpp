@@ -374,16 +374,21 @@ std::optional<std::string> Session::reconnect_after_terminal_authentication(Agen
   return load_target_ ? load_target_->session_id : std::string{};
 }
 
-bool Session::confirm_options() {
+bool Session::confirm_options(bool defer) {
   if (!review_options_ || (state_ != State::ReviewingOptions && state_ != State::Ready)) return false;
   review_options_ = false;
   if (state_ == State::Ready) return true;
+  if (defer) {
+    state_ = State::Starting;
+    status_ = "Waiting to create session";
+    return true;
+  }
   open_session();
   return state_ == State::CreatingSession;
 }
 
 void Session::open_session() {
-  if (!load_target_ && review_options_ && connection_->capabilities().session_options) {
+  if (!load_target_ && review_options_ && !options_unavailable_ && connection_->capabilities().session_options) {
     state_ = State::LoadingOptions;
     status_ = "Loading session settings";
     if (!request("session/options", wire::OptionsRequest{cwd_, wire_workspace_roots()})) transport_error();
@@ -492,7 +497,7 @@ bool Session::set_config(std::string_view id, const ConfigValue& value, bool ini
     report("The setting '" + std::string(id) + "' or its requested value is unavailable in this session.");
     return false;
   }
-  if (option->current == value) {
+  if (option->current == value && state_ != State::ReviewingOptions) {
     return true;
   }
   auto type = use_v2() ? std::optional<std::string_view>{"id"} : std::nullopt;
@@ -553,6 +558,14 @@ void Session::replace_config(const std::vector<rpc::Raw>& options) {
 
 void Session::start_initial_settings() {
   if (initial_config_) {
+    for (const auto& entry : *initial_config_) {
+      const auto actual = std::ranges::find(config_options_, entry.config_id, &ConfigOption::id);
+      if (actual == config_options_.end()) {
+        report("The setting '" + entry.config_id + "' was not reported by the new session.");
+      } else if (actual->current != entry.value) {
+        report("The new session did not apply the requested value for '" + entry.config_id + "'.");
+      }
+    }
     initial_config_.reset();
     return;
   }
@@ -779,24 +792,47 @@ void Session::receive(std::string_view line) {
   apply(*frame.message);
 }
 
+void Session::on_options_response(const rpc::Incoming& message) {
+  pending_.reset();
+  if (!cancel_elicitations(message.id, false)) return;
+  if (message.error) {
+    if (message.error->code == -32601) {
+      report("The agent does not implement session/options. Reviewing settings after session creation.");
+      options_unavailable_ = true;
+      open_session();
+    } else {
+      session_setup_failed("Agent error " + std::to_string(message.error->code) + ": " + message.error->message);
+    }
+    return;
+  }
+  auto result = rpc::read<wire::SessionConfig>(message.result.str);
+  if (!result) {
+    session_setup_failed("Invalid session/options response");
+    return;
+  }
+  if (result->config_options) replace_config(*result->config_options);
+  state_ = State::ReviewingOptions;
+  status_ = "Review session settings";
+  initial_config_.emplace();
+  for (const auto& [id, value] : options_.agent_settings) {
+    const auto option = std::ranges::find(config_options_, id, &ConfigOption::id);
+    auto type = use_v2() ? std::optional<std::string>{"id"} : std::nullopt;
+    if (std::holds_alternative<bool>(value)) type = "boolean";
+    initial_config_->push_back({id, std::move(type), value});
+    if (option != config_options_.end() && std::ranges::contains(option->choices, value, &ConfigChoice::value))
+      option->current = value;
+  }
+  std::stable_partition(initial_config_->begin(), initial_config_->end(), [&](const auto& entry) {
+    const auto option = std::ranges::find(config_options_, entry.config_id, &ConfigOption::id);
+    return entry.config_id == "model" || (option != config_options_.end() && option->category == "model");
+  });
+}
+
 void Session::apply(const rpc::Incoming& message) {
   if (!message.method) {
-    if (state_ == State::LoadingOptions && pending_ && message.id == pending_ && !message.error) {
-      pending_.reset();
-      if (!cancel_elicitations(message.id, false)) return;
-      auto result = rpc::read<wire::SessionConfig>(message.result.str);
-      if (!result) {
-        session_setup_failed("Invalid session/options response");
-        return;
-      }
-      if (result->config_options) replace_config(*result->config_options);
-      state_ = State::ReviewingOptions;
-      status_ = "Review session settings";
-      initial_config_.emplace();
-      for (const auto& option : config_options_) {
-        const auto preset = options_.agent_settings.find(option.id);
-        if (preset != options_.agent_settings.end()) set_config(option.id, preset->second);
-      }
+    const bool requires_v1_auth = !use_v2() && message.error && message.error->code == AUTH_REQUIRED;
+    if (state_ == State::LoadingOptions && pending_ && message.id == pending_ && !requires_v1_auth) {
+      on_options_response(message);
       return;
     }
     if (on_workspace_roots_response(message)) return;
