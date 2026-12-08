@@ -74,6 +74,7 @@ def agent():
     catalog_signed_in = False
     removed_sessions = set()
     delayed_close = None
+    held_title = None
     received = b""
 
     def reply(request, result):
@@ -311,7 +312,10 @@ def agent():
                         send({"id": request["id"], "error": {"code": -32602, "message": "Title rejected"}})
                     else:
                         titles[params["sessionId"]] = " ".join(params["title"].split())
-                        reply(request, {"title": titles[params["sessionId"]]})
+                        if (root / "hold-title").exists():
+                            held_title = request
+                        else:
+                            reply(request, {"title": titles[params["sessionId"]]})
                 elif method == "session/cancel":
                     pass
                 else:
@@ -355,6 +359,9 @@ def agent():
             open_session(load, "C")
             record(root, {"method": "mock/loaded", "session": "C"})
             load = None
+        if held_title and (root / "release-title").exists():
+            reply(held_title, {"title": titles[held_title["params"]["sessionId"]]})
+            held_title = None
         if delayed_close and (root / "release-close").exists():
             (root / "release-close").unlink()
             if (root / "reject-close").exists():
@@ -1036,6 +1043,31 @@ def rename_sessions(executable):
             tty.switch(b"\x1b[A")
             tty.wait("Draft kept")
             tty.close(confirm_running=True)
+        finally:
+            tty.cleanup()
+
+    # A rename from the startup catalog keeps its reply when opening a session promotes that connection.
+    with TemporaryDirectory(prefix="mitten-rename-promoted-") as temporary:
+        root = Path(temporary).resolve()
+        setup(root)
+        (root / "supports-titles").touch()
+        (root / "hold-title").touch()
+        tty = Terminal(executable, root, size=(24, 80), create=False)
+        try:
+            tty.wait("Saved workspace")
+            tty.send(b"\x1b[B\x1b[B")
+            tty.send(b"r")
+            frame = re.sub(SGR, b"", last_complete_frame(tty.wait("Enter rename", strip_sgr=True)))
+            assert b"Title Saved workspace" in frame, frame[-3000:]
+            tty.send(b"\x01\x0bHeld C\r")
+            assert watch(root, "session/set_title")["params"] == {"sessionId": "C", "title": "Held C"}
+            tty.wait("Renaming the session")
+            tty.send(b"\r")
+            assert watch(root, "session/load")["params"]["sessionId"] == "C"
+            tty.wait("Replayed C")
+            (root / "release-title").touch()
+            tty.wait("Renamed the session to Held C")
+            tty.close()
         finally:
             tty.cleanup()
 

@@ -94,6 +94,8 @@ std::expected<void, std::string> SessionManager::Impl::cancel_creation(SessionTa
 std::expected<void, std::string> SessionManager::Impl::close(SessionTarget target) {
   return execute(target, [this](Buffer& buffer) -> std::expected<void, std::string> {
     if (buffer.session.has_pending_work()) return std::unexpected("Wait until this session is idle to close it.");
+    // Closing removes the owner of the title reply. A rename does not block prompts or other turn work.
+    if (buffer.session.has_pending_titles()) return std::unexpected("Wait for the session rename to finish.");
     if (!buffer.remote_id.empty() && buffer.connection->active && buffer.session.can_close_remotely() &&
         buffer.session.state() == State::Ready) {
       if (!buffer.session.close_session()) return std::unexpected("Could not close the session.");
@@ -126,11 +128,24 @@ std::expected<bool, std::string> SessionManager::Impl::delete_history(SessionTar
   });
 }
 
-std::expected<bool, std::string> SessionManager::Impl::set_title(SessionTarget target, std::string id,
+std::expected<bool, std::string> SessionManager::Impl::set_title(SessionTarget target, acp::TitleTarget title_target,
                                                                  std::string title) {
-  return execute(target, [id = std::move(id), title = std::move(title)](Buffer& buffer) mutable {
-    return std::expected<bool, std::string>(buffer.session.set_title(std::move(id), std::move(title)));
-  });
+  return execute(
+      target,
+      [this, title_target = std::move(title_target),
+       title = std::move(title)](Buffer& buffer) mutable -> std::expected<bool, std::string> {
+        // Replies from different connections can arrive in any order, so one rename per session keeps the last
+        // confirmed title.
+        for (const auto& [handle, candidate] : buffers_) {
+          if (candidate.identity == buffer.identity && candidate.session.has_pending_title(title_target.session_id))
+            return std::unexpected("Wait for the current rename of this session to finish.");
+        }
+        return buffer.session.set_title(std::move(title_target), std::move(title));
+      });
+}
+
+std::vector<SessionTitleChange> SessionManager::Impl::take_title_changes() {
+  return publication_store_.take_title_changes();
 }
 
 void SessionManager::Impl::bind_buffer(Buffer& buffer, std::shared_ptr<Connection> connection) {
@@ -275,9 +290,11 @@ std::expected<SessionTarget, std::string> SessionManager::Impl::open_catalog(Ses
              !buffer.remote_id.empty() && buffer.identity == command.identity();
     };
     if (origin != buffers_.end() && usable(origin->second)) return invoking;
-    for (const auto& [handle, buffer] : buffers_) {
-      if (usable(buffer) || (buffer.connection->catalog_only && buffer.identity == command.identity()))
+    for (auto& [handle, buffer] : buffers_) {
+      if (usable(buffer) || (buffer.connection->catalog_only && buffer.identity == command.identity())) {
+        buffer.close_after_titles = false;
         return buffer.target;
+      }
     }
 
     auto connection = find_shared_connection(command.identity());
@@ -307,7 +324,9 @@ void SessionManager::Impl::close_catalog(SessionTarget target, std::optional<rpc
     auto& buffer = found->second;
     if (buffer.target != target) return;
     if (query) buffer.session.cancel_catalog(*query);
-    if (buffer.connection->catalog_only && !retain) {
+    if (buffer.connection->catalog_only && !retain && buffer.session.has_pending_titles()) {
+      buffer.close_after_titles = true;
+    } else if (buffer.connection->catalog_only && !retain) {
       remove_buffer(target.handle);
     } else if (query && buffer.target == target) {
       command_applied(target.handle);
@@ -416,9 +435,12 @@ std::expected<bool, std::string> SessionManager::delete_history(SessionTarget ta
   return impl_->delete_history(target, std::move(id));
 }
 
-std::expected<bool, std::string> SessionManager::set_title(SessionTarget target, std::string id, std::string title) {
-  return impl_->set_title(target, std::move(id), std::move(title));
+std::expected<bool, std::string> SessionManager::set_title(SessionTarget target, acp::TitleTarget title_target,
+                                                           std::string title) {
+  return impl_->set_title(target, std::move(title_target), std::move(title));
 }
+
+std::vector<SessionTitleChange> SessionManager::take_title_changes() { return impl_->take_title_changes(); }
 
 std::expected<void, std::string> SessionManager::reopen(SessionTarget target, bool terminal_auth,
                                                         SessionOpenOptions options) {

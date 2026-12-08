@@ -212,7 +212,6 @@ void Tui::update() {
   }
   const auto previous = active_view().snapshot;
   auto publications = manager_.read_all();
-  for (const auto& [handle, publication] : publications) apply_title_changes(publication);
   for (auto& [handle, publication] : publications) {
     if (!publication.snapshot->catalog_only()) {
       auto& view = views_.try_emplace(handle, settings_.transcript_detail_level).first->second;
@@ -299,6 +298,8 @@ void Tui::update() {
       }
     }
   }
+  // A catalog page installed above may predate a confirmed title.
+  for (const auto& change : manager_.take_title_changes()) apply_title_change(change);
   if (buffer_picker_ && buffer_picker_->catalog_interaction && !catalog_needs_attention()) {
     const auto* catalog = session_browser_ ? session_browser_->snapshot() : nullptr;
     if (!catalog || !(session_browser_->waiting || catalog->state() == State::Authenticating ||

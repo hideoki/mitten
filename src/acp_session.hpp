@@ -111,7 +111,15 @@ public:
   bool can_delete_sessions() const { return connection_->capabilities().delete_session; }
   bool can_logout() const { return connection_->capabilities().logout; }
   bool can_set_title() const;
-  bool set_title(std::string session_id, std::string title);
+  bool set_title(TitleTarget target, std::string title);
+  bool has_pending_title(std::string_view session_id) const;
+  bool has_pending_titles() const { return !pending_titles_.empty(); }
+  // Moves title requests to a session that takes over this session's handle on the same connection.
+  std::map<rpc::Id, TitleTarget> take_pending_titles() { return std::exchange(pending_titles_, {}); }
+  void adopt_pending_titles(std::map<rpc::Id, TitleTarget> pending) { pending_titles_.merge(pending); }
+  // Reports pending title requests as uncertain failures when their replies can no longer arrive.
+  void fail_pending_titles();
+  // Applies a title to the attached session or to the saved session being opened.
   void apply_title(std::string_view session_id, const std::string& title);
   std::vector<TitleChange> take_title_changes() { return std::exchange(title_changes_, {}); }
   bool can_authenticate() const;
@@ -334,7 +342,7 @@ private:
   std::optional<rpc::Id> pending_;
   std::optional<rpc::Id> pending_catalog_;
   // Title requests run beside other work, so they do not use pending_.
-  std::map<rpc::Id, std::string> pending_titles_;
+  std::map<rpc::Id, TitleTarget> pending_titles_;
   std::vector<TitleChange> title_changes_;
   std::vector<Command> commands_;
   std::vector<ConfigOption> config_options_;

@@ -102,10 +102,11 @@ the saved settings.
   buffer open. Deleting saved history requires agent support and a session
   with no open buffer or pending open.
 - Renaming sends a title for an open or saved session without loading it and
-  without waiting for a turn to finish. Mitten applies the title returned by
-  the agent to every buffer attached to that session and to loaded catalog
-  rows. A failure keeps the confirmed title. Mitten does not store titles
-  locally.
+  without waiting for a turn to finish. Each session has at most one pending
+  rename. Mitten applies the title returned by the agent to buffers and loaded
+  catalog rows for the same session, matched by connection or directory, and
+  reports the outcome after the switcher closes or the session opens. A
+  failure keeps the confirmed title. Mitten does not store titles locally.
 - Restart and terminal sign-in can replace a shared child, leaving its other
   buffers readable and disconnected. A forced restart or a restart of a
   stopped child can interrupt active work. A manual reopen keeps the local

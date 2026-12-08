@@ -807,12 +807,12 @@ TEST_F(AcpV2, SetsTitlesWithTheSessionCapabilityWhilePromptsRun) {
   state_update("running");
   ASSERT_EQ(client.state(), State::Running);
 
-  ASSERT_TRUE(client.set_title("session", "Requested"));
+  ASSERT_TRUE(client.set_title({"session", "/workspace"}, "Requested"));
   const auto request = rpc::parse(sent.back());
   ASSERT_TRUE(request && request->id);
   EXPECT_EQ(request->method, "session/set_title");
   EXPECT_EQ(request->params.str, R"({"sessionId":"session","title":"Requested"})");
-  ASSERT_TRUE(client.set_title("session", "Second"));
+  ASSERT_TRUE(client.set_title({"session", "/workspace"}, "Second"));
   error_reply(-32603, "Storage failed");
   reply_to(*request->id, R"({"title":"Normalized"})");
   EXPECT_EQ(client.state(), State::Running);
@@ -831,7 +831,7 @@ TEST_F(AcpV2, IgnoresTheV1TitleCapabilityLocation) {
              R"("capabilities":{"session":{"title":null},"sessionCapabilities":{"title":{}}}})");
   reply(R"({"sessionId":"session"})");
   EXPECT_FALSE(client.can_set_title());
-  EXPECT_FALSE(client.set_title("session", "Title"));
+  EXPECT_FALSE(client.set_title({"session", "/workspace"}, "Title"));
 }
 
 TEST_F(AcpV2, ReadsInitialSettingsAndSendsTypedConfigValues) {

@@ -48,9 +48,18 @@ void SessionPublicationStore::publish(SessionHandle handle, Publication next, Ev
                             std::make_move_iterator(next.events.end()));
   if (next.catalog_reply) publication.catalog_reply = std::move(next.catalog_reply);
   if (next.deleted_session) publication.deleted_session = std::move(next.deleted_session);
-  publication.title_changes.insert(publication.title_changes.end(), std::make_move_iterator(next.title_changes.begin()),
-                                   std::make_move_iterator(next.title_changes.end()));
   notify_subscriber();
+}
+
+void SessionPublicationStore::publish_title_change(SessionTitleChange change) {
+  std::lock_guard lock(mutex_);
+  title_changes_.push_back(std::move(change));
+  notify_subscriber();
+}
+
+std::vector<SessionTitleChange> SessionPublicationStore::take_title_changes() {
+  std::lock_guard lock(mutex_);
+  return std::exchange(title_changes_, {});
 }
 
 void SessionPublicationStore::remove(SessionHandle handle) {

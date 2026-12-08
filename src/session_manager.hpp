@@ -77,7 +77,8 @@ public:
   void close_catalog(SessionTarget target, std::optional<rpc::Id> query, bool retain = false);
   std::expected<AgentCommand, std::string> connection_command(SessionTarget target);
   std::expected<bool, std::string> delete_history(SessionTarget target, std::string id);
-  std::expected<bool, std::string> set_title(SessionTarget target, std::string id, std::string title);
+  std::expected<bool, std::string> set_title(SessionTarget target, acp::TitleTarget title_target, std::string title);
+  std::vector<SessionTitleChange> take_title_changes();
   std::expected<void, std::string> reopen(SessionTarget target, bool terminal_auth = false,
                                           SessionOpenOptions options = {});
   std::expected<void, std::string> begin_terminal_auth(SessionTarget target);

@@ -203,9 +203,15 @@ struct SessionMetadata {
   std::optional<std::string> updated_at;
 };
 
+struct TitleTarget {
+  std::string session_id;
+  // Empty when the saved session has no known directory.
+  std::string cwd;
+};
+
 // The outcome of a session/set_title request. A success carries the title the agent persisted.
 struct TitleChange {
-  std::string session_id;
+  TitleTarget target;
   std::expected<std::string, std::string> title;
 };
 

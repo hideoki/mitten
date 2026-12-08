@@ -1,11 +1,14 @@
 #include "session_manager.hpp"
 
 #include <gtest/gtest.h>
+#include <unistd.h>
 
 #include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <filesystem>
+#include <fstream>
 #include <thread>
 
 #include "stdio_transport.hpp"
@@ -37,6 +40,22 @@ std::shared_ptr<const SessionSnapshot> wait_for_snapshot(const SessionManager& m
     std::this_thread::sleep_for(5ms);
   } while (std::chrono::steady_clock::now() < deadline);
   return {};
+}
+
+std::vector<SessionTitleChange> take_title_changes(SessionManager& manager) {
+  const auto deadline = std::chrono::steady_clock::now() + 3s;
+  do {
+    if (auto changes = manager.take_title_changes(); !changes.empty()) return changes;
+    std::this_thread::sleep_for(5ms);
+  } while (std::chrono::steady_clock::now() < deadline);
+  return {};
+}
+
+std::filesystem::path title_flag(std::string_view name) {
+  auto path =
+      std::filesystem::temp_directory_path() / ("mitten-" + std::string(name) + "-" + std::to_string(::getpid()));
+  std::filesystem::remove(path);
+  return path;
 }
 
 void read_transcript(TranscriptContent& transcript, SessionManager& manager, SessionHandle handle) {
@@ -1195,28 +1214,218 @@ TEST(SessionManager, AppliesAConfirmedTitleToTheMatchingBufferAndKeepsTitleTimeo
   ASSERT_TRUE(wait_for_snapshot(manager, ready, *b_handle));
   manager.read_all();
 
-  ASSERT_TRUE(manager.set_title(a->target(), "b", "New B").value_or(false));
+  ASSERT_TRUE(manager.set_title(a->target(), {"b", "/workspace/b"}, "New B").value_or(false));
   const auto renamed =
       wait_for_snapshot(manager, [](const auto& s) { return s.session_metadata().title == "Normalized B"; }, *b_handle);
   ASSERT_TRUE(renamed);
   EXPECT_FALSE(manager.snapshot()->session_metadata().title);
-  const auto requester = manager.read();
-  ASSERT_EQ(requester.title_changes.size(), 1u);
-  EXPECT_EQ(requester.title_changes[0].session_id, "b");
-  EXPECT_EQ(requester.title_changes[0].title.value(), "Normalized B");
+  const auto renamed_b = take_title_changes(manager);
+  ASSERT_EQ(renamed_b.size(), 1u);
+  EXPECT_EQ(renamed_b[0].change.target.session_id, "b");
+  EXPECT_EQ(renamed_b[0].change.title.value(), "Normalized B");
 
-  ASSERT_TRUE(manager.set_title(a->target(), "a", "Slow").value_or(false));
-  std::vector<acp::TitleChange> expired;
-  const auto deadline = std::chrono::steady_clock::now() + 3s;
-  while (expired.empty() && std::chrono::steady_clock::now() < deadline) {
-    expired = manager.read().title_changes;
-    std::this_thread::sleep_for(5ms);
-  }
+  ASSERT_TRUE(manager.set_title(a->target(), {"a", "/workspace"}, "Slow").value_or(false));
+  const auto overlapping = manager.set_title(renamed->target(), {"a", "/workspace"}, "Later");
+  ASSERT_FALSE(overlapping);
+  EXPECT_EQ(overlapping.error(), "Wait for the current rename of this session to finish.");
+  const auto expired = take_title_changes(manager);
   ASSERT_EQ(expired.size(), 1u);
-  ASSERT_FALSE(expired[0].title);
-  EXPECT_TRUE(expired[0].title.error().contains("No response to session/set_title"));
+  ASSERT_FALSE(expired[0].change.title);
+  EXPECT_TRUE(expired[0].change.title.error().contains("No response to session/set_title"));
   EXPECT_EQ(manager.snapshot()->state(), State::Ready);
   EXPECT_EQ(manager.snapshot(*b_handle)->state(), State::Ready);
+}
+
+TEST(SessionManager, AppliesATitleOnlyToTheSameSessionAcrossDedicatedConnections) {
+  const std::string script = R"(
+    IFS= read -r init
+    printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{"sessionCapabilities":{"title":{}}}}}'
+    IFS= read -r open
+    printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"same"}}'
+    while IFS= read -r line; do
+      case "$line" in *'"method":"session/set_title"'*) printf '%s\n' '{"jsonrpc":"2.0","id":3,"result":{"title":"Renamed"}}' ;; esac
+    done
+  )";
+  const AgentCommand command{{"/bin/sh", "-c", script}, {}, {}, "fixture", ConnectionMode::PerSession};
+  SessionManager manager(command, "/workspace/x", {}, {}, false);
+  manager.start(false);
+  const auto ready = [](const SessionSnapshot& s) { return s.state() == State::Ready; };
+  const auto x = wait_for_snapshot(manager, ready);
+  ASSERT_TRUE(x);
+  const auto y_handle = manager.open(x->target(), "/workspace/y");
+  ASSERT_TRUE(y_handle);
+  const auto y = wait_for_snapshot(manager, ready, *y_handle);
+  ASSERT_TRUE(y && y->session_id() == "same" && y->target().generation != x->target().generation);
+
+  ASSERT_TRUE(manager.set_title(x->target(), {"same", "/workspace/x"}, "Renamed").value_or(false));
+  ASSERT_EQ(take_title_changes(manager).size(), 1u);
+  EXPECT_EQ(manager.snapshot()->session_metadata().title, "Renamed");
+  EXPECT_FALSE(manager.snapshot(*y_handle)->session_metadata().title);
+}
+
+TEST(SessionManager, KeepsADismissedCatalogUntilItsTitleReplyArrives) {
+  const auto flag = title_flag("dismissed-title");
+  const std::string script = R"(
+    IFS= read -r init
+    printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{"sessionCapabilities":{"title":{}}}}}'
+    IFS= read -r rename
+    while [ ! -e ')" + flag.string() +
+                             R"(' ]; do sleep 0.01; done
+    printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"title":"Kept"}}'
+    cat >/dev/null
+  )";
+  SessionManager manager({{"/bin/sh", "-c", script}, {}}, "/workspace", {}, {}, false);
+  manager.start(false, true);
+  const auto catalog =
+      wait_for_snapshot(manager, [](const auto& s) { return s.state() == State::Closed && s.can_set_title(); });
+  ASSERT_TRUE(catalog && catalog->catalog_only());
+  const auto handle = catalog->target().handle;
+
+  ASSERT_TRUE(manager.set_title(catalog->target(), {"saved", "/workspace"}, "Kept").value_or(false));
+  manager.close_catalog(catalog->target(), {});
+  EXPECT_EQ(manager.open_catalog({}, "/workspace"), catalog->target());
+  manager.close_catalog(catalog->target(), {});
+  EXPECT_TRUE(manager.snapshot(handle));
+  std::ofstream(flag) << '\n';
+  const auto kept = take_title_changes(manager);
+  std::filesystem::remove(flag);
+  ASSERT_EQ(kept.size(), 1u);
+  EXPECT_EQ(kept[0].change.target.session_id, "saved");
+  EXPECT_EQ(kept[0].change.title.value(), "Kept");
+  const auto deadline = std::chrono::steady_clock::now() + 3s;
+  while (manager.snapshot(handle) && std::chrono::steady_clock::now() < deadline) std::this_thread::sleep_for(5ms);
+  EXPECT_FALSE(manager.snapshot(handle));
+}
+
+TEST(SessionManager, HandsAPendingCatalogTitleToThePromotedOpen) {
+  const std::string script = R"(
+    IFS= read -r init
+    printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true,"sessionCapabilities":{"title":{}}}}}'
+    IFS= read -r rename
+    IFS= read -r load
+    case "$load" in *'"method":"session/load"'*'"sessionId":"saved"'*) ;; *) exit 2;; esac
+    printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"title":"Promoted"}}'
+    printf '%s\n' '{"jsonrpc":"2.0","id":3,"result":{}}'
+    cat >/dev/null
+  )";
+  SessionManager manager({{"/bin/sh", "-c", script}, {}}, "/workspace", {}, {}, false);
+  manager.start(false, true);
+  const auto catalog =
+      wait_for_snapshot(manager, [](const auto& s) { return s.state() == State::Closed && s.can_set_title(); });
+  ASSERT_TRUE(catalog);
+
+  ASSERT_TRUE(manager.set_title(catalog->target(), {"saved", "/workspace"}, "Promoted").value_or(false));
+  const auto opened =
+      manager.open(catalog->target(), "/workspace", acp::SessionInfo{"saved", "/workspace", "Listed", {}});
+  ASSERT_TRUE(opened);
+  EXPECT_NE(*opened, catalog->target().handle);
+  const auto loaded = wait_for_snapshot(manager, [](const auto& s) { return s.state() == State::Ready; }, *opened);
+  ASSERT_TRUE(loaded);
+  EXPECT_EQ(loaded->session_id(), "saved");
+  EXPECT_EQ(loaded->session_metadata().title, "Promoted");
+  const auto changes = take_title_changes(manager);
+  ASSERT_EQ(changes.size(), 1u);
+  EXPECT_EQ(changes[0].change.title.value(), "Promoted");
+}
+
+TEST(SessionManager, RejectsClosingAPromotedBufferUntilItsRenameSettles) {
+  const auto flag = title_flag("close-title");
+  const std::string script = R"(
+    IFS= read -r init
+    printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true,"sessionCapabilities":{"title":{}}}}}'
+    IFS= read -r rename
+    IFS= read -r load
+    printf '%s\n' '{"jsonrpc":"2.0","id":3,"result":{}}'
+    while [ ! -e ')" + flag.string() +
+                             R"(' ]; do sleep 0.01; done
+    printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"title":"Settled"}}'
+    cat >/dev/null
+  )";
+  SessionManager manager({{"/bin/sh", "-c", script}, {}}, "/workspace", {}, {}, false);
+  manager.start(false, true);
+  const auto catalog =
+      wait_for_snapshot(manager, [](const auto& s) { return s.state() == State::Closed && s.can_set_title(); });
+  ASSERT_TRUE(catalog);
+  ASSERT_TRUE(manager.set_title(catalog->target(), {"saved", "/workspace"}, "Settled").value_or(false));
+  const auto opened =
+      manager.open(catalog->target(), "/workspace", acp::SessionInfo{"saved", "/workspace", "Listed", {}});
+  ASSERT_TRUE(opened);
+  const auto loaded = wait_for_snapshot(manager, [](const auto& s) { return s.state() == State::Ready; }, *opened);
+  ASSERT_TRUE(loaded);
+  EXPECT_EQ(loaded->session_metadata().title, "Listed");
+  EXPECT_TRUE(loaded->can_submit());
+
+  const auto rejected = manager.close(loaded->target());
+  ASSERT_FALSE(rejected);
+  EXPECT_EQ(rejected.error(), "Wait for the session rename to finish.");
+  std::ofstream(flag) << '\n';
+  const auto settled = take_title_changes(manager);
+  std::filesystem::remove(flag);
+  ASSERT_EQ(settled.size(), 1u);
+  EXPECT_EQ(settled[0].change.title.value(), "Settled");
+  EXPECT_EQ(manager.snapshot(*opened)->session_metadata().title, "Settled");
+}
+
+TEST(SessionManager, ReportsAPendingTitleWhenADismissedCatalogDisconnects) {
+  const auto flag = title_flag("disconnect-title");
+  const std::string script = R"(
+    IFS= read -r init
+    printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{"sessionCapabilities":{"title":{}}}}}'
+    IFS= read -r rename
+    while [ ! -e ')" + flag.string() +
+                             R"(' ]; do sleep 0.01; done
+  )";
+  SessionManager manager({{"/bin/sh", "-c", script}, {}}, "/workspace", {}, {}, false);
+  manager.start(false, true);
+  const auto catalog =
+      wait_for_snapshot(manager, [](const auto& s) { return s.state() == State::Closed && s.can_set_title(); });
+  ASSERT_TRUE(catalog);
+  const auto handle = catalog->target().handle;
+  ASSERT_TRUE(manager.set_title(catalog->target(), {"saved", "/workspace"}, "Lost").value_or(false));
+  manager.close_catalog(catalog->target(), {});
+  std::ofstream(flag) << '\n';
+  const auto failed = take_title_changes(manager);
+  std::filesystem::remove(flag);
+  ASSERT_EQ(failed.size(), 1u);
+  EXPECT_EQ(failed[0].change.target.session_id, "saved");
+  ASSERT_FALSE(failed[0].change.title);
+  EXPECT_TRUE(failed[0].change.title.error().contains("may have saved it"));
+  const auto deadline = std::chrono::steady_clock::now() + 3s;
+  while (manager.snapshot(handle) && std::chrono::steady_clock::now() < deadline) std::this_thread::sleep_for(5ms);
+  EXPECT_FALSE(manager.snapshot(handle));
+}
+
+TEST(SessionManager, AppliesAConfirmedTitleToAQueuedOpen) {
+  const std::string script = R"(
+    IFS= read -r init
+    printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true,"sessionCapabilities":{"title":{}}}}}'
+    IFS= read -r first
+    printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"a"}}'
+    IFS= read -r load_x
+    case "$load_x" in *'"method":"session/load"'*'"sessionId":"x"'*) ;; *) exit 2;; esac
+    IFS= read -r rename
+    case "$rename" in *'"method":"session/set_title"'*'"sessionId":"y"'*) ;; *) exit 3;; esac
+    printf '%s\n' '{"jsonrpc":"2.0","id":4,"result":{"title":"New Y"}}'
+    printf '%s\n' '{"jsonrpc":"2.0","id":3,"result":{}}'
+    IFS= read -r load_y
+    case "$load_y" in *'"method":"session/load"'*'"sessionId":"y"'*) ;; *) exit 4;; esac
+    printf '%s\n' '{"jsonrpc":"2.0","id":5,"result":{}}'
+    cat >/dev/null
+  )";
+  SessionManager manager({{"/bin/sh", "-c", script}, {}}, "/workspace", {}, {}, false);
+  manager.start(false);
+  const auto ready = [](const SessionSnapshot& s) { return s.state() == State::Ready; };
+  const auto a = wait_for_snapshot(manager, ready);
+  ASSERT_TRUE(a);
+  const auto x = manager.open(a->target(), "/workspace/x", acp::SessionInfo{"x", "/workspace/x", "Old X", {}});
+  const auto y = manager.open(a->target(), "/workspace/y", acp::SessionInfo{"y", "/workspace/y", "Old Y", {}});
+  ASSERT_TRUE(x && y);
+  ASSERT_TRUE(manager.set_title(a->target(), {"y", "/workspace/y"}, "New Y").value_or(false));
+  const auto loaded = wait_for_snapshot(manager, ready, *y);
+  ASSERT_TRUE(loaded);
+  EXPECT_EQ(loaded->session_id(), "y");
+  EXPECT_EQ(loaded->session_metadata().title, "New Y");
+  EXPECT_EQ(manager.snapshot(*x)->session_metadata().title, "Old X");
 }
 
 TEST(SessionManager, RejectsRequestsToALocallyDetachedIdAndRestoresItsRouteOnlyAfterReopen) {
