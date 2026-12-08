@@ -123,6 +123,13 @@ the prompt input. Short terminals can omit parts of the prompt area.
   opens a confirmation, that view takes input precedence while the TUI
   continues to apply publications. The confirmation lists the affected
   sessions from the current snapshots on each render.
+  The session title field is a buffer control. It keeps input precedence
+  over the switcher, conversation, and pending interactions until Enter
+  sends the title or Escape cancels. The switcher keeps its selection and
+  scope, and the buffer keeps its draft. The TUI closes the field once the request
+  is sent. The published outcome updates catalog rows and shows the saved
+  title or the agent error in the echo line.
+  [Title editor](../../src/tui_catalog.cpp).
   Activity and timer ticks redraw only the changed rows or cells outside
   the overlay, with the input cursor preserved.
   [View context rules](../../src/tui_view_context.hpp), [Dispatch](../../src/tui_input.cpp),

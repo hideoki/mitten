@@ -248,6 +248,21 @@ saved session list, press `d` (or `C-x d` while searching), and confirm
 with `y`. The agent must support `session/delete` and decides what data to
 retain.
 
+### Rename a session
+
+Run `M-x rename-session` to rename the current session. In the switcher,
+highlight an open or saved session and press `r` outside search. A saved
+session is renamed without opening it. The field starts with the current
+title. Press Enter to send the title, or Escape or `C-g` to cancel. Mitten
+does not send an empty title.
+
+Renaming works during a turn and leaves the turn and any pending request
+running. Mitten shows the title the agent saved, which can differ from the
+typed text after the agent's normalization. If the agent rejects the title,
+the previous title stays and the echo line shows the error. The agent must
+advertise `session/set_title` support. It keeps the title and decides
+whether automatically generated titles can replace it later.
+
 ### Session settings
 
 When the agent is ready, press `C-c c` or run `M-x session-settings` to view

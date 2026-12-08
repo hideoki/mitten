@@ -69,7 +69,10 @@ An RPC error or invalid v2 initialize result fails setup.
 | Activity | Session updates include messages, thoughts, and tool calls. | Updates also describe terminals, subagents, and background work. Stopping an activity requires its advertised cancellation capability. |
 
 Both versions support agent-reported plans, usage, session metadata, notices,
-compaction, session settings, and slash commands. When creating a session,
+compaction, session settings, and slash commands. Client-set session titles
+use `session/set_title` when the agent advertises an object at
+`agentCapabilities.sessionCapabilities.title` (v1) or
+`capabilities.session.title` (v2). When creating a session,
 Mitten applies preset agent settings with the model first. Reopening uses
 the saved settings.
 
@@ -98,6 +101,11 @@ the saved settings.
 - Closing a buffer keeps saved history. A rejected remote close leaves the
   buffer open. Deleting saved history requires agent support and a session
   with no open buffer or pending open.
+- Renaming sends a title for an open or saved session without loading it and
+  without waiting for a turn to finish. Mitten applies the title returned by
+  the agent to every buffer attached to that session and to loaded catalog
+  rows. A failure keeps the confirmed title. Mitten does not store titles
+  locally.
 - Restart and terminal sign-in can replace a shared child, leaving its other
   buffers readable and disconnected. A forced restart or a restart of a
   stopped child can interrupt active work. A manual reopen keeps the local
@@ -114,7 +122,7 @@ See [Session lifecycle](session-lifecycle.md) ·
 | Operation or data | Limit and behavior |
 | --- | --- |
 | Session creation, load, resume, and ACP agent sign-in | 120 seconds. A timeout retires the affected connection. |
-| Other control requests, including `initialize` | 30 seconds. A timed-out session list fails only that query. Other expired control requests retire the connection. |
+| Other control requests, including `initialize` | 30 seconds. A timed-out session list or title change fails only that request. Other expired control requests retire the connection. |
 | Prompt and foreground cancellation | Prompts have no request deadline. Mitten reports stalled cancellation after 10 seconds and still accepts a late completion. A stopped child pauses its control deadlines. |
 | Stdio frame | 8 MiB per JSON-RPC message. |
 | Early session updates | At most 65,536 updates and 64 MiB of session IDs and update payloads per open. Overflow fails the open and discards staged updates. |

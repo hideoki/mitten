@@ -24,8 +24,8 @@ send Escape. `M-x help` or `?` from an empty prompt lists active shortcuts.
 | Paste the most recent cut | C-y |
 
 Word cuts use the same word boundaries as M-b and M-f. The character, word,
-and line-boundary shortcuts also work in form fields, session searches, and
-the command and file palettes. These inputs share one cut buffer. A masked
+and line-boundary shortcuts also work in form fields, session searches, the
+session title field, and the command and file palettes. These inputs share one cut buffer. A masked
 field keeps cuts within that field until focus moves. In palettes, Up and
 Down or C-p and C-n select suggestions.
 
@@ -38,6 +38,8 @@ Down or C-p and C-n select suggestions.
 | Review a saved session's options before opening | Shift-Enter, or e outside search |
 | Search sessions or load the next page of saved sessions | C-s in the switcher |
 | Remove a highlighted saved session | d, or C-x d while searching |
+| Rename the highlighted open or saved session | r in the switcher outside search |
+| Rename the current session | `M-x rename-session` |
 | Close a session and keep its saved history | C-x k |
 | Cycle transcript detail levels in the current session | Shift-Tab |
 | Browse Markdown links | C-x l |

@@ -247,8 +247,9 @@ the agent can reestablish them on resume.
 
 ## Shared features and v1-only operations
 
-Mitten shares its plan, usage, session metadata, notice, compaction, and
-configuration handling across ACP versions. V2 uses `configId` and typed
+Mitten shares its plan, usage, session metadata, client-set title, notice,
+compaction, and configuration handling across ACP versions. V2 advertises
+title support at `capabilities.session.title`. V2 uses `configId` and typed
 choice or boolean values for configuration requests, and advertises
 slash commands as typed entries. It supports session-scoped and
 request-scoped form and URL elicitations.
