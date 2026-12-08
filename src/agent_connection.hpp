@@ -33,6 +33,7 @@ public:
     bool list = false;
     bool close = false;
     bool delete_session = false;
+    bool set_title = false;
     bool logout = false;
     bool images = false;
     bool system_prompt = false;

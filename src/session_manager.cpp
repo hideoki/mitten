@@ -92,6 +92,7 @@ SessionSnapshot::SessionSnapshot(SessionTarget target, std::uint64_t revision, c
       can_submit_(!agent_stopped && session.can_submit()),
       can_cancel_(!agent_stopped && session.can_cancel()),
       can_delete_sessions_(session.can_delete_sessions()),
+      can_set_title_(!agent_stopped && session.can_set_title()),
       can_reopen_sessions_(session.can_reopen_sessions()),
       can_authenticate_(session.can_authenticate()),
       supports_images_(session.supports_images()),
@@ -409,6 +410,7 @@ void SessionManager::Impl::route_response(Connection& connection, const acp::Age
   }
   session.apply(message);
   if (connection.protocol.reply_failure()) return;
+  share_title_changes(buffer);
   if (buffer.abandoned_creation) {
     update_routes(buffer);
     if (request.method != "session/close" && session.state() == State::Ready && session.can_close_remotely() &&
@@ -447,6 +449,21 @@ void SessionManager::Impl::route_response(Connection& connection, const acp::Age
       session.state() != State::AuthenticationRequired && !connection.protocol.needs_v1_fallback()) {
     connection.opening.reset();
     start_next_open(connection);
+  }
+}
+
+void SessionManager::Impl::share_title_changes(Buffer& buffer) {
+  for (auto& change : buffer.session.take_title_changes()) {
+    if (change.title) {
+      for (auto& [handle, candidate] : buffers_) {
+        if (handle == buffer.target.handle || candidate.identity != buffer.identity ||
+            candidate.session.session_id() != change.session_id)
+          continue;
+        candidate.session.apply_title(change.session_id, *change.title);
+        changed_.insert(handle);
+      }
+    }
+    buffer.title_changes.push_back(std::move(change));
   }
 }
 
@@ -830,8 +847,10 @@ void SessionManager::Impl::expire_deadlines() {
       auto& [id, request] = *expired;
       event_trace_.record(Trace::RpcTimeout, request.owner, generation, std::get<std::int64_t>(id), request.method);
       auto reason = "No response to " + request.method + " before its deadline.";
-      if (request.method == "session/list" || request.method == "session/options") {
-        // Read-only queries can fail without disconnecting other sessions.
+      if (request.method == "session/list" || request.method == "session/options" ||
+          request.method == "session/set_title") {
+        // Read-only queries and title changes can fail without disconnecting other sessions. A late title change
+        // remains visible through later listings.
         route_response(*connection, request,
                        rpc::Incoming{.jsonrpc = "2.0", .id = id, .method = {}, .params = {}, .result = {},
                                      .error = rpc::Error{.code = -32001, .message = std::move(reason)}});
@@ -905,7 +924,8 @@ void SessionManager::Impl::publish(Buffer& buffer) {
                    .reset_transcript = std::exchange(buffer.transcript_epoch, buffer.session.transcript_epoch()) !=
                                        buffer.session.transcript_epoch(),
                    .catalog_reply = buffer.session.take_catalog_reply(),
-                   .deleted_session = buffer.session.take_deleted_session()};
+                   .deleted_session = buffer.session.take_deleted_session(),
+                   .title_changes = std::exchange(buffer.title_changes, {})};
   if (buffer.reset_after_open && !buffer.session.session_id().empty()) {
     next.reset_transcript |= *buffer.reset_after_open || buffer.session.replays_session_history();
     buffer.reset_after_open.reset();

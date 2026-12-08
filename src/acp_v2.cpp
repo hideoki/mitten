@@ -181,6 +181,7 @@ void Session::on_v2_notification(std::string_view method, std::string_view param
 }
 
 void Session::on_v2_response(const rpc::Incoming& message) {
+  if (on_set_title_response(message)) return;
   if (!cancel_elicitations(message.id, false)) return;
   if (on_session_list_response(message) || on_v2_prompt_response(message) || on_v2_activity_response(message)) {
     return;

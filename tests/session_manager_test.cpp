@@ -1171,6 +1171,54 @@ TEST(SessionManager, AppliesRemoteCloseSuccessAbsenceAndFailureWithoutDeletingHi
   EXPECT_NE(std::get<Message>(events[0]).text.find("Close refused"), std::string::npos);
 }
 
+TEST(SessionManager, AppliesAConfirmedTitleToTheMatchingBufferAndKeepsTitleTimeoutsLocal) {
+  const std::string script = R"(
+    IFS= read -r init
+    printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{"sessionCapabilities":{"title":{}}}}}'
+    IFS= read -r first
+    printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"a"}}'
+    IFS= read -r second
+    printf '%s\n' '{"jsonrpc":"2.0","id":3,"result":{"sessionId":"b"}}'
+    IFS= read -r rename
+    case "$rename" in *'"method":"session/set_title"'*'"sessionId":"b","title":"New B"'*) ;; *) exit 2;; esac
+    printf '%s\n' '{"jsonrpc":"2.0","id":4,"result":{"title":"Normalized B"}}'
+    IFS= read -r unanswered
+    cat >/dev/null
+  )";
+  SessionManager manager({{"/bin/sh", "-c", script}, {}}, "/workspace", {}, {}, false, {.control = 300ms});
+  manager.start(false);
+  const auto ready = [](const SessionSnapshot& s) { return s.state() == State::Ready; };
+  const auto a = wait_for_snapshot(manager, ready);
+  ASSERT_TRUE(a && a->can_set_title());
+  const auto b_handle = manager.open(a->target(), "/workspace/b");
+  ASSERT_TRUE(b_handle);
+  ASSERT_TRUE(wait_for_snapshot(manager, ready, *b_handle));
+  manager.read_all();
+
+  ASSERT_TRUE(manager.set_title(a->target(), "b", "New B").value_or(false));
+  const auto renamed =
+      wait_for_snapshot(manager, [](const auto& s) { return s.session_metadata().title == "Normalized B"; }, *b_handle);
+  ASSERT_TRUE(renamed);
+  EXPECT_FALSE(manager.snapshot()->session_metadata().title);
+  const auto requester = manager.read();
+  ASSERT_EQ(requester.title_changes.size(), 1u);
+  EXPECT_EQ(requester.title_changes[0].session_id, "b");
+  EXPECT_EQ(requester.title_changes[0].title.value(), "Normalized B");
+
+  ASSERT_TRUE(manager.set_title(a->target(), "a", "Slow").value_or(false));
+  std::vector<acp::TitleChange> expired;
+  const auto deadline = std::chrono::steady_clock::now() + 3s;
+  while (expired.empty() && std::chrono::steady_clock::now() < deadline) {
+    expired = manager.read().title_changes;
+    std::this_thread::sleep_for(5ms);
+  }
+  ASSERT_EQ(expired.size(), 1u);
+  ASSERT_FALSE(expired[0].title);
+  EXPECT_TRUE(expired[0].title.error().contains("No response to session/set_title"));
+  EXPECT_EQ(manager.snapshot()->state(), State::Ready);
+  EXPECT_EQ(manager.snapshot(*b_handle)->state(), State::Ready);
+}
+
 TEST(SessionManager, RejectsRequestsToALocallyDetachedIdAndRestoresItsRouteOnlyAfterReopen) {
   const std::string script = R"(
     IFS= read -r init

@@ -203,6 +203,12 @@ struct SessionMetadata {
   std::optional<std::string> updated_at;
 };
 
+// The outcome of a session/set_title request. A success carries the title the agent persisted.
+struct TitleChange {
+  std::string session_id;
+  std::expected<std::string, std::string> title;
+};
+
 struct SessionPage {
   std::vector<SessionInfo> sessions;
   std::optional<std::string> next_cursor;

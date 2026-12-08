@@ -794,6 +794,46 @@ TEST_F(AcpV2, ClosesStartsAndDeletesSessionsWithNegotiatedCapabilities) {
   EXPECT_EQ(client.session_id(), "next");
 }
 
+TEST_F(AcpV2, SetsTitlesWithTheSessionCapabilityWhilePromptsRun) {
+  initialize(
+      R"({"protocolVersion":2,"info":{"name":"fixture","version":"2"},"capabilities":{"session":{"title":{}}}})");
+  reply(R"({"sessionId":"session"})");
+  ASSERT_TRUE(client.can_set_title());
+  EXPECT_TRUE(snapshot().can_set_title());
+  EXPECT_FALSE(snapshot(true).can_set_title());
+  ASSERT_TRUE(client.submit("Input"));
+  const auto prompt = rpc::parse(sent.back());
+  ASSERT_TRUE(prompt && prompt->id);
+  state_update("running");
+  ASSERT_EQ(client.state(), State::Running);
+
+  ASSERT_TRUE(client.set_title("session", "Requested"));
+  const auto request = rpc::parse(sent.back());
+  ASSERT_TRUE(request && request->id);
+  EXPECT_EQ(request->method, "session/set_title");
+  EXPECT_EQ(request->params.str, R"({"sessionId":"session","title":"Requested"})");
+  ASSERT_TRUE(client.set_title("session", "Second"));
+  error_reply(-32603, "Storage failed");
+  reply_to(*request->id, R"({"title":"Normalized"})");
+  EXPECT_EQ(client.state(), State::Running);
+  EXPECT_EQ(client.session_metadata().title, "Normalized");
+  const auto changes = client.take_title_changes();
+  ASSERT_EQ(changes.size(), 2u);
+  EXPECT_EQ(changes[0].title.error(), "Agent error -32603: Storage failed");
+  EXPECT_EQ(changes[1].title.value(), "Normalized");
+
+  update(R"({"sessionUpdate":"session_info_update","title":"From agent"})");
+  EXPECT_EQ(client.session_metadata().title, "From agent");
+}
+
+TEST_F(AcpV2, IgnoresTheV1TitleCapabilityLocation) {
+  initialize(R"({"protocolVersion":2,"info":{"name":"fixture","version":"2"},)"
+             R"("capabilities":{"session":{"title":null},"sessionCapabilities":{"title":{}}}})");
+  reply(R"({"sessionId":"session"})");
+  EXPECT_FALSE(client.can_set_title());
+  EXPECT_FALSE(client.set_title("session", "Title"));
+}
+
 TEST_F(AcpV2, ReadsInitialSettingsAndSendsTypedConfigValues) {
   initialize(V2_INITIALIZE);
   reply(R"({"sessionId":"session","configOptions":[

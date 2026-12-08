@@ -126,6 +126,13 @@ std::expected<bool, std::string> SessionManager::Impl::delete_history(SessionTar
   });
 }
 
+std::expected<bool, std::string> SessionManager::Impl::set_title(SessionTarget target, std::string id,
+                                                                 std::string title) {
+  return execute(target, [id = std::move(id), title = std::move(title)](Buffer& buffer) mutable {
+    return std::expected<bool, std::string>(buffer.session.set_title(std::move(id), std::move(title)));
+  });
+}
+
 void SessionManager::Impl::bind_buffer(Buffer& buffer, std::shared_ptr<Connection> connection) {
   buffer.remote_id.clear();
   buffer.inbound_requests.clear();
@@ -407,6 +414,10 @@ std::expected<AgentCommand, std::string> SessionManager::connection_command(Sess
 
 std::expected<bool, std::string> SessionManager::delete_history(SessionTarget target, std::string id) {
   return impl_->delete_history(target, std::move(id));
+}
+
+std::expected<bool, std::string> SessionManager::set_title(SessionTarget target, std::string id, std::string title) {
+  return impl_->set_title(target, std::move(id), std::move(title));
 }
 
 std::expected<void, std::string> SessionManager::reopen(SessionTarget target, bool terminal_auth,

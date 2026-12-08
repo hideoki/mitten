@@ -67,6 +67,7 @@ public:
   bool can_submit() const { return can_submit_; }
   bool can_cancel() const { return can_cancel_; }
   bool can_delete_sessions() const { return can_delete_sessions_; }
+  bool can_set_title() const { return can_set_title_; }
   bool can_reopen_sessions() const { return can_reopen_sessions_; }
   bool can_authenticate() const { return can_authenticate_; }
   bool supports_images() const { return supports_images_; }
@@ -127,6 +128,7 @@ private:
   bool can_submit_ = false;
   bool can_cancel_ = false;
   bool can_delete_sessions_ = false;
+  bool can_set_title_ = false;
   bool can_reopen_sessions_ = false;
   bool can_authenticate_ = false;
   bool supports_images_ = false;
@@ -186,6 +188,7 @@ struct SessionPublication {
   bool reset_transcript = false;
   std::optional<acp::CatalogReply> catalog_reply{};
   std::optional<std::string> deleted_session{};
+  std::vector<acp::TitleChange> title_changes{};
 };
 
 }  // namespace mitten

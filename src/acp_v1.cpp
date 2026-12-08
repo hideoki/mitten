@@ -137,7 +137,7 @@ void Session::on_load_success(const rpc::Incoming& message) {
 }
 
 void Session::on_response(const rpc::Incoming& message) {
-  if (on_session_list_response(message)) return;
+  if (on_session_list_response(message) || on_set_title_response(message)) return;
   if (!pending_ || message.id != pending_) {
     return;
   }

@@ -11,6 +11,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "acp_types.hpp"
@@ -70,7 +71,11 @@ public:
     session_closed_ = true;
     start(terminal_auth);
   }
-  void bind_connection(AgentConnection& connection) { connection_ = &connection; }
+  void bind_connection(AgentConnection& connection) {
+    // Request IDs are scoped to a connection.
+    if (connection_ != &connection) pending_titles_.clear();
+    connection_ = &connection;
+  }
   bool needs_v1_fallback() const { return connection_->needs_v1_fallback(); }
   void start_v1_fallback();
   int protocol_version() const { return use_v2() ? 2 : 1; }
@@ -105,6 +110,10 @@ public:
   }
   bool can_delete_sessions() const { return connection_->capabilities().delete_session; }
   bool can_logout() const { return connection_->capabilities().logout; }
+  bool can_set_title() const;
+  bool set_title(std::string session_id, std::string title);
+  void apply_title(std::string_view session_id, const std::string& title);
+  std::vector<TitleChange> take_title_changes() { return std::exchange(title_changes_, {}); }
   bool can_authenticate() const;
   bool load_session(const SessionInfo& session);
   std::optional<CatalogReply> take_catalog_reply();
@@ -195,6 +204,7 @@ private:
   void on_logout_response(const rpc::Incoming& message);
   void on_response(const rpc::Incoming& message);
   bool on_session_list_response(const rpc::Incoming& message);
+  bool on_set_title_response(const rpc::Incoming& message);
   void on_session_end_response(const rpc::Incoming& message);
   void on_config_response(const rpc::Incoming& message);
   void open_v1_session();
@@ -323,6 +333,9 @@ private:
   std::uint64_t next_elicitation_sequence_ = 0;
   std::optional<rpc::Id> pending_;
   std::optional<rpc::Id> pending_catalog_;
+  // Title requests run beside other work, so they do not use pending_.
+  std::map<rpc::Id, std::string> pending_titles_;
+  std::vector<TitleChange> title_changes_;
   std::vector<Command> commands_;
   std::vector<ConfigOption> config_options_;
   AgentSettings initial_settings_;

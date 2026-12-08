@@ -56,6 +56,15 @@ struct SessionId {
   std::string session_id;
 };
 
+struct SetTitleParams {
+  std::string session_id;
+  std::string title;
+};
+
+struct SetTitleResult {
+  std::optional<std::string> title;
+};
+
 struct RequestAddress {
   std::optional<std::string> session_id;
   std::optional<rpc::Id> request_id;
@@ -88,6 +97,8 @@ template <>
 struct glz::meta<mitten::acp::wire::SessionConfig> : glz::camel_case {};
 template <>
 struct glz::meta<mitten::acp::wire::SessionId> : glz::camel_case {};
+template <>
+struct glz::meta<mitten::acp::wire::SetTitleParams> : glz::camel_case {};
 template <>
 struct glz::meta<mitten::acp::wire::RequestAddress> : glz::camel_case {};
 template <>

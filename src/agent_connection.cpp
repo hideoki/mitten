@@ -69,6 +69,7 @@ struct SessionCapabilities {
   std::optional<rpc::Raw> resume;
   std::optional<rpc::Raw> system_prompt;
   std::optional<rpc::Raw> additional_directories;
+  std::optional<rpc::Raw> title;
 };
 
 struct PromptCapabilities {
@@ -132,6 +133,7 @@ struct SessionCapabilities {
   std::optional<rpc::Raw> prompt;
   std::optional<rpc::Raw> additional_directories;
   std::optional<rpc::Raw> system_prompt;
+  std::optional<rpc::Raw> title;
 };
 
 struct InitializeResult {
@@ -166,9 +168,9 @@ struct glz::meta<mitten::acp::wire::v1::ClientSessionCapabilities> : glz::camel_
 template <>
 struct glz::meta<mitten::acp::wire::v1::SessionCapabilities> {
   using T = mitten::acp::wire::v1::SessionCapabilities;
-  static constexpr auto value =
-      glz::object("list", &T::list, "close", &T::close, "delete", &T::delete_, "resume", &T::resume, "systemPrompt",
-                  &T::system_prompt, "options", &T::options, "additionalDirectories", &T::additional_directories);
+  static constexpr auto value = glz::object("list", &T::list, "close", &T::close, "delete", &T::delete_, "resume",
+                                            &T::resume, "systemPrompt", &T::system_prompt, "options", &T::options,
+                                            "additionalDirectories", &T::additional_directories, "title", &T::title);
 };
 template <>
 struct glz::meta<mitten::acp::wire::v1::AgentCapabilities> : glz::camel_case {};
@@ -183,7 +185,7 @@ struct glz::meta<mitten::acp::wire::v2::SessionCapabilities> {
   using T = mitten::acp::wire::v2::SessionCapabilities;
   static constexpr auto value =
       glz::object("delete", &T::delete_, "prompt", &T::prompt, "additionalDirectories", &T::additional_directories,
-                  "options", &T::options, "systemPrompt", &T::system_prompt);
+                  "options", &T::options, "systemPrompt", &T::system_prompt, "title", &T::title);
 };
 namespace mitten::acp {
 namespace {
@@ -438,6 +440,7 @@ std::expected<void, std::string> AgentConnection::negotiate(const rpc::Incoming&
   capabilities_.additional_directories =
       session && session->additional_directories &&
       rpc::read<EmptySessionResult>(session->additional_directories->str).has_value();
+  capabilities_.set_title = session && session->title && rpc::read<EmptySessionResult>(session->title->str).has_value();
   const auto mcp = capabilities.mcp_capabilities.value_or(v1::McpCapabilities{});
   capabilities_.http_mcp = mcp.http;
   capabilities_.sse_mcp = mcp.sse;
@@ -475,6 +478,7 @@ std::expected<void, std::string> AgentConnection::negotiate_v2(std::string_view 
       session.additional_directories && rpc::read<v2::Empty>(session.additional_directories->str).has_value();
   const auto& delete_capability = session.delete_;
   capabilities_.delete_session = delete_capability && rpc::read<v2::Empty>(delete_capability->str).has_value();
+  capabilities_.set_title = session.title && rpc::read<v2::Empty>(session.title->str).has_value();
   if (session.prompt) {
     const auto prompt = rpc::read<v2::PromptCapabilities>(session.prompt->str);
     capabilities_.images = prompt && prompt->image.has_value();

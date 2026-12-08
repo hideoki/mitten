@@ -153,7 +153,7 @@ std::expected<void, std::string> Session::resolve_system_prompt() {
 
 void Session::prepare_reopen(AgentConnection& connection, const SessionInfo& saved, const AgentCommand& command,
                              SystemPromptSelection selection, bool reconnect) {
-  connection_ = &connection;
+  bind_connection(connection);
   load_target_ = saved;
   options_ = command.session;
   configure_system_prompt(command, std::move(selection));
@@ -405,6 +405,26 @@ bool Session::delete_session(std::string_view session_id) {
 
 std::optional<std::string> Session::take_deleted_session() { return std::exchange(deleted_session_, {}); }
 
+bool Session::can_set_title() const {
+  return connection_->capabilities().set_title && state_ != State::Starting && state_ != State::Failed &&
+         state_ != State::AuthenticationRequired && state_ != State::Authenticating && state_ != State::LoggingOut;
+}
+
+bool Session::set_title(std::string session_id, std::string title) {
+  if (!can_set_title() || session_id.empty() || title.empty()) return false;
+  auto sent = connection_->request("session/set_title", SetTitleParams{session_id, std::move(title)}, handle_);
+  if (!sent) {
+    report("Could not send the session title to the agent.");
+    return false;
+  }
+  pending_titles_.emplace(std::move(*sent), std::move(session_id));
+  return true;
+}
+
+void Session::apply_title(std::string_view session_id, const std::string& title) {
+  if (!session_id.empty() && session_id == session_id_) session_metadata_.title = title;
+}
+
 void Session::clear_session_data(bool preserve_turn_timing) {
   awaiting_first_prompt_ = true;
   if (!preserve_turn_timing) turn_timing_.reset();
@@ -629,6 +649,25 @@ bool Session::on_session_list_response(const rpc::Incoming& message) {
   return true;
 }
 
+bool Session::on_set_title_response(const rpc::Incoming& message) {
+  const auto pending = message.id ? pending_titles_.find(*message.id) : pending_titles_.end();
+  if (pending == pending_titles_.end()) return false;
+  auto session_id = std::move(pending->second);
+  pending_titles_.erase(pending);
+  if (!cancel_elicitations(message.id, false)) return true;
+  if (message.error) {
+    title_changes_.push_back(
+        {std::move(session_id),
+         std::unexpected("Agent error " + std::to_string(message.error->code) + ": " + message.error->message)});
+  } else if (auto result = rpc::read<SetTitleResult>(message.result.str); result && result->title) {
+    apply_title(session_id, *result->title);
+    title_changes_.push_back({std::move(session_id), std::move(*result->title)});
+  } else {
+    title_changes_.push_back({std::move(session_id), std::unexpected("Invalid session/set_title response")});
+  }
+  return true;
+}
+
 void Session::on_session_end_response(const rpc::Incoming& message) {
   const bool closing = state_ == State::ClosingSession;
   const auto method = closing ? "session/close" : "session/delete";
@@ -682,6 +721,7 @@ void Session::disconnected(std::string reason) {
   initial_settings_.clear();
   pending_catalog_.reset();
   catalog_reply_.reset();
+  pending_titles_.clear();
   for (const auto& pending : permissions_) {
     if (pending.recorded)
       emit(InteractionResolved{{InteractionId::Kind::Permission, pending.sequence},

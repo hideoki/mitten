@@ -17,7 +17,7 @@
 namespace mitten {
 
 std::string_view diagnostic_rpc_method(std::string_view method) {
-  static constexpr std::array<std::string_view, 18> methods{"initialize",
+  static constexpr std::array<std::string_view, 19> methods{"initialize",
                                                             "authenticate",
                                                             "logout",
                                                             "session/new",
@@ -26,6 +26,7 @@ std::string_view diagnostic_rpc_method(std::string_view method) {
                                                             "session/list",
                                                             "session/close",
                                                             "session/delete",
+                                                            "session/set_title",
                                                             "session/prompt",
                                                             "session/cancel",
                                                             "session/set_config_option",

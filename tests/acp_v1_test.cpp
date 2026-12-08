@@ -1142,5 +1142,109 @@ TEST_F(AcpV1, SkipsUnsupportedSessionMutations) {
   EXPECT_EQ(sent.size(), 2);
 }
 
+TEST_F(AcpV1, SetsTitlesDuringATurnAndKeepsThePersistedTitle) {
+  initialize(R"({"protocolVersion":1,"agentCapabilities":{"sessionCapabilities":{"title":{}}}})");
+  reply(R"({"sessionId":"session"})");
+  ASSERT_TRUE(client.can_set_title());
+  ASSERT_TRUE(client.submit("Input"));
+  const auto prompt = rpc::parse(sent.back());
+  ASSERT_TRUE(prompt && prompt->id);
+  client.take_events();
+
+  ASSERT_TRUE(client.set_title("session", "  Fix   login  "));
+  EXPECT_EQ(
+      sent.back(),
+      R"({"jsonrpc":"2.0","id":4,"method":"session/set_title","params":{"sessionId":"session","title":"  Fix   login  "}})");
+  ASSERT_TRUE(client.set_title("past", "Old work"));
+  client.receive(R"({"jsonrpc":"2.0","id":5,"error":{"code":-32002,"message":"Unknown session"}})");
+  reply_to(rpc::Id{std::int64_t{4}}, R"({"title":"Fix login"})");
+  EXPECT_EQ(client.state(), State::Running);
+  EXPECT_EQ(client.session_metadata().title, "Fix login");
+
+  const auto changes = client.take_title_changes();
+  ASSERT_EQ(changes.size(), 2u);
+  EXPECT_EQ(changes[0].session_id, "past");
+  EXPECT_EQ(changes[0].title.error(), "Agent error -32002: Unknown session");
+  EXPECT_EQ(changes[1].session_id, "session");
+  EXPECT_EQ(changes[1].title.value(), "Fix login");
+  EXPECT_TRUE(client.take_events().empty());
+
+  reply_to(*prompt->id, R"({"stopReason":"end_turn"})");
+  EXPECT_EQ(client.state(), State::Ready);
+  EXPECT_EQ(client.session_metadata().title, "Fix login");
+}
+
+TEST_F(AcpV1, KeepsTheConfirmedTitleWhenATitleChangeFails) {
+  initialize(R"({"protocolVersion":1,"agentCapabilities":{"sessionCapabilities":{"title":{}}}})");
+  reply(R"({"sessionId":"session"})");
+  update(R"({"sessionUpdate":"session_info_update","title":"Confirmed"})");
+  ASSERT_TRUE(client.set_title("session", "Rejected"));
+  client.receive(R"({"jsonrpc":"2.0","id":3,"error":{"code":-32602,"message":"Title must not be empty."}})");
+  EXPECT_EQ(client.session_metadata().title, "Confirmed");
+  ASSERT_TRUE(client.set_title("session", "Malformed"));
+  reply(R"({"name":"Malformed"})");
+  EXPECT_EQ(client.session_metadata().title, "Confirmed");
+  const auto changes = client.take_title_changes();
+  ASSERT_EQ(changes.size(), 2u);
+  EXPECT_FALSE(changes[0].title);
+  EXPECT_EQ(changes[1].title.error(), "Invalid session/set_title response");
+  EXPECT_EQ(client.state(), State::Ready);
+}
+
+TEST_F(AcpV1, SetsTheTitleOfAnUnloadedSavedSessionFromTheCatalog) {
+  client.start_catalog(false);
+  reply(R"({"protocolVersion":1,"agentCapabilities":{"sessionCapabilities":{"list":{},"title":{}}}})");
+  ASSERT_EQ(client.state(), State::Closed);
+  ASSERT_TRUE(client.can_set_title());
+  ASSERT_TRUE(client.set_title("saved", "Renamed"));
+  EXPECT_EQ(rpc::parse(sent.back())->method, "session/set_title");
+  reply(R"({"title":"Renamed"})");
+  EXPECT_EQ(client.state(), State::Closed);
+  EXPECT_FALSE(client.session_metadata().title);
+  const auto changes = client.take_title_changes();
+  ASSERT_EQ(changes.size(), 1u);
+  EXPECT_EQ(changes[0].session_id, "saved");
+  EXPECT_EQ(changes[0].title.value(), "Renamed");
+}
+
+TEST_F(AcpV1, DropsTitleRepliesAfterADisconnect) {
+  initialize(R"({"protocolVersion":1,"agentCapabilities":{"sessionCapabilities":{"title":{}}}})");
+  reply(R"({"sessionId":"session"})");
+  ASSERT_TRUE(client.set_title("session", "Lost"));
+  client.disconnected("Agent exited");
+  EXPECT_FALSE(client.can_set_title());
+  reply(R"({"title":"Lost"})");
+  EXPECT_FALSE(client.session_metadata().title);
+  EXPECT_TRUE(client.take_title_changes().empty());
+}
+
+TEST_F(AcpV1, SkipsTitleChangesWithoutTheCapabilityOrATitle) {
+  for (const auto* capabilities : {R"({"title":null})", R"({})", R"({"setTitle":{}})"}) {
+    SCOPED_TRACE(capabilities);
+    acp::AgentConnection unsupported([this](std::string message) {
+      sent.push_back(std::move(message));
+      return true;
+    });
+    acp::Session session(unsupported, "/workspace");
+    session.start();
+    const auto initialize = rpc::parse(sent.back());
+    ASSERT_TRUE(initialize && initialize->id);
+    session.receive(*glz::write_json(rpc::Response<rpc::Raw>{
+        .id = *initialize->id,
+        .result = rpc::Raw{R"({"protocolVersion":1,"agentCapabilities":{"sessionCapabilities":)" +
+                           std::string(capabilities) + "}}"}}));
+    const auto count = sent.size();
+    EXPECT_FALSE(session.can_set_title());
+    EXPECT_FALSE(session.set_title("session", "Title"));
+    EXPECT_EQ(sent.size(), count);
+  }
+  initialize(R"({"protocolVersion":1,"agentCapabilities":{"sessionCapabilities":{"title":{}}}})");
+  reply(R"({"sessionId":"session"})");
+  const auto count = sent.size();
+  EXPECT_FALSE(client.set_title("session", ""));
+  EXPECT_FALSE(client.set_title("", "Title"));
+  EXPECT_EQ(sent.size(), count);
+}
+
 }  // namespace
 }  // namespace mitten

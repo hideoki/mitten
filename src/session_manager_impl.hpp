@@ -60,6 +60,7 @@ public:
   void close_catalog(SessionTarget target, std::optional<rpc::Id> query, bool retain = false);
   std::expected<AgentCommand, std::string> connection_command(SessionTarget target);
   std::expected<bool, std::string> delete_history(SessionTarget target, std::string id);
+  std::expected<bool, std::string> set_title(SessionTarget target, std::string id, std::string title);
   std::expected<void, std::string> reopen(SessionTarget target, bool terminal_auth, SessionOpenOptions options);
   std::expected<void, std::string> begin_terminal_auth(SessionTarget target);
   std::expected<void, std::string> finish_terminal_auth(SessionTarget target, bool success);
@@ -128,6 +129,7 @@ private:
     std::optional<bool> reset_after_open;
     std::string remote_id;
     std::vector<rpc::Id> inbound_requests;
+    std::vector<acp::TitleChange> title_changes;
   };
 
   template <class F>
@@ -187,6 +189,7 @@ private:
   void route_request(Connection& connection, const rpc::Incoming& message);
   void route_notification(Connection& connection, const rpc::Incoming& message);
   void update_routes(Buffer& buffer);
+  void share_title_changes(Buffer& buffer);
   void command_applied(SessionHandle handle);
   void publish_changed();
   void start_open(Buffer& buffer, bool terminal_auth);
