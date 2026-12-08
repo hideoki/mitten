@@ -281,7 +281,6 @@ void Tui::update() {
   if (previous->target().handle == active_handle_ && previous->revision() != active_view().snapshot->revision()) update_config_browser();
   git_branch_status_.set_directory(active_session().cwd(), active_handle_);
 
-  for (const auto& change : manager_.take_title_changes()) apply_title_change(change);
   if (session_browser_) {
     if (const auto catalog = publications.find(session_browser_->target.handle); catalog != publications.end()) {
       update_session_browser(catalog->second);
@@ -299,6 +298,8 @@ void Tui::update() {
       }
     }
   }
+  // A catalog page installed above may predate a confirmed title.
+  for (const auto& change : manager_.take_title_changes()) apply_title_change(change);
   if (buffer_picker_ && buffer_picker_->catalog_interaction && !catalog_needs_attention()) {
     const auto* catalog = session_browser_ ? session_browser_->snapshot() : nullptr;
     if (!catalog || !(session_browser_->waiting || catalog->state() == State::Authenticating ||

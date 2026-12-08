@@ -94,6 +94,8 @@ std::expected<void, std::string> SessionManager::Impl::cancel_creation(SessionTa
 std::expected<void, std::string> SessionManager::Impl::close(SessionTarget target) {
   return execute(target, [this](Buffer& buffer) -> std::expected<void, std::string> {
     if (buffer.session.has_pending_work()) return std::unexpected("Wait until this session is idle to close it.");
+    // Closing removes the owner of the title reply. A rename does not block prompts or other turn work.
+    if (buffer.session.has_pending_titles()) return std::unexpected("Wait for the session rename to finish.");
     if (!buffer.remote_id.empty() && buffer.connection->active && buffer.session.can_close_remotely() &&
         buffer.session.state() == State::Ready) {
       if (!buffer.session.close_session()) return std::unexpected("Could not close the session.");

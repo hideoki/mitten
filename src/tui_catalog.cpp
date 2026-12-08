@@ -145,6 +145,7 @@ void Tui::update_session_browser(SessionManager::Publication& publication) {
   if (state == State::Failed || state == State::AuthenticationRequired) {
     if (state == State::AuthenticationRequired) browser.requested = false;
     browser.query.reset();
+    browser.query_titles.clear();
     browser.waiting = false;
     bool diagnostic = false;
     for (const auto& event : publication.events) {
@@ -201,9 +202,11 @@ void Tui::update_session_browser(SessionManager::Publication& publication) {
       return std::tie(a.session.session_id, a.session.cwd) < std::tie(b.session.session_id, b.session.cwd);
     });
     browser.next_cursor = std::move(page->next_cursor);
+    for (const auto& [target, title] : browser.query_titles) browser.rename_rows(target, title);
   } else {
     browser.error = std::move(reply->result.error());
   }
+  browser.query_titles.clear();
   browser.waiting = false;
 }
 
@@ -354,9 +357,14 @@ void Tui::apply_title_change(const SessionTitleChange& outcome) {
   binding_notice_ = "Renamed the session to " + *title;
   const auto* catalog = session_browser_ ? session_browser_->snapshot() : nullptr;
   if (!catalog || catalog->identity() != outcome.agent) return;
+  session_browser_->rename_rows(target, *title);
+  if (session_browser_->query) session_browser_->query_titles.emplace_back(target, *title);
+}
+
+void Tui::SessionBrowser::rename_rows(const acp::TitleTarget& target, const std::string& title) {
   // Catalog rows are keyed by session ID and directory.
-  for (auto& entry : session_browser_->entries) {
-    if (entry.session.session_id == target.session_id && entry.session.cwd == target.cwd) entry.session.title = *title;
+  for (auto& entry : entries) {
+    if (entry.session.session_id == target.session_id && entry.session.cwd == target.cwd) entry.session.title = title;
   }
 }
 

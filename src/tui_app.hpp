@@ -292,6 +292,10 @@ private:
     std::vector<CatalogEntry> entries{};
     std::optional<std::string> next_cursor{};
     int auth_selected = 0;
+    // Titles confirmed while `query` is outstanding. The reply can carry older titles.
+    std::vector<std::pair<acp::TitleTarget, std::string>> query_titles{};
+
+    void rename_rows(const acp::TitleTarget& target, const std::string& title);
 
     const SessionSnapshot* snapshot() const { return interaction.snapshot.get(); }
     bool can_delete() const {

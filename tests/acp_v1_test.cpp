@@ -1207,12 +1207,17 @@ TEST_F(AcpV1, SetsTheTitleOfAnUnloadedSavedSessionFromTheCatalog) {
   EXPECT_EQ(changes[0].title.value(), "Renamed");
 }
 
-TEST_F(AcpV1, DropsTitleRepliesAfterADisconnect) {
+TEST_F(AcpV1, ReportsPendingTitlesAsUncertainOnDisconnect) {
   initialize(R"({"protocolVersion":1,"agentCapabilities":{"sessionCapabilities":{"title":{}}}})");
   reply(R"({"sessionId":"session"})");
   ASSERT_TRUE(client.set_title({"session", "/workspace"}, "Lost"));
   client.disconnected("Agent exited");
   EXPECT_FALSE(client.can_set_title());
+  EXPECT_FALSE(client.has_pending_titles());
+  const auto changes = client.take_title_changes();
+  ASSERT_EQ(changes.size(), 1u);
+  EXPECT_EQ(changes[0].target.session_id, "session");
+  EXPECT_TRUE(changes[0].title.error().contains("may have saved it"));
   reply(R"({"title":"Lost"})");
   EXPECT_FALSE(client.session_metadata().title);
   EXPECT_TRUE(client.take_title_changes().empty());

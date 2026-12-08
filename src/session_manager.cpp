@@ -351,8 +351,11 @@ void SessionManager::Impl::disconnect(Connection& connection, std::string reason
     buffer.remote_id.clear();
     changed_.insert(handle);
   }
-  for (const auto& [handle, buffer] : buffers_) {
-    if (buffer.connection.get() == &connection && buffer.close_after_titles) publication_store_.remove(handle);
+  for (auto& [handle, buffer] : buffers_) {
+    if (buffer.connection.get() != &connection) continue;
+    buffer.session.fail_pending_titles();
+    share_title_changes(buffer);
+    if (buffer.close_after_titles) publication_store_.remove(handle);
   }
   std::erase_if(buffers_, [&](const auto& item) {
     return item.second.connection.get() == &connection &&
@@ -477,6 +480,14 @@ void SessionManager::Impl::share_title_changes(Buffer& buffer) {
           (opening && same_session(opening->session_id, opening->cwd, connection))) {
         candidate.session.apply_title(target.session_id, *change.title);
         changed_.insert(handle);
+      }
+    }
+    // A queued open replaces the buffer's target with its own saved record when it starts.
+    for (const auto& [generation, connection] : connections_) {
+      if (!change.title || connection->identity != buffer.identity) continue;
+      for (auto& queued : connection->pending_opens) {
+        if (queued.saved && same_session(queued.saved->session_id, queued.saved->cwd, connection.get()))
+          queued.saved->title = *change.title;
       }
     }
     publication_store_.publish_title_change({buffer.identity, std::move(change)});
@@ -929,6 +940,8 @@ void SessionManager::Impl::run() {
 }
 
 void SessionManager::Impl::publish(Buffer& buffer) {
+  // A send failure can settle title requests outside response routing.
+  share_title_changes(buffer);
   if (buffer.abandoned_creation) return;
   if (buffer.session.state() != State::Cancelling) {
     buffer.cancel_deadline.reset();

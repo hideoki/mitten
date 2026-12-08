@@ -117,6 +117,8 @@ public:
   // Moves title requests to a session that takes over this session's handle on the same connection.
   std::map<rpc::Id, TitleTarget> take_pending_titles() { return std::exchange(pending_titles_, {}); }
   void adopt_pending_titles(std::map<rpc::Id, TitleTarget> pending) { pending_titles_.merge(pending); }
+  // Reports pending title requests as uncertain failures when their replies can no longer arrive.
+  void fail_pending_titles();
   // Applies a title to the attached session or to the saved session being opened.
   void apply_title(std::string_view session_id, const std::string& title);
   std::vector<TitleChange> take_title_changes() { return std::exchange(title_changes_, {}); }

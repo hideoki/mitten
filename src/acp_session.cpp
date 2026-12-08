@@ -421,6 +421,14 @@ bool Session::set_title(TitleTarget target, std::string title) {
   return true;
 }
 
+void Session::fail_pending_titles() {
+  for (auto& [id, target] : std::exchange(pending_titles_, {})) {
+    title_changes_.push_back(
+        {std::move(target),
+         std::unexpected("The agent connection ended before the agent confirmed the title. It may have saved it.")});
+  }
+}
+
 bool Session::has_pending_title(std::string_view session_id) const {
   return std::ranges::any_of(pending_titles_, [&](const auto& entry) { return entry.second.session_id == session_id; });
 }
@@ -727,7 +735,7 @@ void Session::disconnected(std::string reason) {
   initial_settings_.clear();
   pending_catalog_.reset();
   catalog_reply_.reset();
-  pending_titles_.clear();
+  fail_pending_titles();
   for (const auto& pending : permissions_) {
     if (pending.recorded)
       emit(InteractionResolved{{InteractionId::Kind::Permission, pending.sequence},
