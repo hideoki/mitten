@@ -154,6 +154,14 @@ void Tui::run_local_command(LocalCommandId command, std::string_view argument) {
     case ReopenSessionWithRoots:
       reopen_buffer(command != ReopenSession);
       break;
+    case RenameSession:
+      if (active_handle_) {
+        edit_title(&active_session(), active_session().session_id(), active_session().cwd(),
+                   active_session().session_metadata().title);
+      } else {
+        binding_notice_ = "There is no open session to rename.";
+      }
+      break;
     case CycleMode:
       handle_agent_setting_shortcut(true);
       break;

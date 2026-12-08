@@ -43,9 +43,9 @@ def agent(version, scenario):
             info = {"name": "TUI fixture", "version": "1"}
             result = {"protocolVersion": version}
             if version == 2:
-                result.update(info=info, capabilities={"session": {}})
+                result.update(info=info, capabilities={"session": {"title": {}}})
             else:
-                result["agentInfo"] = info
+                result.update(agentInfo=info, agentCapabilities={"sessionCapabilities": {"title": {}}})
             reply(request, result)
         elif method == "session/new":
             reply(request, {"sessionId": SESSION})
@@ -53,6 +53,8 @@ def agent(version, scenario):
             reply(request, {"sessions": []})
         elif method == "session/close":
             reply(request, {})
+        elif method == "session/set_title":
+            reply(request, {"title": " ".join(request["params"]["title"].split())})
         elif method == "session/prompt":
             turn += 1
             params = request["params"]

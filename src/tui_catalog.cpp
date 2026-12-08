@@ -23,6 +23,21 @@ std::filesystem::path normalized_directory(const std::filesystem::path& path) {
   return normalized;
 }
 
+// The agent normalizes titles, but a title of only spaces never reaches it. Japanese input methods commonly send the
+// ideographic space (U+3000).
+bool blank_title(std::string_view title) {
+  for (std::size_t position = 0; position < title.size();) {
+    if (title.substr(position).starts_with("\u3000")) {
+      position += std::string_view("\u3000").size();
+    } else if (std::isspace(static_cast<unsigned char>(title[position]))) {
+      ++position;
+    } else {
+      return false;
+    }
+  }
+  return true;
+}
+
 bool contains_ignoring_case(std::string_view value, std::string_view query) {
   return !std::ranges::search(value, query, [](unsigned char a, unsigned char b) {
     return std::tolower(a) == std::tolower(b);
@@ -67,7 +82,7 @@ bool Tui::catalog_needs_attention() const {
 }
 
 bool Tui::catalog_search_available() const {
-  return showing_buffer_picker() && catalog_filter_ && !close_confirmation_ &&
+  return showing_buffer_picker() && catalog_filter_ && !close_confirmation_ && !title_editor_ &&
          (!session_browser_ || !(session_browser_->confirm_delete || session_browser_->deleting));
 }
 
@@ -260,6 +275,106 @@ Elements Tui::render_catalog_filter(std::string_view heading, int width, int& he
     --height;
   }
   return layout;
+}
+
+Tui::TitleEditor::TitleEditor(SessionTarget sender, std::string session_id, std::string directory, std::string title)
+    : sender(sender),
+      session_id(std::move(session_id)),
+      directory(std::move(directory)),
+      text(std::move(title)),
+      cursor(static_cast<int>(text.size())) {
+  input = Input(&text, "Session title", text_input_options(cursor));
+}
+
+const SessionSnapshot* Tui::title_sender(const SessionSnapshot* open) const {
+  if (open && open->can_set_title() && !open->attached_session().id.empty()) return open;
+  const auto* catalog = session_browser_ ? session_browser_->snapshot() : nullptr;
+  if (catalog && catalog->can_set_title() && (!open || catalog->identity() == open->identity())) return catalog;
+  return nullptr;
+}
+
+bool Tui::can_rename(const BufferChoice& choice) const {
+  if (choice.saved) return title_sender(nullptr) != nullptr;
+  if (!choice.handle) return false;
+  const auto& snapshot = *views_.at(choice.handle).snapshot;
+  return !snapshot.session_id().empty() && title_sender(&snapshot);
+}
+
+void Tui::edit_title(const SessionSnapshot* open, std::string_view session_id, std::string_view directory,
+                     const std::optional<std::string>& title) {
+  const auto* sender = title_sender(open);
+  if (session_id.empty()) {
+    binding_notice_ = "Wait until the session is open to rename it.";
+  } else if (!sender) {
+    binding_notice_ = "This agent does not support renaming sessions.";
+  } else {
+    title_editor_.emplace(sender->target(), std::string(session_id), std::string(directory), title.value_or(""));
+  }
+}
+
+void Tui::edit_choice_title(const BufferChoice& choice) {
+  if (choice.saved) {
+    edit_title(nullptr, choice.saved->session_id, choice.saved->cwd, choice.saved->title);
+  } else if (choice.handle) {
+    const auto& snapshot = *views_.at(choice.handle).snapshot;
+    edit_title(&snapshot, snapshot.session_id(), snapshot.cwd(), snapshot.session_metadata().title);
+  }
+}
+
+void Tui::handle_title_editor(const Event& event) {
+  auto& editor = *title_editor_;
+  if (event == Event::Escape || event == Event::CtrlC) {
+    title_editor_.reset();
+    return;
+  }
+  if (event != Event::Return) {
+    if (!handle_text_editing(event, {editor.text, editor.cursor, editor.input})) editor.input->OnEvent(event);
+    editor.error.clear();
+    return;
+  }
+  if (blank_title(editor.text)) {
+    editor.error = "Enter a title.";
+    return;
+  }
+  auto sent = manager_.set_title(editor.sender, editor.session_id, editor.text);
+  if (!sent || !*sent) {
+    editor.error = sent ? "Could not send the title to the agent." : std::move(sent.error());
+    return;
+  }
+  title_editor_.reset();
+}
+
+void Tui::apply_title_changes(const SessionManager::Publication& publication) {
+  if (publication.title_changes.empty()) return;
+  const auto* catalog = session_browser_ ? session_browser_->snapshot() : nullptr;
+  const bool same_agent = catalog && catalog->identity() == publication.snapshot->identity();
+  for (const auto& [session_id, title] : publication.title_changes) {
+    if (!title) {
+      binding_notice_ = "Could not rename the session. " + title.error();
+      continue;
+    }
+    if (same_agent) {
+      for (auto& entry : session_browser_->entries) {
+        if (entry.session.session_id == session_id) entry.session.title = *title;
+      }
+    }
+    binding_notice_ = "Renamed the session to " + *title;
+  }
+}
+
+Element Tui::render_title_editor(int width) const {
+  const auto& editor = *title_editor_;
+  Elements layout{text(fit_head("Rename session", width)) | style(StyleRole::Heading)};
+  if (pane_height_ > 2) {
+    const auto& location = editor.directory.empty() ? editor.session_id : editor.directory;
+    layout.push_back(text(fit_tail(display_text(location, false), width)) | style(StyleRole::Secondary));
+  }
+  layout.push_back(hbox({text("Title ") | style(StyleRole::Heading), editor.input->Render() | flex}) |
+                   size(HEIGHT, EQUAL, 1));
+  if (!editor.error.empty()) {
+    layout.push_back(text(fit_head(display_text(editor.error, false), width)) | style(StyleRole::Warning));
+  }
+  return vbox(std::move(layout));
 }
 
 Element Tui::render_sessions(int width) const {

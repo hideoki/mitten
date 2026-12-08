@@ -300,6 +300,21 @@ private:
     }
   };
 
+  // A single-line title edit for an open or saved session. The request goes through `sender`, which is either the
+  // buffer attached to the session or the catalog connection for the same agent.
+  struct TitleEditor {
+    TitleEditor(SessionTarget sender, std::string session_id, std::string directory, std::string title);
+    TitleEditor(TitleEditor&&) = delete;
+
+    SessionTarget sender;
+    std::string session_id;
+    std::string directory;
+    std::string text;
+    int cursor = 0;
+    ftxui::Component input;
+    std::string error{};
+  };
+
   struct Navigation {
     SessionHandle target;
     std::uint64_t sequence;
@@ -344,6 +359,14 @@ private:
   BackgroundNotice background_notice(int width) const;
   int selected_buffer_choice(std::span<const BufferChoice> choices) const;
   SessionHandle highlighted_buffer() const;
+  const SessionSnapshot* title_sender(const SessionSnapshot* open) const;
+  bool can_rename(const BufferChoice& choice) const;
+  void edit_title(const SessionSnapshot* open, std::string_view session_id, std::string_view directory,
+                  const std::optional<std::string>& title);
+  void edit_choice_title(const BufferChoice& choice);
+  void handle_title_editor(const ftxui::Event& event);
+  ftxui::Element render_title_editor(int width) const;
+  void apply_title_changes(const SessionManager::Publication& publication);
   void open_saved(acp::SessionInfo session, bool all, bool edit_options = false,
                   const AgentIdentity* identity = nullptr);
   void finish_directory(FormEditor& editor, FormAction action);
@@ -555,6 +578,7 @@ private:
   ftxui::Box interaction_box_{.x_max = -1};
   bool quit_confirmation_ = false;
   std::optional<SessionTarget> close_confirmation_;
+  std::optional<TitleEditor> title_editor_;
   std::optional<RestartConfirmation> restart_confirmation_;
   std::optional<CatalogFilter> catalog_filter_;
   std::optional<SessionBrowser> session_browser_;

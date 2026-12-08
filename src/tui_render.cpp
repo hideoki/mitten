@@ -551,7 +551,7 @@ std::string Tui::view_hint(const ViewContext& context) {
   if (palette && layers.palette_mode == PaletteMode::Recovery) return "restart-agent force · debug-info · Esc close";
   if (pane == Debug) return "Esc close · ↑/↓ scroll · w copy";
   if (!palette && session.cancel_timed_out() && !layers.sessions && !layers.buffer_picker_open &&
-      !layers.close_confirmation) {
+      !layers.close_confirmation && !layers.title_editor) {
     return "M-x restart-agent force to recover";
   }
   if (layers.stopped_input()) {
@@ -559,6 +559,10 @@ std::string Tui::view_hint(const ViewContext& context) {
     if (layers.palette_mode == PaletteMode::Commands) return "Enter run · Esc close";
   }
   if (layers.close_confirmation) return "y discard and close · n/Esc keep";
+  if (layers.title_editor) {
+    echo_hint_keyed_ = true;
+    return key_hints({"Enter rename", keybindings_.contains("C-g") ? "Esc/C-g cancel" : "Esc cancel"});
+  }
   const bool picker = layers.buffer_picker_visible;
   if (pane == BufferControls || pane == Sessions) {
     const auto* browser = session_browser_ ? &*session_browser_ : nullptr;
@@ -601,6 +605,8 @@ std::string Tui::view_hint(const ViewContext& context) {
     const bool can_delete = browser && browser->can_delete() && !highlighted_buffer();
     const bool edit_options = picker && buffer_picker_->edit_options;
     const auto open = edit_options ? "Enter review options" : "Enter open";
+    const auto choices = picker ? buffer_choices() : std::vector<BufferChoice>{};
+    const bool can_rename_choice = !choices.empty() && can_rename(choices[selected_buffer_choice(choices)]);
     if (catalog_filter_->search) {
       return key_hints({"Tab scope", more && !search_key.empty() ? search_key + " more" : "",
                         keybindings_.contains("C-g") ? "Esc/C-g clear" : "Esc clear", open,
@@ -608,8 +614,8 @@ std::string Tui::view_hint(const ViewContext& context) {
                         can_delete && !delete_key.empty() ? delete_key + " remove" : ""});
     }
     return key_hints({"Tab scope", !search_key.empty() ? search_key + " search" : "", more ? "n more" : "", open,
-                      edit_options ? "" : "e options", picker && highlighted_buffer() ? "C-k close" : "",
-                      can_delete ? "d remove" : "", "Esc close"});
+                      edit_options ? "" : "e options", can_rename_choice ? "r rename" : "",
+                      picker && highlighted_buffer() ? "C-k close" : "", can_delete ? "d remove" : "", "Esc close"});
   }
   if (pane == Permission) {
     const auto* frame = rendered_permission_ ? &*rendered_permission_ : nullptr;

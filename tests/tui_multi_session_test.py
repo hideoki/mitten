@@ -182,11 +182,15 @@ def agent():
                             result["agentCapabilities"]["sessionCapabilities"]["delete"] = {}
                         if (root / "supports-options").exists():
                             result["agentCapabilities"]["sessionCapabilities"]["options"] = {}
+                        if (root / "supports-titles").exists():
+                            result["agentCapabilities"]["sessionCapabilities"]["title"] = {}
                         reply(request, result)
                     else:
                         capabilities = {"delete": {}} if (root / "catalog-search").exists() else {}
                         if (root / "supports-options").exists():
                             capabilities["options"] = {}
+                        if (root / "supports-titles").exists():
+                            capabilities["title"] = {}
                         reply(request, {"protocolVersion": 2, "info": {"name": "fixture", "version": "2"},
                                         "capabilities": {"session": capabilities}})
                 elif method == "session/options":
@@ -301,6 +305,13 @@ def agent():
                 elif method == "session/delete" and (root / "catalog-search").exists():
                     removed_sessions.add(params["sessionId"])
                     reply(request, {})
+                elif method == "session/set_title":
+                    # Normalize like real adapters and omit session_info_update so the reply alone updates the UI.
+                    if "reject" in params["title"]:
+                        send({"id": request["id"], "error": {"code": -32602, "message": "Title rejected"}})
+                    else:
+                        titles[params["sessionId"]] = " ".join(params["title"].split())
+                        reply(request, {"title": titles[params["sessionId"]]})
                 elif method == "session/cancel":
                     pass
                 else:
@@ -943,6 +954,88 @@ def catalog_search(executable, version):
             assert missing["params"]["cwd"] == str(root / SECOND), missing
             tty.wait("Replayed missing-id")
             tty.close()
+        finally:
+            tty.cleanup()
+
+
+def rename_sessions(executable):
+    with TemporaryDirectory(prefix="mitten-rename-unsupported-") as temporary:
+        root = Path(temporary).resolve()
+        setup(root)
+        tty = Terminal(executable, root, size=(24, 80))
+        try:
+            tty.wait(READY)
+            tty.cmd("rename-session")
+            tty.wait("This agent does not support renaming sessions.")
+            tty.send(b"\x18b")
+            frame = last_complete_frame(tty.wait("Esc close", strip_sgr=True))
+            assert b"r rename" not in re.sub(SGR, b"", frame), frame[-2000:]
+            tty.send(b"r")
+            tty.wait("This agent does not support renaming sessions.")
+            tty.send(b"\x07")
+            tty.close()
+            assert not any(e.get("method") == "session/set_title" for e in records(root)), records(root)
+        finally:
+            tty.cleanup()
+
+    with TemporaryDirectory(prefix="mitten-rename-") as temporary:
+        root = Path(temporary).resolve()
+        setup(root)
+        (root / "supports-titles").touch()
+        tty = Terminal(executable, root, size=(24, 80))
+        renames = lambda: [e for e in records(root) if e.get("method") == "session/set_title"]
+        try:
+            tty.wait(READY)
+            tty.send(b"Hold A\r")
+            tty.wait("Job A started")
+            tty.send(b"Draft kept")
+            tty.wait("Draft kept")
+
+            tty.cmd("rename-session")
+            frame = re.sub(SGR, b"", last_complete_frame(tty.wait("Enter rename", strip_sgr=True)))
+            assert b"Rename session" in frame and b"Title First workspace" in frame, frame[-3000:]
+            tty.send(b"\x01\x0b   \r")
+            tty.wait("Enter a title.")
+            tty.send(b"x\x07")
+            tty.wait("Draft kept")
+            assert not renames(), renames()
+
+            tty.cmd("rename-session")
+            tty.wait("Rename session")
+            tty.send(b"\x01\x0b  Renamed   A \r")
+            assert watch(root, "session/set_title")["params"] == {"sessionId": "A", "title": "  Renamed   A "}
+            tty.wait("Renamed the session to Renamed A")
+            assert not any(e.get("method") == "session/cancel" for e in records(root)), records(root)
+
+            tty.send(b"\x18b")
+            frame = re.sub(SGR, b"", last_complete_frame(tty.wait("Saved workspace")))
+            assert b"Renamed A" in frame and b"r rename" in frame, frame[-3000:]
+            tty.send(b"\x1b[B")
+            tty.send(b"r")
+            frame = re.sub(SGR, b"", last_complete_frame(tty.wait("Enter rename", strip_sgr=True)))
+            assert b"Title Saved workspace" in frame, frame[-3000:]
+            tty.send(b"\x01\x0breject me\r")
+            tty.wait("Agent error -32602: Title rejected")
+            tty.send(b"r")
+            frame = re.sub(SGR, b"", last_complete_frame(tty.wait("Enter rename", strip_sgr=True)))
+            assert b"Title Saved workspace" in frame, frame[-3000:]
+            tty.send(b"\x01\x0bSaved   C\r")
+            tty.wait("Renamed the session to Saved C")
+            assert renames()[-1]["params"] == {"sessionId": "C", "title": "Saved   C"}, renames()
+            assert len(renames()) == 3, renames()
+            tty.send(b"\x13Saved workspace")
+            tty.wait("No matching saved sessions")
+            tty.send(b"\x07")
+            tty.wait("C-s search", strip_sgr=True)
+            assert not any(e.get("method") == "session/load" for e in records(root)), records(root)
+
+            tty.send(b"\r")
+            loaded = watch(root, "session/load")
+            assert loaded["params"]["sessionId"] == "C", loaded
+            tty.wait("Replayed C")
+            tty.switch(b"\x1b[A")
+            tty.wait("Draft kept")
+            tty.close(confirm_running=True)
         finally:
             tty.cleanup()
 
@@ -1969,6 +2062,8 @@ if __name__ == "__main__":
         catalog_isolation(sys.argv[1])
     elif len(sys.argv) > 2 and sys.argv[2] == "catalog-search":
         catalog_search(sys.argv[1], int(sys.argv[3]))
+    elif len(sys.argv) > 2 and sys.argv[2] == "rename-sessions":
+        rename_sessions(sys.argv[1])
     elif len(sys.argv) > 2 and sys.argv[2] == "combined-switcher":
         combined_switcher(sys.argv[1], int(sys.argv[3]))
     elif len(sys.argv) > 2 and sys.argv[2] == "v2-permissions":

@@ -42,8 +42,8 @@ TEST(TuiLocalCommands, PreservesPrefixOrderAndArgumentMatching) {
   ASSERT_FALSE(names.empty());
   EXPECT_EQ(names.front(), "help");
   EXPECT_EQ(matching_names("re"),
-            (std::vector<std::string_view>{"reopen-session", "reopen-session-with-options", "reopen-session-with-roots",
-                                           "restart-agent", "retry-prompt"}));
+            (std::vector<std::string_view>{"rename-session", "reopen-session", "reopen-session-with-options",
+                                           "reopen-session-with-roots", "restart-agent", "retry-prompt"}));
   EXPECT_EQ(matching_names("attach\t  report.md"), (std::vector<std::string_view>{"attach"}));
   EXPECT_EQ(matching_names("attachments \t"), (std::vector<std::string_view>{"attachments"}));
   EXPECT_TRUE(matching_names("attachments report.md").empty());

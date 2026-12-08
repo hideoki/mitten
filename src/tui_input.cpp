@@ -553,6 +553,7 @@ Tui::ViewContext Tui::view_context() {
               .quit_confirmation = quit_confirmation_,
               .restart_confirmation = restart_confirmation_.has_value(),
               .close_confirmation = close_confirmation_.has_value(),
+              .title_editor = title_editor_.has_value(),
               .buffer_picker_open = buffer_picker_.has_value(),
               .buffer_picker_visible = showing_buffer_picker(),
               .permission = permission != nullptr,
@@ -582,7 +583,9 @@ Tui::ViewContext Tui::view_context() {
   };
   const auto& layers = context.layers;
   const auto target = layers.input_target();
-  if (target == ViewSurface::Form && editor->mode == FormEditor::Mode::Text) {
+  if (title_editor_) {
+    context.text_input.emplace(title_editor_->text, title_editor_->cursor, title_editor_->input);
+  } else if (target == ViewSurface::Form && editor->mode == FormEditor::Mode::Text) {
     context.text_input.emplace(editor->text, editor->cursor, editor->input, false,
                                editor->sensitive ? &editor->private_cut : nullptr);
   } else if (context.catalog_search && catalog_filter_->search) {
@@ -800,7 +803,8 @@ bool Tui::handle(Event event) {
     handle_information(event, scroll);
     return true;
   }
-  if (target == BufferControls && !active_handle_ && showing_buffer_picker() && event == Event::AltX) {
+  if (target == BufferControls && !active_handle_ && showing_buffer_picker() && !title_editor_ &&
+      event == Event::AltX) {
     buffer_picker_.reset();
     dismiss_catalog();
     open_palette();

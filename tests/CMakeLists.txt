@@ -188,6 +188,11 @@ if(Python3_Interpreter_FOUND)
             "$<TARGET_FILE:mitten>" contextual-form)
     set_tests_properties(Mitten.MultiSession.ContextualForm PROPERTIES TIMEOUT 30)
 
+    add_test(NAME Mitten.MultiSession.RenameSessions
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_multi_session_test.py"
+            "$<TARGET_FILE:mitten>" rename-sessions)
+    set_tests_properties(Mitten.MultiSession.RenameSessions PROPERTIES TIMEOUT 30)
+
     add_test(NAME Mitten.MultiSession.SwitcherRestart
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_multi_session_test.py"
             "$<TARGET_FILE:mitten>" switcher-restart)

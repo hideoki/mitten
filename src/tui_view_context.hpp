@@ -31,6 +31,7 @@ struct ViewLayers {
   bool quit_confirmation = false;
   bool restart_confirmation = false;
   bool close_confirmation = false;
+  bool title_editor = false;
   bool buffer_picker_open = false;
   bool buffer_picker_visible = false;
   bool permission = false;
@@ -54,7 +55,9 @@ struct ViewLayers {
   bool palette_open = false;
   PaletteMode palette_mode = PaletteMode::Commands;
 
-  constexpr bool buffer_controls() const { return restart_confirmation || close_confirmation || buffer_picker_visible; }
+  constexpr bool buffer_controls() const {
+    return title_editor || restart_confirmation || close_confirmation || buffer_picker_visible;
+  }
 
   constexpr bool pane_modal() const {
     return quit_confirmation || buffer_controls() || permission || url || form || auth_review || sessions || closing ||
@@ -72,7 +75,7 @@ struct ViewLayers {
   }
 
   constexpr bool stopped_input() const {
-    return agent_stopped && !sessions && !buffer_picker_open && !close_confirmation;
+    return agent_stopped && !sessions && !buffer_picker_open && !close_confirmation && !title_editor;
   }
 
   constexpr bool open_recovery() const {

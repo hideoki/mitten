@@ -212,6 +212,7 @@ void Tui::update() {
   }
   const auto previous = active_view().snapshot;
   auto publications = manager_.read_all();
+  for (const auto& [handle, publication] : publications) apply_title_changes(publication);
   for (auto& [handle, publication] : publications) {
     if (!publication.snapshot->catalog_only()) {
       auto& view = views_.try_emplace(handle, settings_.transcript_detail_level).first->second;
@@ -651,7 +652,8 @@ int Tui::selected_buffer_choice(std::span<const BufferChoice> choices) const {
 
 SessionHandle Tui::highlighted_buffer() const {
   if (!buffer_picker_) return active_handle_;
-  if (!showing_buffer_picker() || close_confirmation_ || (session_browser_ && session_browser_->confirm_delete))
+  if (!showing_buffer_picker() || close_confirmation_ || title_editor_ ||
+      (session_browser_ && session_browser_->confirm_delete))
     return 0;
   const auto choices = buffer_choices();
   return choices.empty() ? 0 : choices[selected_buffer_choice(choices)].handle;
@@ -659,6 +661,10 @@ SessionHandle Tui::highlighted_buffer() const {
 
 bool Tui::handle_buffers(const ftxui::Event& event) {
   using ftxui::Event;
+  if (title_editor_) {
+    handle_title_editor(event);
+    return true;
+  }
   if (restart_confirmation_) {
     auto& review = *restart_confirmation_;
     const auto page = std::max(1, pane_height_ - 1);
@@ -718,6 +724,10 @@ bool Tui::handle_buffers(const ftxui::Event& event) {
   }
   if (choice.saved && session_browser_->can_delete() && (event == Event::Delete || event == Event::Character('d'))) {
     session_browser_->confirm_delete = *choice.saved;
+    return true;
+  }
+  if (!filter.search && event == Event::Character('r')) {
+    edit_choice_title(choice);
     return true;
   }
   const bool edit_requested = is_shift_enter(event) || (!filter.search && event == Event::Character('e'));
@@ -785,6 +795,7 @@ void Tui::append_quit_confirmation_rows(std::vector<Row>& rows, int width) const
 
 ftxui::Element Tui::render_buffers(int width) {
   using namespace ftxui;
+  if (title_editor_) return render_title_editor(width);
   if (restart_confirmation_) {
     auto& review = *restart_confirmation_;
     std::vector<Row> rows;
