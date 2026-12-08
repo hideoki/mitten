@@ -127,8 +127,9 @@ the prompt input. Short terminals can omit parts of the prompt area.
   over the switcher, conversation, and pending interactions until Enter
   sends the title or Escape cancels. The switcher keeps its selection and
   scope, and the buffer keeps its draft. The TUI closes the field once the request
-  is sent. The published outcome updates catalog rows and shows the saved
-  title or the agent error in the echo line.
+  is sent and shows a pending notice. The manager publishes title outcomes
+  apart from buffer publications, so the saved title or the agent error
+  reaches the echo line even after the sending catalog is gone.
   [Title editor](../../src/tui_catalog.cpp).
   Activity and timer ticks redraw only the changed rows or cells outside
   the overlay, with the input cursor preserved.

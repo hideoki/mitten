@@ -431,10 +431,25 @@ session, or through the catalog connection for the same agent when the
 target is saved or its buffer cannot send. The request has its own pending
 ID table, so it can run during a turn, beside pending interactions, or in a
 closed catalog session. Rebinding a buffer to another connection forgets its
-pending title requests because request IDs are connection-scoped. A response
-updates the metadata of every buffer with the same agent identity and remote
-ID. The TUI updates matching catalog rows from the published outcome and
-does not depend on `session_info_update`.
+pending title requests because request IDs are connection-scoped. The manager
+rejects a second rename while any buffer for the same agent has one pending
+for that session ID, because replies on different connections can arrive in
+any order.
+
+A pending title request keeps its owner until the reply or deadline.
+Dismissing a catalog-only buffer with a pending rename defers its removal and
+the child's retirement until the request settles. Reopening the catalog
+before then reuses that buffer. When an open promotes the catalog-only
+connection, the new buffer takes over the catalog's pending title requests.
+
+A response updates the sending buffer and each buffer for the same agent that
+is attached to, or opening, the same session. Like saved-session matching,
+the session ID must be on the sending connection or in the same directory. An
+unknown directory matches only on the sending connection. A buffer that is
+opening the session also updates the title it will install from the listing.
+The manager publishes each outcome in a queue independent of buffers. The TUI
+updates catalog rows with the same session ID and directory and does not
+depend on `session_info_update`.
 [Catalog query state](../../src/tui_catalog.cpp),
 [Close, delete, and rename](../../src/session_manager_lifecycle.cpp),
 [Title propagation](../../src/session_manager.cpp).
@@ -513,7 +528,8 @@ as appropriate. Other buffers on the replaced child become disconnected.
 | Early updates become visible as history only after a valid open. An abandoned or rejected load cannot install a late transcript. | `SessionManager.AbandonsOverflowingReplayWithoutAdoptingALateResponse`, `SessionManager.SettlesLaterOpensAfterAManualReopenExceedsTheReplayLimit` |
 | On ordinary EOF, the last complete frames reach the session before the disconnect report. Unsubscribing from repaint notifications keeps protocol work and unread events available. | `SessionManager.ProcessesCompletionAndQuestionWhileSubscriberIsPausedAndDrainsBeforeEof` |
 | A fatal protocol decoding error stops dispatch of the receive batch and preserves the protocol failure classification. | `SessionManager.StopsRoutingAReceiveBatchAfterAFatalProtocolError` |
-| A title response updates only buffers with the same agent identity and remote ID. A title timeout cannot fail a turn on the same connection. | `SessionManager.AppliesAConfirmedTitleToTheMatchingBufferAndKeepsTitleTimeoutsLocal`, `AcpV1.SetsTitlesDuringATurnAndKeepsThePersistedTitle`, `Mitten.MultiSession.RenameSessions` |
+| A title response updates only the same session on the sending connection or in the same directory. A title timeout cannot fail a turn on the same connection, and one session has at most one pending rename. | `SessionManager.AppliesAConfirmedTitleToTheMatchingBufferAndKeepsTitleTimeoutsLocal`, `SessionManager.AppliesATitleOnlyToTheSameSessionAcrossDedicatedConnections`, `AcpV1.SetsTitlesDuringATurnAndKeepsThePersistedTitle` |
+| A pending rename survives catalog dismissal and promotion, and the opened buffer installs the confirmed title. | `SessionManager.KeepsADismissedCatalogUntilItsTitleReplyArrives`, `SessionManager.HandsAPendingCatalogTitleToThePromotedOpen`, `Mitten.MultiSession.RenameSessions` |
 | A list timeout cannot fail an unrelated turn. Cancellation timeout preserves the ability to process a late completion. | `SessionManager.RetriesATimedOutListAndIgnoresItsLateResponse`, `SessionManager.ReportsStalledCancellationAndAcceptsLateCompletionInBothVersions` |
 | Closing or restarting one connection affects only its buffers. Reopening keeps the saved identity and local draft associated with the invoking handle. | `SessionManager.BlocksDisruptiveActionsOnAWhileBIsBusyAndReopensOnlyAAfterRestart`, [multi-session PTY tests](../../tests/tui_multi_session_test.py) |
 
