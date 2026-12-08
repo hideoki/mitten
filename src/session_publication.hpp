@@ -185,7 +185,6 @@ struct SessionPublication {
   std::vector<acp_v1::Event> events;
   bool reset_transcript = false;
   std::optional<acp_v1::CatalogReply> catalog_reply{};
-  std::optional<std::vector<acp_v1::SessionInfo>> recent_sessions{};
   std::optional<std::string> deleted_session{};
 };
 

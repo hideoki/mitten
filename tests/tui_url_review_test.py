@@ -8,6 +8,7 @@ from tempfile import TemporaryDirectory
 import time
 
 sys.dont_write_bytecode = True
+from pty_support import begin_session
 from pty_support import LEAVE_SCREEN, TerminalOutput, get_output, mitten_pty
 
 URL = "https://example.test/approve?request=1"
@@ -27,6 +28,8 @@ def agent():
         elif method == "initialize":
             send({"id": request["id"], "result": {"protocolVersion": 2, "info": {"name": "fixture", "version": "2"},
                                                   "capabilities": {"session": {}}}})
+        elif method == "session/list":
+            send({"id": request["id"], "result": {"sessions": []}})
         elif method == "session/new":
             send({"id": request["id"], "result": {"sessionId": "url-test"}})
             # More rows than the framed content area holds at 80x24, so the request needs scrolling.
@@ -54,6 +57,7 @@ def test(executable):
         (config / "config.yml").write_text(f"open-url-cmnd: {argv}\n", encoding="utf-8")
         command = [executable, "--acp-version", "2", "--no-prompt-history", "--", sys.executable, os.path.abspath(__file__), "--agent"]
         with mitten_pty(command, cwd=directory, size=(24, 80), XDG_STATE_HOME=str(root / "state")) as fd:
+            begin_session(fd, confirm=False)
             terminal = TerminalOutput(fd)
             terminal.read_through(b"\0", time.monotonic() + 4, after=b"PgDn review URL")
 

@@ -32,6 +32,13 @@ public:
 
   Session(AgentConnection& connection, std::string cwd, std::string resume_id = {}, SessionOptions options = {},
           std::vector<UnansweredPrompt> unanswered = {}, SessionHandle handle = 0);
+  void review_new_session() { review_options_ = true; }
+  bool reviewing_creation() const { return review_options_; }
+  bool confirm_options(bool defer = false);
+  void use_initialized_catalog() {
+    session_closed_ = true;
+    restore_idle_state();
+  }
   void begin_open(std::optional<SessionInfo> target);
   void configure_system_prompt(const AgentCommand& command, SystemPromptSelection selection = {});
   void prepare_reopen(AgentConnection& connection, const SessionInfo& saved, const AgentCommand& command,
@@ -40,7 +47,8 @@ public:
   bool has_pending_work() const;
   bool can_close_remotely() const { return connection_->capabilities().close; }
   bool opening() const {
-    return state_ == State::CreatingSession || state_ == State::LoadingSession || state_ == State::ReviewingRoots;
+    return state_ == State::LoadingOptions || state_ == State::CreatingSession || state_ == State::LoadingSession ||
+           state_ == State::ReviewingRoots;
   }
   bool needs_root_review() const { return state_ == State::ReviewingRoots && !pending_; }
   void configure_workspace_roots(std::vector<std::string> roots);
@@ -84,8 +92,9 @@ public:
   std::expected<rpc::Id, std::string> list_sessions(bool all, const std::optional<std::string>& cursor = {},
                                                   std::string_view directory = {});
   void cancel_catalog(const rpc::Id& query);
-  bool list_recent_sessions();
-  std::optional<std::vector<SessionInfo>> take_recent_sessions();
+  void cancel_catalog() {
+    if (pending_catalog_) cancel_catalog(*pending_catalog_);
+  }
   bool new_session();
   bool close_session();
   bool delete_session(std::string_view session_id);
@@ -167,6 +176,7 @@ private:
   bool finish_negotiation(const rpc::Incoming& message);
   bool validate_open();
   void open_session();
+  void on_options_response(const rpc::Incoming& message);
   std::string_view reopen_method() const;
   void session_ready(std::string session_id);
   void clear_session_data(bool preserve_turn_timing = false);
@@ -184,7 +194,6 @@ private:
   void on_load_success(const rpc::Incoming& message);
   void on_logout_response(const rpc::Incoming& message);
   void on_response(const rpc::Incoming& message);
-  bool on_recent_sessions_response(const rpc::Incoming& message);
   bool on_session_list_response(const rpc::Incoming& message);
   void on_session_end_response(const rpc::Incoming& message);
   void on_config_response(const rpc::Incoming& message);
@@ -280,7 +289,6 @@ private:
   std::optional<SessionInfo> load_target_;
   int workspace_lookup_pages_ = 0;
   std::optional<CatalogReply> catalog_reply_;
-  std::optional<std::vector<SessionInfo>> recent_sessions_;
   bool session_closed_ = false;
   bool restoring_ = false;
   bool retry_session_setup_ = false;
@@ -313,11 +321,13 @@ private:
   std::uint64_t permission_sequence_ = 0;
   std::uint64_t next_elicitation_sequence_ = 0;
   std::optional<rpc::Id> pending_;
-  std::optional<rpc::Id> pending_recent_sessions_;
   std::optional<rpc::Id> pending_catalog_;
   std::vector<Command> commands_;
   std::vector<ConfigOption> config_options_;
   AgentSettings initial_settings_;
+  bool review_options_ = false;
+  bool options_unavailable_ = false;
+  std::optional<std::vector<wire::InitialConfig>> initial_config_;
   std::vector<Plan> plans_;
   std::optional<ContextUsage> context_usage_;
   std::optional<SessionCost> session_cost_;

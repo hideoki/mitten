@@ -25,7 +25,7 @@ its focused tests. The C++ build and existing tests have no pyte dependency.
 
 For an interactive session, run the first line without the heredoc and
 enter commands one at a time. For a repeatable check, pipe commands as shown.
-The tool waits for a full redraw with the ready separator in the prompt header
+The tool creates a fixture session with its default settings and waits for a full redraw with the ready separator in the prompt header
 before reading commands.
 
 ```sh

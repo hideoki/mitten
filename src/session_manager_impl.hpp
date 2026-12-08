@@ -26,7 +26,7 @@ public:
        AgentDeadlines deadlines, std::optional<std::vector<std::string>> startup_roots);
   ~Impl();
 
-  void start(bool terminal_auth);
+  void start(bool terminal_auth, bool catalog_only = false);
   void shutdown();
   void subscribe(std::function<void()> wake);
   Publication read(SessionHandle handle);
@@ -44,9 +44,10 @@ public:
   std::expected<bool, std::string> retry_prompt(SessionTarget target, std::uint64_t number);
   std::expected<void, std::string> cancel_turn(SessionTarget target);
   std::expected<bool, std::string> cancel_activity(SessionTarget target, const acp_v1::ActivityId& activity);
+  std::expected<void, std::string> cancel_creation(SessionTarget target);
+  std::expected<bool, std::string> confirm_options(SessionTarget target);
   std::expected<bool, std::string> set_config(SessionTarget target, std::string_view id,
                                               const acp_v1::ConfigValue& value);
-  std::expected<bool, std::string> list_recent_sessions(SessionTarget target);
   std::expected<rpc::Id, std::string> list_sessions(SessionTarget target, bool all,
                                                     const std::optional<std::string>& cursor,
                                                     std::string_view directory);
@@ -56,7 +57,7 @@ public:
                                                     bool terminal_auth, bool force);
   std::expected<void, std::string> close(SessionTarget target);
   std::expected<SessionTarget, std::string> open_catalog(SessionTarget invoking, std::string cwd);
-  void close_catalog(SessionTarget target, std::optional<rpc::Id> query);
+  void close_catalog(SessionTarget target, std::optional<rpc::Id> query, bool retain = false);
   std::expected<AgentCommand, std::string> connection_command(SessionTarget target);
   std::expected<bool, std::string> delete_history(SessionTarget target, std::string id);
   std::expected<void, std::string> reopen(SessionTarget target, bool terminal_auth, SessionOpenOptions options);
@@ -120,6 +121,7 @@ private:
     std::uint64_t transcript_epoch = 0;
     AgentIdentity identity;
     bool close_requested = false;
+    bool abandoned_creation = false;
     std::optional<Clock::time_point> cancel_deadline;
     bool cancel_timed_out = false;
     std::optional<std::string> reopening_detached_id;
@@ -199,7 +201,7 @@ private:
                                                  const Connection* shared, SessionHandle except = 0) const;
   void disconnect(Connection& connection, std::string reason,
                   DebugSnapshot::Failure failure = DebugSnapshot::Failure::None);
-  void remove_buffer(SessionHandle handle);
+  void remove_buffer(SessionHandle handle, bool retain_connection = false);
   std::optional<std::string> busy_buffer(const Buffer& invoking) const;
   void report_connection(Connection& connection, std::string text);
   void bind_buffer(Buffer& buffer, std::shared_ptr<Connection> connection);

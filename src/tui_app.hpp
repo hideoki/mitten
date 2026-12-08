@@ -56,18 +56,13 @@ public:
   int run();
 
 private:
-  struct WelcomeView {
-    bool requested = false;
-    std::optional<ConnectionGeneration> generation;
-    std::vector<acp_v1::SessionInfo> sessions;
-    std::optional<int> selected;
-  };
-
   struct ConfigBrowser {
     std::vector<acp_v1::ConfigOption> options;
     int selected = 0;
     std::optional<int> choice = std::nullopt;
     bool direct = false;
+    std::optional<SessionHandle> creation_origin;
+    bool from_switcher = false;
   };
 
   struct ToolBrowser {
@@ -157,6 +152,7 @@ private:
     void add_directory_field();
     bool select_system_prompt(const std::string& choice);
     Mode mode;
+    bool from_switcher = false;
     std::string cwd;
     std::optional<acp_v1::SessionInfo> saved;
     PromptSnippetFiles snippets;
@@ -215,7 +211,6 @@ private:
     bool unfinished_work() const;
     bool unseen_completion() const;
     Transcript transcript;
-    std::optional<WelcomeView> welcome;
     std::optional<ConfigBrowser> config_browser;
     std::optional<ToolBrowser> tool_browser;
     std::optional<LinkBrowser> link_browser;
@@ -314,11 +309,13 @@ private:
     SessionHandle handle = 0;
     const acp_v1::SessionInfo* saved = nullptr;
     std::string_view directory{};
+    bool create = false;
   };
 
   struct BufferPicker {
     SessionHandle selected_handle;
     std::optional<acp_v1::SessionInfo> selected_saved{};
+    bool selected_create = false;
     bool catalog_interaction = false;
     std::string error{};
     bool edit_options = false;
@@ -380,7 +377,6 @@ private:
   };
   void update();
   void update_config_browser();
-  void update_welcome(BufferView& view, std::optional<std::vector<acp_v1::SessionInfo>> sessions = {});
   void say(std::string text);
   void say(BufferView& view, std::string text);
   std::string agent_name() const { return agent_name(active_session()); }
@@ -440,7 +436,6 @@ private:
   void kill_text(TextInput input, std::size_t begin, std::size_t end);
   void run_text_binding(std::string_view action, TextInput input);
   bool handle(ftxui::Event event);
-  bool handle_welcome(const ftxui::Event& event);
   bool showing_session_intro() const;
   ViewContext view_context();
   bool keybinding_available(const NamedValues::value_type& binding, const ViewContext& context) const;
@@ -529,6 +524,8 @@ private:
   AgentCommand command_;
   const AppSettings settings_;
   const std::string startup_cwd_;
+  const bool start_in_switcher_;
+  std::optional<std::vector<std::string>> startup_roots_;
   std::atomic_bool external_terminal_ = false;
   std::optional<PromptArchiveWorker> prompt_archive_;
   std::optional<PromptArchiveClear> prompt_archive_clear_;

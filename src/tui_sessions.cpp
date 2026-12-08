@@ -96,7 +96,6 @@ void Tui::select_buffer(SessionHandle handle) {
   manager_.event_trace().record(EventTrace::Kind::BufferSelected, handle, active_session().target().generation);
   active_view().visited = ++visit_sequence_;
   active_view().seen_turns = active_session().completed_turns();
-  if (!handle) active_view().welcome.emplace();
   ++navigation_sequence_;
   close_palette();
   clear_pending_key();
@@ -145,7 +144,9 @@ void Tui::InteractionView::apply_snapshot(std::shared_ptr<const SessionSnapshot>
 
 void Tui::apply_publication(BufferView& view, SessionManager::Publication& publication) {
   const auto& next = publication.snapshot;
-  if (view.snapshot && view.snapshot->revision() == next->revision()) return;
+  if (view.snapshot && view.snapshot->revision() == next->revision() && publication.events.empty() &&
+      !publication.reset_transcript)
+    return;
   auto& trace = manager_.event_trace();
   if (trace.enabled() &&
       (publication.reset_transcript || next->changed_interaction_or_state(view.snapshot.get()))) {
@@ -179,7 +180,6 @@ void Tui::apply_publication(BufferView& view, SessionManager::Publication& publi
     view.link_browser.reset();
   }
   for (auto& event : publication.events) view.transcript.add(std::move(event));
-  if (!view.transcript.empty()) view.welcome.reset();
   if (generation_changed || next->permission_sequence() != view.permission_sequence) {
     view.permission_sequence = next->permission_sequence();
     view.permission_choice.reset();
@@ -205,6 +205,7 @@ void Tui::update() {
     const auto choices = buffer_choices();
     if (!choices.empty()) {
       const auto& choice = choices[selected_buffer_choice(choices)];
+      buffer_picker_->selected_create = choice.create;
       buffer_picker_->selected_handle = choice.handle;
       buffer_picker_->selected_saved = choice.saved ? std::optional{*choice.saved} : std::nullopt;
     }
@@ -215,7 +216,6 @@ void Tui::update() {
     if (!publication.snapshot->catalog_only()) {
       auto& view = views_.try_emplace(handle, settings_.transcript_detail_level).first->second;
       apply_publication(view, publication);
-      if (publication.recent_sessions) update_welcome(view, std::move(publication.recent_sessions));
     }
   }
   if (active_handle_ && !publications.contains(active_handle_)) {
@@ -225,6 +225,7 @@ void Tui::update() {
       if (!recent || views_.at(handle).visited > views_.at(recent).visited) recent = handle;
     }
     select_buffer(recent);
+    if (!recent && !buffer_picker_) show_buffers(false);
   }
   if (buffer_picker_ && buffer_picker_->selected_handle && !publications.contains(buffer_picker_->selected_handle)) {
     auto next = views_.upper_bound(buffer_picker_->selected_handle);
@@ -265,6 +266,18 @@ void Tui::update() {
     }
   }
 
+  if (auto& config = active_view().config_browser;
+      config && config->creation_origin && active_session().state() == State::Failed) {
+    const auto origin = *config->creation_origin;
+    std::string error = "Could not open the session.";
+    for (const auto& entry : active_view().transcript.content().entries()) {
+      if (const auto* message = std::get_if<Message>(&entry); message && message->role == Message::Role::System)
+        error += "\n" + message->text;
+    }
+    config.reset();
+    select_buffer(views_.contains(origin) ? origin : 0);
+    say(std::move(error));
+  }
   if (previous->target().handle == active_handle_ && previous->revision() != active_view().snapshot->revision()) update_config_browser();
   git_branch_status_.set_directory(active_session().cwd(), active_handle_);
 
@@ -279,7 +292,7 @@ void Tui::update() {
           buffer_picker_->selected_handle = active_handle_;
           buffer_picker_->selected_saved.reset();
         }
-        start_catalog();
+        if (!navigation_) start_catalog();
       } else {
         catalog_filter_.reset();
       }
@@ -292,7 +305,9 @@ void Tui::update() {
       buffer_picker_->catalog_interaction = false;
     }
   }
-  update_welcome(active_view());
+  if (!active_handle_ && !buffer_picker_ && !navigation_ && !active_view().workspace_editor &&
+      !active_view().directory_editor && !information_view_ && !palette_open_)
+    show_buffers(false);
   submit_startup_prompt();
 }
 
@@ -301,9 +316,28 @@ std::expected<void, std::string> Tui::request_open(std::string_view path, std::o
   auto directory = resolve_directory(active_session().cwd(), path);
   if (!directory) return std::unexpected(std::move(directory.error()));
   if (saved) saved->cwd = *directory;
+  const bool creating = !saved;
+  options.review_settings = creating;
+  if (creating && !options.roots && startup_roots_) options.roots = startup_roots_;
   auto opened = manager_.open(active_session().target(), std::move(*directory), std::move(saved), std::move(options));
   if (!opened) return std::unexpected(std::move(opened.error()));
-  navigation_ = Navigation{*opened, ++navigation_sequence_};
+  if (creating) {
+    const auto origin = active_handle_;
+    const auto& editor = active_view().workspace_editor;
+    const bool switcher = buffer_picker_.has_value() || !origin || (editor && editor->from_switcher);
+    buffer_picker_.reset();
+    dismiss_catalog();
+    auto& view = views_.try_emplace(*opened, settings_.transcript_detail_level).first->second;
+    view.snapshot = manager_.snapshot(*opened);
+    select_buffer(*opened);
+    auto& config = view.config_browser.emplace();
+    config.options = view.snapshot->config_options();
+    config.selected = static_cast<int>(config.options.size());
+    config.creation_origin = origin;
+    config.from_switcher = switcher;
+  } else {
+    navigation_ = Navigation{*opened, ++navigation_sequence_};
+  }
   return {};
 }
 
@@ -475,7 +509,7 @@ void Tui::edit_new_workspace(std::string_view path) {
     return;
   }
   active_view().workspace_editor.emplace(WorkspaceEditor::Mode::New, std::move(*cwd),
-                                         command_.session.additional_directories);
+                                         startup_roots_.value_or(command_.session.additional_directories));
 }
 
 void Tui::edit_saved_workspace(acp_v1::SessionInfo saved) {
@@ -485,7 +519,8 @@ void Tui::edit_saved_workspace(acp_v1::SessionInfo saved) {
 }
 
 void Tui::finish_workspace(FormEditor& editor, FormAction action) {
-  auto& workspace = *active_view().workspace_editor;
+  auto& invoking = active_view();
+  auto& workspace = *invoking.workspace_editor;
   std::expected<void, std::string> result;
   if (action == FormAction::Accept) {
     std::vector<std::string> paths;
@@ -536,7 +571,9 @@ void Tui::finish_workspace(FormEditor& editor, FormAction action) {
     editor.error = std::move(result.error());
     return;
   }
-  active_view().workspace_editor.reset();
+  const bool restore_switcher = workspace.from_switcher && action != FormAction::Accept;
+  invoking.workspace_editor.reset();
+  if (restore_switcher) show_buffers(false);
 }
 
 void Tui::reopen_buffer(bool edit_options) {
@@ -561,13 +598,15 @@ void Tui::show_buffers(bool edit_options) {
   ++navigation_sequence_;
   dismiss_catalog();
   close_palette();
-  buffer_picker_.emplace(BufferPicker{.selected_handle = active_handle_, .edit_options = edit_options});
+  buffer_picker_.emplace(BufferPicker{
+      .selected_handle = active_handle_, .selected_create = !active_handle_, .edit_options = edit_options});
   start_catalog();
 }
 
 std::vector<Tui::BufferChoice> Tui::buffer_choices() const {
   const auto& filter = *catalog_filter_;
   std::vector<BufferChoice> choices;
+  if (!filter.filtering()) choices.push_back({.create = true});
   for (const auto& [handle, view] : views_) {
     if (!handle) continue;
     const auto& session = *view.snapshot;
@@ -600,6 +639,7 @@ std::vector<Tui::BufferChoice> Tui::buffer_choices() const {
 int Tui::selected_buffer_choice(std::span<const BufferChoice> choices) const {
   const auto& picker = *buffer_picker_;
   auto selected = std::ranges::find_if(choices, [&](const auto& choice) {
+    if (choice.create || picker.selected_create) return choice.create && picker.selected_create;
     if (picker.selected_saved) return choice.saved && same_catalog_entry(*choice.saved, *picker.selected_saved);
     return !choice.saved && choice.handle == picker.selected_handle;
   });
@@ -654,7 +694,7 @@ bool Tui::handle_buffers(const ftxui::Event& event) {
   if (event == Event::Escape || event == Event::CtrlC) {
     if (event == Event::Escape && filter.search) {
       filter.search.reset();
-    } else {
+    } else if (active_handle_) {
       buffer_picker_.reset();
       dismiss_catalog();
     }
@@ -668,6 +708,7 @@ bool Tui::handle_buffers(const ftxui::Event& event) {
   const auto index = move_selection(event, selected, static_cast<int>(choices.size()), page_size);
   const auto choice = choices[index];
   if (index != selected) {
+    buffer_picker_->selected_create = choice.create;
     buffer_picker_->selected_handle = choice.handle;
     buffer_picker_->selected_saved = choice.saved ? std::optional{*choice.saved} : std::nullopt;
   }
@@ -682,7 +723,20 @@ bool Tui::handle_buffers(const ftxui::Event& event) {
   const bool edit_requested = is_shift_enter(event) || (!filter.search && event == Event::Character('e'));
   const bool edit_options = edit_requested || buffer_picker_->edit_options;
   if (event != Event::Return && !edit_requested) return true;
-  if (choice.handle) {
+  if (choice.create) {
+    if (navigation_) return true;
+    if (!active_handle_ &&
+        (!session_browser_ || !session_browser_->snapshot() || session_browser_->snapshot()->state() != State::Closed))
+      return true;
+    if (edit_options) {
+      buffer_picker_.reset();
+      dismiss_catalog();
+      edit_new_workspace({});
+      if (active_view().workspace_editor) active_view().workspace_editor->from_switcher = true;
+    } else {
+      open_buffer({});
+    }
+  } else if (choice.handle) {
     buffer_picker_.reset();
     dismiss_catalog();
     select_buffer(choice.handle);
@@ -778,8 +832,10 @@ ftxui::Element Tui::render_buffers(int width) {
       {"  " + column("Session", title_width) + column("Status", STATUS_WIDTH) + "Updated", StyleRole::Secondary},
       {"Open sessions", StyleRole::Heading}};
   std::vector<RowSuffix> spinners;
-  int selected = -1;
-  int index = 0;
+  const bool create_row = !choices.empty() && choices.front().create;
+  if (create_row) rows.insert(rows.begin(), Row{"New session"});
+  int selected = create_row && selected_choice == 0 ? 0 : -1;
+  int index = create_row ? 1 : 0;
   for (; index < static_cast<int>(choices.size()) && choices[index].handle; ++index) {
     const auto& view = views_.at(choices[index].handle);
     const auto& snapshot = *view.snapshot;
@@ -816,7 +872,7 @@ ftxui::Element Tui::render_buffers(int width) {
     if (index == selected_choice) selected = static_cast<int>(rows.size());
     rows.push_back(std::move(row));
   }
-  if (index == 0)
+  if (index == static_cast<int>(create_row))
     rows.push_back({filter.filtering() ? "No matching open sessions" : "No open sessions", StyleRole::Secondary});
   rows.emplace_back();
   rows.push_back({"Saved sessions", StyleRole::Heading});

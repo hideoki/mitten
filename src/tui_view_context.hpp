@@ -51,7 +51,6 @@ struct ViewLayers {
   bool transcript_searching = false;
   bool history_searching = false;
   bool selecting_details = false;
-  bool welcome_selection = false;
   bool palette_open = false;
   PaletteMode palette_mode = PaletteMode::Commands;
 
@@ -94,9 +93,7 @@ struct ViewLayers {
 
   constexpr bool local_allowed() const { return !input_modal() && !palette_open && !searching(); }
 
-  constexpr bool escape_allowed() const {
-    return input_modal() || palette_open || searching() || selecting_details || welcome_selection;
-  }
+  constexpr bool escape_allowed() const { return input_modal() || palette_open || searching() || selecting_details; }
 
   constexpr bool below_transcript(ViewSurface surface) const {
     return surface == ViewSurface::Permission ||

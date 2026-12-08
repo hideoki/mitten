@@ -10,7 +10,9 @@ import time
 import tty
 
 sys.dont_write_bytecode = True
+from pty_support import begin_session
 from pty_support import RUNNING
+from pty_support import begin_session
 from pty_support import (ENTER_SCREEN, LEAVE_SCREEN, READY, RESET_CURSOR_COLOR, SYNC_BEGIN, SYNC_END, WHITE_CURSOR,
                          TerminalOutput, get_output, mitten_pty, read_output, spawn_mitten, wait_for_file)
 
@@ -191,6 +193,7 @@ def test_editor_handoff(executable, mode):
         command = [executable, "--acp-version", "1", "--no-prompt-history", "--", sys.executable, __file__, "--agent"]
         child, fd = spawn_mitten(command, cwd=directory, size=(25, 100), MITTEN_TEST_EXTERNAL=mode)
         try:
+            begin_session(fd)
             terminal = TerminalOutput(fd)
             terminal.read_through(b"\0", time.monotonic() + 4, after=READY)
             os.write(fd, b"draft before editing")
@@ -249,6 +252,7 @@ def test(executable, mode):
         command = [executable, "--acp-version", "1", "--", sys.executable, __file__, "--agent"]
         with mitten_pty(command, cwd=directory, size=(24, 89), XDG_STATE_HOME=str(Path(directory, "state")),
                         MITTEN_TEST_EXTERNAL=mode) as fd:
+            begin_session(fd)
             get_output(fd, 4, READY)
             if mode == "links":
                 exercise_link_openers(fd, Path(directory).resolve())

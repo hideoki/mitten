@@ -168,6 +168,18 @@ void Tui::review_permission_frame(std::optional<RenderedPermission>& previous, i
   frame.confirmable = frame.confirmable && (denial || frame.reviewed_subject == frame.subject_end);
 }
 
+bool Tui::showing_session_intro() const {
+  if (!active_handle_ || !active_view().transcript.empty() || active_session().agent_stopped()) return false;
+  const auto state = active_session().state();
+  return state == State::Starting || state == State::CreatingSession || state == State::LoadingSession ||
+         state == State::LoadingOptions;
+}
+
+Element Tui::render_session_intro(int width) const {
+  return render_rows({{fit_head(display_text(active_session().status(), false), width), StyleRole::Secondary}}, 0,
+                     pane_height_);
+}
+
 Element Tui::render_config() const {
   const auto& browser = *active_view().config_browser;
   std::vector<Row> rows;
@@ -182,15 +194,21 @@ Element Tui::render_config() const {
     }
   } else {
     rows.push_back({"Session settings", StyleRole::Heading});
-    if (browser.options.empty()) rows.push_back({"No session settings available", StyleRole::Secondary});
+    if (browser.creation_origin && active_session().state() != State::Ready &&
+        active_session().state() != State::ReviewingOptions && active_session().state() != State::SettingConfig) {
+      rows.push_back({display_text(active_session().status(), false), StyleRole::Secondary});
+      return render_rows(rows, 0, pane_height_);
+    }
+
     for (const auto& option : browser.options) {
       auto line = display_text(option.name, false);
       const auto selected = std::ranges::find(option.choices, option.current, &acp_v1::ConfigChoice::value);
       if (selected != option.choices.end()) line += "  " + display_text(selected->name, false);
       rows.push_back({std::move(line)});
     }
+    rows.push_back({browser.creation_origin ? "Create session" : "Done"});
   }
-  return render_menu(rows, pane_height_, browser.options.empty() ? -1 : browser.choice.value_or(browser.selected) + 1);
+  return render_menu(rows, pane_height_, browser.choice.value_or(browser.selected) + 1);
 }
 
 std::vector<acp_v1::ActivityId> Tui::tool_choices() const {
@@ -545,6 +563,14 @@ std::string Tui::view_hint(const ViewContext& context) {
   if (pane == BufferControls || pane == Sessions) {
     const auto* browser = session_browser_ ? &*session_browser_ : nullptr;
     if (browser) {
+      if (!active_handle_ && picker) {
+        if (!browser->snapshot()) return "Starting agent…";
+        const auto state = browser->snapshot()->state();
+        if (state == State::Starting) return "Initializing agent…";
+        if (state == State::AuthenticationRequired || state == State::Authenticating || state == State::Failed)
+          return display_text(browser->snapshot()->status(), false);
+        if (browser->waiting) return "Loading sessions…";
+      }
       if (browser->confirm_delete) {
         echo_hint_keyed_ = true;
         return key_hints({"y remove", "n/Esc keep"});
@@ -633,7 +659,7 @@ std::string Tui::view_hint(const ViewContext& context) {
     if (active_view().config_browser->choice) {
       return std::format("↑/↓ select · Enter apply · {} {}", escape, active_view().config_browser->direct ? "close" : "back");
     }
-    if (session.state() == State::SettingConfig || active_view().config_browser->options.empty()) {
+    if (session.state() == State::SettingConfig) {
       return std::format("{} close", escape);
     }
     return std::format("↑/↓ select · Enter open · {} close", escape);
@@ -688,11 +714,6 @@ std::string Tui::view_hint(const ViewContext& context) {
         return display_text(snapshot.status(), false);
       }
     }
-  }
-  if (active_view().welcome && !active_view().welcome->sessions.empty() && session.awaiting_first_prompt() &&
-      session.state() == State::Ready && draft_.empty() && active_view().attachments.empty()) {
-    echo_hint_keyed_ = true;
-    return key_hints({"↑/↓ select session", "Enter reopen", "Esc back to prompt"});
   }
 
   auto hint = plan_summary();

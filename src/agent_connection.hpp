@@ -36,6 +36,7 @@ public:
     bool logout = false;
     bool images = false;
     bool system_prompt = false;
+    bool session_options = false;
     bool additional_directories = false;
     bool http_mcp = false;
     bool sse_mcp = false;

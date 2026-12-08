@@ -10,6 +10,7 @@ from tempfile import TemporaryDirectory
 import termios
 
 sys.dont_write_bytecode = True
+from pty_support import begin_session
 from pty_support import ENTER_SCREEN, LEAVE_SCREEN, READY, get_output, set_size, wait_for_file
 
 
@@ -91,7 +92,7 @@ def agent(mode):
         print(json.dumps(dict(response, result=result)), flush=True)
 
 
-def run_mitten(executable, directory, agent_command, exercise, *, resume=False):
+def run_mitten(executable, directory, agent_command, exercise, *, resume=False, sign_in=False):
     child, fd = pty.fork()
     if child == 0:
         os.chdir(directory)
@@ -106,6 +107,8 @@ def run_mitten(executable, directory, agent_command, exercise, *, resume=False):
         os.execve(executable, [*command, "--", *agent_command],
                   dict(os.environ, TERM="xterm-256color", XDG_CONFIG_HOME=directory))
     try:
+        if not resume:
+            begin_session(fd, confirm=not sign_in)
         exercise(fd)
         os.write(fd, b"\x18\x03")
         get_output(fd, 4, LEAVE_SCREEN)
@@ -174,13 +177,14 @@ def test_terminal_auth(executable):
             os.write(fd, b"y")
             get_output(fd, 5, READY)
             assert Path(directory, "signed-in").is_file()
+            os.write(fd, b"\r")
             os.write(fd, b"\x1bxauth login\r")
             review = get_output(fd, 4, b"Run terminal sign-in")
             assert "━━".encode() in review.rsplit(b"\0", 2)[-2], review
             os.write(fd, b"n")
             get_output(fd, 4, READY)
 
-        run_mitten(executable, directory, [str(shim)], exercise)
+        run_mitten(executable, directory, [str(shim)], exercise, sign_in=True)
 
 
 def test_background_start(executable):

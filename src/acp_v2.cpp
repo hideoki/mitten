@@ -15,6 +15,7 @@ struct NewSessionParams {
   std::string_view cwd;
   std::optional<std::vector<std::string>> additional_directories;
   std::optional<acp_v1::wire::SystemPrompt> system_prompt;
+  std::optional<std::vector<acp_v1::wire::InitialConfig>> config_options;
 };
 
 struct ResumeSessionParams {
@@ -156,7 +157,8 @@ void Session::open_v2_session() {
   } else {
     state_ = State::CreatingSession;
     status_ = "Creating session";
-    if (!request("session/new", v2::NewSessionParams{cwd_, wire_workspace_roots(), std::move(system_prompt)})) {
+    if (!request("session/new",
+                 v2::NewSessionParams{cwd_, wire_workspace_roots(), std::move(system_prompt), initial_config_})) {
       transport_error();
     }
   }
@@ -180,8 +182,7 @@ void Session::on_v2_notification(std::string_view method, std::string_view param
 
 void Session::on_v2_response(const rpc::Incoming& message) {
   if (!cancel_elicitations(message.id, false)) return;
-  if (on_recent_sessions_response(message) || on_session_list_response(message) || on_v2_prompt_response(message) ||
-      on_v2_activity_response(message)) {
+  if (on_session_list_response(message) || on_v2_prompt_response(message) || on_v2_activity_response(message)) {
     return;
   }
   if (!pending_ || message.id != pending_) return;

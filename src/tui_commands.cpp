@@ -160,10 +160,10 @@ void Tui::run_local_command(LocalCommandId command, std::string_view argument) {
     case SessionSettings:
       if (active_session().state() != State::Ready) {
         say("Wait until the agent is ready to change settings.");
-      } else if (active_session().config_options().empty()) {
-        say("The agent did not provide session settings.");
+
       } else {
-        active_view().config_browser = ConfigBrowser{active_session().config_options()};
+        active_view().config_browser = ConfigBrowser{active_session().config_options(),
+                                                     static_cast<int>(active_session().config_options().size())};
       }
       break;
     case Tools:
@@ -281,7 +281,6 @@ void Tui::edit_prompt() {
   if (found == views_.end() || found->second.edited != operation) return;
   auto& buffer = found->second;
   if (!edited) {
-    buffer.welcome.reset();
     buffer.transcript.add(Message{Message::Role::System, std::move(edited.error())});
     return;
   }
@@ -305,7 +304,6 @@ std::optional<std::string_view> Tui::snippet_prefix() const {
 void Tui::open_palette(std::string query, PaletteMode mode) {
   close_palette();
   active_view().transcript.leave_details();
-  if (active_view().welcome) active_view().welcome->selected.reset();
   palette_query_ = std::move(query);
   palette_cursor_ = static_cast<int>(palette_query_.size());
   palette_selected_ = 0;

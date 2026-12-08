@@ -331,7 +331,7 @@ an override. See [ACP capabilities](specification.md#acp-support) and the
 ### Open reservation and replay
 
 At startup, `main` passes the resolved command, settings, startup directory,
-and optional saved-session ID to the TUI. Startup and later opens use the same
+and optional saved-session ID to the TUI. Ordinary startup initializes a catalog connection without opening a conversation. The first explicit open can reuse that process in either connection mode. Direct resume and initial-prompt startup bypass the switcher. These and later opens use the same
 manager reservation and setup mechanism. The manager reserves a saved session
 before child initialization and keeps that reservation through authentication
 and replay.
@@ -339,6 +339,19 @@ A duplicate catalog open can select the existing handle. Restart and manual
 reopen check for a competing reservation before they change connections.
 Saved identity checks use the agent identity, remote ID, and directory where
 needed.
+
+Interactive creation uses the unstable ACP session setup schema. It checks the negotiated `sessionCapabilities.options` (v1)
+or `capabilities.session.options` (v2). The client requests `session/options`
+with the working directory and applicable additional directories. It keeps
+edits local until confirmation sends `configOptions` on `session/new`.
+At confirmation, model settings are sent first. Within each group, preset entries
+precede user edits, which retain their selection order.
+The new session's reported configuration is authoritative. Mitten reports missing
+or mismatched values without sending them again. The review releases the shared
+open reservation. Confirmation queues behind an open already in progress.
+Without the capability, or after a method-not-found reply, configuration uses
+the new session's live settings. Other errors remain visible for recovery.
+Failed buffers retain their diagnostics and restart target.
 
 Each connection has one active open handshake. Sessions already attached
 keep receiving their messages while a new open waits. The opening session
@@ -423,7 +436,7 @@ background work. Independent children can keep working.
 | Operation | Effect |
 | --- | --- |
 | Restart | Validate the reloaded preset, retire the old child, and reopen the invoking saved session on a new child. Other buffers on the old connection stay readable and disconnected. |
-| Restart into a new session | Start a fresh buffer in the invoking directory. From the empty welcome screen, either restart form starts a new session in the startup directory. |
+| Restart into a new session | Start a fresh buffer in the invoking directory. From the empty switcher, either restart form starts a new session in the startup directory. |
 | Forced restart | After confirmation, replace the connection despite pending work. The confirmation lists the affected buffers. Their unsent drafts and attachments stay local. |
 | Terminal sign-in | Reserve the connection for the reviewed terminal command. Successful sign-in replaces the child, restores or creates the invoking session, and leaves the old connection's other buffers disconnected. |
 | Manual reopen | Keep the local handle and bind it to a compatible shared connection or a new child. Apply a replay only after a successful open. |

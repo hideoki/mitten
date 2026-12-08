@@ -73,7 +73,7 @@ bool Tui::catalog_search_available() const {
 
 void Tui::dismiss_catalog() {
   if (session_browser_) {
-    manager_.close_catalog(session_browser_->target, session_browser_->query);
+    manager_.close_catalog(session_browser_->target, session_browser_->query, !active_handle_);
     session_browser_.reset();
   }
   catalog_filter_.reset();

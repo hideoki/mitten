@@ -93,11 +93,13 @@ Tui::Tui(AgentCommand command, LoadAgentCommand load_command, std::string cwd, s
       command_(std::move(command)),
       settings_(std::move(settings)),
       startup_cwd_(cwd),
+      start_in_switcher_(resume_id.empty() && startup_prompt.empty()),
+      startup_roots_(start_in_switcher_ ? startup_roots : std::nullopt),
       startup_submission_(startup_prompt.empty() ? std::nullopt : std::optional<StartupSubmission>{{0, resume_id}}),
-      manager_(command_, std::move(cwd), std::move(resume_id), std::move(protocol_log_path),
-               settings_.acp_version == 2, {}, std::move(startup_roots)) {
+      manager_(command_, std::move(cwd), std::move(resume_id), std::move(protocol_log_path), settings_.acp_version == 2,
+               {}, std::move(startup_roots)) {
   auto initial = manager_.snapshot();
-  active_handle_ = initial->target().handle;
+  active_handle_ = start_in_switcher_ ? 0 : initial->target().handle;
   if (startup_submission_) {
     startup_submission_->handle = active_handle_;
     draft_ = std::move(startup_prompt);
@@ -105,9 +107,8 @@ Tui::Tui(AgentCommand command, LoadAgentCommand load_command, std::string cwd, s
   }
   auto& startup_view = views_.try_emplace(0, settings_.transcript_detail_level).first->second;
   startup_view.snapshot = std::make_shared<SessionSnapshot>(startup_cwd_);
-  startup_view.welcome.emplace();
-  views_.try_emplace(active_handle_, settings_.transcript_detail_level).first->second.snapshot = std::move(initial);
-  active_view().welcome.emplace();
+  if (active_handle_)
+    views_.try_emplace(active_handle_, settings_.transcript_detail_level).first->second.snapshot = std::move(initial);
   active_view().visited = ++visit_sequence_;
   if (const auto directory = prompt_state_directory()) {
     prompt_archive_.emplace(*directory, [this] { wake_ui(); });
@@ -132,7 +133,8 @@ int Tui::run() {
   auto component = Renderer(input_, [this] { return render(); });
   {
     Loop loop(&screen_, CatchEvent(component, [this](Event event) { return handle(std::move(event)); }));
-    manager_.start(terminal_auth_available(command_));
+    manager_.start(terminal_auth_available(command_), start_in_switcher_);
+    if (start_in_switcher_) show_buffers(false);
     std::atomic_bool display_tick_pending = false;
     std::jthread timer([this, &display_tick_pending](std::stop_token stop) {
       using Clock = std::chrono::steady_clock;
@@ -275,7 +277,7 @@ bool Tui::report_session_result(std::expected<bool, std::string> result) {
 void Tui::say(std::string text) { say(active_view(), std::move(text)); }
 
 void Tui::say(BufferView& view, std::string text) {
-  view.welcome.reset();
+  if (!active_handle_ && &view == &active_view()) binding_notice_ = text;
   view.transcript.add(Message{Message::Role::System, std::move(text)});
   view.transcript.follow();
 }
