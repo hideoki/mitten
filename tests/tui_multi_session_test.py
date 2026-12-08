@@ -387,7 +387,7 @@ class Terminal:
         self.reader = threading.Thread(target=self.read_output, daemon=True)
         self.reader.start()
         if create and not resume:
-            self.wait("Tab scope")
+            self.wait("Tab scope", strip_sgr=True)
             auth_required = (root / "auth-first-open").exists()
             self.send(b"\r")
             if not auth_required:
