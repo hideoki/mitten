@@ -415,15 +415,17 @@ class Terminal(PtyTerminal):
         if log:
             argv += ["--protocol-log", str(root / "protocol.log")]
         argv += ["fixture"] if preset else ["--", sys.executable, TEST_PATH, "--agent"]
-        super().__init__(argv, cwd=root / FIRST, size=size, name=root.name, screen=screen, config_home=root, **env)
-        self.context = lambda: protocol_summary(records(root), limit=15)
-        if create and not resume:
-            self.wait("Tab scope", strip_sgr=True)
-            auth_required = (root / "auth-first-open").exists()
+        super().__init__(argv, cwd=root / FIRST, size=size, name=root.name, screen=screen, config_home=root,
+                         context=lambda: protocol_summary(records(root), limit=15),
+                         startup=Terminal.create_session if create and not resume else None, **env)
+
+    def create_session(self):
+        self.wait("Tab scope", strip_sgr=True)
+        auth_required = (self.root / "auth-first-open").exists()
+        self.send(b"\r")
+        if not auth_required:
+            self.wait("Create session")
             self.send(b"\r")
-            if not auth_required:
-                self.wait("Create session")
-                self.send(b"\r")
 
     def wait(self, marker, *, strip_sgr=False):
         if strip_sgr:

@@ -5,8 +5,10 @@ A scripted child writes exactly the bytes each test sends it, so the tests contr
 
 import os
 from pathlib import Path
+import re
 import sys
 import tempfile
+import threading
 import unittest
 from unittest import mock
 import warnings
@@ -157,6 +159,20 @@ class WaitTest(unittest.TestCase):
         self.emit(frame("Count 1"))
         self.assertEqual(self.terminal.wait_text("Count 1", after=first).frame, first.frame + 1)
 
+    def test_waits_see_the_screen_after_each_read(self):
+        # Inject reads directly so the coalescing is deterministic rather than up to the PTY.
+        self.terminal._receive(frame("Alpha") + frame("Beta"))
+        with self.assertRaises(WaitFailed):
+            self.terminal.wait_text("Alpha", timeout=0.2)
+        self.assertEqual(self.terminal.wait_text("Beta").frame, 2)
+
+        # A trailing partial update hides a completed matching frame until that update ends.
+        self.terminal._receive(frame("Gamma") + BEGIN + b"\x1b[3;1Hpartial")
+        with self.assertRaises(WaitFailed):
+            self.terminal.wait_text("Gamma", timeout=0.2)
+        self.terminal._receive(END)
+        self.assertTrue(self.terminal.wait_text("Gamma").contains("partial"))
+
     def test_screen_wait_discards_raw_output_it_decoded(self):
         self.emit(b"Old marker\0")
         self.terminal.wait_text("Old marker")
@@ -178,6 +194,28 @@ class WaitTest(unittest.TestCase):
                          "Last visible screen (6x40, 1 complete redraws, 1 updates):",
                          "1 | Visible state\n2 | second row", f"Raw PTY log: {self.terminal.log_path}"):
             self.assertIn(expected, message)
+
+    def test_failed_startup_cleans_up_and_keeps_the_log(self):
+        self.enterContext(warnings.catch_warnings())
+        warnings.simplefilter("ignore", DeprecationWarning)
+        threads = threading.active_count()
+
+        def startup(terminal):
+            terminal.wait_text("child ready")
+            terminal.wait_text("never shown", timeout=0.2)
+
+        with self.assertRaises(WaitFailed) as failure:
+            PtyTerminal([sys.executable, str(Path(__file__).resolve()), "--child"], cwd=self.directory.name,
+                        size=(6, 40), name="pty-startup-test", screen=True, startup=startup)
+        message = str(failure.exception)
+        self.assertIn("timed out waiting for 'never shown' (timeout 0.2 s)", message)
+        pid = int(re.search(r"^Process (\d+): running$", message, re.MULTILINE)[1])
+        with self.assertRaises(ChildProcessError):
+            os.waitpid(pid, os.WNOHANG)
+        self.assertEqual(threading.active_count(), threads)
+        log, = Path(self.directory.name).glob("pty-startup-test-*.pty.log")
+        self.assertIn(f"Raw PTY log: {log}", message)
+        self.assertIn(b"child ready", log.read_bytes())
 
     def test_exit_while_waiting(self):
         self.terminal.send(b"\n")

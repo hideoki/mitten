@@ -73,9 +73,10 @@ Use `--rows 27 --columns 100` to set the initial size, or
 for waits and input. `stop`, end of stdin, and interrupt signals trigger
 cleanup. When a command fails, the diagnostic on stderr includes the path to
 the retained raw PTY stream. A failed wait also lists the wait condition,
-recent input, the process state, and the last visible screen. Use
-`--raw-log PATH` with a new file path to choose where to keep that stream on
-any run.
+recent input, the process state, and the last visible screen. The default
+log goes to `MITTEN_PTY_LOG_DIR` when it is set, or the temporary directory.
+Use `--raw-log PATH` with a new file path to choose where to keep that stream
+on any run.
 
 ## Scenarios
 

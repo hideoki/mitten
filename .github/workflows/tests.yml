@@ -90,6 +90,16 @@ jobs:
           LABELS: ${{ github.event_name == 'pull_request' && 'core|smoke' || '' }}
         run: ctest --test-dir build --output-on-failure --no-tests=error ${LABELS:+-L "$LABELS"}
 
+      # Failed PTY tests keep their raw terminal logs here; successful runs remove them.
+      - name: Upload PTY logs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pty-logs-debian
+          path: build/tests/pty-logs/
+          if-no-files-found: ignore
+          retention-days: 7
+
   macos:
     needs: changes
     # Run CI unless detection succeeded and explicitly returned run_ci=false, so a failed detection job cannot
@@ -125,3 +135,13 @@ jobs:
           # Pushes to main run the core and platform-sensitive selections. Manual runs run everything.
           LABELS: ${{ github.event_name == 'push' && 'core|platform-sensitive' || '' }}
         run: ctest --test-dir build --output-on-failure --no-tests=error ${LABELS:+-L "$LABELS"}
+
+      # Failed PTY tests keep their raw terminal logs here; successful runs remove them.
+      - name: Upload PTY logs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pty-logs-macos
+          path: build/tests/pty-logs/
+          if-no-files-found: ignore
+          retention-days: 7

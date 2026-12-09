@@ -12,7 +12,7 @@ import tempfile
 
 sys.dont_write_bytecode = True
 from tui_check_agent import SCENARIOS  # Also puts tests/ on sys.path.
-from pty_support import key_bytes
+from pty_support import LOG_DIRECTORY_VARIABLE, key_bytes
 
 
 def dimensions(rows, columns):
@@ -73,6 +73,14 @@ def interact(session):
             raise ValueError(f"invalid command: {line.rstrip()!r} (see help)")
 
 
+def log_directory():
+    """Return the directory for the default raw log: MITTEN_PTY_LOG_DIR, as set by CTest, or the temporary one."""
+    if directory := os.environ.get(LOG_DIRECTORY_VARIABLE):
+        Path(directory).mkdir(parents=True, exist_ok=True)
+        return directory
+    return None
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, epilog=COMMANDS,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -111,7 +119,8 @@ def main():
     raw_path = args.raw_log
     try:
         raw = (args.raw_log.open("xb", buffering=0) if args.raw_log else
-               tempfile.NamedTemporaryFile(prefix="mitten-pty-", suffix=".log", delete=False, buffering=0))
+               tempfile.NamedTemporaryFile(prefix="mitten-pty-", suffix=".log", delete=False, buffering=0,
+                                           dir=log_directory()))
         with raw, tempfile.TemporaryDirectory(prefix="mitten-tui-check-") as directory:
             raw_path = raw.name
             session = Session(args, Path(directory), raw)

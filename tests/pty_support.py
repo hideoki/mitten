@@ -216,13 +216,13 @@ class PtyTerminal:
     """
 
     def __init__(self, command, *, cwd, size, name="mitten", screen=False, raw=True, raw_log=None, timeout=6,
-                 **spawn_options):
+                 context=None, startup=None, **spawn_options):
         self.timeout = timeout
         self.changed = threading.Condition()
         self.output = bytearray()
         self.raw = raw
         self.actions = deque(maxlen=12)
-        self.context = None  # Optional callable that returns recent fixture events for diagnostics.
+        self.context = context  # Optional callable that returns recent fixture events for diagnostics.
         self.done = False
         self.reader_error = None
         self.status = None
@@ -254,6 +254,13 @@ class PtyTerminal:
             os.close(self.fd)
             self._close_log(failed=True)
             raise
+        # The caller receives the terminal only after construction, so its own cleanup cannot run if startup fails.
+        if startup is not None:
+            try:
+                startup(self)
+            except BaseException:
+                self.cleanup()
+                raise
 
     @property
     def log_path(self):
@@ -270,13 +277,7 @@ class PtyTerminal:
                     continue
                 if not data:
                     break
-                self.log.write(data)
-                with self.changed:
-                    if self.raw:
-                        self.output.extend(data)
-                    if self.stream is not None:
-                        self.stream.feed(data)
-                    self.changed.notify_all()
+                self._receive(data)
         except OSError as error:
             if error.errno != errno.EIO:  # PTY master EOF on Linux.
                 self.reader_error = error
@@ -287,42 +288,57 @@ class PtyTerminal:
                 self.done = True
                 self.changed.notify_all()
 
+    def _receive(self, data):
+        """Log, buffer, and decode one read, then wake the waiters, which see only the state after the whole read."""
+        self.log.write(data)
+        with self.changed:
+            if self.raw:
+                self.output.extend(data)
+            if self.stream is not None:
+                self.stream.feed(data)
+            self.changed.notify_all()
+
     def send(self, data, *, label=None, timeout=None):
         """Write all of data within the timeout and record it for diagnostics."""
         self.actions.append(label or describe_input(data))
-        deadline = time.monotonic() + (self.timeout if timeout is None else timeout)
+        timeout = self.timeout if timeout is None else timeout
+        deadline = time.monotonic() + timeout
         remaining = memoryview(data)
         while remaining:
             if not select.select([], [self.fd], [], max(0, deadline - time.monotonic()))[1]:
-                raise WaitFailed(self.diagnostics("timed out waiting for PTY input to drain"))
+                raise WaitFailed(self.diagnostics("timed out waiting for PTY input to drain", timeout))
             try:
                 remaining = remaining[os.write(self.fd, remaining):]
             except BlockingIOError:
                 if time.monotonic() >= deadline:
-                    raise WaitFailed(self.diagnostics("timed out waiting for PTY input to drain")) from None
+                    raise WaitFailed(self.diagnostics("timed out waiting for PTY input to drain", timeout)) from None
 
     def key(self, *names, timeout=None):
         self.send(b"".join(map(key_bytes, names)), label="key " + " ".join(names), timeout=timeout)
 
     def wait_for(self, check, description, *, timeout=None):
         """Return the first non-None result of check, evaluated under the output lock after each read."""
-        deadline = time.monotonic() + (self.timeout if timeout is None else timeout)
+        timeout = self.timeout if timeout is None else timeout
+        deadline = time.monotonic() + timeout
         with self.changed:
             while True:
                 if (result := check()) is not None:
                     return result
                 if self.done:
-                    raise WaitFailed(self.diagnostics(f"Mitten exited while waiting for {description}"))
+                    raise WaitFailed(self.diagnostics(f"Mitten exited while waiting for {description}", timeout))
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
-                    raise WaitFailed(self.diagnostics(f"timed out waiting for {description}"))
+                    raise WaitFailed(self.diagnostics(f"timed out waiting for {description}", timeout))
                 self.changed.wait(remaining)
 
     def wait_screen(self, predicate, description, *, after=None, timeout=None):
-        """Return the first coherent snapshot for which predicate(snapshot) holds.
+        """Return a coherent snapshot of the current screen for which predicate(snapshot) holds.
 
-        A snapshot is coherent outside a synchronized update. With `after`, a snapshot or a frame count, only a
-        later complete redraw qualifies. The predicate must still check the content that the action produces.
+        The predicate runs on the screen as it stands after each read, outside a synchronized update. A frame that
+        a later frame in the same read replaces, or that a partial update hides until the next read, is not
+        observed: wait for states that persist until the test acts, and hold fixture states that would be
+        transient. With `after`, a snapshot or a frame count, only a later complete redraw qualifies. The predicate
+        must still check the content that the action produces.
         """
         if self.screen is None:
             raise TypeError("screen waits need PtyTerminal(screen=True), which requires pyte")
@@ -383,8 +399,7 @@ class PtyTerminal:
         deadline = time.monotonic() + timeout
         while self.poll() is None:
             if time.monotonic() >= deadline:
-                with self.changed:
-                    raise WaitFailed(self.diagnostics("timed out waiting for Mitten to exit"))
+                raise WaitFailed(self.diagnostics("timed out waiting for Mitten to exit", timeout))
             time.sleep(0.01)
         return self.status
 
@@ -397,12 +412,14 @@ class PtyTerminal:
             self.status = os.waitstatus_to_exitcode(os.waitpid(self.pid, 0)[1])
         return self.status
 
-    def diagnostics(self, headline):
-        """Describe the terminal for a failure: the condition, input, process, fixture events, screen, and log.
+    def diagnostics(self, headline, timeout=None):
+        """Describe the terminal for a failure: the condition, input, process, fixture events, screen, and log."""
+        # The reader decodes under this lock, so the reported screen and counters come from one consistent state.
+        with self.changed:
+            return self._diagnostics(headline, self.timeout if timeout is None else timeout)
 
-        Call it with the output lock held so the screen is not decoded concurrently.
-        """
-        lines = [f"{headline} (timeout {self.timeout:g} s)"]
+    def _diagnostics(self, headline, timeout):
+        lines = [f"{headline} (timeout {timeout:g} s)"]
         if self.actions:
             lines.append("Recent input: " + "; ".join(self.actions))
         try:

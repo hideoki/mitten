@@ -155,11 +155,17 @@ Create the terminal with `screen=True`. The main calls are these:
 
 | Call | Behavior |
 | --- | --- |
-| `wait_screen(predicate, description, after=None)` | Returns the first coherent `Snapshot` for which the predicate holds. A screen is coherent outside a synchronized update, so a partial frame never matches. With `after`, a snapshot or frame count, only a later complete redraw qualifies. |
+| `wait_screen(predicate, description, after=None)` | Returns a coherent `Snapshot` of the current screen for which the predicate holds. A screen is coherent outside a synchronized update, so a partial frame never matches. With `after`, a snapshot or frame count, only a later complete redraw qualifies. |
 | `wait_text(text, after=None)` | `wait_screen` for text on one row. |
 | `wait_bytes(marker)` | Consumes and returns raw output through the NUL that ends the frame containing the marker. |
 | `wait_for(check, description)` | Returns the first non-`None` result of a check that runs after each read, for conditions such as spinner updates. |
 | `send(data, label=…)`, `key(*names)`, `resize(rows, columns)` | Bounded input, the [named keys](tui-check.md#run-an-interaction) of the screen tool, and a resize that waits for a redraw at the new size. |
+
+Waits evaluate the screen as it stands after each read, not every frame.
+A frame that a later frame in the same read replaces is not observed, and a
+partial update at the end of a read hides a completed frame until the update
+ends. Wait for states that persist until the test acts. When an intermediate
+state matters, hold it in the fixture until the test has seen it.
 
 A `Snapshot` is immutable. It provides `lines`, `text()`, `contains()`,
 `highlighted()` for reverse-video text, `row_of()`, `region(rows, columns)`
@@ -173,15 +179,22 @@ that the action produces.
 Raw and screen waits share one position. A raw wait consumes output through
 its frame, and a screen wait discards the bytes decoded into its snapshot.
 
+Pass scenario setup that must succeed before the test receives the terminal,
+such as creating the first session, as `startup`. When it fails, the terminal
+cleans up the child and the reader before the exception propagates.
+
 A failed wait raises `WaitFailed`. Its message lists the condition and
-timeout, recent input, the process state and exit status, a reader error,
+the timeout of that call, recent input, the process state and exit status, a reader error,
 recent fixture events from the scenario's `context` callback, the last
 visible screen with row numbers or, without a screen, the tail of the
 unconsumed raw output, and the raw log path. `PtyTerminal` writes every byte to a raw log in `MITTEN_PTY_LOG_DIR`,
 or the temporary directory when it is unset. `cleanup()` removes the log
 after success and keeps it when an exception is propagating, so it outlives
 the scenario's temporary directory. CTest sets the variable to
-`build/tests/pty-logs/TEST_NAME`.
+`build/tests/pty-logs/TEST_NAME`, which also receives the default raw log of
+the nested screen tool runs in `Mitten.TuiCheck`. When a CI test step fails,
+each job uploads that directory as the `pty-logs-debian` or `pty-logs-macos`
+artifact, kept for seven days.
 
 ## Local verification
 
