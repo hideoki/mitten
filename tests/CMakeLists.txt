@@ -79,6 +79,11 @@ set(MITTEN_PYTE_TESTS
     Mitten.MultiSession.DedicatedLifecycle
     Mitten.MultiSession.SwitcherRestart)
 if(Python3_Interpreter_FOUND)
+    # The scripted-agent fixture checks need no executable or terminal, so they run with the core tests.
+    add_test(NAME AcpFixture.Controls
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/acp_fixture_test.py")
+    set_tests_properties(AcpFixture.Controls PROPERTIES LABELS "unit;core" TIMEOUT 20)
+
     execute_process(
         COMMAND "${Python3_EXECUTABLE}" -c "import importlib.metadata, pyte; print(importlib.metadata.version('pyte'))"
         RESULT_VARIABLE MITTEN_PYTE_IMPORT OUTPUT_VARIABLE MITTEN_PYTE_VERSION

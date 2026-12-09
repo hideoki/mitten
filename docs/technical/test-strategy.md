@@ -87,7 +87,7 @@ exclude one with `-LE LABEL`.
 
 | Label | Tests |
 | --- | --- |
-| `unit` | GoogleTest cases outside the protocol and integration suites, including the TUI component tests, and `TestSupport.PtyScreen`, which checks the shared screen layer against a scripted PTY child. |
+| `unit` | GoogleTest cases outside the protocol and integration suites, including the TUI component tests, `AcpFixture.Controls`, the Python checks for the [scripted-agent fixture](#deterministic-agent-fixtures), and `TestSupport.PtyScreen`, which checks the shared screen layer against a scripted PTY child. |
 | `protocol` | `JsonRpc.*` and suites beginning with `AcpV1` or `AcpV2`. |
 | `integration` | `SessionManager.*`, `StdioTransport.*`, `ProtocolLog.*`, `PromptArchiveTest.*`, `PromptEditor.*`, and `Mitten.BuildInfo`. |
 | `pty` | The Python PTY registrations that run the built executable, including `Mitten.TuiCheck`. |
@@ -109,17 +109,56 @@ before and after a change to registration.
 | Integration | Exercise the boundary between components, threads, child processes, or operating-system services. Use scripted children and inspect their results through the public interfaces. | Stdio framing and backpressure, final output before disconnect, protocol log permissions, shared routing and dedicated connection lifetime, prompt editor file handling, and executable build metadata. [Transport tests](../../tests/stdio_transport_test.cpp) · [Manager tests](../../tests/session_manager_test.cpp) · [Prompt editor tests](../../tests/prompt_editor_test.cpp) |
 | PTY and end to end | Verify the built executable when behavior depends on terminal input bytes, rendered output, focus and input ownership, or foreground process and terminal state. | Running turn and overlay interaction, session switching, and external editor, pager, and authentication handoff. [Multi-session tests](../../tests/tui_multi_session_test.py) · [Job-control tests](../../tests/tui_job_control_test.py) · [External-terminal tests](../../tests/tui_external_terminal_test.py) · [URL review test](../../tests/tui_url_review_test.py) |
 
-Add a regression when a bug or behavior change exposes a contract that the
-suite could otherwise miss. Reproduce the failure at the lowest layer that
-can observe it and assert the final outcome and any ordering or isolation
-that matters. Extend an existing case or parameterize it when the setup and
-contract are shared. Give a distinct transition or failure path its own
-case when that makes the failure easier to diagnose. Add a PTY scenario
-when a lower layer cannot observe the failure, such as a key reaching the
-wrong dialog, an incorrect owning buffer after an asynchronous update, or
-a handoff that fails to restore the terminal. Use bounded waits for fixture
-events and complete frames, and keep draining the PTY while waiting for an
-agent side effect.
+### Test authoring rules
+
+- Identify the changed contract and existing coverage before adding a test.
+  Add a regression only for behavior or a meaningful edge case the suite
+  could otherwise miss. Update or parameterize an existing case when the
+  contract and setup are shared; use a separate case for a distinct failure
+  or transition when that makes diagnosis easier.
+- Verify the contract at the lowest layer that can observe it. Use PTY
+  coverage for actual input dispatch, visible interaction, view ownership,
+  terminal I/O, and cross-layer behavior that lower layers cannot verify.
+  Do not repeat protocol or manager assertions in a PTY scenario unless
+  they establish a necessary end-to-end invariant.
+- Assert observable outcomes and necessary ordering, identity, and isolation,
+  not incidental implementation details. Do not pin wording, glyphs,
+  spacing, or coordinates unless they are part of the contract. Use the
+  screen tool for visual checks that do not need a persistent regression.
+- Exercise shared UI behavior once rather than multiplying scenarios by ACP
+  version, connection mode, or terminal size. Retain distinct wire behavior,
+  negotiated capabilities, lifecycle guarantees, and platform-specific
+  contracts at the appropriate layer.
+- Remove assertions and cases made obsolete by an intentional specification
+  change. Before removing redundant coverage, identify and verify the
+  surviving regression check. Do not weaken coverage merely to pass CI.
+- Keep scenarios focused. Reuse existing fixture helpers; extract a small
+  testable component when a recurring contract warrants it, not a speculative
+  abstraction or a production hook solely for tests.
+
+### Asynchronous tests and failures
+
+- Use bounded waits for explicit observable events or the intended complete
+  screen state. Distinguish request receipt from completion; scope events
+  by request, session, or connection identity and the relevant interval.
+  Establish the starting state before triggering the action.
+- Match the intended view as well as its marker. A label in a previous or
+  different view, a redraw alone, or a global event count is not proof of
+  completion. Assert on the same frame or event that satisfied the wait.
+  Keep draining the PTY while waiting for agent side effects.
+  [Screen and raw-byte assertions](#screen-and-raw-byte-assertions)
+  describes the shared screen waits that return the matching snapshot.
+- Prefer controlled fixture responses over fixed sleeps. On failure, report
+  the wait condition, last observed state, relevant request history, and
+  available process/log diagnostics.
+  [Deterministic agent fixtures](#deterministic-agent-fixtures) describes
+  request holds, checkpoints, and the failure summary for scripted agents.
+- Investigate intermittent failures before changing assertions or timeouts.
+  Distinguish a fixture/synchronization defect from an application regression.
+  Use targeted repeated runs and platform comparisons to diagnose the cause,
+  not retries, skipped tests, or relaxed assertions as a substitute for a fix.
+  Increase a timeout only when evidence shows the condition is correct but
+  the existing bound is insufficient.
 
 PTY scenarios share process startup, output draining, bounded input,
 resizing, waits, failure diagnostics, and cleanup through `PtyTerminal` in
@@ -195,6 +234,72 @@ the scenario's temporary directory. CTest sets the variable to
 the nested screen tool runs in `Mitten.TuiCheck`. When a CI test step fails,
 each job uploads that directory as the `pty-logs-debian` or `pty-logs-macos`
 artifact, kept for seven days.
+
+## Deterministic agent fixtures
+
+Prefer the [protocol and integration tests](#test-responsibilities) for
+request ordering, replies that arrive late, and connection lifetime. The
+[protocol fixture](../../tests/acp_v1_fixture.hpp) delivers each message
+explicitly, and the [manager tests](../../tests/session_manager_test.cpp)
+script child processes without a terminal. Use a scripted agent in a PTY
+scenario only when the outcome also depends on what the user sees or on
+which view receives input.
+
+[`acp_fixture.py`](../../tests/acp_fixture.py) provides the shared
+mechanics for scripted agents whose scenarios need to control timing. An
+agent records traffic and handles holds and deliveries through
+`AgentFixture`. A scenario reads the event log and controls requests
+through `Fixture`:
+
+| Need | Use |
+| --- | --- |
+| Observe a request or a client response | `fixture.wait(since, method=..., session=..., params=..., pid=...)` returns the first matching event with its `pid` and `seq`. `params` matches exactly, `params_include` matches a subset, and `session` matches `params.sessionId`. |
+| Scope an assertion to a causal interval | `start = fixture.mark()` before the action, then `fixture.wait(start, ...)`, `fixture.expect_none(start, ...)`, or `fixture.expect_count(n, start, ...)`. |
+| Delay a specific request | `hold = fixture.hold(name, method, ...)` before the action. `hold.received()` waits until it claims a request, `hold.release()` lets the agent handle it normally, `hold.release(result=...)` or `hold.release(error=...)` answers it, and `hold.replied()` waits until the agent has sent the response. |
+| Send an agent-initiated request or notification | `fixture.deliver(message, ..., pid=None)` sends the messages in order from one agent process, or from the process `pid`. |
+
+Follow these rules when writing a scenario:
+
+- Establish the starting state before you install a hold or take a
+  checkpoint. Wait for the requests that earlier actions caused, because
+  a hold claims the first matching request that arrives and a checkpoint
+  counts every event recorded after it. Do not reset or filter a count to
+  hide an unexpected request or child process.
+- End an absence or count assertion at a causal endpoint.
+  `expect_none` and `expect_count` query the log as it is when called and
+  do not wait. Before calling them, reach a point that proves the events
+  in question would already be recorded. For example, wait for a later
+  screen that Mitten can draw only after it handles the earlier reply on
+  the same connection, or wait until Mitten and every agent process have
+  exited, as SwitcherRestart and DedicatedLifecycle do. A visible notice
+  or a logged request does not rule out work that is still in flight. Do
+  not substitute a quiet period.
+- Match a hold by the parameters or session that distinguish the request.
+  Each hold claims one request across all agent processes, so install a
+  separate hold for each request that you control.
+- Release dependent holds one at a time and wait for `hold.replied()`
+  when the order of the responses matters. `received` marks arrival, and
+  `replied` marks completion of the agent's response; neither proves that
+  Mitten has processed the response, so follow it with a screen wait.
+- Configure fixed agent behavior, such as capabilities or catalog
+  contents, with flag files before Mitten starts. Do not toggle flags
+  while a request may be in flight.
+- Keep ACP v1 and v2 wire messages explicit in the agent. Holds and
+  deliveries operate on JSON-RPC messages and do not translate between
+  versions.
+
+Failed waits and count assertions report the expected match and the most
+recent fixture events, with the checkpoint marked. A failed screen wait in
+the multi-session scenarios appends the same summary. The complete log
+stays in `events.jsonl` in the scenario's temporary root while the
+scenario runs.
+
+The [multi-session agent](../../tests/multi_session_fixture.py) uses these
+mechanics, and CatalogIsolation, SwitcherRestart, SetupReview,
+PendingClose, RenameSessions, and the delayed load in SharedWorkflow show
+holds and checkpoints in use. Self-contained agents that answer each
+request in order, such as the [screen tool agent](../../tools/tui_check_agent.py)
+and the agents in the keybinding scenarios, do not need them.
 
 ## Local verification
 
