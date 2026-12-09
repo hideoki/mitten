@@ -1,4 +1,3 @@
-import errno
 import json
 import os
 from pathlib import Path
@@ -7,13 +6,12 @@ import select
 import signal
 import sys
 from tempfile import TemporaryDirectory
-import threading
 import time
 
 sys.dont_write_bytecode = True
 from acp_mock import send, send_update
-from pty_support import (ANSI_CSI, LEAVE_SCREEN, READY, SGR, SHOW_CURSOR, SYNC_END, find_marker_end, highlighted_text,
-                         last_complete_frame, set_size, spawn_mitten)
+from pty_support import (ANSI_CSI, LEAVE_SCREEN, READY, SGR, SHOW_CURSOR, SYNC_END, PtyTerminal, highlighted_text,
+                         last_complete_frame, set_size)
 
 
 FIRST = "first"
@@ -50,9 +48,10 @@ def switcher_listing(events):
                  if event.get("method") == "session/list" and event.get("params") == {}), None)
 
 
-def protocol_summary(events):
+def protocol_summary(events, limit=None):
+    first = 0 if limit is None else max(0, len(events) - limit)
     return "\n".join(f"{index}: pid {event.get('pid')} {event.get('method') or 'response ' + str(event.get('id'))}"
-                     for index, event in enumerate(events))
+                     for index, event in enumerate(events[first:], first))
 
 
 def eventually(check, seconds=5):
@@ -401,9 +400,9 @@ def edit(file):
     draft.write_text("Edited B draft", encoding="utf-8")
 
 
-class Terminal:
+class Terminal(PtyTerminal):
     def __init__(self, executable, root, *, preset=False, resume=False, version=1, mode="shared", log=False, home=None,
-                 size=(27, 108), create=True):
+                 size=(27, 108), create=True, screen=False):
         self.root = root
         config = root / "mitten"
         config.mkdir(exist_ok=True)
@@ -416,12 +415,8 @@ class Terminal:
         if log:
             argv += ["--protocol-log", str(root / "protocol.log")]
         argv += ["fixture"] if preset else ["--", sys.executable, TEST_PATH, "--agent"]
-        self.pid, self.fd = spawn_mitten(argv, cwd=root / FIRST, size=size, config_home=root, **env)
-        self.changed = threading.Condition()
-        self.output = bytearray()
-        self.eof = False
-        self.reader = threading.Thread(target=self.read_output, daemon=True)
-        self.reader.start()
+        super().__init__(argv, cwd=root / FIRST, size=size, name=root.name, screen=screen, config_home=root, **env)
+        self.context = lambda: protocol_summary(records(root), limit=15)
         if create and not resume:
             self.wait("Tab scope", strip_sgr=True)
             auth_required = (root / "auth-first-open").exists()
@@ -430,41 +425,13 @@ class Terminal:
                 self.wait("Create session")
                 self.send(b"\r")
 
-    def read_output(self):
-        try:
-            while data := os.read(self.fd, 65536):
-                with self.changed:
-                    self.output.extend(data)
-                    self.changed.notify_all()
-        except OSError as error:
-            if error.errno not in {errno.EIO, errno.EBADF}:
-                raise
-        finally:
-            with self.changed:
-                self.eof = True
-                self.changed.notify_all()
-
-    def send(self, data):
-        os.write(self.fd, data)
-
     def wait(self, marker, *, strip_sgr=False):
         if strip_sgr:
             gap = rb"(?:" + SGR + rb")*"
             needle = re.compile(gap.join(re.escape(character.encode()) for character in marker))
         else:
             needle = marker.encode() if isinstance(marker, str) else marker
-        deadline = time.monotonic() + 6
-        with self.changed:
-            while True:
-                matched_end = find_marker_end(self.output, needle)
-                end = self.output.find(b"\0", matched_end) if matched_end >= 0 else -1
-                if end >= 0:
-                    frame = bytes(self.output[:end + 1])
-                    del self.output[:end + 1]
-                    return frame
-                remaining = deadline - time.monotonic()
-                assert remaining > 0 and not self.eof, f"Missing {marker!r} in {self.output[-3000:]!r}"
-                self.changed.wait(remaining)
+        return self.wait_bytes(needle, repr(marker))
 
     def check_spinner_updates(self, *cells):
         glyphs = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
@@ -476,32 +443,30 @@ class Terminal:
             update += re.escape(f"\x1b[{row};{column}H".encode() + inverse + colors)
             update += (glyph if index == 0 else rb"\1") + rb"(?:" + SGR + rb")*"
         pattern = re.compile(update + re.escape(b"\x1b8" + SYNC_END))
-        deadline = time.monotonic() + 4
         seen = set()
-        with self.changed:
-            while len(seen) < 2:
-                if match := pattern.search(self.output):
-                    seen.add(match[1])
-                    del self.output[:match.end()]
-                else:
-                    remaining = deadline - time.monotonic()
-                    assert remaining > 0 and not self.eof, f"Missing spinner updates in {self.output[-800:]!r}"
-                    self.changed.wait(remaining)
+
+        def two_glyphs():
+            while match := pattern.search(self.output):
+                seen.add(match[1])
+                del self.output[:match.end()]
+            return True if len(seen) >= 2 else None
+
+        self.wait_for(two_glyphs, f"two spinner glyphs at {cells}", timeout=4)
 
     def cmd(self, command, *, confirm=True):
-        self.send(b"\x1bx" + command.encode() + b"\r")
+        self.send(b"\x1bx" + command.encode() + b"\r", label=f"command {command!r}")
 
         if confirm and command.split(" ", 1)[0] == "new-session":
             self.wait("Create session")
             self.send(b"\r")
 
     def switch(self, key):
-        self.send(b"\x18b")
+        self.send(b"\x18b", label="open the session switcher")
         self.wait("Open sessions")
         self.send(key + b"\r")
 
     def close(self, *, confirm_running=False):
-        self.send(b"\x18\x03")
+        self.send(b"\x18\x03", label="quit")
         if confirm_running:
             self.wait(QUIT_WARNING)
             self.send(b"y")
@@ -509,20 +474,17 @@ class Terminal:
         self.check_exit()
 
     def check_exit(self):
-        pid, status = eventually(lambda: (result if (result := os.waitpid(self.pid, os.WNOHANG))[0] else None))
-        assert pid == self.pid
-        self.pid = None
-        assert os.WIFEXITED(status) and os.WEXITSTATUS(status) == 0, status
+        assert self.wait_exit() == 0, self.status
 
-    def cleanup(self):
-        if self.pid is not None:
-            try:
-                os.kill(self.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-            os.waitpid(self.pid, 0)
-        os.close(self.fd)
-        self.reader.join(timeout=1)
+
+def conversation(screen):
+    """Return whether the snapshot shows a conversation view rather than the session switcher."""
+    return not screen.contains("Switch session")
+
+
+def conversation_ready(screen):
+    """Return whether a conversation view shows the idle prompt header. The switcher draws a similar separator."""
+    return conversation(screen) and screen.ready()
 
 
 def setup(root):
@@ -780,7 +742,7 @@ def dedicated_tui(executable):
         root = Path(temporary).resolve()
         setup(root)
         write_preset(root, "per-session")
-        tty = Terminal(executable, root, preset=True, mode="per-session", log=True)
+        tty = Terminal(executable, root, preset=True, mode="per-session", log=True, screen=True)
         try:
             tty.wait(READY)
             tty.send(b"Start A\r")
@@ -799,10 +761,11 @@ def dedicated_tui(executable):
 
             os.kill(first["pid"], signal.SIGTERM)
             tty.switch(b"\x1b[A")
-            # The switcher's status column also shows Disconnected. Wait for the transcript diagnostic, which only
-            # the conversation view renders, before checking that frame for the disconnected state and prompt.
-            frame = last_complete_frame(tty.wait("Agent connection", strip_sgr=True))
-            assert b"Disconnected" in frame and "══".encode() in frame, frame
+            # The switcher's status column also shows Disconnected and it draws a prompt separator, so match the
+            # status row and the double separator of the conversation view on one coherent screen.
+            screen = tty.wait_screen(lambda screen: conversation(screen) and "══" in screen.lines[-4]
+                                     and screen.lines[-1].startswith("Disconnected"), "A's disconnected conversation")
+            assert screen.contains("Agent connection 1 · Agent disconnected"), screen.text()
             tty.cmd("restart-agent")
             tty.wait("Replayed A")
             replacement = watch(root, "session/load", lambda e: e["params"]["sessionId"] == "A")
@@ -1790,21 +1753,21 @@ def switcher_restart(executable):
             write_preset(root, "shared" if mode == "per-session" else "per-session")
             if mode == "per-session":
                 (root / "auth-first-open").touch()
-            tty = Terminal(executable, root, preset=True)
+            tty = Terminal(executable, root, preset=True, screen=True)
             try:
                 original = watch(root, "session/new")
                 if mode == "per-session":
-                    tty.wait("Authentication required")
+                    tty.wait_text("Authentication required")
                     tty.send(b"\x18k")
-                    tty.wait("No open sessions")
+                    tty.wait_text("No open sessions")
                     tty.cmd("new-session")
-                    tty.wait(READY)
+                    tty.wait_screen(conversation_ready, "the reopened conversation")
                     reopened = watch(root, "session/new", lambda e: e["id"] > original["id"])
                     assert reopened["pid"] == original["pid"], reopened
                 else:
-                    tty.wait(READY)
+                    tty.wait_screen(conversation_ready, "the first conversation")
                 tty.send(b"\x18k")
-                tty.wait("No open sessions")
+                tty.wait_text("No open sessions")
                 # The empty switcher opens the catalog. A shared preset lists on the idle connection, while a
                 # per-session preset starts a catalog-only child. Wait for that listing so a late child start
                 # is not counted as part of the failed restart below.
@@ -1817,12 +1780,12 @@ def switcher_restart(executable):
 
                 (root / "mitten" / "config.yml").write_text("agents: [broken", encoding="utf-8")
                 tty.cmd(restart)
-                tty.wait("Could not reload the agent preset")
+                tty.wait_text("Could not reload the agent preset")
                 events = records(root)
                 assert initializations(events) == started, protocol_summary(events)
                 write_preset(root, mode)
                 tty.cmd(restart)
-                tty.wait(READY)
+                tty.wait_screen(conversation_ready, "the restarted conversation")
                 fresh = watch(root, "session/new", lambda e: e["pid"] != original["pid"])
                 assert fresh["params"]["cwd"] == str(root / FIRST), fresh
                 eventually(lambda: exited(original["pid"]))

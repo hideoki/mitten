@@ -11,27 +11,8 @@ import sys
 import tempfile
 
 sys.dont_write_bytecode = True
-from tui_check_agent import SCENARIOS
-
-
-KEYS = {
-    "enter": b"\r", "tab": b"\t", "shift-tab": b"\x1b[Z", "esc": b"\x1b",
-    "space": b" ", "backspace": b"\x7f", "delete": b"\x1b[3~",
-    "up": b"\x1b[A", "down": b"\x1b[B", "right": b"\x1b[C", "left": b"\x1b[D",
-    "home": b"\x1b[H", "end": b"\x1b[F", "page-up": b"\x1b[5~", "page-down": b"\x1b[6~",
-}
-
-
-def key_bytes(name):
-    if name in KEYS:
-        return KEYS[name]
-    if len(name) == 1:
-        return name.encode()
-    if len(name) == 3 and name.startswith("C-") and "a" <= name[2] <= "z":
-        return bytes([ord(name[2]) - ord("a") + 1])
-    if name.startswith("M-") and len(name) > 2:
-        return b"\x1b" + key_bytes(name[2:])
-    raise ValueError(f"unknown key {name!r}")
+from tui_check_agent import SCENARIOS  # Also puts tests/ on sys.path.
+from pty_support import key_bytes
 
 
 def dimensions(rows, columns):
@@ -54,7 +35,6 @@ COMMANDS = """Commands
 
 
 def interact(session):
-    screen = session.screen
     for line in sys.stdin:
         command, _, argument = line.rstrip("\r\n").partition(" ")
         if not command or command.startswith("#"):
@@ -62,33 +42,32 @@ def interact(session):
         if command == "stop" and not argument:
             return
         if command == "send" and argument:
-            session.send(argument.encode())
+            session.send(argument.encode(), label=f"send {argument!r}")
         elif command == "key" and argument.split():
-            session.send(b"".join(map(key_bytes, argument.split())))
+            session.key(*argument.split())
         elif command == "wait" and argument:
-            session.wait(lambda: argument in screen.text(), repr(argument))
+            session.wait_text(argument)
         elif command == "wait-highlight" and argument:
-            session.wait(lambda: screen.highlighted(argument), f"highlighted {argument!r}")
+            session.wait_screen(lambda screen: screen.highlighted(argument), f"highlighted {argument!r}")
         elif command == "resize":
             session.resize(*dimensions(*map(int, argument.split())))
         elif command == "help" and not argument:
             print(COMMANDS, end="", flush=True)
         elif command in {"screen", "cursor", "cell"}:
-            with session.changed:
-                session.wait(lambda: True, "a complete screen")
-                if command == "screen" and not argument:
-                    output = screen.text()
-                elif command == "cursor" and not argument:
-                    cursor = screen.cursor
-                    output = json.dumps({"row": cursor.y + 1, "column": min(cursor.x + 1, screen.columns),
-                                         "visible": not cursor.hidden})
-                elif command == "cell":
-                    row, column = map(int, argument.split())
-                    if not (1 <= row <= screen.lines and 1 <= column <= screen.columns):
-                        raise ValueError("cell coordinates are outside the screen")
-                    output = json.dumps(screen.buffer[row - 1][column - 1]._asdict(), ensure_ascii=False)
-                else:
-                    raise ValueError(f"unexpected argument to {command}")
+            screen = session.wait_screen(lambda _: True, "a complete screen")
+            if command == "screen" and not argument:
+                output = screen.text()
+            elif command == "cursor" and not argument:
+                row, column, hidden = screen.cursor
+                columns = len(screen.cells[0])
+                output = json.dumps({"row": row + 1, "column": min(column + 1, columns), "visible": not hidden})
+            elif command == "cell":
+                row, column = map(int, argument.split())
+                if not (1 <= row <= len(screen.cells) and 1 <= column <= len(screen.cells[0])):
+                    raise ValueError("cell coordinates are outside the screen")
+                output = json.dumps(screen.cells[row - 1][column - 1]._asdict(), ensure_ascii=False)
+            else:
+                raise ValueError(f"unexpected argument to {command}")
             print(output, flush=True)
         else:
             raise ValueError(f"invalid command: {line.rstrip()!r} (see help)")
@@ -137,19 +116,22 @@ def main():
             raw_path = raw.name
             session = Session(args, Path(directory), raw)
             try:
-                session.wait(lambda: "Tab scope" in session.screen.text(), "session switcher")
+                session.wait_text("Tab scope")
                 session.send(b"\r")
-                session.wait(lambda: session.screen.highlighted("Create session"), "session settings")
+                session.wait_screen(lambda screen: screen.highlighted("Create session"), "session settings")
                 session.send(b"\r")
-                session.wait(lambda: session.screen.ready() and "Session settings" not in session.screen.text(),
-                             "Mitten to be ready")
+                session.wait_screen(lambda screen: screen.ready() and not screen.contains("Session settings"),
+                                    "Mitten to be ready")
                 interact(session)
             finally:
                 status = session.close()
             if status or session.reader_error:
                 raise RuntimeError(f"Mitten exit status {status}; PTY reader error: {session.reader_error}")
-    except (OSError, TypeError, ValueError, RuntimeError, KeyboardInterrupt) as error:
-        print(f"tui_check: {error or type(error).__name__}\nRaw PTY log: {raw_path}", file=sys.stderr)
+    except (AssertionError, OSError, TypeError, ValueError, RuntimeError, KeyboardInterrupt) as error:
+        message = str(error) or type(error).__name__
+        if f"Raw PTY log: {raw_path}" not in message:  # Wait failures already end with the diagnostics.
+            message += f"\nRaw PTY log: {raw_path}"
+        print(f"tui_check: {message}", file=sys.stderr)
         return 1
     return 0
 

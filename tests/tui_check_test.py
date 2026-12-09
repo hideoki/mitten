@@ -11,7 +11,7 @@ import unittest
 sys.dont_write_bytecode = True
 TOOLS = Path(__file__).resolve().parents[1] / "tools"
 sys.path.insert(0, str(TOOLS))
-from tui_check_terminal import Screen, TerminalStream
+from pty_screen import Screen, TerminalStream
 
 
 class DecoderTest(unittest.TestCase):

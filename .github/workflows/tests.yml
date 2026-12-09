@@ -64,14 +64,22 @@ jobs:
       - name: Install build tools
         run: |
           apt-get update
-          apt-get install -y --no-install-recommends ca-certificates cmake g++ git ninja-build python3
+          apt-get install -y --no-install-recommends ca-certificates cmake g++ git ninja-build python3 python3-venv
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
+      # Screen-level PTY tests need pyte. MITTEN_REQUIRE_PYTE makes configuration fail instead of skipping them.
+      - name: Install test dependencies
+        run: |
+          python3 -m venv .venv
+          .venv/bin/python -m pip install --disable-pip-version-check -r tests/requirements.txt
+
       - name: Configure
-        run: cmake -S . -B build -G Ninja -DBUILD_TESTING=ON
+        run: >-
+          cmake -S . -B build -G Ninja -DBUILD_TESTING=ON
+          -DMITTEN_REQUIRE_PYTE=ON -DPython3_EXECUTABLE="$PWD/.venv/bin/python"
 
       - name: Build
         run: cmake --build build --parallel 2
@@ -95,8 +103,16 @@ jobs:
         with:
           persist-credentials: false
 
+      # Screen-level PTY tests need pyte. MITTEN_REQUIRE_PYTE makes configuration fail instead of skipping them.
+      - name: Install test dependencies
+        run: |
+          python3 -m venv .venv
+          .venv/bin/python -m pip install --disable-pip-version-check -r tests/requirements.txt
+
       - name: Configure
-        run: cmake -S . -B build -G Ninja -DBUILD_TESTING=ON -DCMAKE_CXX_COMPILER=/usr/bin/clang++
+        run: >-
+          cmake -S . -B build -G Ninja -DBUILD_TESTING=ON -DCMAKE_CXX_COMPILER=/usr/bin/clang++
+          -DMITTEN_REQUIRE_PYTE=ON -DPython3_EXECUTABLE="$PWD/.venv/bin/python"
 
       - name: Build
         run: cmake --build build --parallel 2
