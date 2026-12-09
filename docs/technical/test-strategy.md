@@ -20,8 +20,12 @@ selecting them by [label](#ctest-labels) as follows.
 
 | Job | Runner | Notes |
 | --- | --- | --- |
-| Debian 13 | `ubuntu-24.04` with a `debian:13-slim` container | Installs CMake, g++, Git, Ninja, and Python 3. |
+| Debian 13 | `ubuntu-24.04` with a `debian:13-slim` container | Installs CMake, g++, Git, Ninja, Python 3, and `python3-venv`. |
 | macOS 26 | `macos-26` | Builds with `/usr/bin/clang++`. |
+
+Both jobs create a virtual environment, install the pinned
+[test requirements](../../tests/requirements.txt) into it, and configure with
+`-DPython3_EXECUTABLE` set to its interpreter and `-DMITTEN_REQUIRE_PYTE=ON`.
 
 ### Path selection
 
@@ -43,14 +47,20 @@ Both jobs time out after 15 minutes. Python 3 enables the PTY registrations and 
 enables `Mitten.WorkspaceFileSearch`. The macOS-specific protocol log ACL
 case runs only on macOS.
 
-Before accepting a full run, confirm that CMake found Python 3 and Git and
-that CTest lists the expected PTY cases. The configure step prints
-`Mitten PTY tests: N (Python3 …, Git found: …)`, and
+Before accepting a full run, confirm that CMake found Python 3, Git, and
+pyte and that CTest lists the expected PTY cases. The configure step prints
+`Mitten PTY tests: N (Python3 …, Git found: …, pyte: VERSION)`, and
 `ctest --test-dir build -N -L pty` lists the registered cases. Without Python 3,
-CMake warns and registers no PTY tests. CTest registers the optional
-`Mitten.TuiCheck` case only when the configured Python interpreter can
-import `pyte`. The CI jobs do not install `pyte`, so they skip that case. See the [TUI screen tool guide](tui-check.md) for setup and the
-focused CTest command.
+CMake warns and registers no PTY tests.
+
+The tests that use [screen assertions](#screen-and-raw-byte-assertions) need
+`pyte`, a test and developer dependency that Mitten does not use at run time:
+`TestSupport.PtyScreen`, `Mitten.TuiCheck`,
+`Mitten.MultiSession.DedicatedLifecycle`, and
+`Mitten.MultiSession.SwitcherRestart`. CMake registers them only when the
+configured interpreter can import pyte. Otherwise it warns and names the
+tests it skipped, or fails when `MITTEN_REQUIRE_PYTE` is on, as in CI. For a
+local setup, see the [TUI screen tool guide](tui-check.md#setup).
 
 ### Merge rules and trade-offs
 
@@ -77,10 +87,10 @@ exclude one with `-LE LABEL`.
 
 | Label | Tests |
 | --- | --- |
-| `unit` | GoogleTest cases outside the protocol and integration suites, including the TUI component tests. |
+| `unit` | GoogleTest cases outside the protocol and integration suites, including the TUI component tests, and `TestSupport.PtyScreen`, which checks the shared screen layer against a scripted PTY child. |
 | `protocol` | `JsonRpc.*` and suites beginning with `AcpV1` or `AcpV2`. |
 | `integration` | `SessionManager.*`, `StdioTransport.*`, `ProtocolLog.*`, `PromptArchiveTest.*`, `PromptEditor.*`, and `Mitten.BuildInfo`. |
-| `pty` | The Python PTY registrations, including `Mitten.TuiCheck` when `pyte` is available. |
+| `pty` | The Python PTY registrations that run the built executable, including `Mitten.TuiCheck`. |
 | `core` | Every `unit`, `protocol`, and `integration` test. |
 | `smoke` | `Mitten.PromptKeybindings`, `Mitten.MultiSession.DedicatedLifecycle`, `Mitten.MultiSession.Matrix.v2.shared`, `Mitten.AgentJobControl.restart`, and `Mitten.ExternalTerminal.editor-screen`. |
 | `platform-sensitive` | `Mitten.AgentJobControl.*`, `Mitten.ExternalTerminal.*`, `Mitten.Spinner.braille`, `Mitten.Spinner.Monochrome`, `Mitten.MultiSession.Matrix.v2.shared`, `Mitten.PromptKeybindings`, `Mitten.TextInputKeybindings`, `Mitten.PrefixKeyHints`, `Mitten.PromptFile`, and `Mitten.TranscriptDetails`. |
@@ -111,11 +121,16 @@ a handoff that fails to restore the terminal. Use bounded waits for fixture
 events and complete frames, and keep draining the PTY while waiting for an
 agent side effect.
 
-PTY scenarios share process startup, resizing, frame collection, and
-bounded waits through `pty_support.py`. The scripted agents share JSON-RPC
-message and session-update helpers in `acp_mock.py`. Keep protocol sequences
-and terminal assertions with the scenarios they exercise.
+PTY scenarios share process startup, output draining, bounded input,
+resizing, waits, failure diagnostics, and cleanup through `PtyTerminal` in
+`pty_support.py`. `pty_screen.py` decodes the visible terminal with pyte for
+these tests and for the [TUI screen tool](tui-check.md). The scripted agents
+share JSON-RPC message and session-update helpers in `acp_mock.py`. Keep
+launch arguments, fixture setup, protocol sequences, and terminal assertions
+with the scenarios they exercise.
 [PTY support](../../tests/pty_support.py) ·
+[Screen decoding](../../tests/pty_screen.py) ·
+[Screen-layer tests](../../tests/pty_screen_test.py) ·
 [ACP mock helpers](../../tests/acp_mock.py).
 
 Assert visible text, the selected action, the destination of a reply, or
@@ -125,6 +140,48 @@ save/restore, alternate-screen transitions, and encoded keys. Check
 `termios`, process groups, and reaping when they are the behavior under
 test. Specify exact coordinates only when placement is the contract and
 derive them from the viewport or captured screen where practical.
+
+### Screen and raw-byte assertions
+
+Use a screen wait when the assertion is about what the user sees, and in
+particular when the same label can appear in more than one view. A byte
+pattern can match a frame of the wrong view or a stale frame: the session
+switcher's status column also shows `Disconnected`
+([#109](https://github.com/hideoki/mitten/issues/109)). Use raw bytes when the
+bytes are the contract, as listed above, and for job control and terminal
+handoff.
+
+Create the terminal with `screen=True`. The main calls are these:
+
+| Call | Behavior |
+| --- | --- |
+| `wait_screen(predicate, description, after=None)` | Returns the first coherent `Snapshot` for which the predicate holds. A screen is coherent outside a synchronized update, so a partial frame never matches. With `after`, a snapshot or frame count, only a later complete redraw qualifies. |
+| `wait_text(text, after=None)` | `wait_screen` for text on one row. |
+| `wait_bytes(marker)` | Consumes and returns raw output through the NUL that ends the frame containing the marker. |
+| `wait_for(check, description)` | Returns the first non-`None` result of a check that runs after each read, for conditions such as spinner updates. |
+| `send(data, label=…)`, `key(*names)`, `resize(rows, columns)` | Bounded input, the [named keys](tui-check.md#run-an-interaction) of the screen tool, and a resize that waits for a redraw at the new size. |
+
+A `Snapshot` is immutable. It provides `lines`, `text()`, `contains()`,
+`highlighted()` for reverse-video text, `row_of()`, `region(rows, columns)`
+with Python slices, `cursor`, and `ready()` for Mitten's idle prompt header.
+Match a view and a region in one predicate, for example the conversation
+status row together with the absence of the switcher title. `frame` counts
+complete redraws and `update` also counts incremental updates such as the
+spinner. A counter shows only that the terminal redrew. Assert the content
+that the action produces.
+
+Raw and screen waits share one position. A raw wait consumes output through
+its frame, and a screen wait discards the bytes decoded into its snapshot.
+
+A failed wait raises `WaitFailed`. Its message lists the condition and
+timeout, recent input, the process state and exit status, a reader error,
+recent fixture events from the scenario's `context` callback, the last
+visible screen with row numbers or, without a screen, the tail of the
+unconsumed raw output, and the raw log path. `PtyTerminal` writes every byte to a raw log in `MITTEN_PTY_LOG_DIR`,
+or the temporary directory when it is unset. `cleanup()` removes the log
+after success and keeps it when an exception is propagating, so it outlives
+the scenario's temporary directory. CTest sets the variable to
+`build/tests/pty-logs/TEST_NAME`.
 
 ## Local verification
 
