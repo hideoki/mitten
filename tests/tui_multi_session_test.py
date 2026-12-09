@@ -37,6 +37,23 @@ def records(root):
     return [json.loads(line) for line in log.read_text().splitlines() if line] if log.exists() else []
 
 
+def initializations(events):
+    return [(event["pid"], index) for index, event in enumerate(events) if event.get("method") == "initialize"]
+
+
+def switcher_listing(events):
+    """Return the first session/list recorded after the last session/close."""
+    closed = max((index for index, event in enumerate(events) if event.get("method") == "session/close"), default=None)
+    if closed is None:
+        return None
+    return next((event for event in events[closed + 1:] if event.get("method") == "session/list"), None)
+
+
+def protocol_summary(events):
+    return "\n".join(f"{index}: pid {event.get('pid')} {event.get('method') or 'response ' + str(event.get('id'))}"
+                     for index, event in enumerate(events))
+
+
 def eventually(check, seconds=5):
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
@@ -781,8 +798,10 @@ def dedicated_tui(executable):
 
             os.kill(first["pid"], signal.SIGTERM)
             tty.switch(b"\x1b[A")
-            frame = last_complete_frame(tty.wait("Disconnected"))
-            assert "══".encode() in frame, frame
+            # The switcher's status column also shows Disconnected. Wait for the transcript diagnostic, which only
+            # the conversation view renders, before checking that frame for the disconnected state and prompt.
+            frame = last_complete_frame(tty.wait("Agent connection", strip_sgr=True))
+            assert b"Disconnected" in frame and "══".encode() in frame, frame
             tty.cmd("restart-agent")
             tty.wait("Replayed A")
             replacement = watch(root, "session/load", lambda e: e["params"]["sessionId"] == "A")
@@ -1785,11 +1804,18 @@ def switcher_restart(executable):
                     tty.wait(READY)
                 tty.send(b"\x18k")
                 tty.wait("No open sessions")
+                # The empty switcher opens the catalog. A shared preset lists on the idle connection, while a
+                # per-session preset starts a catalog-only child. Wait for that listing so a late child start
+                # is not counted as part of the failed restart below.
+                catalog = eventually(lambda: switcher_listing(records(root)))
+                assert (catalog["pid"] == original["pid"]) == (mode == "per-session"), protocol_summary(records(root))
+                started = initializations(records(root))
 
                 (root / "mitten" / "config.yml").write_text("agents: [broken", encoding="utf-8")
                 tty.cmd(restart)
                 tty.wait("Could not reload the agent preset")
-                assert len([e for e in records(root) if e.get("method") == "initialize"]) == 1
+                events = records(root)
+                assert initializations(events) == started, protocol_summary(events)
                 write_preset(root, mode)
                 tty.cmd(restart)
                 tty.wait(READY)
