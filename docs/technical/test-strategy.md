@@ -99,18 +99,54 @@ before and after a change to registration.
 | Integration | Exercise the boundary between components, threads, child processes, or operating-system services. Use scripted children and inspect their results through the public interfaces. | Stdio framing and backpressure, final output before disconnect, protocol log permissions, shared routing and dedicated connection lifetime, prompt editor file handling, and executable build metadata. [Transport tests](../../tests/stdio_transport_test.cpp) · [Manager tests](../../tests/session_manager_test.cpp) · [Prompt editor tests](../../tests/prompt_editor_test.cpp) |
 | PTY and end to end | Verify the built executable when behavior depends on terminal input bytes, rendered output, focus and input ownership, or foreground process and terminal state. | Running turn and overlay interaction, session switching, and external editor, pager, and authentication handoff. [Multi-session tests](../../tests/tui_multi_session_test.py) · [Job-control tests](../../tests/tui_job_control_test.py) · [External-terminal tests](../../tests/tui_external_terminal_test.py) · [URL review test](../../tests/tui_url_review_test.py) |
 
-Add a regression when a bug or behavior change exposes a contract that the
-suite could otherwise miss. Reproduce the failure at the lowest layer that
-can observe it and assert the final outcome and any ordering or isolation
-that matters. Extend an existing case or parameterize it when the setup and
-contract are shared. Give a distinct transition or failure path its own
-case when that makes the failure easier to diagnose. Add a PTY scenario
-when a lower layer cannot observe the failure, such as a key reaching the
-wrong dialog, an incorrect owning buffer after an asynchronous update, or
-a handoff that fails to restore the terminal. Use bounded waits for fixture
-events and complete frames, and keep draining the PTY while waiting for an
-agent side effect. Control the timing of agent requests as described in
-[deterministic agent fixtures](#deterministic-agent-fixtures).
+### Test authoring rules
+
+- Identify the changed contract and existing coverage before adding a test.
+  Add a regression only for behavior or a meaningful edge case the suite
+  could otherwise miss. Update or parameterize an existing case when the
+  contract and setup are shared; use a separate case for a distinct failure
+  or transition when that makes diagnosis easier.
+- Verify the contract at the lowest layer that can observe it. Use PTY
+  coverage for actual input dispatch, visible interaction, view ownership,
+  terminal I/O, and cross-layer behavior that lower layers cannot verify.
+  Do not repeat protocol or manager assertions in a PTY scenario unless
+  they establish a necessary end-to-end invariant.
+- Assert observable outcomes and necessary ordering, identity, and isolation,
+  not incidental implementation details. Do not pin wording, glyphs,
+  spacing, or coordinates unless they are part of the contract. Use the
+  screen tool for visual checks that do not need a persistent regression.
+- Exercise shared UI behavior once rather than multiplying scenarios by ACP
+  version, connection mode, or terminal size. Retain distinct wire behavior,
+  negotiated capabilities, lifecycle guarantees, and platform-specific
+  contracts at the appropriate layer.
+- Remove assertions and cases made obsolete by an intentional specification
+  change. Before removing redundant coverage, identify and verify the
+  surviving regression check. Do not weaken coverage merely to pass CI.
+- Keep scenarios focused. Reuse existing fixture helpers; extract a small
+  testable component when a recurring contract warrants it, not a speculative
+  abstraction or a production hook solely for tests.
+
+### Asynchronous tests and failures
+
+- Use bounded waits for explicit observable events or the intended complete
+  screen state. Distinguish request receipt from completion; scope events
+  by request, session, or connection identity and the relevant interval.
+  Establish the starting state before triggering the action.
+- Match the intended view as well as its marker. A label in a previous or
+  different view, a redraw alone, or a global event count is not proof of
+  completion. Assert on the same frame or event that satisfied the wait.
+  Keep draining the PTY while waiting for agent side effects.
+- Prefer controlled fixture responses over fixed sleeps. On failure, report
+  the wait condition, last observed state, relevant request history, and
+  available process/log diagnostics.
+  [Deterministic agent fixtures](#deterministic-agent-fixtures) describes
+  request holds, checkpoints, and the failure summary for scripted agents.
+- Investigate intermittent failures before changing assertions or timeouts.
+  Distinguish a fixture/synchronization defect from an application regression.
+  Use targeted repeated runs and platform comparisons to diagnose the cause,
+  not retries, skipped tests, or relaxed assertions as a substitute for a fix.
+  Increase a timeout only when evidence shows the condition is correct but
+  the existing bound is insufficient.
 
 PTY scenarios share process startup, resizing, frame collection, and
 bounded waits through `pty_support.py`. The scripted agents share JSON-RPC
