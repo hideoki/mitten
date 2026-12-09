@@ -182,7 +182,8 @@ def test(executable):
 
             os.write(fd, b"\x1b[Z")
             frame = frame_with(terminal, "Transcript details · compact")
-            assert "next draft" in frame, frame
+            # The notice alone does not prove that the shortcut changed the level of the active transcript.
+            assert "Succeeded - Run(1)" in frame and "Run ctest" not in frame and "next draft" in frame, frame
             os.write(fd, b"\x1b[9;2u")
             frame = frame_with(terminal, "Transcript details · expanded")
             assert "- Run ctest" in frame and "next draft" in frame, frame

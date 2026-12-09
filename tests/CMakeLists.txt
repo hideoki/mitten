@@ -283,8 +283,8 @@ if(Python3_Interpreter_FOUND)
             "$<TARGET_FILE:mitten>" combined-switcher)
     set_tests_properties(Mitten.MultiSession.CombinedSwitcher PROPERTIES TIMEOUT 30)
 
-    # One version and connection mode per pairing: see the matrix scenario for what each run covers.
-    foreach(variant IN ITEMS "1;per-session" "2;shared")
+    # See the matrix scenario for what each run covers.
+    foreach(variant IN ITEMS "1;per-session" "2;shared" "2;per-session")
         list(GET variant 0 version)
         list(GET variant 1 mode)
         add_test(NAME Mitten.MultiSession.Matrix.v${version}.${mode}

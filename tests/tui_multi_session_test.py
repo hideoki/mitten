@@ -1649,9 +1649,11 @@ def quit_waiting_confirmation(executable):
 def matrix(executable, version, mode):
     """Run two concurrent turns, answer a question for the background session, and complete each turn in isolation.
 
-    CTest runs v1 with per-session connections and v2 with a shared connection. Together they cover each version's
-    question flow (a v1 permission, a v2 form whose draft survives switching), v2 startup replay, and reply routing
-    on one shared connection and across dedicated agent processes. The flow itself does not depend on the pairing.
+    CTest runs v1 with per-session connections and v2 with both modes. Together they cover each version's question
+    flow (a v1 permission, a v2 form whose draft survives switching) and reply routing on one shared connection and
+    across dedicated agent processes. The v2 per-session run also covers startup replay on a dedicated child and form
+    and idle updates attributed to the owning dedicated buffer, which no lower-layer test composes. The v1 shared run
+    is omitted because SharedWorkflow and the v2 shared run cover a shared connection.
     """
     with TemporaryDirectory(prefix=f"mitten-v{version}-{mode}-") as temporary:
         root = Path(temporary).resolve()
