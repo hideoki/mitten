@@ -42,11 +42,12 @@ def initializations(events):
 
 
 def switcher_listing(events):
-    """Return the first session/list recorded after the last session/close."""
+    """Return the first switcher session/list, which has empty parameters, recorded after the last session/close."""
     closed = max((index for index, event in enumerate(events) if event.get("method") == "session/close"), default=None)
     if closed is None:
         return None
-    return next((event for event in events[closed + 1:] if event.get("method") == "session/list"), None)
+    return next((event for event in events[closed + 1:]
+                 if event.get("method") == "session/list" and event.get("params") == {}), None)
 
 
 def protocol_summary(events):
@@ -1810,6 +1811,9 @@ def switcher_restart(executable):
                 catalog = eventually(lambda: switcher_listing(records(root)))
                 assert (catalog["pid"] == original["pid"]) == (mode == "per-session"), protocol_summary(records(root))
                 started = initializations(records(root))
+                # mode names the replacement preset: the original shared preset initializes once, while the original
+                # per-session preset adds the catalog-only child.
+                assert len(started) == (1 if mode == "per-session" else 2), protocol_summary(records(root))
 
                 (root / "mitten" / "config.yml").write_text("agents: [broken", encoding="utf-8")
                 tty.cmd(restart)
