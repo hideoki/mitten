@@ -136,6 +136,30 @@ before and after a change to registration.
   testable component when a recurring contract warrants it, not a speculative
   abstraction or a production hook solely for tests.
 
+### Version and mode coverage in PTY scenarios
+
+Shared UI flows run once, on one ACP version and connection mode, and the
+lower layers cover what differs between them. The scenario names the reason
+in a comment where the choice is not obvious.
+
+| Scenario | Runs on | Lower-layer coverage of the variants it does not run |
+| --- | --- | --- |
+| `Mitten.MultiSession.Matrix.v1.per-session`, `Mitten.MultiSession.Matrix.v2.shared` | One run per version and per mode: a v1 permission answered across dedicated agent processes, and a v2 form whose draft survives switching, after startup replay, on one shared connection. | Shared routing in `SessionManager.RoutesConcurrentTurnsAndRequestsOnOneConnection`, v2 replay and question routing in `SessionManager.OpensV2ReplayWithItsRunningForegroundAndRoutesAQuestion`, and dedicated process lifetime in `Mitten.MultiSession.DedicatedLifecycle`. |
+| `Mitten.MultiSession.CatalogSearch` | v2: the delete capability reaches the switcher through v2 negotiation and saved sessions reopen with `session/resume`. | List paging, delete, and `session/load` in the `AcpV1` tests. |
+| `Mitten.MultiSession.CombinedSwitcher` | v1: saved sessions reopen with `session/load`. | List paging and `session/resume` in the `AcpV2` tests. |
+| `Mitten.PromptAttachmentShortcut` | v2. | The v1 image capability and prompt blocks in `AcpV1.SendsAttachmentsAsPromptContentBlocks`, and the v2 equivalents in `AcpV2.UsesV2ImageCapabilityObject`. |
+| `Mitten.SessionKeybindings` | v1, which adds the busy and permission states. | Typed v2 option values in `AcpV2.ReadsInitialSettingsAndSendsTypedConfigValues` and `AcpV2PresetSettings.WaitsForIdleAndContinuesAfterAnAgentRejectsASetting`. |
+
+`Mitten.TranscriptDetails` checks that keys, commands, the mouse, and the
+details picker reach the transcript, that the draft survives each view, and
+that levels apply to the right buffer. The `Transcript` component tests
+cover what each detail level renders.
+
+PermissionReview, SetupReview, and SessionSystemPrompts keep both versions
+because their requests and option identifiers differ on the wire.
+BackgroundNotices still runs on both versions over a shared flow and is a
+candidate for the same split.
+
 ### Asynchronous tests and failures
 
 - Use bounded waits for explicit observable events or the intended complete
