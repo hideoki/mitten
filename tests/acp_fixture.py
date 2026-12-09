@@ -149,10 +149,12 @@ class AgentFixture:
         if not self.control.is_dir():
             return
         for path in sorted(self.control.glob("*.deliver")):
-            delivery = json.loads(path.read_text(encoding="utf-8"))
-            if delivery["pid"] not in {None, os.getpid()}:
-                continue
+            # Another agent process can claim a delivery between the listing, the read, and the rename. The rename
+            # is the claim, so a delivery that disappears at either step belongs to that process.
             try:
+                delivery = json.loads(path.read_text(encoding="utf-8"))
+                if delivery["pid"] not in {None, os.getpid()}:
+                    continue
                 path.rename(path.with_suffix(".delivered"))
             except FileNotFoundError:
                 continue
@@ -219,11 +221,14 @@ class Fixture:
         return eventually(lambda: next(iter(self.select(since, where=where, **spec)), None), timeout, failure)
 
     def expect_none(self, since=0, *, where=None, **spec):
+        """Assert that no matching event is recorded now. This does not wait: reach an endpoint that proves the
+        events in question would already be recorded first."""
         found = self.select(since, where=where, **spec)
         assert not found, f"Unexpected {describe(spec, since)}: {[event['seq'] for event in found]}\n" \
                           f"{self.summary(since)}"
 
     def expect_count(self, count, since=0, *, where=None, **spec):
+        """Assert the number of matching events recorded now. Like ``expect_none``, this does not wait."""
         found = self.select(since, where=where, **spec)
         assert len(found) == count, f"Expected {count} of {describe(spec, since)}, found " \
                                     f"{[event['seq'] for event in found]}\n{self.summary(since)}"

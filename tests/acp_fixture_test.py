@@ -7,7 +7,9 @@ import os
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
+import traceback
 import unittest
+from unittest import mock
 
 sys.dont_write_bytecode = True
 from acp_fixture import AgentFixture, Fixture
@@ -18,15 +20,21 @@ def request(request_id, method, params=None):
 
 
 def in_child(action):
-    """Run ``action`` in a forked process so that the fixture sees a different agent pid."""
+    """Run ``action`` in a forked process so that the fixture sees a different agent pid. Fail if it fails."""
     pid = os.fork()
     if pid == 0:
+        status = 1
         try:
             with redirect_stdout(io.StringIO()):
                 action()
+            status = 0
+        except BaseException:
+            traceback.print_exc()
         finally:
-            os._exit(0)
-    os.waitpid(pid, 0)
+            sys.stderr.flush()
+            os._exit(status)
+    _, status = os.waitpid(pid, 0)
+    assert os.WIFEXITED(status) and os.WEXITSTATUS(status) == 0, f"Child {pid} failed with status {status}"
     return pid
 
 
@@ -130,6 +138,18 @@ class AcpFixtureTest(unittest.TestCase):
         self.assertEqual([json.loads(line) for line in output.getvalue().splitlines()], [first, second])
         in_child(lambda: AgentFixture(self.root).deliver())
         self.assertEqual(len(self.fixture.select(event="delivered")), 2)
+
+    def test_delivery_claimed_after_listing_is_skipped(self):
+        message = {"jsonrpc": "2.0", "method": "$/cancel_request", "params": {"requestId": "first"}}
+        self.fixture.deliver(message)
+        listed = sorted(self.agent.control.glob("*.deliver"))
+        # Another agent process claims the delivery after this one has listed it but before it reads the file.
+        claimant = in_child(lambda: AgentFixture(self.root).deliver())
+        output = io.StringIO()
+        with mock.patch.object(Path, "glob", return_value=iter(listed)), redirect_stdout(output):
+            self.agent.deliver()
+        self.assertEqual(output.getvalue(), "")
+        self.assertEqual([event["pid"] for event in self.fixture.select(event="delivered")], [claimant])
 
 
 if __name__ == "__main__":

@@ -404,6 +404,12 @@ def exited(pid):
     return False
 
 
+def settle(fixture):
+    """After Mitten has exited, wait for every agent process in the log to exit so that the log is complete."""
+    pids = {event["pid"] for event in fixture.all()}
+    eventually(lambda: all(exited(pid) for pid in pids), describe=lambda: f"agents {sorted(pids)} to exit")
+
+
 def dedicated_tui(executable):
     with TemporaryDirectory(prefix="mitten-dedicated-") as temporary:
         root = Path(temporary).resolve()
@@ -1386,14 +1392,21 @@ def setup_review(executable, version):
                     tty.send(b"\x07")
                     tty.wait("No open sessions")
                     # A late options reply after the form was dismissed creates no session.
+                    stale = options.received()
                     options.release()
                     options.replied()
                     tty.wait("Dated workspace")
-                    fixture.expect_none(method="session/new")
                 tty.send(b"\r")
-                tty.wait("Create session")
+                frame = last_complete_frame(tty.wait("Create session"))
                 creates = lambda: [e for e in records(root) if e.get("method") == "session/new"]
-                assert len(creates()) == (0 if precreation else 1)
+                if precreation:
+                    # The form lists options only after the next reply. That request uses the stale reply's
+                    # connection, which delivers replies in order, so Mitten has handled the stale reply by now.
+                    assert b"Compute engine" in frame, frame[-2000:]
+                    fixture.wait(stale["seq"] + 1, method="session/options", pid=stale["pid"])
+                    fixture.expect_none(method="session/new")
+                else:
+                    assert len(creates()) == 1
                 tty.send(b"\x07")
                 tty.wait("No open sessions")
                 if not precreation:
@@ -1467,6 +1480,13 @@ def switcher_restart(executable):
                 second = watch(root, "session/new", lambda e: e["params"]["cwd"] == str(root / SECOND))
                 assert (fresh["pid"] == second["pid"]) == (mode == "shared"), (fresh, second)
                 tty.close()
+                # The check after the failed restart cannot rule out a child whose initialize is still in flight.
+                # Once Mitten and its agents have exited, the log is complete: the restart sequence started only
+                # the replacement agents.
+                settle(fixture)
+                expected = [fresh["pid"]] if mode == "shared" else [fresh["pid"], second["pid"]]
+                restarted = fixture.select(before_restart, method="initialize")
+                assert [event["pid"] for event in restarted] == expected, fixture.summary(before_restart)
             finally:
                 tty.cleanup()
 

@@ -157,6 +157,15 @@ Follow these rules when writing a scenario:
   a hold claims the first matching request that arrives and a checkpoint
   counts every event recorded after it. Do not reset or filter a count to
   hide an unexpected request or child process.
+- End an absence or count assertion at a causal endpoint.
+  `expect_none` and `expect_count` query the log as it is when called and
+  do not wait. Before calling them, reach a point that proves the events
+  in question would already be recorded. For example, wait for a later
+  screen that Mitten can draw only after it handles the earlier reply on
+  the same connection, or wait until Mitten and every agent process have
+  exited, as SwitcherRestart and DedicatedLifecycle do. A visible notice
+  or a logged request does not rule out work that is still in flight. Do
+  not substitute a quiet period.
 - Match a hold by the parameters or session that distinguish the request.
   Each hold claims one request across all agent processes, so install a
   separate hold for each request that you control.
