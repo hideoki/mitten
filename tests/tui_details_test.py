@@ -116,6 +116,12 @@ def check_clipboard(fd, terminal, directory):
 
 
 def test(executable):
+    """Drive detail levels through commands, keys, the mouse, and the picker, and keep each buffer's transcript.
+
+    The transcript component tests cover what each level renders: thought groups, activity headings and outcomes,
+    compact summaries, and the inline output limit. This scenario checks that terminal input reaches the transcript,
+    that the draft survives each view, and that levels and toggles apply to the right buffer.
+    """
     columns = 89
     with TemporaryDirectory(prefix="mitten-details-") as directory:
         config = Path(directory, "mitten")
@@ -136,7 +142,7 @@ def test(executable):
             assert "• Check the build" in frame, frame
             os.write(fd, b"\x1bxcollapse-all-details\r")
             frame = frame_with(terminal, "+ Run ctest")
-            assert "+ Thinking(2)  Inspect tests" in frame and "Check the build" not in frame, frame
+            assert "Check the build" not in frame, frame
 
             os.write(fd, b"next draft")
             frame_with(terminal, "next draft")
@@ -153,8 +159,7 @@ def test(executable):
             frame_with(terminal, "- Run ctest")
             Path(directory, "finish").touch()
             frame = frame_with(terminal, "✓ exit 0")
-            assert "- Run ctest  ✓ exit 0" in frame and "0 tests failed" in frame, frame
-            assert "First output line" not in frame, frame
+            assert "- Run ctest" in frame and "0 tests failed" in frame, frame
             assert not frame.strip("\r\n").split("\n")[-5].strip(), frame
             click_heading(fd, frame, "- Run ctest")
             frame = frame_with(terminal, "+ Run ctest")
@@ -177,11 +182,10 @@ def test(executable):
 
             os.write(fd, b"\x1b[Z")
             frame = frame_with(terminal, "Transcript details · compact")
-            assert "+ Succeeded - Run(1)" in frame and "  Failed - Run(1)" in frame and "next draft" in frame, frame
-            assert "Thinking" not in frame and "Try an invalid argument" not in frame, frame
+            assert "next draft" in frame, frame
             os.write(fd, b"\x1b[9;2u")
             frame = frame_with(terminal, "Transcript details · expanded")
-            assert "- Run ctest" in frame and "Try an invalid argument" in frame and "next draft" in frame, frame
+            assert "- Run ctest" in frame and "next draft" in frame, frame
             os.write(fd, b"\x1b[27;2;9~")
             frame = frame_with(terminal, "Transcript details · collapsed")
             assert "+ Run ctest" in frame and "0 tests failed" not in frame, frame
@@ -196,7 +200,7 @@ def test(executable):
             frame_with(terminal, "Enter/Space toggle")
             os.write(fd, b"\r")
             frame = frame_with(terminal, "- Succeeded - Run(1)")
-            assert "• Check the build" in frame and "· Run ctest" in frame, frame
+            assert "• Check the build" in frame, frame
             click_heading(fd, frame, "- Succeeded")
             frame = frame_with(terminal, "+ Succeeded - Run(1)")
             assert "• Check the build" not in frame, frame
@@ -214,8 +218,7 @@ def test(executable):
             frame_with(terminal, "Open sessions")
             os.write(fd, b"\x1b[A\r")
             frame = frame_with(terminal, "next draft")
-            assert "Succeeded - Run(1)" in frame and "Failed - Run(1)" in frame, frame
-            assert "A second buffer reply" not in frame, frame
+            assert "Succeeded - Run(1)" in frame and "A second buffer reply" not in frame, frame
             os.write(fd, b"\x15")
             check_clipboard(fd, terminal, directory)
             os.write(fd, b"\x18\x03")

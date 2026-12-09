@@ -255,12 +255,10 @@ def test_text_inputs(executable):
             assert json.loads((root / "load.json").read_text())["cwd"] == str(root)
 
 
-def settings_agent(version):
-    id_key = "id" if version == 1 else "configId"
-
+def settings_agent():
     def selector(option_id, name, category, values):
         return {
-            id_key: option_id,
+            "id": option_id,
             "type": "select",
             "name": name,
             "category": category,
@@ -275,7 +273,7 @@ def settings_agent(version):
     engine = selector("engine", "Choose an engine", "model", [("m1", "Quartz"), ("m2", "Garnet")])
     effort = selector("reasoning_effort", "Reasoning effort", "thought_level",
                       [("standard", "Standard"), ("deep", "Deep"), ("max", "Maximum")])
-    speed = {id_key: "fixture-speed", "type": "boolean", "name": "Fast mode", "category": "speed",
+    speed = {"id": "fixture-speed", "type": "boolean", "name": "Fast mode", "category": "speed",
              "currentValue": False}
     options = [*policies, engine]
     changes = []
@@ -286,9 +284,7 @@ def settings_agent(version):
         request = json.loads(line)
         method = request.get("method")
         if method == "initialize":
-            result = {"protocolVersion": version}
-            if version == 2:
-                result.update(info={"name": "Fixture", "version": "1"}, capabilities={"session": {}})
+            result = {"protocolVersion": 1}
         elif method == "session/new":
             result = {"sessionId": "settings-test", "configOptions": options}
         elif method == "session/list":
@@ -296,9 +292,8 @@ def settings_agent(version):
         elif method == "session/set_config_option":
             params = request["params"]
             assert params["sessionId"] == "settings-test", params
-            option = next(option for option in options if option[id_key] == params["configId"])
-            expected_type = "boolean" if option is speed else "id" if version == 2 else None
-            assert params.get("type") == expected_type, params
+            option = next(option for option in options if option["id"] == params["configId"])
+            assert params.get("type") == ("boolean" if option is speed else None), params
             changes.append([params["configId"], params["value"]])
             Path("changes.json").write_text(json.dumps(changes), encoding="utf-8")
             if option is effort and params["value"] == "max":
@@ -308,7 +303,7 @@ def settings_agent(version):
             if option is engine:
                 options = [engine, effort, speed, *policies] if option["currentValue"] == "m2" else [*policies, engine]
             result = {"configOptions": options}
-        elif method == "session/prompt" and version == 1:
+        elif method == "session/prompt":
             pending_prompt = request["id"]
             if request["params"]["prompt"][0]["text"] == "hold permission":
                 pending_permission = True
@@ -621,7 +616,10 @@ def test_persistent_prompt_history(executable):
             get_output(fd, 4, b"draft survives failure")
 
 
-def test_attachment(executable, version):
+def test_attachment(executable):
+    # Attachment input and prompt preparation are shared by both ACP versions. This runs on v2; the AcpV1 and AcpV2
+    # tests cover each version's image capability and the serialization of resource links and images.
+    version = 2
     with TemporaryDirectory(prefix="mitten-attachment-keys-") as directory:
         Path(directory, "project archive").mkdir()
         folder = Path(directory, "project notes")
@@ -997,33 +995,34 @@ def test_system_prompts(executable, version):
             expect_prompt("load-external.json", None)
 
 
-def test_settings(executable, version):
+def test_settings(executable):
+    # The settings flow is shared by both ACP versions. The v2 option identifiers and the "type" field of
+    # session/set_config_option are wire behavior, covered by the AcpV2 option tests.
     with TemporaryDirectory(prefix="mitten-settings-keys-") as directory:
         config_dir = Path(directory, "mitten")
         config_dir.mkdir()
         (config_dir / "keybindings.yml").write_text('bindings: {"Shift-Tab": cycle-mode}\n', encoding="utf-8")
-        with running_mitten(executable, directory, version, ("--settings-agent", str(version))) as fd:
+        with running_mitten(executable, directory, agent_args=("--settings-agent",)) as fd:
             def send(keys, marker):
                 os.write(fd, keys)
                 return get_output(fd, 4, marker)
 
-            if version == 1:
-                send(b"hold request\r", RUNNING)
-                busy = b"Wait until the agent is ready to change settings"
-                for key in (b"c", b"m", b"p"):
-                    send(b"\x03" + key, busy)
-                assert not Path(directory, "changes.json").exists()
-                send(b"\x07", RUNNING)
-                send(b"\x03\x03", READY)
+            send(b"hold request\r", RUNNING)
+            busy = b"Wait until the agent is ready to change settings"
+            for key in (b"c", b"m", b"p"):
+                send(b"\x03" + key, busy)
+            assert not Path(directory, "changes.json").exists()
+            send(b"\x07", RUNNING)
+            send(b"\x03\x03", READY)
 
-                send(b"hold permission\r", b"Permission request")
-                send(b"\x1b[B\x07\r", b"Permission request")
-                output = send(b"\x03", b"C-c bindings")
-                hint = re.sub(SGR, b"", last_complete_frame(output))
-                assert b"C-c  cancel" in hint, hint
-                assert all(entry not in hint for entry in (b"session-settings", b"cycle-mode", b"select-model")), hint
-                send(b"\x1b", b"Permission request")
-                send(b"\x03\x03", READY)
+            send(b"hold permission\r", b"Permission request")
+            send(b"\x1b[B\x07\r", b"Permission request")
+            output = send(b"\x03", b"C-c bindings")
+            hint = re.sub(SGR, b"", last_complete_frame(output))
+            assert b"C-c  cancel" in hint, hint
+            assert all(entry not in hint for entry in (b"session-settings", b"cycle-mode", b"select-model")), hint
+            send(b"\x1b", b"Permission request")
+            send(b"\x03\x03", READY)
 
             send(b"saved draft", b"saved draft")
             send(b"\x03m", b"Assist")
@@ -1209,9 +1208,9 @@ if __name__ == "__main__":
     elif len(sys.argv) > 2 and sys.argv[2] == "--prefix-hints":
         test_prefix_hints(sys.argv[1])
     elif sys.argv[1] == "--settings-agent":
-        settings_agent(int(sys.argv[2]))
+        settings_agent()
     elif len(sys.argv) > 2 and sys.argv[2] == "--attachment":
-        test_attachment(sys.argv[1], int(sys.argv[3]))
+        test_attachment(sys.argv[1])
     elif len(sys.argv) > 2 and sys.argv[2] == "--file-search":
         test_workspace_file_search(sys.argv[1])
     elif len(sys.argv) > 2 and sys.argv[2] == "--workspace-roots":
@@ -1222,7 +1221,7 @@ if __name__ == "__main__":
         test_prompt_file(sys.argv[1])
     elif len(sys.argv) > 2 and sys.argv[2] == "--prompt-history":
         test_persistent_prompt_history(sys.argv[1])
-    elif len(sys.argv) > 2:
-        test_settings(sys.argv[1], int(sys.argv[2]))
+    elif len(sys.argv) > 2 and sys.argv[2] == "--settings":
+        test_settings(sys.argv[1])
     else:
         test(sys.argv[1])
