@@ -70,15 +70,45 @@ if(GIT_FOUND)
 endif()
 
 find_package(Python3 QUIET COMPONENTS Interpreter)
+# Screen-level PTY checks decode the terminal with pyte, a test and developer dependency pinned in tests/requirements.txt.
+# CI turns MITTEN_REQUIRE_PYTE on so that these regressions cannot be skipped silently.
+option(MITTEN_REQUIRE_PYTE "Fail to configure when the test Python interpreter cannot import pyte" OFF)
+set(MITTEN_PYTE_TESTS
+    TestSupport.PtyScreen
+    Mitten.TuiCheck
+    Mitten.MultiSession.DedicatedLifecycle
+    Mitten.MultiSession.SwitcherRestart)
 if(Python3_Interpreter_FOUND)
     # The scripted-agent fixture checks need no executable or terminal, so they run with the core tests.
     add_test(NAME AcpFixture.Controls
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/acp_fixture_test.py")
     set_tests_properties(AcpFixture.Controls PROPERTIES LABELS "unit;core" TIMEOUT 20)
 
-    execute_process(COMMAND "${Python3_EXECUTABLE}" -c "import pyte"
-        RESULT_VARIABLE MITTEN_PYTE_IMPORT OUTPUT_QUIET ERROR_QUIET)
+    execute_process(
+        COMMAND "${Python3_EXECUTABLE}" -c "import importlib.metadata, pyte; print(importlib.metadata.version('pyte'))"
+        RESULT_VARIABLE MITTEN_PYTE_IMPORT OUTPUT_VARIABLE MITTEN_PYTE_VERSION
+        OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
     if(MITTEN_PYTE_IMPORT EQUAL 0)
+        set(MITTEN_PYTE_FOUND TRUE)
+    else()
+        set(MITTEN_PYTE_FOUND FALSE)
+        set(MITTEN_PYTE_VERSION "missing")
+        string(CONCAT MITTEN_PYTE_HINT "${Python3_EXECUTABLE} cannot import pyte. Install "
+            "${CMAKE_CURRENT_SOURCE_DIR}/requirements.txt into that interpreter or configure with "
+            "-DPython3_EXECUTABLE=<interpreter with pyte>")
+        if(MITTEN_REQUIRE_PYTE)
+            message(FATAL_ERROR "MITTEN_REQUIRE_PYTE is ON, but ${MITTEN_PYTE_HINT}.")
+        endif()
+        string(REPLACE ";" ", " MITTEN_PYTE_TEST_LIST "${MITTEN_PYTE_TESTS}")
+        message(WARNING "${MITTEN_PYTE_HINT}. Not registering: ${MITTEN_PYTE_TEST_LIST}.")
+    endif()
+
+    if(MITTEN_PYTE_FOUND)
+        add_test(NAME TestSupport.PtyScreen
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/pty_screen_test.py")
+        set_tests_properties(TestSupport.PtyScreen PROPERTIES TIMEOUT 30 LABELS "unit;core"
+            ENVIRONMENT "MITTEN_PTY_LOG_DIR=${CMAKE_CURRENT_BINARY_DIR}/pty-logs/TestSupport.PtyScreen")
+
         add_test(NAME Mitten.TuiCheck
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_check_test.py" "$<TARGET_FILE:mitten>")
         set_tests_properties(Mitten.TuiCheck PROPERTIES TIMEOUT 40)
@@ -169,9 +199,12 @@ if(Python3_Interpreter_FOUND)
             "$<TARGET_FILE:mitten>" attachment-queue)
     set_tests_properties(Mitten.MultiSession.AttachmentQueue PROPERTIES TIMEOUT 30)
 
-    add_test(NAME Mitten.MultiSession.DedicatedLifecycle
-        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_multi_session_test.py" "$<TARGET_FILE:mitten>" dedicated)
-    set_tests_properties(Mitten.MultiSession.DedicatedLifecycle PROPERTIES TIMEOUT 60)
+    if(MITTEN_PYTE_FOUND)
+        add_test(NAME Mitten.MultiSession.DedicatedLifecycle
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_multi_session_test.py"
+                "$<TARGET_FILE:mitten>" dedicated)
+        set_tests_properties(Mitten.MultiSession.DedicatedLifecycle PROPERTIES TIMEOUT 60)
+    endif()
 
     add_test(NAME Mitten.MultiSession.CatalogIsolation
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_multi_session_test.py"
@@ -198,10 +231,12 @@ if(Python3_Interpreter_FOUND)
             "$<TARGET_FILE:mitten>" rename-sessions)
     set_tests_properties(Mitten.MultiSession.RenameSessions PROPERTIES TIMEOUT 30)
 
-    add_test(NAME Mitten.MultiSession.SwitcherRestart
-        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_multi_session_test.py"
-            "$<TARGET_FILE:mitten>" switcher-restart)
-    set_tests_properties(Mitten.MultiSession.SwitcherRestart PROPERTIES TIMEOUT 30)
+    if(MITTEN_PYTE_FOUND)
+        add_test(NAME Mitten.MultiSession.SwitcherRestart
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_multi_session_test.py"
+                "$<TARGET_FILE:mitten>" switcher-restart)
+        set_tests_properties(Mitten.MultiSession.SwitcherRestart PROPERTIES TIMEOUT 30)
+    endif()
 
     add_test(NAME Mitten.MultiSession.RestartSavedTarget
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_multi_session_test.py"
@@ -312,7 +347,7 @@ if(Python3_Interpreter_FOUND)
     list(REMOVE_ITEM terminal_tests Mitten.BuildInfo)
     list(LENGTH terminal_tests mitten_pty_test_count)
     message(STATUS "Mitten PTY tests: ${mitten_pty_test_count} (Python3 ${Python3_VERSION}, Git found: ${GIT_FOUND}, "
-        "pyte import status: ${MITTEN_PYTE_IMPORT})")
+        "pyte: ${MITTEN_PYTE_VERSION})")
     foreach(test_name IN LISTS terminal_tests)
         if(test_name MATCHES "^Mitten[.]")
             if(NOT test_name STREQUAL "Mitten.BuildInfo")
@@ -325,7 +360,8 @@ if(Python3_Interpreter_FOUND)
                 set_property(TEST "${test_name}" APPEND PROPERTY LABELS platform-sensitive)
             endif()
             set_property(TEST "${test_name}" APPEND PROPERTY ENVIRONMENT
-                "XDG_STATE_HOME=${CMAKE_CURRENT_BINARY_DIR}/state/${test_name}")
+                "XDG_STATE_HOME=${CMAKE_CURRENT_BINARY_DIR}/state/${test_name}"
+                "MITTEN_PTY_LOG_DIR=${CMAKE_CURRENT_BINARY_DIR}/pty-logs/${test_name}")
         endif()
     endforeach()
 else()

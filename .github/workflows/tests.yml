@@ -64,14 +64,22 @@ jobs:
       - name: Install build tools
         run: |
           apt-get update
-          apt-get install -y --no-install-recommends ca-certificates cmake g++ git ninja-build python3
+          apt-get install -y --no-install-recommends ca-certificates cmake g++ git ninja-build python3 python3-venv
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
+      # Screen-level PTY tests need pyte. MITTEN_REQUIRE_PYTE makes configuration fail instead of skipping them.
+      - name: Install test dependencies
+        run: |
+          python3 -m venv .venv
+          .venv/bin/python -m pip install --disable-pip-version-check -r tests/requirements.txt
+
       - name: Configure
-        run: cmake -S . -B build -G Ninja -DBUILD_TESTING=ON
+        run: >-
+          cmake -S . -B build -G Ninja -DBUILD_TESTING=ON
+          -DMITTEN_REQUIRE_PYTE=ON -DPython3_EXECUTABLE="$PWD/.venv/bin/python"
 
       - name: Build
         run: cmake --build build --parallel 2
@@ -81,6 +89,16 @@ jobs:
           # Pull requests run the core and smoke selections. Pushes to main and manual runs run everything.
           LABELS: ${{ github.event_name == 'pull_request' && 'core|smoke' || '' }}
         run: ctest --test-dir build --output-on-failure --no-tests=error ${LABELS:+-L "$LABELS"}
+
+      # Failed PTY tests keep their raw terminal logs here; successful runs remove them.
+      - name: Upload PTY logs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pty-logs-debian
+          path: build/tests/pty-logs/
+          if-no-files-found: ignore
+          retention-days: 7
 
   macos:
     needs: changes
@@ -95,8 +113,16 @@ jobs:
         with:
           persist-credentials: false
 
+      # Screen-level PTY tests need pyte. MITTEN_REQUIRE_PYTE makes configuration fail instead of skipping them.
+      - name: Install test dependencies
+        run: |
+          python3 -m venv .venv
+          .venv/bin/python -m pip install --disable-pip-version-check -r tests/requirements.txt
+
       - name: Configure
-        run: cmake -S . -B build -G Ninja -DBUILD_TESTING=ON -DCMAKE_CXX_COMPILER=/usr/bin/clang++
+        run: >-
+          cmake -S . -B build -G Ninja -DBUILD_TESTING=ON -DCMAKE_CXX_COMPILER=/usr/bin/clang++
+          -DMITTEN_REQUIRE_PYTE=ON -DPython3_EXECUTABLE="$PWD/.venv/bin/python"
 
       - name: Build
         run: cmake --build build --parallel 2
@@ -109,3 +135,13 @@ jobs:
           # Pushes to main run the core and platform-sensitive selections. Manual runs run everything.
           LABELS: ${{ github.event_name == 'push' && 'core|platform-sensitive' || '' }}
         run: ctest --test-dir build --output-on-failure --no-tests=error ${LABELS:+-L "$LABELS"}
+
+      # Failed PTY tests keep their raw terminal logs here; successful runs remove them.
+      - name: Upload PTY logs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pty-logs-macos
+          path: build/tests/pty-logs/
+          if-no-files-found: ignore
+          retention-days: 7

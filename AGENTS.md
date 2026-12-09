@@ -39,6 +39,7 @@ Use the [documentation index](docs/README.md) to find the references for the tas
 - Use CMake and the existing dependency management configuration.
 - Test changed behavior at the lowest applicable layer. Prefer updating existing coverage over adding redundant cases; remove obsolete tests and assertions. Add PTY coverage only when lower layers cannot verify the contract. Follow the [test authoring rules](docs/technical/test-strategy.md#test-authoring-rules).
 - Build incrementally and run the smallest relevant test set. Use component and protocol tests first, and use the [TUI screen tool](docs/technical/tui-check.md) with its deterministic agent for visual checks.
+- In PTY tests, wait on the visible screen for view-dependent UI state and reserve raw-byte assertions for byte-level contracts. See [screen and raw-byte assertions](docs/technical/test-strategy.md#screen-and-raw-byte-assertions).
 - Keep successful output concise with [`tools/verify.sh`](tools/verify.sh). Inspect retained logs as needed. Leave routine full regressions to CI and broaden local checks for shared infrastructure or platform-sensitive changes.
 - Report checks performed and any remaining limitations. See the [test strategy](docs/technical/test-strategy.md#local-verification) for test selection.
 

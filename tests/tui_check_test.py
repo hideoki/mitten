@@ -11,7 +11,7 @@ import unittest
 sys.dont_write_bytecode = True
 TOOLS = Path(__file__).resolve().parents[1] / "tools"
 sys.path.insert(0, str(TOOLS))
-from tui_check_terminal import Screen, TerminalStream
+from pty_screen import Screen, TerminalStream
 
 
 class DecoderTest(unittest.TestCase):
@@ -153,14 +153,15 @@ stop
 
     def test_timeout_cleans_up_and_keeps_log(self):
         with tempfile.TemporaryDirectory(prefix="mitten-check-test-") as directory:
-            env = dict(os.environ, TMPDIR=directory)
+            # Under CTest the variable names the artifact directory; point it here so the expected log stays local.
+            env = dict(os.environ, TMPDIR=directory, MITTEN_PTY_LOG_DIR=str(Path(directory, "logs")))
             result = subprocess.run(self.command("permission"),
                                     input="send Inspect cleanup\nkey enter\nwait Review fixture operation\n"
                                           "wait missing fixture marker\n",
                                     capture_output=True, text=True, env=env, timeout=12)
             self.assertEqual(result.returncode, 1, result.stderr)
             self.assertIn("timed out waiting for 'missing fixture marker'", result.stderr)
-            log, = Path(directory).glob("mitten-pty-*.log")
+            log, = Path(directory, "logs").glob("mitten-pty-*.log")
             self.assertIn(str(log), result.stderr)
             self.assertIn(b"\x1b[?1049l", log.read_bytes())
             self.assertFalse(list(Path(directory).glob("mitten-tui-check-*")))

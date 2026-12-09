@@ -14,12 +14,20 @@ existing build directory if it is configured for this checkout. See the
 
 ```sh
 python3 -m venv .venv
-.venv/bin/python -m pip install pyte==0.8.2
+.venv/bin/python -m pip install -r tests/requirements.txt
 tools/verify.sh build build --target mitten
 ```
 
-[pyte](https://pypi.org/project/pyte/0.8.2/) is needed by the screen tool and
-its focused tests. The C++ build and existing tests have no pyte dependency.
+[pyte](https://pypi.org/project/pyte/0.8.2/), pinned with its dependency in
+the [test requirements](../../tests/requirements.txt), is needed by the screen
+tool and by the PTY tests that use screen assertions. Mitten itself does not
+use it. To register those tests, configure the build with the same
+interpreter, as shown [below](#run-the-focused-checks).
+
+The tool shares its PTY lifecycle, screen decoding, waits, named keys, and
+failure diagnostics with the automated PTY tests. See
+[screen and raw-byte assertions](test-strategy.md#screen-and-raw-byte-assertions)
+for the shared API.
 
 ## Run an interaction
 
@@ -63,9 +71,12 @@ such as `C-x` and `M-x`. Separate multiple keys with spaces.
 Use `--rows 27 --columns 100` to set the initial size, or
 `resize ROWS COLUMNS` during a session. `--timeout` sets the limit in seconds
 for waits and input. `stop`, end of stdin, and interrupt signals trigger
-cleanup. A diagnostic on stderr includes the path to the retained raw PTY
-stream when a command fails. Use `--raw-log PATH` with a new file path to
-choose where to keep that stream on any run.
+cleanup. When a command fails, the diagnostic on stderr includes the path to
+the retained raw PTY stream. A failed wait also lists the wait condition,
+recent input, the process state, and the last visible screen. The default
+log goes to `MITTEN_PTY_LOG_DIR` when it is set, or the temporary directory.
+Use `--raw-log PATH` with a new file path to choose where to keep that stream
+on any run.
 
 ## Scenarios
 
@@ -99,18 +110,24 @@ screen
 stop
 ```
 
+## Run the focused checks
+
 Run the decoder, scenario, and cleanup checks with the same interpreter.
 
 ```sh
 .venv/bin/python tests/tui_check_test.py "$PWD/build/mitten"
+.venv/bin/python tests/pty_screen_test.py
 ```
 
-CTest registers the same check as `Mitten.TuiCheck` when the configured
-Python interpreter can import pyte.
+CTest registers these checks as `Mitten.TuiCheck` and
+`TestSupport.PtyScreen`, together with the other
+[screen-assertion tests](test-strategy.md#current-ci), when the configured
+Python interpreter can import pyte. Add `-DMITTEN_REQUIRE_PYTE=ON` to make
+configuration fail instead of skipping them.
 
 ```sh
 cmake -S . -B build -DBUILD_TESTING=ON -DPython3_EXECUTABLE="$PWD/.venv/bin/python"
-tools/verify.sh test build -R '^Mitten\.TuiCheck$'
+tools/verify.sh test build -R '^(Mitten\.TuiCheck|TestSupport\.PtyScreen)$'
 ```
 
 See [local verification](test-strategy.md#local-verification) for choosing
