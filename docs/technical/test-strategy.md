@@ -77,7 +77,7 @@ exclude one with `-LE LABEL`.
 
 | Label | Tests |
 | --- | --- |
-| `unit` | GoogleTest cases outside the protocol and integration suites, including the TUI component tests. |
+| `unit` | GoogleTest cases outside the protocol and integration suites, including the TUI component tests, and `AcpFixture.Controls`, the Python checks for the [scripted-agent fixture](#deterministic-agent-fixtures). |
 | `protocol` | `JsonRpc.*` and suites beginning with `AcpV1` or `AcpV2`. |
 | `integration` | `SessionManager.*`, `StdioTransport.*`, `ProtocolLog.*`, `PromptArchiveTest.*`, `PromptEditor.*`, and `Mitten.BuildInfo`. |
 | `pty` | The Python PTY registrations, including `Mitten.TuiCheck` when `pyte` is available. |
@@ -139,6 +139,8 @@ before and after a change to registration.
 - Prefer controlled fixture responses over fixed sleeps. On failure, report
   the wait condition, last observed state, relevant request history, and
   available process/log diagnostics.
+  [Deterministic agent fixtures](#deterministic-agent-fixtures) describes
+  request holds, checkpoints, and the failure summary for scripted agents.
 - Investigate intermittent failures before changing assertions or timeouts.
   Distinguish a fixture/synchronization defect from an application regression.
   Use targeted repeated runs and platform comparisons to diagnose the cause,
@@ -160,6 +162,72 @@ save/restore, alternate-screen transitions, and encoded keys. Check
 `termios`, process groups, and reaping when they are the behavior under
 test. Specify exact coordinates only when placement is the contract and
 derive them from the viewport or captured screen where practical.
+
+## Deterministic agent fixtures
+
+Prefer the [protocol and integration tests](#test-responsibilities) for
+request ordering, replies that arrive late, and connection lifetime. The
+[protocol fixture](../../tests/acp_v1_fixture.hpp) delivers each message
+explicitly, and the [manager tests](../../tests/session_manager_test.cpp)
+script child processes without a terminal. Use a scripted agent in a PTY
+scenario only when the outcome also depends on what the user sees or on
+which view receives input.
+
+[`acp_fixture.py`](../../tests/acp_fixture.py) provides the shared
+mechanics for scripted agents whose scenarios need to control timing. An
+agent records traffic and handles holds and deliveries through
+`AgentFixture`. A scenario reads the event log and controls requests
+through `Fixture`:
+
+| Need | Use |
+| --- | --- |
+| Observe a request or a client response | `fixture.wait(since, method=..., session=..., params=..., pid=...)` returns the first matching event with its `pid` and `seq`. `params` matches exactly, `params_include` matches a subset, and `session` matches `params.sessionId`. |
+| Scope an assertion to a causal interval | `start = fixture.mark()` before the action, then `fixture.wait(start, ...)`, `fixture.expect_none(start, ...)`, or `fixture.expect_count(n, start, ...)`. |
+| Delay a specific request | `hold = fixture.hold(name, method, ...)` before the action. `hold.received()` waits until it claims a request, `hold.release()` lets the agent handle it normally, `hold.release(result=...)` or `hold.release(error=...)` answers it, and `hold.replied()` waits until the agent has sent the response. |
+| Send an agent-initiated request or notification | `fixture.deliver(message, ..., pid=None)` sends the messages in order from one agent process, or from the process `pid`. |
+
+Follow these rules when writing a scenario:
+
+- Establish the starting state before you install a hold or take a
+  checkpoint. Wait for the requests that earlier actions caused, because
+  a hold claims the first matching request that arrives and a checkpoint
+  counts every event recorded after it. Do not reset or filter a count to
+  hide an unexpected request or child process.
+- End an absence or count assertion at a causal endpoint.
+  `expect_none` and `expect_count` query the log as it is when called and
+  do not wait. Before calling them, reach a point that proves the events
+  in question would already be recorded. For example, wait for a later
+  screen that Mitten can draw only after it handles the earlier reply on
+  the same connection, or wait until Mitten and every agent process have
+  exited, as SwitcherRestart and DedicatedLifecycle do. A visible notice
+  or a logged request does not rule out work that is still in flight. Do
+  not substitute a quiet period.
+- Match a hold by the parameters or session that distinguish the request.
+  Each hold claims one request across all agent processes, so install a
+  separate hold for each request that you control.
+- Release dependent holds one at a time and wait for `hold.replied()`
+  when the order of the responses matters. `received` marks arrival, and
+  `replied` marks completion of the agent's response; neither proves that
+  Mitten has processed the response, so follow it with a screen wait.
+- Configure fixed agent behavior, such as capabilities or catalog
+  contents, with flag files before Mitten starts. Do not toggle flags
+  while a request may be in flight.
+- Keep ACP v1 and v2 wire messages explicit in the agent. Holds and
+  deliveries operate on JSON-RPC messages and do not translate between
+  versions.
+
+Failed waits and count assertions report the expected match and the most
+recent fixture events, with the checkpoint marked. A failed screen wait in
+the multi-session scenarios appends the same summary. The complete log
+stays in `events.jsonl` in the scenario's temporary root while the
+scenario runs.
+
+The [multi-session agent](../../tests/multi_session_fixture.py) uses these
+mechanics, and CatalogIsolation, SwitcherRestart, SetupReview,
+PendingClose, RenameSessions, and the delayed load in SharedWorkflow show
+holds and checkpoints in use. Self-contained agents that answer each
+request in order, such as the [screen tool agent](../../tools/tui_check_agent.py)
+and the agents in the keybinding scenarios, do not need them.
 
 ## Local verification
 
