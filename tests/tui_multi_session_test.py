@@ -3,7 +3,6 @@ import json
 import os
 from pathlib import Path
 import re
-import select
 import signal
 import sys
 from tempfile import TemporaryDirectory
@@ -11,400 +10,29 @@ import threading
 import time
 
 sys.dont_write_bytecode = True
-from acp_mock import send, send_update
+from acp_fixture import Fixture, eventually
+from multi_session_fixture import FIRST, SAVED, SECOND
 from pty_support import (ANSI_CSI, LEAVE_SCREEN, READY, SGR, SHOW_CURSOR, SYNC_END, find_marker_end, highlighted_text,
                          last_complete_frame, set_size, spawn_mitten)
 
 
-FIRST = "first"
-SECOND = "second folder"
-SAVED = "saved folder"
-TEST_PATH = str(Path(__file__).resolve())
+FIXTURE_PATH = str(Path(__file__).resolve().with_name("multi_session_fixture.py"))
 QUIT_WARNING = b"Quit Mitten and interrupt unfinished work in"
 
 
-def record(root, entry):
-    data = json.dumps({"pid": os.getpid(), **entry}).encode() + b"\n"
-    descriptor = os.open(root / "events.jsonl", os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
-    try:
-        os.write(descriptor, data)
-    finally:
-        os.close(descriptor)
-
-
 def records(root):
-    log = root / "events.jsonl"
-    return [json.loads(line) for line in log.read_text().splitlines() if line] if log.exists() else []
+    return Fixture(root).all()
 
 
-def initializations(events):
-    return [(event["pid"], index) for index, event in enumerate(events) if event.get("method") == "initialize"]
-
-
-def switcher_listing(events):
-    """Return the first switcher session/list, which has empty parameters, recorded after the last session/close."""
-    closed = max((index for index, event in enumerate(events) if event.get("method") == "session/close"), default=None)
-    if closed is None:
-        return None
-    return next((event for event in events[closed + 1:]
-                 if event.get("method") == "session/list" and event.get("params") == {}), None)
-
-
-def protocol_summary(events):
-    return "\n".join(f"{index}: pid {event.get('pid')} {event.get('method') or 'response ' + str(event.get('id'))}"
-                     for index, event in enumerate(events))
-
-
-def eventually(check, seconds=5):
-    deadline = time.monotonic() + seconds
-    while time.monotonic() < deadline:
-        if result := check():
-            return result
-        time.sleep(0.01)
-    raise AssertionError("Timed out waiting for the mock agent")
-
-
-def watch(root, method, predicate=lambda _: True):
-    return eventually(lambda: next((event for event in records(root) if event.get("method") == method
-                                    and predicate(event)), None))
-
-
-def agent():
-    root = Path(os.environ["MITTEN_TEST_ROOT"])
-    version = int(os.environ.get("MITTEN_TEST_VERSION", "1"))
-    mode = os.environ.get("MITTEN_TEST_MODE", "shared")
-    ids = {FIRST: "A", SECOND: "B", SAVED: "C"}
-    titles = {"A": "First workspace", "B": "Second workspace", "C": "Saved workspace"}
-    setup_fixture = (root / "setup-review").exists()
-    permission_fixture = (root / "v2-permissions").exists()
-    engine = "local"
-    sessions = set()
-    prompt_a = None
-    prompt_b = None
-    load = None
-    question_sent = False
-    replacement_sent = False
-    a_answered = False
-    catalog_queries = []
-    catalog_auth = None
-    catalog_url = None
-    catalog_question = None
-    catalog_signed_in = False
-    removed_sessions = set()
-    delayed_close = None
-    held_title = None
-    received = b""
-
-    def reply(request, result):
-        send({"id": request["id"], "result": result})
-
-    def message(session_id, text, role="agent"):
-        if version == 2:
-            send_update(session_id, role + "_message", messageId=role + "-" + text,
-                        content=[{"type": "text", "text": text}])
-        else:
-            send_update(session_id, role + "_message_chunk", content={"type": "text", "text": text})
-
-    def finish(request, session_id, text):
-        message(session_id, text)
-        if version == 2:
-            send_update(session_id, "state_update", state="idle", stopReason="end_turn")
-        else:
-            reply(request, {"stopReason": "end_turn"})
-        record(root, {"method": "mock/finished", "session": session_id})
-
-    def question(request_id, title):
-        if version == 2:
-            send({"id": request_id, "method": "elicitation/create",
-                  "params": {"sessionId": "A", "mode": "form", "message": title,
-                             "requestedSchema": {"type": "object", "required": ["answer"],
-                                                 "properties": {"answer": {"type": "string"}}}}})
-        else:
-            send({"id": request_id, "method": "session/request_permission",
-                  "params": {"sessionId": "A", "toolCall": {"toolCallId": request_id, "title": title},
-                             "options": [{"optionId": "allow-a", "name": "Allow once", "kind": "allow_once"}]}})
-
-    def permission(session, request_id, title, subject=None, reject=True):
-        options = [{"optionId": "allow-" + request_id, "name": "Allow once", "kind": "allow_once"}]
-        if reject:
-            options.append({"optionId": "reject-" + request_id, "name": "Reject once", "kind": "reject_once"})
-        send({"id": request_id, "method": "session/request_permission", "params": {
-            "sessionId": session, "title": title, "description": "Review the requested operation.",
-            "subject": subject, "options": options,
-        }})
-
-    def open_session(request, session):
-        sessions.add(session)
-        if request["method"] in {"session/load", "session/resume"}:
-            if not setup_fixture:
-                message(session, "Replayed " + session)
-            if version == 2:
-                send_update(session, "replay_complete")
-                send_update(session, "state_update", state="idle")
-        result = {"sessionId": session}
-        if setup_fixture and request["method"] == "session/new":
-            result["configOptions"] = setup_options()
-        reply(request, result)
-        send_update(session, "session_info_update", title=titles.get(session, session))
-
-    def setup_options():
-        key = "id" if version == 1 else "configId"
-        return [{key: "engine", "name": "Compute engine", "type": "select", "currentValue": engine, "options": [
-            {"value": "local", "name": "Local model"}, {"value": "remote", "name": "Remote model"},
-        ]}]
-
-    while True:
-        readable = select.select([0], [], [], 0.02)[0]
-        if readable:
-            chunk = os.read(0, 65536)
-            if not chunk:
-                return
-            received += chunk
-            while b"\n" in received:
-                line, received = received.split(b"\n", 1)
-                request = json.loads(line)
-                record(root, request)
-                method = request.get("method")
-                params = request.get("params", {})
-                if method is None:
-                    if request["id"] in {"question-a", "replacement-a"}:
-                        result = request.get("result", {})
-                        a_answered = (result.get("action") == "accept" or
-                                      result.get("outcome", {}).get("optionId") == "allow-a")
-                    elif request["id"] == "catalog-login":
-                        assert catalog_auth and request["result"] == {"action": "accept", "content": {}}, request
-                        reply(catalog_auth, {})
-                        catalog_auth = None
-                        catalog_signed_in = True
-                    elif request["id"] == "catalog-url":
-                        assert catalog_url and request["result"] == {"action": "cancel"}, request
-                        cwd = catalog_url["params"].get("cwd", str(root / SAVED))
-                        reply(catalog_url, {"sessions": [{"sessionId": "C", "cwd": cwd,
-                                                           "title": "Signed-in catalog entry"}]})
-                        catalog_url = None
-                    elif request["id"] == "catalog-over-turn":
-                        assert catalog_question and request["result"] == {"action": "accept", "content": {}}, request
-                        reply(catalog_question, {"sessions": [{"sessionId": "C", "cwd": str(root / FIRST),
-                                                                "title": "Catalog after answer"}]})
-                        catalog_question = None
-                elif method == "initialize":
-                    if setup_fixture:
-                        eventually(lambda: (root / "release-initialize").exists())
-                    assert params["protocolVersion"] == version
-                    if version == 1:
-                        result = {"protocolVersion": 1, "agentInfo": {"name": "fixture", "version": "1"},
-                                  "agentCapabilities": {"loadSession": True,
-                                                        "sessionCapabilities": {"list": {}, "close": {}}}}
-                        if (root / "catalog-auth").exists() or (root / "advertise-login").exists():
-                            result["authMethods"] = [{"name": "Fixture sign-in", "id": "login"}]
-                        if (root / "catalog-search").exists():
-                            result["agentCapabilities"]["sessionCapabilities"]["delete"] = {}
-                        if (root / "supports-options").exists():
-                            result["agentCapabilities"]["sessionCapabilities"]["options"] = {}
-                        if (root / "supports-titles").exists():
-                            result["agentCapabilities"]["sessionCapabilities"]["title"] = {}
-                        reply(request, result)
-                    else:
-                        capabilities = {"delete": {}} if (root / "catalog-search").exists() else {}
-                        if (root / "supports-options").exists():
-                            capabilities["options"] = {}
-                        if (root / "supports-titles").exists():
-                            capabilities["title"] = {}
-                        reply(request, {"protocolVersion": 2, "info": {"name": "fixture", "version": "2"},
-                                        "capabilities": {"session": capabilities}})
-                elif method == "session/options":
-                    if (root / "hold-options").exists():
-                        eventually(lambda: not (root / "hold-options").exists())
-                    reply(request, {"configOptions": setup_options()})
-                elif method == "session/list":
-                    if setup_fixture:
-                        reply(request, {"sessions": [
-                            {"sessionId": "legacy", "cwd": str(root / FIRST), "title": "Past session without a date"},
-                            {"sessionId": "C", "cwd": str(root / SAVED), "title": "Dated workspace",
-                             "updatedAt": "2026-06-03T01:02:03+02:00"},
-                        ]})
-                    elif (root / "catalog-auth").exists():
-                        if not catalog_signed_in:
-                            send({"id": request["id"], "error": {"code": -32000, "message": "Catalog needs login"}})
-                        else:
-                            catalog_url = request
-                            send({"id": "catalog-url", "method": "elicitation/create",
-                                  "params": {"requestId": request["id"], "mode": "url",
-                                             "message": "Review catalog link", "elicitationId": "catalog",
-                                             "url": "https://example.test/catalog"}})
-                    elif (root / "catalog-with-turn").exists():
-                        catalog_question = request
-                        send({"id": "catalog-over-turn", "method": "elicitation/create",
-                              "params": {"requestId": request["id"], "mode": "form",
-                                         "message": "Confirm catalog query?",
-                                         "requestedSchema": {"type": "object"}}})
-                    elif params == {} and (root / "hold-catalog").exists():
-                        catalog_queries.append(request)
-                        if len(catalog_queries) == 2:
-                            for old in catalog_queries[:-1]:
-                                reply(old, {"sessions": [{"sessionId": "old", "title": "Obsolete catalog entry"}]})
-                            reply(request, {"sessions": [{"sessionId": "latest", "title": "Latest catalog entry"}]})
-                    elif (root / "catalog-search").exists():
-                        if params.get("cursor") == "page-two":
-                            reply(request, {"sessions": [{"sessionId": "page-two-id", "cwd": f"{root}/{FIRST}/../{FIRST}/",
-                                                          "title": "Local Needle", "updatedAt": "2026-01-01T00:00:00Z"}]})
-                        else:
-                            entries = [
-                                {"sessionId": "catalog-alpha", "cwd": f"{root}/{FIRST}/.//", "title": "Local Alpha",
-                                 "updatedAt": "2025-01-01T00:00:00Z"},
-                                {"sessionId": "catalog-kept", "cwd": f"{root}/first alias/", "title": "Local Keeper"},
-                                {"sessionId": "other-id", "cwd": str(root / SECOND), "title": "Other catalog entry"},
-                                {"sessionId": "missing-id"},
-                            ]
-                            reply(request, {"sessions": [entry for entry in entries
-                                                         if entry["sessionId"] not in removed_sessions],
-                                            "nextCursor": "page-two"})
-                    else:
-                        entries = [{"sessionId": value, "cwd": str(root / folder), "title": titles[value]}
-                                   for folder, value in ids.items()]
-                        if (root / "switch-paged").exists() and "cwd" not in params:
-                            if params.get("cursor") == "saved-next":
-                                reply(request, {"sessions": entries[2:]})
-                            else:
-                                reply(request, {"sessions": entries[:2], "nextCursor": "saved-next"})
-                        else:
-                            reply(request, {"sessions": entries})
-                elif method == "authenticate":
-                    assert params == {"methodId": "login"}, request
-                    catalog_auth = request
-                    send({"id": "catalog-login", "method": "elicitation/create",
-                          "params": {"requestId": request["id"], "mode": "form", "message": "Continue catalog login?",
-                                     "requestedSchema": {"type": "object"}}})
-                elif method in {"session/new", "session/load", "session/resume"}:
-                    if mode == "per-session" and sessions:
-                        send({"id": request["id"], "error": {"code": -32010, "message": "One session per child"}})
-                        continue
-                    session = params.get("sessionId") or ids[Path(params["cwd"]).name]
-                    if setup_fixture and method == "session/new" and session == "A":
-                        eventually(lambda: (root / "release-new").exists())
-                    if (root / "auth-first-open").exists():
-                        (root / "auth-first-open").unlink()
-                        send({"id": request["id"], "error": {"code": -32000, "message": "Sign in first"}})
-                    elif method == "session/load" and session == "A" and (root / "refuse-startup").exists():
-                        (root / "refuse-startup").unlink()
-                        question("startup-load-permission", "Startup replay permission")
-                        send({"id": request["id"], "error": {"code": -32603, "message": "Startup A refused"}})
-                    elif method == "session/new" and session == "B" and (root / "refuse-new-b").exists():
-                        (root / "refuse-new-b").unlink()
-                        send({"id": request["id"], "error": {"code": -32603, "message": "New B refused"}})
-                    elif session == "C" and (root / "fail-open").exists():
-                        send({"id": request["id"], "error": {"code": -32010, "message": "Opening C refused"}})
-                    elif session == "C" and (root / "delay-load").exists():
-                        load = request
-                    else:
-                        open_session(request, session)
-                elif method == "session/set_config_option" and setup_fixture:
-                    assert params["configId"] == "engine", params
-                    engine = params["value"]
-                    reply(request, {"configOptions": setup_options()})
-                elif method == "session/prompt":
-                    session = params["sessionId"]
-                    first_text = params["prompt"][0].get("text")
-                    if version == 2:
-                        send_update(session, "state_update", state="running")
-                        message(session, first_text, role="user")
-                        reply(request, {"messageId": "user-" + first_text})
-                    if session == "A":
-                        prompt_a = request
-                        message("A", "Job A started")
-                    else:
-                        prompt_b = request
-                        message("B", "Job B started")
-                elif method == "session/close":
-                    if params["sessionId"] == "A" and (root / "hold-close").exists():
-                        delayed_close = request
-                    else:
-                        sessions.discard(params["sessionId"])
-                        reply(request, {})
-                elif method == "session/delete" and (root / "catalog-search").exists():
-                    removed_sessions.add(params["sessionId"])
-                    reply(request, {})
-                elif method == "session/set_title":
-                    # Normalize like real adapters and omit session_info_update so the reply alone updates the UI.
-                    if "reject" in params["title"]:
-                        send({"id": request["id"], "error": {"code": -32602, "message": "Title rejected"}})
-                    else:
-                        titles[params["sessionId"]] = " ".join(params["title"].split())
-                        if (root / "hold-title").exists():
-                            held_title = request
-                        else:
-                            reply(request, {"title": titles[params["sessionId"]]})
-                elif method == "session/cancel":
-                    pass
-                else:
-                    raise AssertionError(request)
-
-        if prompt_a and (root / "request-a").exists() and not question_sent:
-            question("question-a", "Approve job A")
-            question_sent = True
-        pending_permissions = root / "send-permissions.json"
-        if pending_permissions.exists():
-            messages = json.loads(pending_permissions.read_text())
-            pending_permissions.unlink()
-            for incoming in messages:
-                send(incoming)
-        if permission_fixture and (root / "request-permissions").exists():
-            (root / "request-permissions").unlink()
-            send_update("A", "tool_call_update", toolCallId="read", title="Read A notes",
-                        rawInput={"path": "a-notes.txt"})
-            permission("A", "a-first", "Review first A permission",
-                       {"type": "tool_call", "toolCall": {"toolCallId": "read"}})
-            send_update("B", "state_update", state="requires_action")
-            permission("B", "b-command", "Review B command",
-                       {"type": "command", "command": "printf fixture", "cwd": str(root / SECOND)})
-            permission("B", "b-dismiss", "Review an allow-only operation", reject=False)
-        if permission_fixture and (root / "withdraw-a-permission").exists():
-            (root / "withdraw-a-permission").unlink()
-            send({"method": "$/cancel_request", "params": {"requestId": "a-first"}})
-            permission("A", "a-replacement", "Review replacement A permission")
-        if question_sent and (root / "replace-question").exists() and not replacement_sent:
-            send({"method": "$/cancel_request", "params": {"requestId": "question-a"}})
-            question("replacement-a", "Replacement for A")
-            replacement_sent = True
-        if prompt_a and a_answered and (root / "complete-a").exists():
-            finish(prompt_a, "A", "Job A completed")
-            (root / "a-completed").touch()
-            prompt_a = None
-        if prompt_b and (root / "complete-b").exists():
-            finish(prompt_b, "B", "Job B completed")
-            prompt_b = None
-        if load and (root / "finish-load").exists():
-            open_session(load, "C")
-            record(root, {"method": "mock/loaded", "session": "C"})
-            load = None
-        if held_title and (root / "release-title").exists():
-            reply(held_title, {"title": titles[held_title["params"]["sessionId"]]})
-            held_title = None
-        if delayed_close and (root / "release-close").exists():
-            (root / "release-close").unlink()
-            if (root / "reject-close").exists():
-                send({"id": delayed_close["id"], "error": {"code": -32603, "message": "Close refused"}})
-            else:
-                sessions.discard(delayed_close["params"]["sessionId"])
-                reply(delayed_close, {})
-            record(root, {"method": "mock/close-replied", "request": delayed_close["id"]})
-            delayed_close = None
-
-
-def edit(file):
-    root = Path(os.environ["MITTEN_TEST_ROOT"])
-    assert Path.cwd() == root / SECOND
-    draft = Path(file)
-    assert draft.read_text() == '@"data with spaces.txt" B draft with spaces'
-    (root / "complete-a").touch()
-    eventually(lambda: (root / "a-completed").exists())
-    draft.write_text("Edited B draft", encoding="utf-8")
+def watch(root, method, predicate=None):
+    return Fixture(root).wait(method=method, where=predicate)
 
 
 class Terminal:
     def __init__(self, executable, root, *, preset=False, resume=False, version=1, mode="shared", log=False, home=None,
                  size=(27, 108), create=True):
         self.root = root
+        self.fixture = Fixture(root)
         config = root / "mitten"
         config.mkdir(exist_ok=True)
         env = dict(MITTEN_TEST_ROOT=str(root), MITTEN_TEST_VERSION=str(version), MITTEN_TEST_MODE=mode)
@@ -415,7 +43,7 @@ class Terminal:
             argv += ["--resume", "A"]
         if log:
             argv += ["--protocol-log", str(root / "protocol.log")]
-        argv += ["fixture"] if preset else ["--", sys.executable, TEST_PATH, "--agent"]
+        argv += ["fixture"] if preset else ["--", sys.executable, FIXTURE_PATH, "--agent"]
         self.pid, self.fd = spawn_mitten(argv, cwd=root / FIRST, size=size, config_home=root, **env)
         self.changed = threading.Condition()
         self.output = bytearray()
@@ -463,7 +91,8 @@ class Terminal:
                     del self.output[:end + 1]
                     return frame
                 remaining = deadline - time.monotonic()
-                assert remaining > 0 and not self.eof, f"Missing {marker!r} in {self.output[-3000:]!r}"
+                assert remaining > 0 and not self.eof, \
+                    f"Missing {marker!r} in {self.output[-3000:]!r}\n{self.fixture.summary(limit=20)}"
                 self.changed.wait(remaining)
 
     def check_spinner_updates(self, *cells):
@@ -529,7 +158,7 @@ def setup(root):
     for folder in (FIRST, SECOND, SAVED, "mitten"):
         (root / folder).mkdir()
     (root / SECOND / "data with spaces.txt").write_text("Attachment data", encoding="utf-8")
-    editor = json.dumps([sys.executable, TEST_PATH, "--edit"])
+    editor = json.dumps([sys.executable, FIXTURE_PATH, "--edit"])
     (root / "mitten" / "config.yml").write_text(f"editor: {editor}\n", encoding="utf-8")
 
 
@@ -649,15 +278,15 @@ def shared_tui(executable):
             tty.send(b"\x18b")
             watch(root, "session/list", lambda e: e["id"] > first_catalog["id"] and e["params"] == scope)
             assert "Switch session · all directories".encode() in tty.wait("Saved workspace")
-            (root / "delay-load").touch()
+            load = tty.fixture.hold("load-c", "session/load", session="C")
             tty.send(b"\x13Saved workspace\r")
-            watch(root, "session/load", lambda e: e["params"]["sessionId"] == "C")
+            load.received()
             tty.switch(b"\x1b[A")
             tty.wait("Job A completed")
             tty.send(b"Draft kept during load")
             tty.wait("Draft kept during load")
-            (root / "finish-load").touch()
-            watch(root, "mock/loaded")
+            load.release()
+            load.replied()
             tty.send(b"!")
             tty.wait("Draft kept during load!")
             tty.send(b"\x15")
@@ -756,8 +385,8 @@ def overrides_and_empty(executable):
 
 def write_preset(root, mode):
     config = root / "mitten" / "config.yml"
-    editor = json.dumps([sys.executable, TEST_PATH, "--edit"])
-    args = json.dumps([TEST_PATH, "--agent"])
+    editor = json.dumps([sys.executable, FIXTURE_PATH, "--edit"])
+    args = json.dumps([FIXTURE_PATH, "--agent"])
     config.write_text(f"""editor: {editor}
 agents:
   fixture:
@@ -893,23 +522,29 @@ def catalog_isolation(executable):
         root = Path(temporary).resolve()
         setup(root)
         tty = Terminal(executable, root)
+        fixture = tty.fixture
         try:
             tty.wait(READY)
-            recent = watch(root, "session/list")
-            (root / "hold-catalog").touch()
+            # Holds claim requests on arrival. Establish that the startup listing has arrived, so that only the
+            # switcher queries below can be held.
+            fixture.wait(method="session/list")
+            first = fixture.hold("first-switcher-query", "session/list", params={})
             tty.send(b"\x18b")
             tty.wait("Loading sessions")
-            first = watch(root, "session/list", lambda e: e["id"] > recent["id"])
+            first_query = first.received()
             tty.send(b"\x07Continue during catalog\r")
             tty.wait("Job A started")
-            prompt = watch(root, "session/prompt")
-            assert prompt["id"] > first["id"] and prompt["pid"] == first["pid"], prompt
+            prompt = fixture.wait(method="session/prompt")
+            assert prompt["seq"] > first_query["seq"] and prompt["pid"] == first_query["pid"], fixture.summary()
 
+            second = fixture.hold("second-switcher-query", "session/list", params={})
             tty.send(b"\x18b")
+            second.received()
+            first.release(result={"sessions": [{"sessionId": "old", "title": "Obsolete catalog entry"}]})
+            first.replied()
+            second.release(result={"sessions": [{"sessionId": "latest", "title": "Latest catalog entry"}]})
             result = tty.wait("Latest catalog entry")
             assert b"Obsolete catalog entry" not in result
-            second = watch(root, "session/list", lambda e: e["id"] > prompt["id"])
-            assert first["params"] == second["params"] == {}
             tty.send(b"\x07")
             tty.close(confirm_running=True)
         finally:
@@ -1071,7 +706,7 @@ def rename_sessions(executable):
         root = Path(temporary).resolve()
         setup(root)
         (root / "supports-titles").touch()
-        (root / "hold-title").touch()
+        title = Fixture(root).hold("rename-c", "session/set_title", session="C")
         tty = Terminal(executable, root, size=(24, 80), create=False)
         try:
             tty.wait("Saved workspace")
@@ -1080,12 +715,12 @@ def rename_sessions(executable):
             frame = re.sub(SGR, b"", last_complete_frame(tty.wait("Enter rename", strip_sgr=True)))
             assert b"Title Saved workspace" in frame, frame[-3000:]
             tty.send(b"\x01\x0bHeld C\r")
-            assert watch(root, "session/set_title")["params"] == {"sessionId": "C", "title": "Held C"}
+            assert title.received()["params"] == {"sessionId": "C", "title": "Held C"}
             tty.wait("Renaming the session")
             tty.send(b"\r")
             assert watch(root, "session/load")["params"]["sessionId"] == "C"
             tty.wait("Replayed C")
-            (root / "release-title").touch()
+            title.release()
             tty.wait("Renamed the session to Held C")
             tty.close()
         finally:
@@ -1353,13 +988,10 @@ def permission_review(executable, version):
                 params.update(title=title, subject={"type": "tool_call", "toolCall": tool})
             return {"id": request_id, "method": "session/request_permission", "params": params}
 
-        def deliver(*messages):
-            staging = root / "permissions-staging.json"
-            staging.write_text(json.dumps(messages))
-            staging.rename(root / "send-permissions.json")
+        deliver = tty.fixture.deliver
 
         def expect_pending(request_id):
-            assert not any(event.get("id") == request_id for event in records(root)), records(root)
+            tty.fixture.expect_none(method=None, id=request_id)
 
         def answer(request_id):
             return watch(root, None, lambda event: event.get("id") == request_id)["result"]
@@ -1479,13 +1111,10 @@ def contextual_form(executable):
         (root / FIRST / "data with spaces.txt").write_text("Attachment data", encoding="utf-8")
         tty = Terminal(executable, root, version=2, size=(24, 80))
 
-        def deliver(*messages):
-            staging = root / "permissions-staging.json"
-            staging.write_text(json.dumps(messages))
-            staging.rename(root / "send-permissions.json")
+        deliver = tty.fixture.deliver
 
         def expect_pending(request_id):
-            assert not any(e.get("id") == request_id for e in records(root)), records(root)
+            tty.fixture.expect_none(method=None, id=request_id)
 
         try:
             tty.wait(READY)
@@ -1740,22 +1369,27 @@ def setup_review(executable, version):
             (root / "setup-review").touch()
             if precreation:
                 (root / "supports-options").touch()
+            fixture = Fixture(root)
+            initialize = fixture.hold("initialize", "initialize")
             tty = Terminal(executable, root, version=version, create=False, size=(24, 80))
             try:
+                # The startup screen is usable before the agent finishes initializing.
                 tty.wait("New session")
-                assert not any(e.get("method") == "session/new" for e in records(root))
-                (root / "release-initialize").touch()
-                (root / "release-new").touch()
+                initialize.received()
+                fixture.expect_none(method="session/new")
+                initialize.release()
                 tty.wait("Dated workspace")
                 if precreation:
-                    (root / "hold-options").touch()
+                    options = fixture.hold("options", "session/options")
                     tty.send(b"\r")
-                    watch(root, "session/options")
+                    options.received()
                     tty.send(b"\x07")
                     tty.wait("No open sessions")
-                    (root / "hold-options").unlink()
+                    # A late options reply after the form was dismissed creates no session.
+                    options.release()
+                    options.replied()
                     tty.wait("Dated workspace")
-                    assert not any(e.get("method") == "session/new" for e in records(root))
+                    fixture.expect_none(method="session/new")
                 tty.send(b"\r")
                 tty.wait("Create session")
                 creates = lambda: [e for e in records(root) if e.get("method") == "session/new"]
@@ -1791,6 +1425,7 @@ def switcher_restart(executable):
             if mode == "per-session":
                 (root / "auth-first-open").touch()
             tty = Terminal(executable, root, preset=True)
+            fixture = tty.fixture
             try:
                 original = watch(root, "session/new")
                 if mode == "per-session":
@@ -1803,23 +1438,24 @@ def switcher_restart(executable):
                     assert reopened["pid"] == original["pid"], reopened
                 else:
                     tty.wait(READY)
+                before_close = fixture.mark()
                 tty.send(b"\x18k")
                 tty.wait("No open sessions")
+                closed = fixture.wait(before_close, method="session/close")
                 # The empty switcher opens the catalog. A shared preset lists on the idle connection, while a
                 # per-session preset starts a catalog-only child. Wait for that listing so a late child start
                 # is not counted as part of the failed restart below.
-                catalog = eventually(lambda: switcher_listing(records(root)))
-                assert (catalog["pid"] == original["pid"]) == (mode == "per-session"), protocol_summary(records(root))
-                started = initializations(records(root))
+                catalog = fixture.wait(closed["seq"], method="session/list", params={})
+                assert (catalog["pid"] == original["pid"]) == (mode == "per-session"), fixture.summary()
                 # mode names the replacement preset: the original shared preset initializes once, while the original
                 # per-session preset adds the catalog-only child.
-                assert len(started) == (1 if mode == "per-session" else 2), protocol_summary(records(root))
+                fixture.expect_count(1 if mode == "per-session" else 2, method="initialize")
 
                 (root / "mitten" / "config.yml").write_text("agents: [broken", encoding="utf-8")
+                before_restart = fixture.mark()
                 tty.cmd(restart)
                 tty.wait("Could not reload the agent preset")
-                events = records(root)
-                assert initializations(events) == started, protocol_summary(events)
+                fixture.expect_none(before_restart, method="initialize")
                 write_preset(root, mode)
                 tty.cmd(restart)
                 tty.wait(READY)
@@ -1900,8 +1536,6 @@ def pending_close(executable):
     with TemporaryDirectory(prefix="mitten-pending-close-") as temporary:
         root = Path(temporary).resolve()
         setup(root)
-        (root / "hold-close").touch()
-        (root / "reject-close").touch()
         tty = Terminal(executable, root)
         try:
             tty.wait(READY)
@@ -1909,35 +1543,35 @@ def pending_close(executable):
             tty.wait("/second folder")
             tty.switch(b"\x1b[A")
             tty.wait("/first")
+            first_close = tty.fixture.hold("first-close", "session/close", session="A")
             tty.send(b"\x18k")
             tty.wait("┄")
-            first = watch(root, "session/close")
-            assert first["params"]["sessionId"] == "A", first
+            first_close.received()
             tty.send(b"blocked first draft\r")
             tty.switch(b"\x1b[B")
             tty.send(b"Editable B draft")
             buffer_b = tty.wait("Editable B draft")
             assert b"blocked first draft" not in buffer_b, buffer_b[-3500:]
 
-            (root / "release-close").touch()
-            watch(root, "mock/close-replied", lambda e: e["request"] == first["id"])
+            first_close.release(error={"code": -32603, "message": "Close refused"})
+            first_close.replied()
             tty.switch(b"\x1b[A")
             tty.wait("Close refused")
             tty.send(b"Editable A draft")
             buffer_a = tty.wait("Editable A draft")
             assert b"blocked first draft" not in buffer_a, buffer_a[-3500:]
             tty.send(b"\x01\x0b")
-            (root / "reject-close").unlink()
+            second_close = tty.fixture.hold("second-close", "session/close", session="A")
             tty.send(b"\x18k")
             tty.wait("┄")
-            second = watch(root, "session/close", lambda e: e["id"] > first["id"])
+            second_close.received()
             tty.send(b"blocked final draft\r")
             tty.switch(b"\x1b[B")
             buffer_b = tty.wait("Editable B draft")
             assert b"blocked final draft" not in buffer_b, buffer_b[-3500:]
 
-            (root / "release-close").touch()
-            watch(root, "mock/close-replied", lambda e: e["request"] == second["id"])
+            second_close.release()
+            second_close.replied()
             tty.send(b"\r")
             prompt = watch(root, "session/prompt")
             assert prompt["params"]["sessionId"] == "B", prompt
@@ -2009,8 +1643,7 @@ def quit_waiting_confirmation(executable):
             question = {"id": "idle-question", "method": "elicitation/create", "params": {
                 "mode": "form", "sessionId": "A", "message": "Pick an idle option",
                 "requestedSchema": {"type": "object", "properties": {"choice": {"type": "boolean", "title": "Choice"}}}}}
-            (root / "permissions-staging.json").write_text(json.dumps([question]))
-            (root / "permissions-staging.json").rename(root / "send-permissions.json")
+            tty.fixture.deliver(question)
             tty.wait("Pick an idle option")
             tty.send(b"\x18\x03")
             frame = re.sub(ANSI_CSI, b"", last_complete_frame(tty.wait(QUIT_WARNING)))
@@ -2111,11 +1744,7 @@ def matrix(executable, version, mode):
 
 
 if __name__ == "__main__":
-    if sys.argv[1] == "--agent":
-        agent()
-    elif sys.argv[1] == "--edit":
-        edit(sys.argv[2])
-    elif len(sys.argv) > 2 and sys.argv[2] == "matrix":
+    if len(sys.argv) > 2 and sys.argv[2] == "matrix":
         matrix(sys.argv[1], int(sys.argv[3]), sys.argv[4])
     elif len(sys.argv) > 2 and sys.argv[2] == "dedicated":
         dedicated_tui(sys.argv[1])
