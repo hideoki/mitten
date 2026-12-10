@@ -292,8 +292,9 @@ Values belong to the session that reported them and are cleared when
 another session opens in the buffer. The prompt header, information view,
 and session switcher show a context percentage only when both values are
 known and `size` is nonzero. The information view shows a known count on
-its own. V1 still requires both `used` and `size`, ignores an update with
-a zero `size`, and ignores a `null` or malformed cost.
+its own. V1 still requires both `used` and `size`, keeps the stored context
+when `size` is zero while still applying a valid cost, and ignores a `null`
+or malformed cost.
 [Usage handler](../../src/acp_updates.cpp)
 
 ## Verification

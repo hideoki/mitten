@@ -1051,6 +1051,7 @@ TEST_F(AcpV2, AppliesUsageUpdatesAsIndependentPatches) {
   update(R"({"sessionUpdate":"usage_update","used":-1,"size":100,"cost":{"amount":2,"currency":"USD"}})");
   update(R"({"sessionUpdate":"usage_update","used":"50","size":100})");
   update(R"({"sessionUpdate":"usage_update","used":1.5})");
+  update(R"({"sessionUpdate":"usage_update","used":10,"size":-5,"cost":{"amount":3,"currency":"USD"}})");
   EXPECT_EQ(usage()->used, 40u);
   EXPECT_EQ(usage()->size, 200u);
   EXPECT_EQ(client.session_cost()->amount, 0.5);
@@ -1061,6 +1062,23 @@ TEST_F(AcpV2, AppliesUsageUpdatesAsIndependentPatches) {
   EXPECT_EQ(usage()->used, 60u);
   ASSERT_TRUE(client.session_cost());
   EXPECT_EQ(client.session_cost()->amount, 0.5);
+
+  update(R"({"sessionUpdate":"usage_update","cost":{"amount":0.75,"currency":"EUR"}})");
+  ASSERT_TRUE(client.session_cost());
+  EXPECT_EQ(client.session_cost()->amount, 0.75);
+  EXPECT_EQ(client.session_cost()->currency, "EUR");
+  update(R"({"sessionUpdate":"usage_update","cost":null})");
+  EXPECT_FALSE(client.session_cost());
+  EXPECT_EQ(usage()->used, 60u);
+  EXPECT_EQ(usage()->size, 200u);
+
+  update(R"({"sessionUpdate":"usage_update","size":null})");
+  ASSERT_TRUE(usage());
+  EXPECT_EQ(usage()->used, 60u);
+  EXPECT_FALSE(usage()->size);
+  EXPECT_FALSE(usage()->percent());
+  update(R"({"sessionUpdate":"usage_update","size":200,"cost":{"amount":1,"currency":"USD"}})");
+  EXPECT_DOUBLE_EQ(*usage()->percent(), 30.0);
 
   update(R"({"sessionUpdate":"usage_update","used":null})");
   ASSERT_TRUE(usage());
@@ -1082,6 +1100,8 @@ TEST_F(AcpV2, AppliesUsageUpdatesAsIndependentPatches) {
   EXPECT_EQ(usage()->size, 500u);
   EXPECT_FALSE(client.session_cost());
 
+  update(R"({"sessionUpdate":"usage_update","cost":{"amount":2,"currency":"USD"}})");
+  ASSERT_TRUE(client.session_cost());
   ASSERT_TRUE(client.load_session({"past", "/old", {}, {}}));
   update(R"({"sessionUpdate":"usage_update","used":30})", "past");
   update(R"({"sessionUpdate":"replay_complete"})", "past");
@@ -1090,6 +1110,7 @@ TEST_F(AcpV2, AppliesUsageUpdatesAsIndependentPatches) {
   ASSERT_TRUE(usage());
   EXPECT_EQ(usage()->used, 30u);
   EXPECT_FALSE(usage()->size);
+  EXPECT_FALSE(client.session_cost());
 }
 
 class AcpV2Resume : public AcpV2 {
