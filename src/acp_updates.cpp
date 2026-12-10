@@ -1,6 +1,8 @@
 #include <algorithm>
 #include <cmath>
+#include <expected>
 #include <utility>
+#include <variant>
 
 #include "acp_session.hpp"
 #include "acp_wire.hpp"
@@ -67,6 +69,12 @@ struct UsageUpdate {
   rpc::Raw cost;
 };
 
+struct V2UsageUpdate {
+  rpc::Raw used;
+  rpc::Raw size;
+  rpc::Raw cost;
+};
+
 struct UsageCost {
   std::optional<double> amount;
   std::string currency;
@@ -106,6 +114,24 @@ std::optional<std::string> text_patch(const rpc::Raw& value) {
   return std::nullopt;
 }
 
+// An omitted field keeps the value, `null` clears it, and a value replaces it.
+template <class T>
+using Patch = std::optional<std::optional<T>>;
+
+// Returns an error for a malformed value so that the caller can reject the update.
+std::expected<Patch<std::uint64_t>, std::monostate> count_patch(const rpc::Raw& value) {
+  if (value.str.empty()) return Patch<std::uint64_t>{};
+  if (value.str == "null") return Patch<std::uint64_t>{std::optional<std::uint64_t>{}};
+  if (const auto count = rpc::read<std::uint64_t>(value.str)) return Patch<std::uint64_t>{*count};
+  return std::unexpected(std::monostate{});
+}
+
+std::optional<SessionCost> read_cost(std::string_view json) {
+  auto cost = rpc::read<wire::UsageCost>(json);
+  if (!cost || !cost->amount || !std::isfinite(*cost->amount) || cost->currency.empty()) return std::nullopt;
+  return SessionCost{*cost->amount, std::move(cost->currency)};
+}
+
 std::vector<PlanEntry> plan_entries(const std::vector<rpc::Raw>& items) {
   std::vector<PlanEntry> entries;
   for (const auto& item : items) {
@@ -137,6 +163,34 @@ void Compaction::apply(Compaction update) {
   } else if (update.summary) {
     if (!summary) summary.emplace();
     for (auto& block : *update.summary) summary->push_back(std::move(block));
+  }
+}
+
+void Session::apply_v2_usage(std::string_view json) {
+  const auto data = rpc::read<V2UsageUpdate>(json);
+  if (!data) return;
+  // `used` and `size` have no error default in the schema, so a malformed
+  // value invalidates the whole update.
+  const auto used = count_patch(data->used);
+  const auto size = count_patch(data->size);
+  if (!used || !size) return;
+
+  if (*used || *size) {
+    auto usage = context_usage_.value_or(ContextUsage{});
+    if (*used) usage.used = **used;
+    if (*size) usage.size = **size;
+    if (usage.used || usage.size) {
+      context_usage_ = usage;
+    } else {
+      context_usage_.reset();
+    }
+  }
+
+  // A malformed cost falls back to the default patch, which keeps the value.
+  if (data->cost.str == "null") {
+    session_cost_.reset();
+  } else if (!data->cost.str.empty()) {
+    if (auto cost = read_cost(data->cost.str)) session_cost_ = std::move(cost);
   }
 }
 
@@ -213,16 +267,17 @@ void Session::on_session_update(const SessionUpdate& update, bool replaying) {
       std::erase_if(plans_, [&](const Plan& plan) { return plan.id == data->plan_id; });
     }
   } else if (kind->session_update == "usage_update") {
+    if (use_v2()) {
+      apply_v2_usage(update.update.str);
+      return;
+    }
     const auto data = rpc::read<UsageUpdate>(update.update.str);
     if (!data || !data->used || !data->size) return;
     if (*data->size > 0) {
       context_usage_ = ContextUsage{*data->used, *data->size};
     }
     if (!data->cost.str.empty() && data->cost.str != "null") {
-      if (auto cost = rpc::read<UsageCost>(data->cost.str);
-          cost && cost->amount && std::isfinite(*cost->amount) && !cost->currency.empty()) {
-        session_cost_ = SessionCost{*cost->amount, std::move(cost->currency)};
-      }
+      if (auto cost = read_cost(data->cost.str)) session_cost_ = std::move(cost);
     }
   } else if (kind->session_update == "session_info_update") {
     if (const auto data = rpc::read<SessionInfoUpdate>(update.update.str)) {

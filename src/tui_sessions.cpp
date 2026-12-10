@@ -946,8 +946,8 @@ ftxui::Element Tui::render_buffers(int width) {
         const auto context = snap->snippet_context();
         field("Model", context.model_name);
         field("Effort", context.thought_level);
-        if (const auto& usage = snap->context_usage(); usage && usage->size)
-          field("Context", std::format("{:.0f}%", 100.0 * usage->used / usage->size));
+        if (const auto& usage = snap->context_usage(); usage && usage->percent())
+          field("Context", std::format("{:.0f}%", *usage->percent()));
       }
       if (auto activity = activity_time(timestamp)) {
         std::tm local{};

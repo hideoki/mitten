@@ -257,9 +257,16 @@ struct Plan {
   std::variant<std::vector<PlanEntry>, PlanMarkdown> content;
 };
 
+// ACP v2 reports each value as an independent patch, so either can be unknown.
 struct ContextUsage {
-  std::uint64_t used;
-  std::uint64_t size;
+  std::optional<std::uint64_t> used;
+  std::optional<std::uint64_t> size;
+
+  // Percentages need both values and a nonzero size.
+  std::optional<double> percent() const {
+    if (!used || !size || *size == 0) return std::nullopt;
+    return 100.0 * static_cast<double>(*used) / static_cast<double>(*size);
+  }
 };
 
 struct SessionCost {
