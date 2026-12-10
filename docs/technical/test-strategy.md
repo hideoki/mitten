@@ -56,8 +56,10 @@ CMake warns and registers no PTY tests.
 The tests that use [screen assertions](#screen-and-raw-byte-assertions) need
 `pyte`, a test and developer dependency that Mitten does not use at run time:
 `TestSupport.PtyScreen`, `Mitten.TuiCheck`,
-`Mitten.MultiSession.DedicatedLifecycle`, and
-`Mitten.MultiSession.SwitcherRestart`. CMake registers them only when the
+`Mitten.MultiSession.DedicatedLifecycle`,
+`Mitten.MultiSession.SwitcherRestart`,
+`Mitten.MultiSession.BackgroundNotices`, the `Mitten.MultiSession.Matrix.*`
+runs, and `Mitten.TranscriptDetails`. CMake registers them only when the
 configured interpreter can import pyte. Otherwise it warns and names the
 tests it skipped, or fails when `MITTEN_REQUIRE_PYTE` is on, as in CI. For a
 local setup, see the [TUI screen tool guide](tui-check.md#setup).
@@ -149,16 +151,27 @@ in a comment where the choice is not obvious.
 | `Mitten.MultiSession.CombinedSwitcher` | v1: saved sessions reopen with `session/load`. | List paging and `session/resume` in the `AcpV2` tests. |
 | `Mitten.PromptAttachmentShortcut` | v2. | The v1 image capability and prompt blocks in `AcpV1.SendsAttachmentsAsPromptContentBlocks`, and the v2 equivalents in `AcpV2.UsesV2ImageCapabilityObject`. |
 | `Mitten.SessionKeybindings` | v1, which adds the busy and permission states. | Typed v2 option values in `AcpV2.ReadsInitialSettingsAndSendsTypedConfigValues` and `AcpV2PresetSettings.WaitsForIdleAndContinuesAfterAnAgentRejectsASetting`. |
+| `Mitten.MultiSession.BackgroundNotices` | v1. | A v2 idle state completing a turn in `AcpV2.PublishesInterleavedMessageEventsAndSettlesTurn`, and a pending v2 form in `AcpV2.CancelsOnlyTheWithdrawnInteractionAndIgnoresRepeatedNotifications`. |
 
 `Mitten.TranscriptDetails` checks that keys, commands, the mouse, and the
 details picker reach the transcript, that the draft survives each view, and
 that levels apply to the right buffer. The `Transcript` component tests
-cover what each detail level renders.
+cover what each detail level renders. Each wait matches the whole intended
+view, such as the draft without the picker, so a frame of the previous view
+cannot satisfy it. A repeated notice proves nothing, so the clipboard checks
+replace the notice before each copy and then wait for it.
+
+Matrix and BackgroundNotices match each session's conversation view on one
+screen. The session switcher also shows draft previews and statuses. Matrix
+checks that neither session's transcript shows the other's output, and
+BackgroundNotices reads its notices from the echo row of the active
+conversation.
 
 PermissionReview, SetupReview, and SessionSystemPrompts keep both versions
 because their requests and option identifiers differ on the wire.
-BackgroundNotices still runs on both versions over a shared flow and is a
-candidate for the same split.
+DedicatedLifecycle and SwitcherRestart keep their length. They are the only
+checks of agent process lifetime across close, restart, and connection-mode
+changes, and they already end their counts at causal endpoints.
 
 ### Asynchronous tests and failures
 
