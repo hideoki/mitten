@@ -1,14 +1,10 @@
 import json
-import os
 from pathlib import Path
-import re
 import sys
 from tempfile import TemporaryDirectory
-import time
 
 sys.dont_write_bytecode = True
-from pty_support import begin_session
-from pty_support import ANSI_CSI, LEAVE_SCREEN, SYNC_BEGIN, TerminalOutput, last_complete_frame, mitten_pty, wait_for_file
+from pty_support import PtyTerminal, wait_for_file
 
 
 def agent():
@@ -58,61 +54,74 @@ def agent():
         send({"id": request["id"], "result": result})
 
 
-def idle(frame):
-    rows = frame.strip("\r\n").split("\n")
-    return len(rows) >= 4 and "─" in rows[-4] and bool(rows[-2].strip()) and not rows[-1].strip()
+def view(tty, *present, absent=()):
+    """Wait for a screen that shows every text in present and none in absent, so a stale view cannot match."""
+    description = f"{present!r} without {absent!r}" if absent else repr(present)
+    return tty.wait_screen(lambda screen: all(map(screen.contains, present)) and
+                           not any(map(screen.contains, absent)), description)
 
 
-def frame_with(terminal, marker):
-    deadline = time.monotonic() + 4
-    while time.monotonic() < deadline:
-        output = terminal.read_through(b"\0", deadline)
-        frame = last_complete_frame(output).rpartition(SYNC_BEGIN)[2]
-        plain = re.sub(ANSI_CSI, b"", frame).decode()
-        if marker(plain) if callable(marker) else marker in plain:
-            return plain
-    raise AssertionError(f"Missing {marker!r} in terminal output")
+def click_heading(tty, screen, heading):
+    y = next(row for row, line in enumerate(screen.lines, 1) if line.startswith(heading))
+    tty.send(f"\x1b[<0;1;{y}M\x1b[<0;1;{y}m".encode(), label=f"click {heading!r}")
 
 
-def click_heading(fd, frame, heading):
-    y = next(i for i, line in enumerate(frame.split("\n"), 1) if line.startswith(heading))
-    os.write(fd, f"\x1b[<0;1;{y}M\x1b[<0;1;{y}m".encode())
+def begin_session(tty):
+    tty.wait_text("Tab scope")
+    tty.send(b"\r")
+    tty.wait_text("Create session")
+    tty.send(b"\r")
 
 
 CLIPBOARD_REPLY = "Select this sentence\n\n```cpp\n  // 世界\n  int n = 1;\n```"
 
 
-def check_clipboard(fd, terminal, directory):
+def check_clipboard(tty, directory):
     target = Path(directory, "clipboard.txt")
-    os.write(fd, b"clipboard\r")
-    frame = frame_with(terminal, "int n = 1;")
-    y, line = next((i, row) for i, row in enumerate(frame.split("\n"), 1) if "Select this sentence" in row)
-    x = line.index("Select this sentence") + 1
-    os.write(fd, f"\x1b[<0;{x};{y}M\x1b[<32;{x + 5};{y}M\x1b[<0;{x + 5};{y}m".encode())
-    frame_with(terminal, "Select this sentence")
+
+    def copied(expected):
+        # The clipboard command runs in the background and Mitten rejects another copy until it reports the result.
+        # Callers replace the notice before each copy, so this notice reports the copy that wrote the file.
+        tty.wait_text("Copied transcript text")
+        assert target.read_text(encoding="utf-8") == expected, target.read_text(encoding="utf-8")
+        target.unlink()
+
+    tty.send(b"clipboard\r")
+    screen = tty.wait_text("int n = 1;")
+    y = screen.row_of("Select this sentence") + 1
+    x = screen.lines[y - 1].index("Select this sentence") + 1
+    tty.send(f"\x1b[<0;{x};{y}M\x1b[<32;{x + 5};{y}M\x1b[<0;{x + 5};{y}m".encode(), label="drag over Select")
+    tty.wait_screen(lambda screen: screen.highlighted("Select"), "the highlighted selection")
     assert not target.exists()
-    os.write(fd, b"\x1bw")
-    frame_with(terminal, "Copied transcript text")
-    assert target.read_text(encoding="utf-8") == "Select"
-    os.write(fd, b"\x07\x1bw")
-    frame_with(terminal, "Select transcript text with the mouse first")
+    tty.send(b"\x1bw")
+    copied("Select")
     for command, expected in [("copy-reply", CLIPBOARD_REPLY), ("copy-code", "  // 世界\n  int n = 1;\n")]:
-        os.write(fd, f"\x1bx{command}\r".encode())
-        frame_with(terminal, "Copied transcript text")
-        assert target.read_text(encoding="utf-8") == expected
-    os.write(fd, b"\x03i")
-    frame = frame_with(terminal, "Session status")
-    assert "int n = 1;" in frame.split("Session status")[0], frame
-    os.write(fd, b"w")
-    frame_with(terminal, "Copied information")
-    copied = target.read_text(encoding="utf-8").splitlines()
-    directory_line = next(line for line in copied if line.startswith("Session directory"))
-    assert directory_line.endswith(Path(directory).name), copied
-    assert "Protocol           ACP v1" in copied, copied
-    os.write(fd, b"\x07")
-    frame_with(terminal, lambda plain: "Session status" not in plain)
-    os.write(fd, b"kill me\x15\x19")
-    frame_with(terminal, "kill me")
+        tty.send(b"\x07\x1bw")
+        tty.wait_text("Select transcript text with the mouse first")
+        tty.send(f"\x1bx{command}\r".encode())
+        copied(expected)
+    tty.send(b"\x03i")
+    screen = tty.wait_text("Session status")
+    assert "int n = 1;" in screen.text().split("Session status")[0], screen.text()
+    tty.send(b"w")
+    tty.wait_text("Copied information")
+    copied_lines = target.read_text(encoding="utf-8").splitlines()
+    directory_line = next(line for line in copied_lines if line.startswith("Session directory"))
+    assert directory_line.endswith(Path(directory).name), copied_lines
+    assert "Protocol           ACP v1" in copied_lines, copied_lines
+    tty.send(b"\x07")
+    view(tty, absent=("Session status",))
+    tty.send(b"kill me")
+    tty.wait_text("kill me")
+    tty.send(b"\x15")
+    view(tty, absent=("kill me",))
+    tty.send(b"\x19")
+    tty.wait_text("kill me")
+
+
+def idle(screen):
+    lines = screen.lines
+    return len(lines) >= 4 and "─" in lines[-4] and bool(lines[-2].strip()) and not lines[-1].strip()
 
 
 def test(executable):
@@ -122,7 +131,6 @@ def test(executable):
     compact summaries, and the inline output limit. This scenario checks that terminal input reaches the transcript,
     that the draft survives each view, and that levels and toggles apply to the right buffer.
     """
-    columns = 89
     with TemporaryDirectory(prefix="mitten-details-") as directory:
         config = Path(directory, "mitten")
         config.mkdir()
@@ -130,100 +138,88 @@ def test(executable):
         (config / "config.yml").write_text(f"transcript-detail-level: expanded\nclipboard-command: {clipboard}\n",
                                            encoding="utf-8")
         command = [executable, "--acp-version", "1", "--", sys.executable, __file__, "--agent"]
-        with mitten_pty(command, cwd=directory, size=(25, columns), XDG_STATE_HOME=str(Path(directory, "state"))) as fd:
-            begin_session(fd)
-            terminal = TerminalOutput(fd)
-            frame = frame_with(terminal, idle)
-            lines = frame.strip("\r\n").split("\n")
-            assert "─" in lines[-4] and "Ctx" not in lines[-4], frame
-            assert lines[-1].strip() == "", frame
-            os.write(fd, b"probe\r")
-            frame = frame_with(terminal, "- Run ctest")
-            assert "• Check the build" in frame, frame
-            os.write(fd, b"\x1bxcollapse-all-details\r")
-            frame = frame_with(terminal, "+ Run ctest")
-            assert "Check the build" not in frame, frame
+        tty = PtyTerminal(command, cwd=directory, size=(25, 89), name="transcript-details", screen=True,
+                          startup=begin_session, XDG_STATE_HOME=str(Path(directory, "state")))
+        try:
+            screen = tty.wait_screen(idle, "the idle prompt")
+            assert "Ctx" not in screen.lines[-4], screen.numbered()
+            tty.send(b"probe\r")
+            screen = view(tty, "- Run ctest", "• Check the build")
+            tty.send(b"\x1bxcollapse-all-details\r")
+            view(tty, "+ Run ctest", absent=("Check the build",))
 
-            os.write(fd, b"next draft")
-            frame_with(terminal, "next draft")
-            os.write(fd, b"\x18t")
-            frame_with(terminal, "Enter/Space toggle")
-            os.write(fd, b"\x1b[A\r")
-            frame = frame_with(terminal, "- Thinking(2)")
-            assert "• Check the build" in frame and "+ Run ctest" in frame, frame
-            os.write(fd, b"\x07")
-            frame = frame_with(terminal, "next draft")
-            assert "Enter/Space toggle" not in frame, frame
+            tty.send(b"next draft")
+            tty.wait_text("next draft")
+            tty.send(b"\x18t")
+            tty.wait_text("Enter/Space toggle")
+            tty.send(b"\x1b[A\r")
+            view(tty, "- Thinking(2)", "• Check the build", "+ Run ctest")
+            tty.send(b"\x07")
+            screen = view(tty, "next draft", absent=("Enter/Space toggle",))
 
-            click_heading(fd, frame, "+ Run ctest")
-            frame_with(terminal, "- Run ctest")
+            click_heading(tty, screen, "+ Run ctest")
+            tty.wait_text("- Run ctest")
             Path(directory, "finish").touch()
-            frame = frame_with(terminal, "✓ exit 0")
-            assert "- Run ctest" in frame and "0 tests failed" in frame, frame
-            assert not frame.strip("\r\n").split("\n")[-5].strip(), frame
-            click_heading(fd, frame, "- Run ctest")
-            frame = frame_with(terminal, "+ Run ctest")
-            assert "- Thinking(2)" in frame and "0 tests failed" not in frame, frame
+            screen = view(tty, "- Run ctest", "✓ exit 0", "0 tests failed")
+            assert not screen.lines[-5].strip(), screen.numbered()
+            click_heading(tty, screen, "- Run ctest")
+            view(tty, "+ Run ctest", "- Thinking(2)", absent=("0 tests failed",))
 
-            os.write(fd, b"\x13Check the build")
-            frame_with(terminal, "Forward transcript search · Check the build")
-            os.write(fd, b"\x12")
-            frame_with(terminal, "Backward transcript search · Check the build")
-            os.write(fd, b"\x07")
-            frame = frame_with(terminal, "next draft")
-            assert "transcript search" not in frame, frame
+            tty.send(b"\x13Check the build")
+            tty.wait_text("Forward transcript search · Check the build")
+            tty.send(b"\x12")
+            tty.wait_text("Backward transcript search · Check the build")
+            tty.send(b"\x07")
+            view(tty, "next draft", absent=("transcript search",))
 
-            os.write(fd, b"\x1bxtools\r")
-            frame_with(terminal, "Tool calls")
-            os.write(fd, b"\r")
-            frame_with(terminal, "First output line")
-            os.write(fd, b"\x07\x07")
-            frame_with(terminal, "next draft")
+            tty.send(b"\x1bxtools\r")
+            tty.wait_text("Tool calls")
+            tty.send(b"\r")
+            tty.wait_text("First output line")
+            tty.send(b"\x07\x07")
+            view(tty, "next draft", absent=("Tool calls",))
 
-            os.write(fd, b"\x1b[Z")
-            frame = frame_with(terminal, "Transcript details · compact")
-            # The notice alone does not prove that the shortcut changed the level of the active transcript.
-            assert "Succeeded - Run(1)" in frame and "Run ctest" not in frame and "next draft" in frame, frame
-            os.write(fd, b"\x1b[9;2u")
-            frame = frame_with(terminal, "Transcript details · expanded")
-            assert "- Run ctest" in frame and "next draft" in frame, frame
-            os.write(fd, b"\x1b[27;2;9~")
-            frame = frame_with(terminal, "Transcript details · collapsed")
-            assert "+ Run ctest" in frame and "0 tests failed" not in frame, frame
+            # Three encodings of Shift-Tab cycle the level of the active transcript. The notice alone does not prove
+            # that the level changed, so each wait also matches a marker of that level beside the draft.
+            tty.send(b"\x1b[Z")
+            view(tty, "Transcript details · compact", "Succeeded - Run(1)", "next draft", absent=("Run ctest",))
+            tty.send(b"\x1b[9;2u")
+            view(tty, "Transcript details · expanded", "- Run ctest", "next draft")
+            tty.send(b"\x1b[27;2;9~")
+            view(tty, "Transcript details · collapsed", "+ Run ctest", "next draft", absent=("0 tests failed",))
 
-            os.write(fd, b"\x1bxexpand-all-details\r")
-            frame_with(terminal, "Transcript details · expanded")
-            os.write(fd, b"\x1bxcycle-all-details\r")
-            frame_with(terminal, "Transcript details · collapsed")
-            os.write(fd, b"\x1bxcompact-all-d\t\r")
-            frame_with(terminal, "Transcript details · compact")
-            os.write(fd, b"\x18t")
-            frame_with(terminal, "Enter/Space toggle")
-            os.write(fd, b"\r")
-            frame = frame_with(terminal, "- Succeeded - Run(1)")
-            assert "• Check the build" in frame, frame
-            click_heading(fd, frame, "- Succeeded")
-            frame = frame_with(terminal, "+ Succeeded - Run(1)")
-            assert "• Check the build" not in frame, frame
-            os.write(fd, b"\x07")
-            frame_with(terminal, "next draft")
+            tty.send(b"\x1bxexpand-all-details\r")
+            tty.wait_text("Transcript details · expanded")
+            tty.send(b"\x1bxcycle-all-details\r")
+            tty.wait_text("Transcript details · collapsed")
+            tty.send(b"\x1bxcompact-all-d\t\r")
+            tty.wait_text("Transcript details · compact")
+            tty.send(b"\x18t")
+            tty.wait_text("Enter/Space toggle")
+            tty.send(b"\r")
+            screen = view(tty, "- Succeeded - Run(1)", "• Check the build")
+            click_heading(tty, screen, "- Succeeded")
+            view(tty, "+ Succeeded - Run(1)", absent=("• Check the build",))
+            tty.send(b"\x07")
+            view(tty, "next draft", absent=("Enter/Space toggle",))
 
-            os.write(fd, b"\x1bxnew-session\r")
-            frame_with(terminal, "Create session")
-            os.write(fd, b"\r")
-            frame_with(terminal, "Type a prompt")
-            os.write(fd, b"Second question\r")
-            frame = frame_with(terminal, "A second buffer reply")
-            assert "• A second buffer thought" in frame, frame
-            os.write(fd, b"\x18b")
-            frame_with(terminal, "Open sessions")
-            os.write(fd, b"\x1b[A\r")
-            frame = frame_with(terminal, "next draft")
-            assert "Succeeded - Run(1)" in frame and "A second buffer reply" not in frame, frame
-            os.write(fd, b"\x15")
-            check_clipboard(fd, terminal, directory)
-            os.write(fd, b"\x18\x03")
-            terminal.read_through(LEAVE_SCREEN, time.monotonic() + 4)
+            tty.send(b"\x1bxnew-session\r")
+            tty.wait_text("Create session")
+            tty.send(b"\r")
+            tty.wait_text("Type a prompt")
+            tty.send(b"Second question\r")
+            view(tty, "A second buffer reply", "• A second buffer thought")
+            tty.send(b"\x18b")
+            tty.wait_text("Open sessions")
+            tty.send(b"\x1b[A\r")
+            view(tty, "next draft", "Succeeded - Run(1)", absent=("Switch session", "A second buffer reply"))
+            tty.send(b"\x15")
+            view(tty, absent=("next draft",))
+            check_clipboard(tty, directory)
+            tty.send(b"\x18\x03", label="quit")
+            assert tty.wait_exit() == 0, tty.status
+        finally:
+            tty.cleanup()
 
 
 if __name__ == "__main__":

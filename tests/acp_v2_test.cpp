@@ -92,7 +92,10 @@ TEST_F(AcpV2, PublishesInterleavedMessageEventsAndSettlesTurn) {
   update(R"({"sessionUpdate":"agent_message_chunk","messageId":"a","content":{"type":"text","text":"reply"}})");
   reply_to(*prompt->id, R"({"messageId":"user"})");
   EXPECT_EQ(client.state(), State::Running);
+  EXPECT_EQ(client.completed_turns(), 0);
+  // The idle foreground state, not the prompt acknowledgement, completes the turn. The background notice counts it.
   state_update("idle");
+  EXPECT_EQ(client.completed_turns(), 1);
 
   acp::TranscriptContent transcript;
   drain_transcript_events(transcript);

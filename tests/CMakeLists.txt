@@ -77,7 +77,12 @@ set(MITTEN_PYTE_TESTS
     TestSupport.PtyScreen
     Mitten.TuiCheck
     Mitten.MultiSession.DedicatedLifecycle
-    Mitten.MultiSession.SwitcherRestart)
+    Mitten.MultiSession.SwitcherRestart
+    Mitten.MultiSession.BackgroundNotices
+    Mitten.MultiSession.Matrix.v1.per-session
+    Mitten.MultiSession.Matrix.v2.shared
+    Mitten.MultiSession.Matrix.v2.per-session
+    Mitten.TranscriptDetails)
 if(Python3_Interpreter_FOUND)
     # The scripted-agent fixture checks need no executable or terminal, so they run with the core tests.
     add_test(NAME AcpFixture.Controls
@@ -181,9 +186,11 @@ if(Python3_Interpreter_FOUND)
             "$<TARGET_FILE:mitten>" --settings)
     set_tests_properties(Mitten.SessionKeybindings PROPERTIES TIMEOUT 30)
 
-    add_test(NAME Mitten.TranscriptDetails
-        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_details_test.py" "$<TARGET_FILE:mitten>")
-    set_tests_properties(Mitten.TranscriptDetails PROPERTIES TIMEOUT 20)
+    if(MITTEN_PYTE_FOUND)
+        add_test(NAME Mitten.TranscriptDetails
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_details_test.py" "$<TARGET_FILE:mitten>")
+        set_tests_properties(Mitten.TranscriptDetails PROPERTIES TIMEOUT 20)
+    endif()
 
     add_test(NAME Mitten.MultiSession.SharedWorkflow
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_multi_session_test.py" "$<TARGET_FILE:mitten>")
@@ -278,31 +285,35 @@ if(Python3_Interpreter_FOUND)
             "$<TARGET_FILE:mitten>" catalog-search)
     set_tests_properties(Mitten.MultiSession.CatalogSearch PROPERTIES TIMEOUT 30)
 
+    if(MITTEN_PYTE_FOUND)
+        add_test(NAME Mitten.MultiSession.BackgroundNotices
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_multi_session_test.py"
+                "$<TARGET_FILE:mitten>" background-notices)
+        set_tests_properties(Mitten.MultiSession.BackgroundNotices PROPERTIES TIMEOUT 30)
+    endif()
+
     add_test(NAME Mitten.MultiSession.CombinedSwitcher
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_multi_session_test.py"
             "$<TARGET_FILE:mitten>" combined-switcher)
     set_tests_properties(Mitten.MultiSession.CombinedSwitcher PROPERTIES TIMEOUT 30)
 
     # See the matrix scenario for what each run covers.
-    foreach(variant IN ITEMS "1;per-session" "2;shared" "2;per-session")
-        list(GET variant 0 version)
-        list(GET variant 1 mode)
-        add_test(NAME Mitten.MultiSession.Matrix.v${version}.${mode}
-            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_multi_session_test.py"
-                "$<TARGET_FILE:mitten>" matrix "${version}" "${mode}")
-        set_tests_properties(Mitten.MultiSession.Matrix.v${version}.${mode} PROPERTIES TIMEOUT 30)
-    endforeach()
+    if(MITTEN_PYTE_FOUND)
+        foreach(variant IN ITEMS "1;per-session" "2;shared" "2;per-session")
+            list(GET variant 0 version)
+            list(GET variant 1 mode)
+            add_test(NAME Mitten.MultiSession.Matrix.v${version}.${mode}
+                COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_multi_session_test.py"
+                    "$<TARGET_FILE:mitten>" matrix "${version}" "${mode}")
+            set_tests_properties(Mitten.MultiSession.Matrix.v${version}.${mode} PROPERTIES TIMEOUT 30)
+        endforeach()
+    endif()
 
     foreach(version IN ITEMS 1 2)
         add_test(NAME Mitten.MultiSession.SetupReview.v${version}
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_multi_session_test.py"
                 "$<TARGET_FILE:mitten>" setup-review "${version}")
         set_tests_properties(Mitten.MultiSession.SetupReview.v${version} PROPERTIES TIMEOUT 30)
-
-        add_test(NAME Mitten.MultiSession.BackgroundNotices.v${version}
-            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_multi_session_test.py"
-                "$<TARGET_FILE:mitten>" background-notices "${version}")
-        set_tests_properties(Mitten.MultiSession.BackgroundNotices.v${version} PROPERTIES TIMEOUT 30)
     endforeach()
 
     foreach(mode IN ITEMS restart background auth)

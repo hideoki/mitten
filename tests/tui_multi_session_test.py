@@ -811,11 +811,19 @@ def echo_row(frame):
     return re.sub(ANSI_CSI, b"", frame.split(b"\r\r\n")[-1]).strip()
 
 
-def background_notices(executable, version):
+def background_notices(executable):
+    # The notices read the published state that both ACP versions share. This runs on v1; the AcpV2 tests cover
+    # how a v2 idle state completes a turn and how a v2 form becomes a pending request.
     with TemporaryDirectory(prefix="mitten-background-notices-") as temporary:
         root = Path(temporary).resolve()
         setup(root)
-        tty = Terminal(executable, root, version=version)
+        tty = Terminal(executable, root, screen=True)
+
+        def session_view(text, echo):
+            # The notice belongs to the conversation's echo row, the last row. Match it with the view's content.
+            return tty.wait_screen(lambda screen: conversation(screen) and screen.contains(text) and
+                                   echo(screen.lines[-1]), f"{text!r} with the expected echo row")
+
         try:
             tty.wait(READY)
             tty.cmd("new-session ../second folder")
@@ -823,26 +831,23 @@ def background_notices(executable, version):
             tty.send(b"Hold B\r")
             tty.wait("Job B started")
             tty.switch(b"\x1b[A")
-            tty.wait("/first")
+            session_view("/first", lambda echo: "completed" not in echo)
 
             (root / "complete-b").touch()
-            frame = last_complete_frame(tty.wait("1 completed"))
-            assert "● 1 completed".encode() in echo_row(frame), frame
-
+            session_view("/first", lambda echo: "● 1 completed" in echo)
             tty.switch(b"\x1b[B")
-            frame = last_complete_frame(tty.wait("Job B completed"))
-            assert b"1 completed" not in frame, frame
+            session_view("Job B completed", lambda echo: "completed" not in echo)
+
             tty.switch(b"\x1b[A")
+            session_view("/first", lambda echo: "completed" not in echo)
             tty.send(b"Hold A\r")
-            tty.wait("Job A started")
+            tty.wait_text("Job A started")
             tty.switch(b"\x1b[B")
+            session_view("Job B completed", lambda echo: "waiting" not in echo)
             (root / "request-a").touch()
-            frame = last_complete_frame(tty.wait("1 waiting"))
-            assert b"! 1 waiting" in echo_row(frame), frame
-
+            session_view("Job B completed", lambda echo: "! 1 waiting" in echo)
             tty.switch(b"\x1b[A")
-            frame = last_complete_frame(tty.wait("Approve job A"))
-            assert b"1 waiting" not in frame, frame
+            session_view("Approve job A", lambda echo: "waiting" not in echo)
             tty.close(confirm_running=True)
         finally:
             tty.cleanup()
@@ -1660,7 +1665,15 @@ def matrix(executable, version, mode):
         setup(root)
         write_preset(root, mode)
         resume = version == 2
-        tty = Terminal(executable, root, version=version, mode=mode, preset=True, resume=resume)
+        tty = Terminal(executable, root, version=version, mode=mode, preset=True, resume=resume, screen=True)
+
+        def session_view(*present, absent=(), ready=False):
+            # The switcher also shows draft previews and statuses, so match the conversation view on one screen.
+            return tty.wait_screen(
+                lambda screen: (conversation_ready if ready else conversation)(screen) and
+                all(map(screen.contains, present)) and not any(map(screen.contains, absent)),
+                f"conversation with {present!r} without {absent!r}")
+
         try:
             startup = tty.wait(READY)
             initialized = watch(root, "initialize")
@@ -1701,17 +1714,17 @@ def matrix(executable, version, mode):
             tty.wait("Action required")
             tty.check_spinner_updates(second_spinner)
             tty.send(b"\x1b[A\r")
-            tty.wait("Approve job A")
+            session_view("Approve job A")
             if version == 1:
                 tty.send(b"\t")
                 tty.wait("Allow once")
             else:
                 tty.send(b"Matrix answer")
-                tty.wait("Matrix answer")
+                tty.wait_text("Matrix answer")
                 tty.switch(b"\x1b[B")
-                tty.wait("Job B started")
+                session_view("Job B started", absent=("Approve job A", "Matrix answer"))
                 tty.switch(b"\x1b[A")
-                tty.wait("Matrix answer")
+                session_view("Approve job A", "Matrix answer")
                 tty.send(b"\t")
                 tty.wait(highlighted_text(b"> Submit answer"))
             tty.send(b"\x1b[13u")
@@ -1726,13 +1739,12 @@ def matrix(executable, version, mode):
             watch(root, "mock/finished", lambda e: e["session"] == "B")
             assert not any(e.get("method") == "mock/finished" and e["session"] == "A" for e in records(root))
             tty.switch(b"\x1b[B")
-            result = tty.wait("Job B completed")
-            assert READY.search(result) and b"Job A completed" not in result[-3500:], result[-3500:]
+            session_view("Job B completed", absent=("Job A started",), ready=True)
             (root / "complete-a").touch()
             watch(root, "mock/finished", lambda e: e["session"] == "A")
             tty.switch(b"\x1b[A")
-            result = tty.wait("Job A completed")
-            assert READY.search(result) and b"Job B completed" not in result[-3500:], result[-3500:]
+            # B completed before A is inspected, so its final reply must not have reached A's transcript.
+            session_view("Job A completed", absent=("Job B started", "Job B completed"), ready=True)
             tty.close()
             for pid in {first["pid"], second["pid"]}:
                 eventually(lambda: exited(pid))
@@ -1757,7 +1769,7 @@ if __name__ == "__main__":
     elif len(sys.argv) > 2 and sys.argv[2] == "v2-permissions":
         v2_permissions(sys.argv[1])
     elif len(sys.argv) > 2 and sys.argv[2] == "background-notices":
-        background_notices(sys.argv[1], int(sys.argv[3]))
+        background_notices(sys.argv[1])
     elif len(sys.argv) > 2 and sys.argv[2] == "echo-line-priority":
         echo_line_priority(sys.argv[1], int(sys.argv[3]), sys.argv[4] == "notice")
     elif len(sys.argv) > 2 and sys.argv[2] == "permission-review":
