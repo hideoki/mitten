@@ -427,7 +427,9 @@ count stays until the request is answered.
 `C-c i` or `M-x status` shows the active session's details in an
 information view: full title, session ID, session directory, Git branch,
 agent, ACP version, state, session settings, context usage, last update, and
-cumulative cost. Fields the agent has not reported are omitted. The session
+cumulative cost. Fields the agent has not reported are omitted. Context
+usage shows a percentage only when the agent has reported both the tokens
+in use and a nonzero window size. The session
 directory is the one Mitten configured, not a directory the agent may use
 internally.
 

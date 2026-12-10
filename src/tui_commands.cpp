@@ -475,9 +475,9 @@ std::string Tui::agent_name(const SessionSnapshot& snapshot) const {
 
 std::string Tui::context_label() const {
   const auto& usage = active_session().context_usage();
-  if (!usage) return {};
-  const auto rate = 100.0 * static_cast<double>(usage->used) / static_cast<double>(usage->size);
-  return std::format("Ctx {:.0f}%", rate);
+  const auto rate = usage ? usage->percent() : std::nullopt;
+  if (!rate) return {};
+  return std::format("Ctx {:.0f}%", *rate);
 }
 
 }  // namespace mitten::tui

@@ -226,6 +226,7 @@ private:
   bool on_v2_prompt_response(const rpc::Incoming& message);
   void on_v2_session_setup(const rpc::Incoming& message);
   void on_v2_update(const SessionUpdate& update, bool replaying = false);
+  void apply_v2_usage(std::string_view json);
   const ToolCall* on_v2_tool_update(std::string_view kind, std::string_view payload);
   const ToolCall& merge_v2_tool_patch(std::string tool_call_id, ActivityUpdate patch);
   void on_v2_permission_request(const rpc::Id& id, std::string_view params);

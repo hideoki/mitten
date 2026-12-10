@@ -684,6 +684,29 @@ TEST_F(AcpV2, PreservesTerminalReferencesAcrossToolCompletionAndContentUpdates) 
   EXPECT_EQ(transcript.terminal_owner("display"), transcript.tool_index({ActivityKind::Tool, "command"}));
 }
 
+class AcpV2SessionOptions : public AcpV2 {
+protected:
+  std::string options_params(std::string_view session_capabilities) {
+    client.review_new_session();
+    initialize(R"({"protocolVersion":2,"info":{"name":"fixture","version":"2"},"capabilities":{"session":)" +
+               std::string(session_capabilities) + "}}");
+    EXPECT_EQ(client.state(), State::LoadingOptions);
+    const auto request = rpc::parse(sent.back());
+    if (!request || request->method != "session/options") return {};
+    return request->params.str;
+  }
+};
+
+// Optional arrays are omitted or sent as arrays, never as null.
+TEST_F(AcpV2SessionOptions, OmitsWorkspaceRootsWithoutTheCapability) {
+  EXPECT_EQ(options_params(R"({"options":{}})"), R"({"cwd":"/workspace"})");
+}
+
+TEST_F(AcpV2SessionOptions, SendsWorkspaceRootsAsAnArray) {
+  EXPECT_EQ(options_params(R"({"options":{},"additionalDirectories":{}})"),
+            R"({"cwd":"/workspace","additionalDirectories":[]})");
+}
+
 TEST_F(AcpV2, ListsSessionsAndPassesOpaqueCursors) {
   ready_v2();
   ASSERT_TRUE(client.list_sessions(false));
@@ -998,6 +1021,96 @@ TEST_F(AcpV2, TracksSharedSessionUpdatesAndResumedSettings) {
   EXPECT_EQ(client.context_usage()->size, 300u);
   ASSERT_EQ(client.config_options().size(), 1);
   EXPECT_EQ(client.config_options()[0].current, acp::ConfigValue{false});
+}
+
+TEST_F(AcpV2, AppliesUsageUpdatesAsIndependentPatches) {
+  ready_v2();
+  const auto usage = [&] { return client.context_usage(); };
+
+  update(R"({"sessionUpdate":"usage_update","cost":{"amount":0.5,"currency":"USD"}})");
+  EXPECT_FALSE(usage());
+  ASSERT_TRUE(client.session_cost());
+  EXPECT_EQ(client.session_cost()->amount, 0.5);
+
+  update(R"({"sessionUpdate":"usage_update","used":40})");
+  ASSERT_TRUE(usage());
+  EXPECT_EQ(usage()->used, 40u);
+  EXPECT_FALSE(usage()->size);
+  EXPECT_FALSE(usage()->percent());
+  ASSERT_TRUE(client.session_cost());
+
+  update(R"({"sessionUpdate":"usage_update","size":0})");
+  EXPECT_EQ(usage()->size, 0u);
+  EXPECT_FALSE(usage()->percent());
+  update(R"({"sessionUpdate":"usage_update","size":200})");
+  EXPECT_EQ(usage()->used, 40u);
+  ASSERT_TRUE(usage()->percent());
+  EXPECT_DOUBLE_EQ(*usage()->percent(), 20.0);
+
+  // A malformed count rejects the whole update, including a valid cost.
+  update(R"({"sessionUpdate":"usage_update","used":-1,"size":100,"cost":{"amount":2,"currency":"USD"}})");
+  update(R"({"sessionUpdate":"usage_update","used":"50","size":100})");
+  update(R"({"sessionUpdate":"usage_update","used":1.5})");
+  update(R"({"sessionUpdate":"usage_update","used":10,"size":-5,"cost":{"amount":3,"currency":"USD"}})");
+  EXPECT_EQ(usage()->used, 40u);
+  EXPECT_EQ(usage()->size, 200u);
+  EXPECT_EQ(client.session_cost()->amount, 0.5);
+
+  // A malformed cost keeps the stored cost and does not block the counts.
+  update(R"({"sessionUpdate":"usage_update","used":60,"cost":{"amount":"invalid","currency":"USD"}})");
+  update(R"({"sessionUpdate":"usage_update","cost":{"currency":"USD"}})");
+  EXPECT_EQ(usage()->used, 60u);
+  ASSERT_TRUE(client.session_cost());
+  EXPECT_EQ(client.session_cost()->amount, 0.5);
+
+  update(R"({"sessionUpdate":"usage_update","cost":{"amount":0.75,"currency":"EUR"}})");
+  ASSERT_TRUE(client.session_cost());
+  EXPECT_EQ(client.session_cost()->amount, 0.75);
+  EXPECT_EQ(client.session_cost()->currency, "EUR");
+  update(R"({"sessionUpdate":"usage_update","cost":null})");
+  EXPECT_FALSE(client.session_cost());
+  EXPECT_EQ(usage()->used, 60u);
+  EXPECT_EQ(usage()->size, 200u);
+
+  update(R"({"sessionUpdate":"usage_update","size":null})");
+  ASSERT_TRUE(usage());
+  EXPECT_EQ(usage()->used, 60u);
+  EXPECT_FALSE(usage()->size);
+  EXPECT_FALSE(usage()->percent());
+  update(R"({"sessionUpdate":"usage_update","size":200,"cost":{"amount":1,"currency":"USD"}})");
+  EXPECT_DOUBLE_EQ(*usage()->percent(), 30.0);
+
+  update(R"({"sessionUpdate":"usage_update","used":null})");
+  ASSERT_TRUE(usage());
+  EXPECT_FALSE(usage()->used);
+  EXPECT_EQ(usage()->size, 200u);
+  EXPECT_FALSE(usage()->percent());
+  update(R"({"sessionUpdate":"usage_update","used":70})");
+  ASSERT_TRUE(usage()->percent());
+  EXPECT_DOUBLE_EQ(*usage()->percent(), 35.0);
+
+  update(R"({"sessionUpdate":"usage_update","used":null,"size":null,"cost":null})");
+  EXPECT_FALSE(usage());
+  EXPECT_FALSE(client.session_cost());
+
+  update(R"({"sessionUpdate":"usage_update","size":500})");
+  update(R"({"sessionUpdate":"usage_update","used":1,"size":2,"cost":{"amount":9,"currency":"USD"}})", "other");
+  ASSERT_TRUE(usage());
+  EXPECT_FALSE(usage()->used);
+  EXPECT_EQ(usage()->size, 500u);
+  EXPECT_FALSE(client.session_cost());
+
+  update(R"({"sessionUpdate":"usage_update","cost":{"amount":2,"currency":"USD"}})");
+  ASSERT_TRUE(client.session_cost());
+  ASSERT_TRUE(client.load_session({"past", "/old", {}, {}}));
+  update(R"({"sessionUpdate":"usage_update","used":30})", "past");
+  update(R"({"sessionUpdate":"replay_complete"})", "past");
+  update(R"({"sessionUpdate":"state_update","state":"idle"})", "past");
+  reply("{}");
+  ASSERT_TRUE(usage());
+  EXPECT_EQ(usage()->used, 30u);
+  EXPECT_FALSE(usage()->size);
+  EXPECT_FALSE(client.session_cost());
 }
 
 class AcpV2Resume : public AcpV2 {

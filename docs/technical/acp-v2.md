@@ -22,6 +22,23 @@ It does not test interoperability with an agent. See the
 [agent compatibility matrix](../user/agent-compatibility.md) for observed
 adapter behavior.
 
+The `schema-v2.0.0-beta.6` review against beta.5 found one wire change that
+affects Mitten: `usage_update` patch semantics. Other definitions that
+Mitten sends and decodes are unchanged apart from descriptions.
+
+| Beta.6 change | Effect on Mitten |
+| --- | --- |
+| `usage_update` no longer requires `used` and `size`. Each of `used`, `size`, and `cost` is an independent patch ([ACP PR #3091](https://github.com/agentclientprotocol/agent-client-protocol/pull/3091)). | Mitten applies the patches as described in [usage updates](#usage-updates). |
+| The stable schema adds the `session.title` capability and `session/set_title`. These were unstable in beta.5. | The wire format is unchanged. Client-set titles ([#103](https://github.com/hideoki/mitten/issues/103)) need no change. |
+| The unstable schema adds error code `-32004` (overloaded). | The error is reported like other agent errors. |
+
+The `session/new`, `session/resume`, and unstable `session/options` requests
+keep `additionalDirectories` and `mcpServers` as optional arrays. Mitten omits
+`additionalDirectories` when the agent does not advertise workspace roots and
+otherwise sends an array, never `null`
+([#101](https://github.com/hideoki/mitten/issues/101)). It does not send
+`mcpServers` on v2. MCP-over-ACP and session fork remain unimplemented.
+
 The `schema-v2.0.0-beta.5` review against beta.4 found only additions and
 description changes. No implemented feature needs a wire change. Definitions
 for permission requests, options, and outcomes, session setup, configuration
@@ -36,6 +53,9 @@ values, session updates, and prompts are unchanged.
 The v1 schemas in the same release add the same authentication status,
 speed category, and unstable quota definitions. They do not affect the v1
 implementation either.
+[Beta.6 release notes](https://github.com/agentclientprotocol/agent-client-protocol/releases/tag/schema-v2.0.0-beta.6) ·
+[Beta.6 schema](https://github.com/agentclientprotocol/agent-client-protocol/blob/schema-v2.0.0-beta.6/schema/v2/schema.json) ·
+[Beta.6 unstable schema](https://github.com/agentclientprotocol/agent-client-protocol/blob/schema-v2.0.0-beta.6/schema/v2/schema.unstable.json) ·
 [Release notes](https://github.com/agentclientprotocol/agent-client-protocol/releases/tag/schema-v2.0.0-beta.5) ·
 [Beta.5 schema](https://github.com/agentclientprotocol/agent-client-protocol/blob/schema-v2.0.0-beta.5/schema/v2/schema.json) ·
 [Beta.5 unstable schema](https://github.com/agentclientprotocol/agent-client-protocol/blob/schema-v2.0.0-beta.5/schema/v2/schema.unstable.json) ·
@@ -201,7 +221,7 @@ result.
 
 `session/request_permission` is available on a negotiated v2 connection
 without a separate permission capability. The permission request, subject,
-options, and outcomes use the same wire shape in schema beta.3 through beta.5
+options, and outcomes use the same wire shape in schema beta.3 through beta.6
 and in the [ACP v2 preview specification](https://agentclientprotocol.com/protocol/v2/tool-calls#requesting-permission).
 The v2 decoder maps the request into the approval view shared with v1.
 The view shows the request title and optional description separately from
@@ -259,6 +279,23 @@ V2 session setup reports when direct agent sign-in is required and rejects
 presets with MCP servers.
 [Session setup](../../src/acp_session.cpp), [Configuration requests](../../src/acp_session_config.cpp),
 [Elicitation dispatch](../../src/acp_turn.cpp).
+
+### Usage updates
+
+V2 treats `used`, `size`, and `cost` in `usage_update` as independent
+patches. An omitted field keeps the last value, `null` clears it, and a
+valid value replaces it. Mitten keeps a reported context value when the
+other value is unknown. A malformed `used` or `size` rejects the whole
+update. A malformed `cost` keeps the stored cost, as the schema's
+default-on-error rule requires, and does not block the context patches.
+Values belong to the session that reported them and are cleared when
+another session opens in the buffer. The prompt header, information view,
+and session switcher show a context percentage only when both values are
+known and `size` is nonzero. The information view shows a known count on
+its own. V1 still requires both `used` and `size`, keeps the stored context
+when `size` is zero while still applying a valid cost, and ignores a `null`
+or malformed cost.
+[Usage handler](../../src/acp_updates.cpp)
 
 ## Verification
 

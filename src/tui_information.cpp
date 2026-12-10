@@ -156,8 +156,10 @@ void Tui::append_status_rows(std::vector<Row>& rows, int width) const {
     field_row(rows, option.name.empty() ? option.id : option.name, config_value(option), width);
   }
   if (const auto& usage = session.context_usage()) {
-    const auto rate = 100.0 * static_cast<double>(usage->used) / static_cast<double>(usage->size);
-    field_row(rows, "Context", std::format("{:.0f}% ({}/{} tokens)", rate, usage->used, usage->size), width);
+    const auto count = [](const auto& value) { return value ? std::to_string(*value) : std::string{"?"}; };
+    const auto tokens = std::format("{}/{} tokens", count(usage->used), count(usage->size));
+    const auto rate = usage->percent();
+    field_row(rows, "Context", rate ? std::format("{:.0f}% ({})", *rate, tokens) : tokens, width);
   }
   if (metadata.updated_at) field_row(rows, "Updated", *metadata.updated_at, width);
   if (const auto& cost = session.session_cost()) {
