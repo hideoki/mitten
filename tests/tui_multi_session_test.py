@@ -1743,7 +1743,8 @@ def matrix(executable, version, mode):
             (root / "complete-a").touch()
             watch(root, "mock/finished", lambda e: e["session"] == "A")
             tty.switch(b"\x1b[A")
-            session_view("Job A completed", absent=("Job B started",), ready=True)
+            # B completed before A is inspected, so its final reply must not have reached A's transcript.
+            session_view("Job A completed", absent=("Job B started", "Job B completed"), ready=True)
             tty.close()
             for pid in {first["pid"], second["pid"]}:
                 eventually(lambda: exited(pid))
