@@ -168,18 +168,18 @@ if(Python3_Interpreter_FOUND)
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_keybindings_test.py"
                 "$<TARGET_FILE:mitten>" --system-prompts "${version}")
         set_tests_properties(Mitten.SessionSystemPrompts.v${version} PROPERTIES TIMEOUT 30)
-
-        add_test(NAME Mitten.PromptAttachmentShortcut.v${version}
-            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_keybindings_test.py"
-                "$<TARGET_FILE:mitten>" "--attachment" "${version}"
-        )
-        set_tests_properties(Mitten.PromptAttachmentShortcut.v${version} PROPERTIES TIMEOUT 20)
-
-        add_test(NAME Mitten.SessionKeybindings.v${version}
-            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_keybindings_test.py"
-                "$<TARGET_FILE:mitten>" "${version}")
-        set_tests_properties(Mitten.SessionKeybindings.v${version} PROPERTIES TIMEOUT 30)
     endforeach()
+
+    # Shared UI flows run on one ACP version. The protocol tests cover each version's wire behavior.
+    add_test(NAME Mitten.PromptAttachmentShortcut
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_keybindings_test.py"
+            "$<TARGET_FILE:mitten>" --attachment)
+    set_tests_properties(Mitten.PromptAttachmentShortcut PROPERTIES TIMEOUT 20)
+
+    add_test(NAME Mitten.SessionKeybindings
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_keybindings_test.py"
+            "$<TARGET_FILE:mitten>" --settings)
+    set_tests_properties(Mitten.SessionKeybindings PROPERTIES TIMEOUT 30)
 
     add_test(NAME Mitten.TranscriptDetails
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_details_test.py" "$<TARGET_FILE:mitten>")
@@ -273,33 +273,36 @@ if(Python3_Interpreter_FOUND)
             "$<TARGET_FILE:mitten>" quit-waiting-confirmation)
     set_tests_properties(Mitten.MultiSession.QuitWaitingConfirmation PROPERTIES TIMEOUT 30)
 
-    foreach(version IN ITEMS 1 2)
-        add_test(NAME Mitten.MultiSession.CatalogSearch.v${version}
-            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_multi_session_test.py"
-                "$<TARGET_FILE:mitten>" catalog-search "${version}")
-        set_tests_properties(Mitten.MultiSession.CatalogSearch.v${version} PROPERTIES TIMEOUT 30)
+    add_test(NAME Mitten.MultiSession.CatalogSearch
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_multi_session_test.py"
+            "$<TARGET_FILE:mitten>" catalog-search)
+    set_tests_properties(Mitten.MultiSession.CatalogSearch PROPERTIES TIMEOUT 30)
 
+    add_test(NAME Mitten.MultiSession.CombinedSwitcher
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_multi_session_test.py"
+            "$<TARGET_FILE:mitten>" combined-switcher)
+    set_tests_properties(Mitten.MultiSession.CombinedSwitcher PROPERTIES TIMEOUT 30)
+
+    # See the matrix scenario for what each run covers.
+    foreach(variant IN ITEMS "1;per-session" "2;shared" "2;per-session")
+        list(GET variant 0 version)
+        list(GET variant 1 mode)
+        add_test(NAME Mitten.MultiSession.Matrix.v${version}.${mode}
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_multi_session_test.py"
+                "$<TARGET_FILE:mitten>" matrix "${version}" "${mode}")
+        set_tests_properties(Mitten.MultiSession.Matrix.v${version}.${mode} PROPERTIES TIMEOUT 30)
+    endforeach()
+
+    foreach(version IN ITEMS 1 2)
         add_test(NAME Mitten.MultiSession.SetupReview.v${version}
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_multi_session_test.py"
                 "$<TARGET_FILE:mitten>" setup-review "${version}")
         set_tests_properties(Mitten.MultiSession.SetupReview.v${version} PROPERTIES TIMEOUT 30)
 
-        add_test(NAME Mitten.MultiSession.CombinedSwitcher.v${version}
-            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_multi_session_test.py"
-                "$<TARGET_FILE:mitten>" combined-switcher "${version}")
-        set_tests_properties(Mitten.MultiSession.CombinedSwitcher.v${version} PROPERTIES TIMEOUT 30)
-
         add_test(NAME Mitten.MultiSession.BackgroundNotices.v${version}
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_multi_session_test.py"
                 "$<TARGET_FILE:mitten>" background-notices "${version}")
         set_tests_properties(Mitten.MultiSession.BackgroundNotices.v${version} PROPERTIES TIMEOUT 30)
-
-        foreach(mode IN ITEMS shared per-session)
-            add_test(NAME Mitten.MultiSession.Matrix.v${version}.${mode}
-                COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_multi_session_test.py"
-                    "$<TARGET_FILE:mitten>" matrix "${version}" "${mode}")
-            set_tests_properties(Mitten.MultiSession.Matrix.v${version}.${mode} PROPERTIES TIMEOUT 30)
-        endforeach()
     endforeach()
 
     foreach(mode IN ITEMS restart background auth)

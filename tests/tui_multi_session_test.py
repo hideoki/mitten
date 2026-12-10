@@ -520,7 +520,11 @@ def catalog_isolation(executable):
             tty.cleanup()
 
 
-def catalog_search(executable, version):
+def catalog_search(executable):
+    # The catalog view is shared by both ACP versions. This runs on v2, so the delete capability reaches the switcher
+    # through v2 negotiation and saved sessions reopen with session/resume. The AcpV1 and AcpV2 tests cover each
+    # version's list paging, delete, and reopen requests.
+    version = 2
     with TemporaryDirectory(prefix="mitten-catalog-search-") as temporary:
         root = Path(temporary).resolve()
         setup(root)
@@ -562,7 +566,7 @@ def catalog_search(executable, version):
             tty.send(b"\x07")
             tty.wait("C-s search", strip_sgr=True)
             tty.send(b"\x13PAGE-TWO-ID\r")
-            reopen = "session/load" if version == 1 else "session/resume"
+            reopen = "session/resume"
             saved = watch(root, reopen)
             assert saved["params"]["sessionId"] == "page-two-id", saved
             assert saved["params"]["cwd"] == str(root / FIRST), saved
@@ -696,7 +700,10 @@ def rename_sessions(executable):
             tty.cleanup()
 
 
-def combined_switcher(executable, version):
+def combined_switcher(executable):
+    # The combined switcher is shared by both ACP versions. This runs on v1, where saved sessions reopen with
+    # session/load; CatalogSearch runs the catalog view on v2.
+    version = 1
     with TemporaryDirectory(prefix="mitten-combined-switcher-") as temporary:
         root = Path(temporary).resolve()
         setup(root)
@@ -776,7 +783,7 @@ def combined_switcher(executable, version):
             assert b"SAVED" in frame and b"Second workspace" not in frame, frame
             tty.send(b"\x18k\r")
             tty.wait("Replayed C")
-            load = watch(root, "session/load" if version == 1 else "session/resume")
+            load = watch(root, "session/load")
             assert load["pid"] == running["pid"], load
             assert load["params"]["sessionId"] == "C" and load["params"]["cwd"] == str(root / SAVED), load
             assert not any(e.get("method") == "session/close" for e in records(root))
@@ -1640,13 +1647,20 @@ def quit_waiting_confirmation(executable):
 
 
 def matrix(executable, version, mode):
+    """Run two concurrent turns, answer a question for the background session, and complete each turn in isolation.
+
+    CTest runs v1 with per-session connections and v2 with both modes. Together they cover each version's question
+    flow (a v1 permission, a v2 form whose draft survives switching) and reply routing on one shared connection and
+    across dedicated agent processes. The v2 per-session run also covers startup replay on a dedicated child and form
+    and idle updates attributed to the owning dedicated buffer, which no lower-layer test composes. The v1 shared run
+    is omitted because SharedWorkflow and the v2 shared run cover a shared connection.
+    """
     with TemporaryDirectory(prefix=f"mitten-v{version}-{mode}-") as temporary:
         root = Path(temporary).resolve()
         setup(root)
         write_preset(root, mode)
-        preset = version == 2 or mode == "per-session"
         resume = version == 2
-        tty = Terminal(executable, root, version=version, mode=mode, preset=preset, resume=resume)
+        tty = Terminal(executable, root, version=version, mode=mode, preset=True, resume=resume)
         try:
             startup = tty.wait(READY)
             initialized = watch(root, "initialize")
@@ -1735,11 +1749,11 @@ if __name__ == "__main__":
     elif len(sys.argv) > 2 and sys.argv[2] == "catalog-isolation":
         catalog_isolation(sys.argv[1])
     elif len(sys.argv) > 2 and sys.argv[2] == "catalog-search":
-        catalog_search(sys.argv[1], int(sys.argv[3]))
+        catalog_search(sys.argv[1])
     elif len(sys.argv) > 2 and sys.argv[2] == "rename-sessions":
         rename_sessions(sys.argv[1])
     elif len(sys.argv) > 2 and sys.argv[2] == "combined-switcher":
-        combined_switcher(sys.argv[1], int(sys.argv[3]))
+        combined_switcher(sys.argv[1])
     elif len(sys.argv) > 2 and sys.argv[2] == "v2-permissions":
         v2_permissions(sys.argv[1])
     elif len(sys.argv) > 2 and sys.argv[2] == "background-notices":

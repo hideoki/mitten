@@ -109,7 +109,10 @@ class WaitTest(unittest.TestCase):
 
     def tearDown(self):
         try:
-            self.terminal.send(b"\n")
+            # A test may already have ended the child. Writing to the PTY after the child exits fails with EIO
+            # on macOS, while Linux accepts the write.
+            if self.terminal.poll() is None:
+                self.terminal.send(b"\n")
             self.terminal.wait_exit()
         finally:
             self.terminal.cleanup()
