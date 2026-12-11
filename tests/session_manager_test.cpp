@@ -1352,6 +1352,61 @@ TEST(SessionManager, ReopensASavedSessionOnlyAfterTheRetiredChildExits) {
   EXPECT_EQ(settled->session_id(), "s");
 }
 
+TEST(SessionManager, DeletesClosedHistoryOnlyAfterTheRetiredChildExits) {
+  const RemovedFile pid_file{title_flag("history-owner-pid")};
+  // Buffer y's child writes session s until it exits and ignores EOF and TERM. Buffer x's child refuses to delete s
+  // while that child is alive, like an agent that locks history it is still flushing.
+  const std::string pid_path = pid_file.path.string();
+  const std::string script = R"sh(
+    IFS= read -r init
+    printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{"sessionCapabilities":{"delete":{}}}}}'
+    IFS= read -r open
+    case "$open" in
+      *'/workspace/y'*)
+        echo $$ > ')sh" + pid_path + R"sh('
+        trap '' TERM
+        printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"s"}}'
+        exec sleep 30 ;;
+    esac
+    printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"x"}}'
+    IFS= read -r delete || exit 2
+    case "$delete" in *'"method":"session/delete"'*'"sessionId":"s"'*) ;; *) exit 3 ;; esac
+    if kill -0 "$(cat ')sh" + pid_path + R"sh(')" 2>/dev/null; then
+      printf '%s\n' '{"jsonrpc":"2.0","id":3,"error":{"code":-32010,"message":"History s is locked"}}'
+    else
+      printf '%s\n' '{"jsonrpc":"2.0","id":3,"result":{}}'
+    fi
+    while IFS= read -r line; do :; done
+  )sh";
+  const AgentCommand command{{"/bin/sh", "-c", script}, {}, {}, "fixture", ConnectionMode::PerSession};
+  SessionManager manager(command, "/workspace/x", {}, {}, false);
+  manager.start(false);
+  const auto ready = [](const SessionSnapshot& s) { return s.state() == State::Ready; };
+  const auto x = wait_for_snapshot(manager, ready);
+  ASSERT_TRUE(x);
+  const auto y_handle = manager.open(x->target(), "/workspace/y");
+  ASSERT_TRUE(y_handle);
+  const auto y = wait_for_snapshot(manager, ready, *y_handle);
+  ASSERT_TRUE(y);
+  manager.read(x->target().handle);
+
+  ASSERT_TRUE(manager.close(y->target()));
+  ASSERT_TRUE(manager.delete_history(x->target(), "s").value_or(false));
+  std::optional<std::string> deleted;
+  TranscriptContent transcript;
+  const auto deadline = std::chrono::steady_clock::now() + 5s;
+  while (!deleted && std::chrono::steady_clock::now() < deadline) {
+    auto publication = manager.read(x->target().handle);
+    deleted = publication.deleted_session;
+    for (auto& event : publication.events) transcript.add(std::move(event));
+    std::this_thread::sleep_for(5ms);
+  }
+  EXPECT_EQ(deleted, "s");
+  for (const auto& entry : transcript.entries()) {
+    if (const auto* message = std::get_if<Message>(&entry)) EXPECT_EQ(message->text.find("locked"), std::string::npos);
+  }
+}
+
 TEST(SessionManager, KeepsADismissedCatalogUntilItsTitleReplyArrives) {
   const auto flag = title_flag("dismissed-title");
   const std::string script = R"(

@@ -6,8 +6,8 @@ shutdown workloads. Retiring a connection used to join its stdio worker on
 the executor. Closing a dedicated buffer whose agent ignored EOF and TERM
 then blocked the close command and every other buffer for about 527 ms. A
 transport reaper now joins retired workers, and the same close took 0.1 to
-0.3 ms. Loading or resuming a saved session still waits for the retired
-children of the same agent to exit. In the other workloads, the longest
+0.3 ms. Loading, resuming, deleting, or renaming a saved session still
+waits for the retired children of the same agent to exit. In the other workloads, the longest
 probe wait was about 140 ms. It occurred once, when a large replayed
 session finished opening.
 
@@ -113,10 +113,12 @@ stated.
   - A graceful restart and the reconnect after terminal sign-in still
     join on the executor, because they route the old worker's trailing
     frames.
-  - Loading or resuming a saved session for the same agent waits on the
-    executor until that agent's retired children exit. A retired child
-    can still hold agent-side session state, such as a lock or unflushed
-    history. Only that conflicting reopen pays the grace periods.
+  - Loading, resuming, deleting, or renaming a saved session for the same
+    agent waits on the executor until that agent's retired children exit.
+    A retired child can still hold agent-side session state, such as a
+    lock or unflushed history. The close no longer blocks other commands,
+    but a later conflicting operation can. Unrelated commands queued
+    during its wait wait with it. The driver does not measure this case.
 - **Opening a replayed session.** Inferred. The open commits all staged
   early updates in one executor step when the load response arrives. Each
   replay run produced one wait of 111 to 139 ms, while its p95 stayed below
@@ -144,7 +146,9 @@ deadline, or only for frames of tens of KiB.
   the worst wait under large frames, but it changes the documented order of
   frames and commands.
 - Track retired children per saved session instead of per agent, so a
-  reopen waits only for the child that held that session.
+  conflicting operation waits only for the child that held that session.
+- Defer a conflicting operation until the reaper finishes instead of
+  waiting on the executor.
 - Complete commands asynchronously in the TUI. The measurements do not
   justify this change.
 

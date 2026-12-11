@@ -21,7 +21,7 @@ confirmation and reply delivery.
 | --- | --- |
 | Keep wire framing and child I/O in the transport, envelope decoding and request correlation in the connection, buffer routing in the manager, ACP semantics in the session, and presentation in the TUI. | Protocol work must continue while the TUI is paused, and rendering must be independent of pipe readiness. |
 | The executor is the sole writer of live session, connection, and route state. The UI owns its views and consumes immutable snapshots. Transport callbacks post wakes after releasing the transport lock. The subscriber only posts a UI event. | This keeps mutations ordered, avoids lock cycles, and lets UI rendering use a stable view. |
-| Keep a session's connection record alive for the lifetime of its binding. Retiring a generation detaches its transport from the record and requests a stop before the manager releases the record. The transport reaper joins the worker and discards undelivered frames. Load or resume a saved session only after the same agent's retired children exit. Ignore wakes and commands for replaced generations. | A session keeps a reference to its protocol connection. Late work must never reach a replacement child or a different buffer. A retired child can hold agent-side session state until it exits. |
+| Keep a session's connection record alive for the lifetime of its binding. Retiring a generation detaches its transport from the record and requests a stop before the manager releases the record. The transport reaper joins the worker and discards undelivered frames. Load, resume, delete, or rename a saved session only after the same agent's retired children exit. Ignore wakes and commands for replaced generations. | A session keeps a reference to its protocol connection. Late work must never reach a replacement child or a different buffer. A retired child can hold agent-side session state until it exits. |
 | Scope wire IDs to the connection, preserve their JSON types, and keep inbound and outbound ID tables separate. Validate the handle, generation, and interaction sequence when answering. | Different sessions, peers, and replacement children can reuse IDs. A delayed response must not be routed to a different interaction. |
 | Reserve one open at a time per connection and commit staged history only after the matching open succeeds. Keep detached IDs out of unrelated opens. | Early or late replay must not overwrite another conversation or erase readable history after a rejected load. |
 | Route frames in order within each generation. Drain queued frames before applying a worker disconnect report or expiring a request. Stop routing frames for the generation immediately on a fatal protocol decoding error. Keep unread events until consumed unless the transcript resets. | A final reply can settle delivery or cancellation before a transport failure is reported. A fatal protocol failure takes precedence over later frames and the worker report. A coalesced repaint must carry all applicable transcript changes. |
@@ -112,8 +112,12 @@ trailing frames. While the executor joins a worker, every connection waits
 for its next dispatch. Closing a dedicated buffer, a forced restart, and
 other retirements hand the worker to the transport reaper instead, so a
 child that ignores EOF or TERM does not hold the executor for its grace
-periods. Loading or resuming a saved session waits on the executor until
-the same agent's retired children exit. The
+periods. Loading, resuming, deleting, or renaming a saved session waits
+on the executor until the same agent's retired children exit. The close
+itself returns at once, but a later conflicting operation can wait for the
+grace periods, and unrelated commands queued during that wait wait with
+it. A buffer's reservation keeps other buffers from taking its saved
+session during delayed setup, such as sign-in or option review. The
 [manager latency benchmark](../benchmarks/manager-latency.md) records
 these costs. Attachment reads and workspace path validation still
 run on the UI thread. A worker indexes workspace paths and completes

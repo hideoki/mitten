@@ -279,8 +279,8 @@ void SessionManager::Impl::run_reaper() {
 
 void SessionManager::Impl::await_retired(const AgentIdentity& agent) {
   // A retired child can still hold agent-side session state, such as a session lock or unflushed history, until it
-  // exits. Loading or resuming a saved session for the same agent waits for those children. This blocks the executor,
-  // so only a conflicting reopen pays the shutdown grace periods.
+  // exits. Loading, resuming, deleting or renaming a saved session for the same agent waits for those children. The
+  // wait blocks the executor, so commands queued behind a conflicting operation wait too.
   std::unique_lock lock(reap_mutex_);
   for (;;) {
     if (const auto found = std::ranges::find(reaping_, agent, &Retiring::agent); found != reaping_.end()) {
