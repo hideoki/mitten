@@ -53,6 +53,9 @@ described in each record.
   streaming, deadline, and shutdown workloads.
 - The [header dependency benchmark](benchmarks/header-dependencies.md)
   records clean and incremental build times and affected compile units.
+- The [TUI support build benchmark](benchmarks/tui-support-build.md)
+  records object counts and build times before and after the shared TUI
+  sources moved into one library.
 
 - The [CI performance record](benchmarks/ci-performance.md) records runner
   timings and a local parallelism check for the serial CI configuration.

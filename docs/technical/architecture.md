@@ -66,7 +66,11 @@ The C++23 `mitten_core` library contains the application logic below the
 TUI, including the terminal-independent transcript model. It uses Glaze
 for JSON and YAML and the platform threads library for concurrency.
 The executable adds FTXUI for terminal input and rendering and CLI20 for
-command-line parsing. Process and terminal management use POSIX APIs.
+command-line parsing. The internal `mitten_tui_support` static library
+compiles the transcript, row, Markdown, style, and tool detail rendering
+once for the executable, the TUI tests, and the transcript benchmark. It
+depends on `mitten_core` and the FTXUI DOM and keeps Glaze private.
+Process and terminal management use POSIX APIs.
 Tests use GoogleTest and Python PTY fixtures. [Build targets](../../CMakeLists.txt),
 [Test registration](../../tests/CMakeLists.txt).
 
