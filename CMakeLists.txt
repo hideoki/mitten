@@ -110,6 +110,19 @@ target_include_directories(mitten_core PUBLIC ${PROJECT_SOURCE_DIR}/src)
 target_link_libraries(mitten_core PUBLIC Threads::Threads PRIVATE glaze::glaze)
 target_compile_definitions(mitten_core PRIVATE MITTEN_VERSION="${PROJECT_VERSION}")
 
+# TUI rendering support shared by the application, the TUI tests and the opt-in transcript benchmark, so that each
+# source compiles once per configuration. It needs only the FTXUI DOM; tui_tool_details.cpp reads an FTXUI private
+# header and parses JSON, so those dependencies stay private.
+add_library(mitten_tui_support STATIC
+    src/tui_markdown.cpp
+    src/tui_rows.cpp
+    src/tui_style.cpp
+    src/tui_tool_details.cpp
+    src/tui_transcript.cpp
+)
+target_include_directories(mitten_tui_support SYSTEM PRIVATE "${ftxui_SOURCE_DIR}/src")
+target_link_libraries(mitten_tui_support PUBLIC mitten_core ftxui::dom PRIVATE glaze::glaze)
+
 add_executable(${PROJECT_NAME}
     src/main.cpp
     src/tui.cpp
@@ -121,14 +134,9 @@ add_executable(${PROJECT_NAME}
     src/tui_form.cpp
     src/tui_input.cpp
     src/tui_links.cpp
-    src/tui_markdown.cpp
     src/tui_prompt.cpp
     src/tui_render.cpp
-    src/tui_rows.cpp
     src/tui_sessions.cpp
-    src/tui_style.cpp
-    src/tui_tool_details.cpp
-    src/tui_transcript.cpp
 )
 
 set(MITTEN_COMPILER_NAME "${CMAKE_CXX_COMPILER_ID}")
@@ -160,12 +168,13 @@ add_dependencies(${PROJECT_NAME} mitten_build_info)
 target_link_libraries(${PROJECT_NAME}
     PRIVATE
         mitten_core
+        mitten_tui_support
         ftxui::component
         cli20::cli20
         glaze::glaze
 )
 
-foreach(target IN ITEMS mitten_core ${PROJECT_NAME})
+foreach(target IN ITEMS mitten_core mitten_tui_support ${PROJECT_NAME})
     target_compile_options(${target} PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-Wall;-Wextra;-Wpedantic>)
 endforeach()
 

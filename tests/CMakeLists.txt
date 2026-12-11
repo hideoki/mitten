@@ -41,14 +41,8 @@ add_executable(mitten_tui_tests
     tui_style_test.cpp
     tui_transcript_test.cpp
     tui_view_context_test.cpp
-    ../src/tui_markdown.cpp
-    ../src/tui_rows.cpp
-    ../src/tui_style.cpp
-    ../src/tui_tool_details.cpp
-    ../src/tui_transcript.cpp
 )
-target_include_directories(mitten_tui_tests SYSTEM PRIVATE "${ftxui_SOURCE_DIR}/src")
-target_link_libraries(mitten_tui_tests PRIVATE mitten_core ftxui::dom glaze::glaze GTest::gtest_main)
+target_link_libraries(mitten_tui_tests PRIVATE mitten_tui_support GTest::gtest_main)
 gtest_discover_tests(mitten_tui_tests PROPERTIES LABELS "unit;core")
 
 add_test(NAME Mitten.BuildInfo
