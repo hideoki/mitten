@@ -1,6 +1,7 @@
 #include "session_manager.hpp"
 
 #include <gtest/gtest.h>
+#include <signal.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -1261,6 +1262,44 @@ TEST(SessionManager, AppliesATitleOnlyToTheSameSessionAcrossDedicatedConnections
   ASSERT_EQ(take_title_changes(manager).size(), 1u);
   EXPECT_EQ(manager.snapshot()->session_metadata().title, "Renamed");
   EXPECT_FALSE(manager.snapshot(*y_handle)->session_metadata().title);
+}
+
+TEST(SessionManager, ClosesADedicatedConnectionWithoutWaitingForItsChildToExit) {
+  const auto pid_file = title_flag("stubborn-pid");
+  // The child ignores EOF and TERM, so the transport reaches SIGKILL only after its grace periods.
+  const std::string script = R"(
+    IFS= read -r init
+    printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}'
+    IFS= read -r open
+    printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"s"}}'
+    case "$open" in *'/workspace/y'*) echo $$ > ')" +
+                             pid_file.string() + R"(' ;; esac
+    trap '' TERM
+    exec sleep 30
+  )";
+  const AgentCommand command{{"/bin/sh", "-c", script}, {}, {}, "fixture", ConnectionMode::PerSession};
+  pid_t pid = 0;
+  {
+    SessionManager manager(command, "/workspace/x", {}, {}, false);
+    manager.start(false);
+    const auto ready = [](const SessionSnapshot& s) { return s.state() == State::Ready; };
+    const auto x = wait_for_snapshot(manager, ready);
+    ASSERT_TRUE(x);
+    const auto y_handle = manager.open(x->target(), "/workspace/y");
+    ASSERT_TRUE(y_handle);
+    const auto y = wait_for_snapshot(manager, ready, *y_handle);
+    ASSERT_TRUE(y);
+    std::ifstream(pid_file) >> pid;
+    ASSERT_GT(pid, 0);
+
+    ASSERT_TRUE(manager.close(y->target()));
+    // The command and the other connection's command return while the closed child is still in its grace period.
+    EXPECT_TRUE(manager.connection_command(x->target()));
+    EXPECT_EQ(::kill(pid, 0), 0);
+  }
+  // Manager shutdown waits for retired children.
+  EXPECT_EQ(::kill(pid, 0), -1);
+  std::filesystem::remove(pid_file);
 }
 
 TEST(SessionManager, KeepsADismissedCatalogUntilItsTitleReplyArrives) {

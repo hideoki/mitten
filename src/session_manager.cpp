@@ -148,6 +148,7 @@ SessionManager::Impl::Impl(AgentCommand command, std::string cwd, std::string re
       buffers_.try_emplace(primary_handle_, primary_handle_, connection, startup_cwd_, std::move(resume_id)).first;
   if (startup_roots) entry->second.session.configure_workspace_roots(std::move(*startup_roots));
   publish(entry->second);
+  reaper_ = std::thread([this] { run_reaper(); });
   executor_ = std::thread([this] { run(); });
 }
 
@@ -240,8 +241,42 @@ void SessionManager::Impl::stop_transport(Connection& connection) {
 void SessionManager::Impl::retire_connection(Connection& connection) {
   if (connection.active) event_trace_.record(Trace::ConnectionEnded, 0, connection.generation);
   connection.active = false;
-  connection.protocol.stop_transport();
+  // Child termination can take the whole TERM and KILL grace period. Joining the worker here would stall every
+  // connection and the waiting UI command, so the reaper joins it. Late wakes find no generation and are ignored.
+  reap(connection.protocol.release_transport());
   connections_.erase(connection.generation);
+}
+
+void SessionManager::Impl::reap(std::unique_ptr<StdioTransport> transport) {
+  if (!transport) return;
+  {
+    std::lock_guard lock(reap_mutex_);
+    reaping_.push_back(std::move(transport));
+  }
+  reap_work_.notify_one();
+}
+
+void SessionManager::Impl::run_reaper() {
+  for (;;) {
+    std::unique_ptr<StdioTransport> transport;
+    {
+      std::unique_lock lock(reap_mutex_);
+      reap_work_.wait(lock, [this] { return reap_stopping_ || !reaping_.empty(); });
+      if (reaping_.empty()) return;
+      transport = std::move(reaping_.front());
+      reaping_.pop_front();
+    }
+    transport.reset();
+  }
+}
+
+void SessionManager::Impl::stop_reaper() {
+  {
+    std::lock_guard lock(reap_mutex_);
+    reap_stopping_ = true;
+  }
+  reap_work_.notify_one();
+  if (reaper_.joinable()) reaper_.join();
 }
 
 void SessionManager::Impl::drain(ConnectionGeneration generation, std::size_t limit) {
@@ -937,6 +972,7 @@ void SessionManager::Impl::run() {
     if (next_deadline() <= Clock::now()) expire_deadlines();
   }
   for (const auto& [generation, connection] : std::exchange(connections_, {})) stop_transport(*connection);
+  stop_reaper();
 }
 
 void SessionManager::Impl::publish(Buffer& buffer) {

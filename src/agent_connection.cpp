@@ -225,7 +225,8 @@ void AgentConnection::replace_transport(const AgentCommand& command, std::functi
   generation_ = generation;
   trace_ = trace;
   reply_failure_.reset();
-  transport_.emplace(AgentCommand{command.argv, command.env}, std::move(notify), log_path, generation);
+  transport_ = std::make_unique<StdioTransport>(AgentCommand{command.argv, command.env}, std::move(notify), log_path,
+                                                generation);
 }
 
 StdioTransport::Batch AgentConnection::drain(std::size_t limit) {
@@ -238,6 +239,11 @@ StdioTransport::Batch AgentConnection::stop_transport() {
   auto remaining = transport_->drain();
   transport_.reset();
   return remaining;
+}
+
+std::unique_ptr<StdioTransport> AgentConnection::release_transport() {
+  if (transport_) transport_->request_stop();
+  return std::move(transport_);
 }
 
 std::expected<void, std::string_view> AgentConnection::send_encoded(std::string encoded) {

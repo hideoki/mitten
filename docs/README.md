@@ -38,7 +38,7 @@ find more detail.
 | Interactive UI verification with a mock agent | [TUI screen tool](technical/tui-check.md) | [Screen tool](../tools/tui_check.py), [mock scenarios](../tools/tui_check_agent.py), [focused tests](../tests/tui_check_test.py), [screen-layer tests](../tests/pty_screen_test.py) |
 | Tests, CMake test discovery, CI | [Test strategy](technical/test-strategy.md), [screen and raw-byte assertions](technical/test-strategy.md#screen-and-raw-byte-assertions) | [Test registration](../tests/CMakeLists.txt), [PTY support](../tests/pty_support.py), [screen decoding](../tests/pty_screen.py), [test requirements](../tests/requirements.txt), [current workflow](../.github/workflows/tests.yml) |
 | Scripted agents with controlled request timing | [Deterministic agent fixtures](technical/test-strategy.md#deterministic-agent-fixtures) | [Agent fixture](../tests/acp_fixture.py), [multi-session agent](../tests/multi_session_fixture.py), [fixture checks](../tests/acp_fixture_test.py) |
-| Performance and resource retention | [Transcript resource usage](technical/architecture.md#transcript-resource-usage), [limits](technical/specification.md#timeouts-and-resource-limits), [benchmark records](#benchmark-records) | [Benchmark driver](../benchmarks/transcript_bench.cpp) |
+| Performance and resource retention | [Transcript resource usage](technical/architecture.md#transcript-resource-usage), [limits](technical/specification.md#timeouts-and-resource-limits), [benchmark records](#benchmark-records) | [Transcript benchmark driver](../benchmarks/transcript_bench.cpp), [manager latency driver](../benchmarks/manager_latency_bench.cpp) |
 
 ## Benchmark records
 
@@ -48,6 +48,9 @@ described in each record.
 - The [long-running session benchmark](benchmarks/transcript-benchmark.md)
   records a reproducible workload and historical memory, rendering, and
   snapshot measurements.
+- The [manager latency benchmark](benchmarks/manager-latency.md) records
+  how long a command waits for the session manager executor under replay,
+  streaming, deadline, and shutdown workloads.
 - The [header dependency benchmark](benchmarks/header-dependencies.md)
   records clean and incremental build times and affected compile units.
 
