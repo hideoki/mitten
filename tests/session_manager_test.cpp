@@ -52,6 +52,15 @@ std::vector<SessionTitleChange> take_title_changes(SessionManager& manager) {
   return {};
 }
 
+struct RemovedFile {
+  ~RemovedFile() {
+    std::error_code ignored;
+    std::filesystem::remove(path, ignored);
+  }
+
+  std::filesystem::path path;
+};
+
 std::filesystem::path title_flag(std::string_view name) {
   auto path =
       std::filesystem::temp_directory_path() / ("mitten-" + std::string(name) + "-" + std::to_string(::getpid()));
@@ -1265,16 +1274,17 @@ TEST(SessionManager, AppliesATitleOnlyToTheSameSessionAcrossDedicatedConnections
 }
 
 TEST(SessionManager, ClosesADedicatedConnectionWithoutWaitingForItsChildToExit) {
-  const auto pid_file = title_flag("stubborn-pid");
-  // The child ignores EOF and TERM, so the transport reaches SIGKILL only after its grace periods.
+  const RemovedFile pid_file{title_flag("stubborn-pid")};
+  // The child records its PID and ignores TERM before it answers, so Ready implies both. It also ignores EOF, so the
+  // transport reaches SIGKILL only after its grace periods.
   const std::string script = R"(
     IFS= read -r init
     printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}'
     IFS= read -r open
-    printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"s"}}'
     case "$open" in *'/workspace/y'*) echo $$ > ')" +
-                             pid_file.string() + R"(' ;; esac
+                             pid_file.path.string() + R"(' ;; esac
     trap '' TERM
+    printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"s"}}'
     exec sleep 30
   )";
   const AgentCommand command{{"/bin/sh", "-c", script}, {}, {}, "fixture", ConnectionMode::PerSession};
@@ -1289,7 +1299,7 @@ TEST(SessionManager, ClosesADedicatedConnectionWithoutWaitingForItsChildToExit) 
     ASSERT_TRUE(y_handle);
     const auto y = wait_for_snapshot(manager, ready, *y_handle);
     ASSERT_TRUE(y);
-    std::ifstream(pid_file) >> pid;
+    std::ifstream(pid_file.path) >> pid;
     ASSERT_GT(pid, 0);
 
     ASSERT_TRUE(manager.close(y->target()));
@@ -1299,7 +1309,47 @@ TEST(SessionManager, ClosesADedicatedConnectionWithoutWaitingForItsChildToExit) 
   }
   // Manager shutdown waits for retired children.
   EXPECT_EQ(::kill(pid, 0), -1);
-  std::filesystem::remove(pid_file);
+}
+
+TEST(SessionManager, ReopensASavedSessionOnlyAfterTheRetiredChildExits) {
+  const RemovedFile pid_file{title_flag("session-owner-pid")};
+  // The first child owns session s until it exits. A load while that child is alive fails like an agent-side lock.
+  const std::string pid_path = pid_file.path.string();
+  const std::string script = R"sh(
+    IFS= read -r init
+    printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true}}}'
+    IFS= read -r open
+    trap '' TERM
+    case "$open" in
+      *'"method":"session/load"'*)
+        if kill -0 "$(cat ')sh" + pid_path + R"sh(')" 2>/dev/null; then
+          printf '%s\n' '{"jsonrpc":"2.0","id":2,"error":{"code":-32002,"message":"Session s is locked"}}'
+        else
+          printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{}}'
+        fi ;;
+      *)
+        echo $$ > ')sh" + pid_path + R"sh('
+        printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"s"}}' ;;
+    esac
+    exec sleep 30
+  )sh";
+  const AgentCommand command{{"/bin/sh", "-c", script}, {}, {}, "fixture", ConnectionMode::PerSession};
+  SessionManager manager(command, "/workspace", {}, {}, false);
+  manager.start(false);
+  const auto ready = wait_for_snapshot(manager, [](const auto& s) { return s.state() == State::Ready; });
+  ASSERT_TRUE(ready);
+  const auto handle = manager.restart(ready->target(), command, RestartMode::Reopen, false, true);
+  ASSERT_TRUE(handle);
+  const auto settled = wait_for_snapshot(
+      manager,
+      [&](const auto& s) {
+        return s.target().generation != ready->target().generation &&
+               (s.state() == State::Ready || s.state() == State::Failed);
+      },
+      *handle);
+  ASSERT_TRUE(settled);
+  EXPECT_EQ(settled->state(), State::Ready);
+  EXPECT_EQ(settled->session_id(), "s");
 }
 
 TEST(SessionManager, KeepsADismissedCatalogUntilItsTitleReplyArrives) {

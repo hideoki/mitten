@@ -8,7 +8,6 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import termios
-import time
 
 sys.dont_write_bytecode = True
 from pty_support import begin_session
@@ -151,16 +150,12 @@ def test_restart(executable):
             os.write(fd, b"\x1bxrestart-agent\r")
             get_output(fd, 5, READY)
             assert int((root / "agent-pid").read_text()) != pid
-            # The manager reaps the retired group off its executor, so termination can follow the new session.
-            wait_for_file(root / "worker-terminated")
-            wait_for_file(root / "agent-terminated")
-            deadline = time.monotonic() + 5
-            while time.monotonic() < deadline:
-                try:
-                    os.kill(pid, 0)
-                except ProcessLookupError:
-                    return
-                time.sleep(0.01)
+            assert (root / "worker-terminated").is_file()
+            assert (root / "agent-terminated").is_file()
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                return
             raise AssertionError("The stopped agent was not reaped")
 
         run_mitten(executable, directory, command, exercise, resume=True)

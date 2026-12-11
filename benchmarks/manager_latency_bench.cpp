@@ -9,6 +9,7 @@
 #include <fstream>
 #include <iostream>
 #include <mutex>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -33,9 +34,26 @@ void require(bool condition, std::string_view message) {
 double micros(Clock::duration duration) { return std::chrono::duration<double, std::micro>(duration).count(); }
 
 struct Samples {
-  void add(Clock::duration duration) {
+  struct Span {
+    Clock::time_point start;
+    Clock::time_point end;
+  };
+
+  void add(Clock::time_point start, Clock::time_point end) {
     const std::lock_guard lock(mutex);
-    values.push_back(micros(duration));
+    values.push_back(micros(end - start));
+    spans.push_back({start, end});
+  }
+
+  // The longest probe that was in flight when an event became visible to the reader thread.
+  std::optional<double> longest_around(Clock::time_point observed, Clock::duration slack) {
+    const std::lock_guard lock(mutex);
+    std::optional<double> longest;
+    for (const auto& span : spans) {
+      if (span.start <= observed && span.end + slack >= observed)
+        longest = std::max(longest.value_or(0), micros(span.end - span.start));
+    }
+    return longest;
   }
 
   void print(std::string_view name) {
@@ -49,6 +67,7 @@ struct Samples {
 
   std::mutex mutex;
   std::vector<double> values;
+  std::vector<Span> spans;
 };
 
 template <class Predicate>
@@ -73,10 +92,22 @@ public:
     manager_.subscribe([this] { pending_.store(true); });
     thread_ = std::jthread([this](std::stop_token stop) {
       while (!stop.stop_requested()) {
-        if (pending_.exchange(false)) manager_.read_all();
+        if (pending_.exchange(false)) {
+          for (const auto& [handle, publication] : manager_.read_all()) {
+            if (publication.catalog_reply && !publication.catalog_reply->result && !catalog_failed_) {
+              catalog_failed_ = Clock::now();
+            }
+          }
+        }
         std::this_thread::sleep_for(1ms);
       }
     });
+  }
+
+  // Stops reading and returns when the reader first saw a failed catalog reply.
+  std::optional<Clock::time_point> finish() {
+    thread_ = {};
+    return catalog_failed_;
   }
   ~Reader() {
     thread_ = {};
@@ -86,6 +117,7 @@ public:
 private:
   SessionManager& manager_;
   std::atomic_bool pending_ = true;
+  std::optional<Clock::time_point> catalog_failed_;
   std::jthread thread_;
 };
 
@@ -97,7 +129,7 @@ public:
       while (!stop.stop_requested()) {
         const auto start = Clock::now();
         require(manager.connection_command(target).has_value(), "The probe command failed.");
-        samples.add(Clock::now() - start);
+        samples.add(start, Clock::now());
         std::this_thread::sleep_for(PROBE_INTERVAL);
       }
     });
@@ -273,17 +305,27 @@ void deadline(std::size_t frames, std::size_t bytes) {
   manager.start(false);
   const auto target = wait_for(manager, is_ready)->target();
   Samples samples;
-  Clock::duration elapsed{};
+  Clock::time_point start;
+  Clock::time_point completed;
   {
     Probe probe(manager, target, samples);
-    const auto start = Clock::now();
+    start = Clock::now();
     require(manager.submit_prompt(target, "Stream").value_or(false), "Could not submit the prompt.");
     require(manager.list_sessions(target, true).has_value(), "Could not list sessions.");
     wait_for(manager, is_ready);
-    elapsed = Clock::now() - start;
+    completed = Clock::now();
   }
-  std::cout << std::format("workload deadline frames={} bytes={} duration_ms={:.1f}\n", frames, bytes,
-                           micros(elapsed) / 1000);
+  // The timed-out list reply is published after the expiry drain. Require it before the prompt completed, so the
+  // deadline fired while the reply was still queued or arriving.
+  const auto expired = reader.finish();
+  require(expired.has_value(), "The session list request did not time out.");
+  require(*expired < completed, "The session list request timed out only after the streamed reply finished.");
+  // The reader polls every millisecond, so allow a few milliseconds between the probe's return and the observation.
+  const auto waiting = samples.longest_around(*expired, 3ms);
+  std::cout << std::format(
+      "workload deadline frames={} bytes={} duration_ms={:.1f} expiry_seen_ms={:.1f} probe_at_expiry_us={}\n", frames,
+      bytes, micros(completed - start) / 1000, micros(*expired - start) / 1000,
+      waiting ? std::format("{:.1f}", *waiting) : std::string("none"));
   samples.print(std::format("deadline-{}", bytes));
 }
 
@@ -318,7 +360,7 @@ void shutdown(std::string_view behavior) {
     std::this_thread::sleep_for(20ms);
     const auto start = Clock::now();
     require(manager.close(closing).has_value(), "Could not close the buffer.");
-    closes.add(Clock::now() - start);
+    closes.add(start, Clock::now());
     std::this_thread::sleep_for(20ms);
   }
   closes.print(std::format("close-command-{}", behavior));

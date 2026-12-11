@@ -149,7 +149,12 @@ SessionManager::Impl::Impl(AgentCommand command, std::string cwd, std::string re
   if (startup_roots) entry->second.session.configure_workspace_roots(std::move(*startup_roots));
   publish(entry->second);
   reaper_ = std::thread([this] { run_reaper(); });
-  executor_ = std::thread([this] { run(); });
+  try {
+    executor_ = std::thread([this] { run(); });
+  } catch (...) {
+    stop_reaper();
+    throw;
+  }
 }
 
 SessionManager::Impl::~Impl() { shutdown(); }
@@ -243,30 +248,52 @@ void SessionManager::Impl::retire_connection(Connection& connection) {
   connection.active = false;
   // Child termination can take the whole TERM and KILL grace period. Joining the worker here would stall every
   // connection and the waiting UI command, so the reaper joins it. Late wakes find no generation and are ignored.
-  reap(connection.protocol.release_transport());
+  reap(connection.identity, connection.protocol.release_transport());
   connections_.erase(connection.generation);
 }
 
-void SessionManager::Impl::reap(std::unique_ptr<StdioTransport> transport) {
+void SessionManager::Impl::reap(const AgentIdentity& agent, std::unique_ptr<StdioTransport> transport) {
   if (!transport) return;
   {
     std::lock_guard lock(reap_mutex_);
-    reaping_.push_back(std::move(transport));
+    reaping_.push_back({agent, std::move(transport)});
   }
   reap_work_.notify_one();
 }
 
 void SessionManager::Impl::run_reaper() {
+  std::unique_lock lock(reap_mutex_);
   for (;;) {
-    std::unique_ptr<StdioTransport> transport;
-    {
-      std::unique_lock lock(reap_mutex_);
-      reap_work_.wait(lock, [this] { return reap_stopping_ || !reaping_.empty(); });
-      if (reaping_.empty()) return;
-      transport = std::move(reaping_.front());
-      reaping_.pop_front();
+    reap_work_.wait(lock, [this] { return reap_stopping_ || !reaping_.empty(); });
+    if (reaping_.empty()) return;
+    auto retiring = std::move(reaping_.front());
+    reaping_.pop_front();
+    reaping_now_ = retiring.agent;
+    lock.unlock();
+    retiring.transport.reset();
+    lock.lock();
+    reaping_now_.reset();
+    reap_done_.notify_all();
+  }
+}
+
+void SessionManager::Impl::await_retired(const AgentIdentity& agent) {
+  // A retired child can still hold agent-side session state, such as a session lock or unflushed history, until it
+  // exits. Loading or resuming a saved session for the same agent waits for those children. This blocks the executor,
+  // so only a conflicting reopen pays the shutdown grace periods.
+  std::unique_lock lock(reap_mutex_);
+  for (;;) {
+    if (const auto found = std::ranges::find(reaping_, agent, &Retiring::agent); found != reaping_.end()) {
+      auto transport = std::move(found->transport);
+      reaping_.erase(found);
+      lock.unlock();
+      transport.reset();
+      lock.lock();
+    } else if (reaping_now_ == agent) {
+      reap_done_.wait(lock);
+    } else {
+      return;
     }
-    transport.reset();
   }
 }
 
@@ -780,6 +807,7 @@ std::expected<SessionHandle, std::string> SessionManager::Impl::reserve_open(con
 
 void SessionManager::Impl::start_open(Buffer& buffer, bool terminal_auth) {
   auto& connection = *buffer.connection;
+  if (buffer.session.load_target()) await_retired(connection.identity);
   connection.opening = buffer.target.handle;
   start_transport(connection);
   buffer.session.start(terminal_auth);
@@ -857,6 +885,7 @@ void SessionManager::Impl::start_next_open(Connection& connection) {
       publish(buffer);
       continue;
     }
+    if (open.saved) await_retired(connection.identity);
     if (open.saved && connection.detached_ids.erase(open.saved->session_id)) {
       buffer.reopening_detached_id = open.saved->session_id;
     }
