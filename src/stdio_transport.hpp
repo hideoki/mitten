@@ -43,6 +43,8 @@ public:
   std::expected<void, SendError> send(std::string message);
   Batch drain(std::size_t limit = std::numeric_limits<std::size_t>::max());
   std::optional<QueueStats> try_queue_stats();
+  // Asks the worker to close the agent's input and end the child. The destructor waits for it.
+  void request_stop();
   void stop();
 
 private:

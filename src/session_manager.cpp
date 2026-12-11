@@ -148,7 +148,13 @@ SessionManager::Impl::Impl(AgentCommand command, std::string cwd, std::string re
       buffers_.try_emplace(primary_handle_, primary_handle_, connection, startup_cwd_, std::move(resume_id)).first;
   if (startup_roots) entry->second.session.configure_workspace_roots(std::move(*startup_roots));
   publish(entry->second);
-  executor_ = std::thread([this] { run(); });
+  reaper_ = std::thread([this] { run_reaper(); });
+  try {
+    executor_ = std::thread([this] { run(); });
+  } catch (...) {
+    stop_reaper();
+    throw;
+  }
 }
 
 SessionManager::Impl::~Impl() { shutdown(); }
@@ -240,8 +246,64 @@ void SessionManager::Impl::stop_transport(Connection& connection) {
 void SessionManager::Impl::retire_connection(Connection& connection) {
   if (connection.active) event_trace_.record(Trace::ConnectionEnded, 0, connection.generation);
   connection.active = false;
-  connection.protocol.stop_transport();
+  // Child termination can take the whole TERM and KILL grace period. Joining the worker here would stall every
+  // connection and the waiting UI command, so the reaper joins it. Late wakes find no generation and are ignored.
+  reap(connection.identity, connection.protocol.release_transport());
   connections_.erase(connection.generation);
+}
+
+void SessionManager::Impl::reap(const AgentIdentity& agent, std::unique_ptr<StdioTransport> transport) {
+  if (!transport) return;
+  {
+    std::lock_guard lock(reap_mutex_);
+    reaping_.push_back({agent, std::move(transport)});
+  }
+  reap_work_.notify_one();
+}
+
+void SessionManager::Impl::run_reaper() {
+  std::unique_lock lock(reap_mutex_);
+  for (;;) {
+    reap_work_.wait(lock, [this] { return reap_stopping_ || !reaping_.empty(); });
+    if (reaping_.empty()) return;
+    auto retiring = std::move(reaping_.front());
+    reaping_.pop_front();
+    reaping_now_ = retiring.agent;
+    lock.unlock();
+    retiring.transport.reset();
+    lock.lock();
+    reaping_now_.reset();
+    reap_done_.notify_all();
+  }
+}
+
+void SessionManager::Impl::await_retired(const AgentIdentity& agent) {
+  // A retired child can still hold agent-side session state, such as a session lock or unflushed history, until it
+  // exits. Loading, resuming, deleting or renaming a saved session for the same agent waits for those children. The
+  // wait blocks the executor, so commands queued behind a conflicting operation wait too.
+  std::unique_lock lock(reap_mutex_);
+  for (;;) {
+    if (const auto found = std::ranges::find(reaping_, agent, &Retiring::agent); found != reaping_.end()) {
+      auto transport = std::move(found->transport);
+      reaping_.erase(found);
+      lock.unlock();
+      transport.reset();
+      lock.lock();
+    } else if (reaping_now_ == agent) {
+      reap_done_.wait(lock);
+    } else {
+      return;
+    }
+  }
+}
+
+void SessionManager::Impl::stop_reaper() {
+  {
+    std::lock_guard lock(reap_mutex_);
+    reap_stopping_ = true;
+  }
+  reap_work_.notify_one();
+  if (reaper_.joinable()) reaper_.join();
 }
 
 void SessionManager::Impl::drain(ConnectionGeneration generation, std::size_t limit) {
@@ -745,6 +807,7 @@ std::expected<SessionHandle, std::string> SessionManager::Impl::reserve_open(con
 
 void SessionManager::Impl::start_open(Buffer& buffer, bool terminal_auth) {
   auto& connection = *buffer.connection;
+  if (buffer.session.load_target()) await_retired(connection.identity);
   connection.opening = buffer.target.handle;
   start_transport(connection);
   buffer.session.start(terminal_auth);
@@ -822,6 +885,7 @@ void SessionManager::Impl::start_next_open(Connection& connection) {
       publish(buffer);
       continue;
     }
+    if (open.saved) await_retired(connection.identity);
     if (open.saved && connection.detached_ids.erase(open.saved->session_id)) {
       buffer.reopening_detached_id = open.saved->session_id;
     }
@@ -937,6 +1001,7 @@ void SessionManager::Impl::run() {
     if (next_deadline() <= Clock::now()) expire_deadlines();
   }
   for (const auto& [generation, connection] : std::exchange(connections_, {})) stop_transport(*connection);
+  stop_reaper();
 }
 
 void SessionManager::Impl::publish(Buffer& buffer) {

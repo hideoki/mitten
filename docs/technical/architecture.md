@@ -21,7 +21,7 @@ confirmation and reply delivery.
 | --- | --- |
 | Keep wire framing and child I/O in the transport, envelope decoding and request correlation in the connection, buffer routing in the manager, ACP semantics in the session, and presentation in the TUI. | Protocol work must continue while the TUI is paused, and rendering must be independent of pipe readiness. |
 | The executor is the sole writer of live session, connection, and route state. The UI owns its views and consumes immutable snapshots. Transport callbacks post wakes after releasing the transport lock. The subscriber only posts a UI event. | This keeps mutations ordered, avoids lock cycles, and lets UI rendering use a stable view. |
-| Keep a session's connection record alive for the lifetime of its binding. Retiring a generation stops and joins its transport before the manager releases the record. Ignore wakes and commands for replaced generations. | A session keeps a reference to its protocol connection. Late work must never reach a replacement child or a different buffer. |
+| Keep a session's connection record alive for the lifetime of its binding. Retiring a generation detaches its transport from the record and requests a stop before the manager releases the record. The transport reaper joins the worker and discards undelivered frames. Load, resume, delete, or rename a saved session only after the same agent's retired children exit. Ignore wakes and commands for replaced generations. | A session keeps a reference to its protocol connection. Late work must never reach a replacement child or a different buffer. A retired child can hold agent-side session state until it exits. |
 | Scope wire IDs to the connection, preserve their JSON types, and keep inbound and outbound ID tables separate. Validate the handle, generation, and interaction sequence when answering. | Different sessions, peers, and replacement children can reuse IDs. A delayed response must not be routed to a different interaction. |
 | Reserve one open at a time per connection and commit staged history only after the matching open succeeds. Keep detached IDs out of unrelated opens. | Early or late replay must not overwrite another conversation or erase readable history after a rejected load. |
 | Route frames in order within each generation. Drain queued frames before applying a worker disconnect report or expiring a request. Stop routing frames for the generation immediately on a fatal protocol decoding error. Keep unread events until consumed unless the transcript resets. | A final reply can settle delivery or cancellation before a transport failure is reported. A fatal protocol failure takes precedence over later frames and the worker report. A coalesced repaint must carry all applicable transcript changes. |
@@ -77,6 +77,7 @@ Tests use GoogleTest and Python PTY fixtures. [Build targets](../../CMakeLists.t
 | Main thread | Runs the FTXUI event loop. Owns terminal input, event dispatch, all buffer views, layout, and rendering. |
 | Manager executor | Owns sessions, connection records, routing tables, open reservations, and protocol deadlines. A condition variable wakes it for a queued command, transport wake, deadline, or shutdown. |
 | One stdio worker per live connection | Owns the child and its pipe descriptors. It polls stdin, stdout, and stderr, assembles frames, and offers completed frames to the executor. |
+| Manager transport reaper | Owns transports of retired generations until their workers end the child and exit. It joins each worker in retirement order. |
 | UI timer | Posts ticks for visible activity and elapsed time, and wakes the UI when a prefix hint becomes due. The UI decides what to draw. |
 | File search and Git status workers | Read workspace paths and Git metadata. The UI uses result revisions to ignore outdated requests. |
 | Prompt archive worker | Runs archive reads, writes, and clears in queue order. The UI owns each buffer's in-memory history and applies archive replies by operation ID. |
@@ -104,9 +105,21 @@ writes use a separate mutex across transport workers.
 Agent replies arrive asynchronously, including while a different buffer
 is visible. Most TUI commands still wait on a future for the executor to
 finish the local operation. The wait can include protocol encoding, file
-mention resolution, or joining a transport worker during replacement or
-cleanup. While the executor joins a worker, every connection waits for
-its next dispatch. Attachment reads and workspace path validation still
+mention resolution, applying staged replay when an open succeeds, or
+draining queued frames before a deadline. A graceful restart and the
+reconnect after terminal sign-in join the old worker so they can route its
+trailing frames. While the executor joins a worker, every connection waits
+for its next dispatch. Closing a dedicated buffer, a forced restart, and
+other retirements hand the worker to the transport reaper instead, so a
+child that ignores EOF or TERM does not hold the executor for its grace
+periods. Loading, resuming, deleting, or renaming a saved session waits
+on the executor until the same agent's retired children exit. The close
+itself returns at once, but a later conflicting operation can wait for the
+grace periods, and unrelated commands queued during that wait wait with
+it. A buffer's reservation keeps other buffers from taking its saved
+session during delayed setup, such as sign-in or option review. The
+[manager latency benchmark](../benchmarks/manager-latency.md) records
+these costs. Attachment reads and workspace path validation still
 run on the UI thread. A worker indexes workspace paths and completes
 explicit paths for the file picker. Changing the roots, closing the picker,
 or switching buffers cancels its index scan. Archive operations, clipboard
@@ -155,7 +168,7 @@ to the process group, sends CONT if TERM succeeds, and sends KILL before
 reaping the leader. On quit, the TUI detaches the subscriber and
 requests cancellation where available. Manager shutdown stops admitting
 commands, finishes queued commands, and joins its executor after it
-stops and joins the workers.
+stops and joins the live workers and the transport reaper.
 [Child lifetime](../../src/stdio_transport.cpp),
 [Spawn arguments](../../src/process_spawn.hpp),
 [Shutdown](../../src/tui.cpp) and [session_manager.cpp](../../src/session_manager.cpp).
@@ -212,7 +225,10 @@ incoming messages using the semantics of the negotiated protocol.
   commands a chance between batches. Deadline handling drains everything
   currently queued for a due generation, and each batch can publish
   multiple updated snapshots. The regression suite exercises ordering
-  and isolation. The benchmark measures the snapshot constructor and
-  transcript rendering separately from executor scheduling.
+  and isolation. The transcript benchmark measures the snapshot constructor
+  and transcript rendering separately from executor scheduling. The manager
+  latency benchmark measures command wait under streaming, replay, deadline,
+  and shutdown workloads.
+  [Manager latency benchmark](../benchmarks/manager-latency.md),
   [Drain and publication](../../src/session_manager.cpp),
   [Manager tests](../../tests/session_manager_test.cpp).

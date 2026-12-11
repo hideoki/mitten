@@ -124,6 +124,8 @@ std::expected<bool, std::string> SessionManager::Impl::delete_history(SessionTar
         }
       }
     }
+    // A retired child of this agent may still be writing this history.
+    await_retired(buffer.identity);
     return buffer.session.delete_session(id);
   });
 }
@@ -140,6 +142,9 @@ std::expected<bool, std::string> SessionManager::Impl::set_title(SessionTarget t
           if (candidate.identity == buffer.identity && candidate.session.has_pending_title(title_target.session_id))
             return std::unexpected("Wait for the current rename of this session to finish.");
         }
+        // Renaming saved history can race a retired child that still writes it. The invoking buffer's own live
+        // session belongs to its current child.
+        if (title_target.session_id != buffer.session.session_id()) await_retired(buffer.identity);
         return buffer.session.set_title(std::move(title_target), std::move(title));
       });
 }

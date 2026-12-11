@@ -233,6 +233,8 @@ std::optional<StdioTransport::QueueStats> StdioTransport::try_queue_stats() {
   return QueueStats{outgoing_.size(), outgoing_.bytes(), incoming_.size(), incoming_.bytes(), child_pid_};
 }
 
+void StdioTransport::request_stop() { worker_.request_stop(); }
+
 void StdioTransport::stop() {
   if (!worker_.joinable()) return;
   worker_.request_stop();

@@ -177,6 +177,10 @@ private:
   DebugSnapshot collect_debug_snapshot(SessionHandle active, std::uint64_t request, Clock::time_point requested);
   void stop_transport(Connection& connection);
   void retire_connection(Connection& connection);
+  void reap(const AgentIdentity& agent, std::unique_ptr<StdioTransport> transport);
+  void run_reaper();
+  void stop_reaper();
+  void await_retired(const AgentIdentity& agent);
   void drain(ConnectionGeneration generation, std::size_t limit = 64);
   Clock::time_point next_deadline() const;
   Clock::time_point next_cancellation(const Connection& connection) const;
@@ -233,6 +237,19 @@ private:
   std::deque<ConnectionGeneration> transport_pending_;
   std::set<ConnectionGeneration> queued_transport_;
   bool stopping_ = false;
+  struct Retiring {
+    AgentIdentity agent;
+    std::unique_ptr<StdioTransport> transport;
+  };
+
+  // Retired transports end their children here. The executor joins this thread before it exits.
+  std::mutex reap_mutex_;
+  std::condition_variable reap_work_;
+  std::condition_variable reap_done_;
+  std::deque<Retiring> reaping_;
+  std::optional<AgentIdentity> reaping_now_;
+  bool reap_stopping_ = false;
+  std::thread reaper_;
   std::thread executor_;
 };
 

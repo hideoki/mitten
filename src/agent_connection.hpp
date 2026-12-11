@@ -6,6 +6,7 @@
 #include <expected>
 #include <functional>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -49,6 +50,8 @@ public:
                          ConnectionGeneration generation, EventTrace* trace = nullptr);
   StdioTransport::Batch drain(std::size_t limit);
   StdioTransport::Batch stop_transport();
+  // Requests a stop without waiting for the worker and discards undelivered frames. The caller owns the join.
+  std::unique_ptr<StdioTransport> release_transport();
 
   template <class T>
   std::expected<void, std::string_view> send(const T& message) {
@@ -157,7 +160,7 @@ private:
   EventTrace* trace_ = nullptr;
   std::map<rpc::Id, PendingRpc> pending_;
   std::optional<std::string_view> reply_failure_;
-  std::optional<StdioTransport> transport_;
+  std::unique_ptr<StdioTransport> transport_;
 };
 
 }  // namespace mitten::acp
