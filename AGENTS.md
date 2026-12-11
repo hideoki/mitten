@@ -50,6 +50,8 @@ Its two jobs build with CMake on Debian 13 and macOS 26 and run label-selected C
 ## Git
 
 - Check the current branch and `git status` before making changes. Preserve unrelated work and its staged state.
+- Name new branches `<type>/<issue-number>-<short-description>` using Conventional Commit types and lowercase kebab-case descriptions (e.g. `fix/119-usage-update`).
+- Omit the issue number only for work without an issue (e.g. `docs/branch-naming`). Keep environment-generated branch names when the environment controls them.
 - Commit coherent increments using English Conventional Commits: `<type>(<scope>): <Description>`. Start the description with a capitalized verb.
 - Record AI contributions with `Co-authored-by`, `AI-Model` and `AI-Agent` commit trailers. Do not add generated-by signatures to the message body.
 - Use the actual model name in the `Co-authored-by` trailer when it is known. Do not omit the trailer when the model name is unknown. Do not invent model names.
