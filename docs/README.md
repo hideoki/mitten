@@ -58,7 +58,8 @@ described in each record.
   sources moved into one library.
 
 - The [CI performance record](benchmarks/ci-performance.md) records runner
-  timings and a local parallelism check for the serial CI configuration.
+  timings for serial and parallel CTest and the comparison behind running
+  CI tests two at a time.
 
 ## Archive
 
