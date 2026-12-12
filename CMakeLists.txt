@@ -97,7 +97,10 @@ add_library(mitten_core STATIC
     src/prompt_history.cpp
     src/prompt_snippet.cpp
     src/session_manager.cpp
+    src/session_manager_executor.cpp
     src/session_manager_lifecycle.cpp
+    src/session_manager_publication.cpp
+    src/session_manager_routing.cpp
     src/session_publication_store.cpp
     src/stdio_transport.cpp
     src/terminal_text_filter.cpp

@@ -18,6 +18,7 @@ add_executable(mitten_tests
     session_publication_store_test.cpp
     stdio_transport_test.cpp
     terminal_text_filter_test.cpp
+    unique_queue_test.cpp
     working_directory_test.cpp
 )
 target_link_libraries(mitten_tests PRIVATE mitten_core glaze::glaze GTest::gtest_main)

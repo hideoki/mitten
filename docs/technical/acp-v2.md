@@ -60,7 +60,7 @@ implementation either.
 [Beta.5 schema](https://github.com/agentclientprotocol/agent-client-protocol/blob/schema-v2.0.0-beta.5/schema/v2/schema.json) ·
 [Beta.5 unstable schema](https://github.com/agentclientprotocol/agent-client-protocol/blob/schema-v2.0.0-beta.5/schema/v2/schema.unstable.json) ·
 [Compatibility tests](../../tests/acp_v2_test.cpp) ·
-[Notification routing](../../src/session_manager.cpp)
+[Notification routing](../../src/session_manager_routing.cpp)
 
 ## Negotiate a connection
 
@@ -82,7 +82,7 @@ an explicit `null`. A null-ID error is a connection diagnostic. A malformed
 response for a known pending ID fails the connection, and the owning
 session can preserve uncertain prompt delivery.
 [Negotiation and envelope decoding](../../src/agent_connection.cpp),
-[Transport replacement](../../src/session_manager.cpp).
+[Transport replacement](../../src/session_manager_executor.cpp).
 
 ## Restore history and live state
 

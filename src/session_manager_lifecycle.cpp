@@ -1,3 +1,5 @@
+// Connection selection, open reservations and the open queue, disconnection, buffer removal, and the operations that
+// close, restart, reopen, authenticate or otherwise change a buffer's connection.
 #include <algorithm>
 #include <utility>
 
@@ -8,6 +10,7 @@ namespace {
 
 using acp::Session;
 using State = Session::State;
+using Trace = EventTrace::Kind;
 
 }  // namespace
 
@@ -16,15 +19,219 @@ acp::SessionInfo SessionManager::Impl::saved_info(const Session& session) {
           session.session_metadata().updated_at, session.additional_directories()};
 }
 
-void SessionManager::Impl::report_connection(Connection& connection, std::string text) {
-  auto found = connection.opening ? buffers_.find(*connection.opening) : buffers_.end();
-  if (found == buffers_.end()) {
-    found =
-        std::ranges::find_if(buffers_, [&](const auto& entry) { return entry.second.connection.get() == &connection; });
+std::shared_ptr<SessionManager::Impl::Connection> SessionManager::Impl::make_connection(const AgentCommand& command,
+                                                                                        bool catalog_only) {
+  const auto generation = next_generation();
+  auto connection = std::make_shared<Connection>(generation, command, prefer_v2_, catalog_only, deadlines_);
+  connections_.emplace(generation, connection);
+  return connection;
+}
+
+std::shared_ptr<SessionManager::Impl::Connection> SessionManager::Impl::find_shared_connection(
+    const AgentIdentity& agent) const {
+  for (auto it = connections_.rbegin(); it != connections_.rend(); ++it) {
+    const auto& connection = it->second;
+    if (connection->active && !connection->catalog_only && connection->identity == agent &&
+        connection->command.connection_mode == ConnectionMode::Shared)
+      return connection;
   }
-  if (found == buffers_.end()) return;
-  found->second.session.report("Agent connection " + std::to_string(connection.generation) + " · " + text);
-  changed_.insert(found->first);
+  return {};
+}
+
+void SessionManager::Impl::disconnect(Connection& connection, std::string reason, DebugSnapshot::Failure failure) {
+  if (connection.active)
+    event_trace_.record(Trace::ConnectionEnded, 0, connection.generation, static_cast<std::uint64_t>(failure));
+  connection.active = false;
+  connection.agent_stopped = false;
+  connection.failure = failure;
+  connection.opening.reset();
+  const auto queued = std::exchange(connection.pending_opens, {});
+  connection.remote_routes.clear();
+  connection.inbound_routes.clear();
+  connection.detached_ids.clear();
+  if (connection.transition && connection.transition->kind == TransitionKind::Logout) connection.transition.reset();
+  reason = "Agent connection " + std::to_string(connection.generation) + " · " + reason;
+  for (auto& [handle, buffer] : buffers_) {
+    if (buffer.connection.get() != &connection) continue;
+    if (buffer.session.state() != State::Failed ||
+        std::ranges::any_of(queued, [handle](const Open& open) { return open.handle == handle; })) {
+      buffer.session.disconnected(reason);
+    }
+    buffer.close_requested = false;
+    buffer.reopening_detached_id.reset();
+    buffer.inbound_requests.clear();
+    buffer.remote_id.clear();
+    changed_.insert(handle);
+  }
+  for (auto& [handle, buffer] : buffers_) {
+    if (buffer.connection.get() != &connection) continue;
+    buffer.session.fail_pending_titles();
+    share_title_changes(buffer);
+    if (buffer.close_after_titles) publication_store_.remove(handle);
+  }
+  std::erase_if(buffers_, [&](const auto& item) {
+    return item.second.connection.get() == &connection &&
+           (item.second.abandoned_creation || item.second.close_after_titles);
+  });
+  connection.protocol.clear_pending();
+}
+
+std::expected<SessionHandle, std::string> SessionManager::Impl::open(SessionTarget invoking, std::string cwd,
+                                                                     std::optional<acp::SessionInfo> saved,
+                                                                     SessionOpenOptions options) {
+  if (saved && options.roots) saved->additional_directories = std::exchange(options.roots, std::nullopt);
+  if (!invoking.handle) {
+    return dispatch([this, cwd = std::move(cwd), saved = std::move(saved), options = std::move(options)]() mutable {
+      return reserve_open(command_, std::move(cwd), std::move(saved), std::move(options));
+    });
+  }
+  return execute(invoking, [this, cwd = std::move(cwd), saved = std::move(saved),
+                            options = std::move(options)](Buffer& buffer) mutable {
+    const auto& command = command_.identity() == buffer.identity ? command_ : buffer.connection->command;
+    return reserve_open(command, std::move(cwd), std::move(saved), std::move(options));
+  });
+}
+
+std::expected<SessionHandle, std::string> SessionManager::Impl::reserve_open(const AgentCommand& command,
+                                                                             std::string cwd,
+                                                                             std::optional<acp::SessionInfo> saved,
+                                                                             SessionOpenOptions options) {
+  if (saved && saved->session_id.empty()) return std::unexpected("A saved session ID is required.");
+  const auto agent = command.identity();
+  auto connection = command.connection_mode == ConnectionMode::Shared ? find_shared_connection(agent) : nullptr;
+  if (saved) {
+    if (const auto existing = find_saved_buffer(agent, *saved, connection.get())) return *existing;
+  }
+  if (connection && connection->transition) return std::unexpected("The agent connection is changing.");
+  const auto handle = next_handle();
+  std::map<rpc::Id, acp::TitleTarget> promoted_titles;
+  if (!connection) {
+    for (auto it = buffers_.begin(); it != buffers_.end(); ++it) {
+      auto& catalog = it->second;
+      if (!catalog.connection->catalog_only || catalog.identity != agent) continue;
+      if (!catalog.connection->active || catalog.session.state() != State::Closed || catalog.connection->transition)
+        return std::unexpected("Wait for the agent to initialize and finish signing in.");
+      catalog.session.cancel_catalog();
+      connection = catalog.connection;
+      // The new buffer receives the catalog's title replies before the catalog buffer is removed.
+      promoted_titles = catalog.session.take_pending_titles();
+      connection->protocol.reassign_pending(it->first, handle);
+      remove_buffer(it->first, true);
+      connection->catalog_only = false;
+      break;
+    }
+  }
+  if (!connection) return open_on_new_connection(command, std::move(cwd), saved, std::move(options));
+  auto& buffer = buffers_.try_emplace(handle, handle, connection, std::move(cwd), std::string{}).first->second;
+  buffer.session.adopt_pending_titles(std::move(promoted_titles));
+  if (options.review_settings && !saved) buffer.session.review_new_session();
+  if (saved)
+    buffer.session.prepare_reopen(connection->protocol, *saved, command, std::move(options.system_prompt));
+  else
+    buffer.session.configure_system_prompt(command, std::move(options.system_prompt));
+  if (options.roots) buffer.session.configure_workspace_roots(std::move(*options.roots));
+  connection->pending_opens.push_back({handle, std::move(saved)});
+  publish(buffer);
+  start_next_open(*connection);
+  return handle;
+}
+
+void SessionManager::Impl::start_open(Buffer& buffer, bool terminal_auth) {
+  auto& connection = *buffer.connection;
+  if (buffer.session.load_target()) await_retired(connection.identity);
+  connection.opening = buffer.target.handle;
+  start_transport(connection);
+  buffer.session.start(terminal_auth);
+}
+
+SessionHandle SessionManager::Impl::open_on_new_connection(const AgentCommand& command, std::string cwd,
+                                                           const std::optional<acp::SessionInfo>& saved,
+                                                           SessionOpenOptions options) {
+  auto connection = make_connection(command);
+  const auto handle = next_handle();
+  auto& buffer = buffers_.try_emplace(handle, handle, connection, std::move(cwd), std::string{}).first->second;
+  if (options.review_settings && !saved) buffer.session.review_new_session();
+  if (saved)
+    buffer.session.prepare_reopen(connection->protocol, *saved, command, std::move(options.system_prompt));
+  else
+    buffer.session.configure_system_prompt(command, std::move(options.system_prompt));
+  if (options.roots) buffer.session.configure_workspace_roots(std::move(*options.roots));
+  start_open(buffer, terminal_auth_);
+  publish(buffer);
+  return handle;
+}
+
+std::expected<void, std::string> SessionManager::Impl::complete_root_review(
+    SessionTarget target, std::optional<std::vector<std::string>> roots) {
+  return execute(target, [this, roots = std::move(roots)](Buffer& buffer) mutable -> std::expected<void, std::string> {
+    auto& connection = *buffer.connection;
+    if (!buffer.session.complete_root_review(std::move(roots))) {
+      return std::unexpected("This session is no longer waiting for workspace roots.");
+    }
+    if (!buffer.session.opening() && connection.opening == buffer.target.handle) {
+      if (buffer.reopening_detached_id) {
+        connection.detached_ids.insert(*buffer.reopening_detached_id);
+        buffer.reopening_detached_id.reset();
+      }
+      connection.opening.reset();
+      start_next_open(connection);
+    }
+    return {};
+  });
+}
+
+std::optional<SessionHandle> SessionManager::Impl::find_saved_buffer(const AgentIdentity& agent,
+                                                                     const acp::SessionInfo& saved,
+                                                                     const Connection* shared,
+                                                                     SessionHandle except) const {
+  const auto matches = [&](std::string_view id, std::string_view cwd, const Connection* connection) {
+    return id == saved.session_id && (connection == shared || saved.cwd.empty() || saved.cwd == cwd);
+  };
+  for (const auto& [handle, buffer] : buffers_) {
+    const auto* connection = buffer.connection.get();
+    if (handle == except || buffer.identity != agent || connection->catalog_only || !connection->active) continue;
+    if (matches(buffer.session.attached_id(), buffer.session.cwd(), connection)) return handle;
+    const auto* reserved = buffer.session.reserved_session();
+    if (reserved && matches(reserved->session_id, reserved->cwd, connection)) return handle;
+  }
+  for (const auto& [generation, connection] : connections_) {
+    if (connection->identity != agent) continue;
+    for (const auto& queued : connection->pending_opens) {
+      if (queued.handle != except && queued.saved &&
+          matches(queued.saved->session_id, queued.saved->cwd, connection.get())) {
+        return queued.handle;
+      }
+    }
+  }
+  return {};
+}
+
+void SessionManager::Impl::start_next_open(Connection& connection) {
+  while (connection.active && !connection.opening && !connection.pending_opens.empty()) {
+    auto open = std::move(connection.pending_opens.front());
+    connection.pending_opens.pop_front();
+    auto& buffer = buffers_.at(open.handle);
+    if (open.saved && find_remote(connection, open.saved->session_id)) {
+      buffer.session.reject_open("The saved session became attached while this open was queued.");
+      publish(buffer);
+      continue;
+    }
+    if (open.saved) await_retired(connection.identity);
+    if (open.saved && connection.detached_ids.erase(open.saved->session_id)) {
+      buffer.reopening_detached_id = open.saved->session_id;
+    }
+    if (open.retaining_buffer)
+      buffer.session.prepare_reopen(connection.protocol, *open.saved, connection.command,
+                                    std::move(open.system_prompt));
+    buffer.session.begin_open(std::move(open.saved));
+    if (buffer.session.opening()) {
+      connection.opening = open.handle;
+    } else if (buffer.reopening_detached_id) {
+      connection.detached_ids.insert(*buffer.reopening_detached_id);
+      buffer.reopening_detached_id.reset();
+    }
+    publish(buffer);
+  }
 }
 
 std::optional<std::string> SessionManager::Impl::busy_buffer(const Buffer& invoking) const {
@@ -69,10 +276,6 @@ void SessionManager::Impl::remove_buffer(SessionHandle handle, bool retain_conne
     start_next_open(*connection);
   }
   publication_store_.remove(handle);
-}
-
-std::expected<void, std::string> SessionManager::cancel_creation(SessionTarget target) {
-  return impl_->cancel_creation(target);
 }
 
 std::expected<void, std::string> SessionManager::Impl::cancel_creation(SessionTarget target) {
@@ -147,10 +350,6 @@ std::expected<bool, std::string> SessionManager::Impl::set_title(SessionTarget t
         if (title_target.session_id != buffer.session.session_id()) await_retired(buffer.identity);
         return buffer.session.set_title(std::move(title_target), std::move(title));
       });
-}
-
-std::vector<SessionTitleChange> SessionManager::Impl::take_title_changes() {
-  return publication_store_.take_title_changes();
 }
 
 void SessionManager::Impl::bind_buffer(Buffer& buffer, std::shared_ptr<Connection> connection) {
@@ -415,62 +614,6 @@ std::expected<void, std::string> SessionManager::Impl::answer_elicitation(Sessio
         return buffer.session.answer_elicitation(sequence, action, std::move(values));
       },
       TransitionAccess::Owner);
-}
-
-std::expected<SessionHandle, std::string> SessionManager::restart(SessionTarget target, AgentCommand command,
-                                                                  RestartMode mode, bool terminal_auth, bool force) {
-  return impl_->restart(target, std::move(command), mode, terminal_auth, force);
-}
-
-std::expected<void, std::string> SessionManager::close(SessionTarget target) { return impl_->close(target); }
-
-std::expected<SessionTarget, std::string> SessionManager::open_catalog(SessionTarget invoking, std::string cwd) {
-  return impl_->open_catalog(invoking, std::move(cwd));
-}
-
-void SessionManager::close_catalog(SessionTarget target, std::optional<rpc::Id> query, bool retain) {
-  impl_->close_catalog(target, std::move(query), retain);
-}
-
-std::expected<AgentCommand, std::string> SessionManager::connection_command(SessionTarget target) {
-  return impl_->connection_command(target);
-}
-
-std::expected<bool, std::string> SessionManager::delete_history(SessionTarget target, std::string id) {
-  return impl_->delete_history(target, std::move(id));
-}
-
-std::expected<bool, std::string> SessionManager::set_title(SessionTarget target, acp::TitleTarget title_target,
-                                                           std::string title) {
-  return impl_->set_title(target, std::move(title_target), std::move(title));
-}
-
-std::vector<SessionTitleChange> SessionManager::take_title_changes() { return impl_->take_title_changes(); }
-
-std::expected<void, std::string> SessionManager::reopen(SessionTarget target, bool terminal_auth,
-                                                        SessionOpenOptions options) {
-  return impl_->reopen(target, terminal_auth, std::move(options));
-}
-
-std::expected<void, std::string> SessionManager::begin_terminal_auth(SessionTarget target) {
-  return impl_->begin_terminal_auth(target);
-}
-
-std::expected<void, std::string> SessionManager::finish_terminal_auth(SessionTarget target, bool success) {
-  return impl_->finish_terminal_auth(target, success);
-}
-
-std::expected<void, std::string> SessionManager::logout(SessionTarget target) { return impl_->logout(target); }
-
-std::expected<void, std::string> SessionManager::choose_permission(SessionTarget target, std::uint64_t sequence,
-                                                                   std::optional<std::size_t> option) {
-  return impl_->choose_permission(target, sequence, option);
-}
-
-std::expected<void, std::string> SessionManager::answer_elicitation(SessionTarget target, std::uint64_t sequence,
-                                                                    acp::FormAction action,
-                                                                    std::optional<acp::FormValues> values) {
-  return impl_->answer_elicitation(target, sequence, action, std::move(values));
 }
 
 }  // namespace mitten

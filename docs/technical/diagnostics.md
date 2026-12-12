@@ -71,7 +71,7 @@ jq -c 'select(.direction == "recv" and .generation == 1 and .message.method? == 
 ## Verification
 
 [Event trace](../../src/event_trace.cpp) · [Trace tests](../../tests/event_trace_test.cpp) ·
-[Manager collection and publication](../../src/session_manager.cpp) ·
+[Manager collection and publication](../../src/session_manager_publication.cpp) ·
 [Debug views](../../src/tui_debug.cpp) ·
 [Protocol log and transport tests](../../tests/stdio_transport_test.cpp) ·
 [Diagnostics PTY tests](../../tests/tui_keybindings_test.py)
