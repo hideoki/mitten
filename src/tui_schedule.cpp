@@ -6,22 +6,6 @@
 
 namespace mitten::tui {
 
-namespace {
-
-// The reason a due prompt cannot go through ordinary submission now, or nothing when it can.
-std::optional<std::string_view> unsent_reason(const SessionSnapshot& session, const ScheduledPrompt& prompt,
-                                              bool awaiting_user) {
-  if (session.session_id() != prompt.session_id) return "this buffer now shows a different conversation";
-  if (session.agent_stopped() || session.state() == State::Failed) return "the agent is disconnected";
-  if (session.state() == State::Closed || session.state() == State::ClosingSession) return "the session is closed";
-  if (awaiting_user || session.permission_sequence()) return "the session is waiting for your response";
-  if (session.state() == State::Running || session.state() == State::Cancelling) return "the agent is busy";
-  if (session.state() != State::Ready || !session.can_submit()) return "the session cannot accept a prompt";
-  return std::nullopt;
-}
-
-}  // namespace
-
 Tui::ScheduleEditor::ScheduleEditor(std::string message, std::optional<std::string> time,
                                     std::optional<std::string> text)
     : form{std::move(message),
@@ -62,10 +46,12 @@ void Tui::edit_schedule() {
     message += std::format(" · Pending for {}", schedule_time_label(pending->at));
   }
   view.schedule_editor.emplace(std::move(message), std::move(time), std::move(text));
+  if (pending) view.schedule_editor->at = pending->at;
   view.schedule_editor->editor.set_hooks({
       .store =
           [this](const FormField& field, FormValue value) {
-            auto& editor = active_view().schedule_editor->editor;
+            auto& schedule = *active_view().schedule_editor;
+            auto& editor = schedule.editor;
             if (field.name != ScheduleEditor::TIME_FIELD) {
               editor.values().insert_or_assign(field.name, std::move(value));
               return true;
@@ -76,6 +62,9 @@ void Tui::edit_schedule() {
               editor.set_error(at.error());
               return false;
             }
+            // Keep the instant itself: rereading the shown local time could pick the other occurrence of a repeated
+            // hour.
+            schedule.at = *at;
             editor.values().insert_or_assign(field.name, schedule_time_value(*at));
             return true;
           },
@@ -92,14 +81,14 @@ void Tui::finish_schedule(FormEditor& editor, FormAction action) {
   const auto& values = editor.values();
   const auto time = values.find(ScheduleEditor::TIME_FIELD);
   const auto text = values.find(ScheduleEditor::TEXT_FIELD);
-  if (time == values.end() || text == values.end() || blank_prompt(std::get<std::string>(text->second))) {
+  const auto at = view.schedule_editor->at;
+  if (time == values.end() || !at || text == values.end() || blank_prompt(std::get<std::string>(text->second))) {
     editor.set_error("Enter a time and a prompt");
     return;
   }
   // The time can pass while the form is open.
-  const auto at = parse_schedule_time(std::get<std::string>(time->second), ScheduleClock::now());
-  if (!at) {
-    editor.set_error(at.error());
+  if (*at <= ScheduleClock::now()) {
+    editor.set_error("Choose a time in the future");
     return;
   }
   const auto session_id = std::string(active_session().session_id());
@@ -124,28 +113,28 @@ void Tui::cancel_schedule() {
 
 void Tui::run_scheduled_prompts(const std::map<SessionHandle, SessionManager::Publication>& publications) {
   if (prompt_schedule_.empty()) return;
-  // A closed buffer cancels its schedule, whichever path closed it.
-  for (const auto& [handle, view] : views_) {
-    const auto publication = publications.find(handle);
-    if (handle && (publication == publications.end() || publication->second.snapshot->catalog_only()))
-      prompt_schedule_.cancel(handle);
-  }
-  // Each entry is removed before it is submitted, so it is sent at most once. Uncertain delivery follows the ordinary
-  // prompt semantics and is never retried here.
+  // A closed buffer cancels its schedule, whichever path closed it. The publications decide, because update() has
+  // already erased the views of removed buffers.
+  prompt_schedule_.cancel_if([&](const ScheduledPrompt& prompt) {
+    const auto publication = publications.find(prompt.handle);
+    return publication == publications.end() || publication->second.snapshot->catalog_only();
+  });
+  // Each entry is removed before it is submitted, so it is sent at most once. The executor checks that the live
+  // session is still the same and idle in the same operation as the submission. Uncertain delivery follows the
+  // ordinary prompt semantics and is never retried here.
   for (auto& prompt : prompt_schedule_.take_due(ScheduleClock::now())) {
-    auto& view = views_.at(prompt.handle);
+    const auto found = views_.find(prompt.handle);
+    if (found == views_.end()) continue;
+    auto& view = found->second;
     const auto label = schedule_time_label(prompt.at);
-    const bool awaiting_user = view.question() || view.url();
-    bool sent = false;
-    if (const auto reason = unsent_reason(*view.snapshot, prompt, awaiting_user)) {
-      say(view, std::format("The prompt scheduled for {} was not sent because {}. M-x schedule-prompt offers its text "
-                            "again.",
-                            label, *reason));
-    } else if (send_prompt(view, prompt.text, {})) {
-      sent = true;
+    std::string reason;
+    const bool sent = send_prompt(view, prompt.text, {}, IdleSubmission{prompt.session_id}, &reason);
+    if (sent) {
       say(view, "Sent the prompt scheduled for " + label + ".");
     } else {
-      say(view, "The prompt scheduled for " + label + " was not sent. M-x schedule-prompt offers its text again.");
+      say(view, std::format("The prompt scheduled for {} was not sent because {}. M-x schedule-prompt offers its text "
+                            "again.",
+                            label, reason.empty() ? "it was empty" : reason));
     }
     if (!sent) view.unsent_schedule = std::move(prompt.text);
     if (prompt.handle != active_handle_) {

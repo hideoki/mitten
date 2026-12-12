@@ -4,6 +4,7 @@
 #include <charconv>
 #include <ctime>
 #include <ranges>
+#include <span>
 #include <tuple>
 
 namespace mitten {
@@ -27,26 +28,39 @@ std::tm local_time(ScheduleClock::time_point at) {
   return local;
 }
 
-// Returns the local time with these fields, or nothing when that local time does not exist.
-std::optional<ScheduleClock::time_point> make_local(int year, int month, int day, int hour, int minute,
-                                                    int second = 0) {
-  std::tm fields{};
-  fields.tm_year = year - 1900;
-  fields.tm_mon = month - 1;
-  fields.tm_mday = day;
-  fields.tm_hour = hour;
-  fields.tm_min = minute;
-  fields.tm_sec = second;
-  fields.tm_isdst = -1;
-  const auto seconds = std::mktime(&fields);
-  if (seconds == static_cast<std::time_t>(-1)) return std::nullopt;
-  const auto at = ScheduleClock::from_time_t(seconds);
-  // mktime() normalizes invalid dates and moves times skipped by a daylight saving change, so read the result back.
-  const auto check = local_time(at);
-  if (check.tm_year != year - 1900 || check.tm_mon != month - 1 || check.tm_mday != day || check.tm_hour != hour ||
-      check.tm_min != minute || check.tm_sec != second)
-    return std::nullopt;
-  return at;
+// Returns every instant with these local fields, earliest first: none for a time skipped by a daylight saving change,
+// and two for a time repeated when the clocks go back.
+std::vector<ScheduleClock::time_point> make_local(int year, int month, int day, int hour, int minute, int second = 0) {
+  std::vector<ScheduleClock::time_point> instants;
+  // mktime() with tm_isdst = -1 may pick either occurrence of a repeated time, so try both offsets explicitly.
+  for (const int dst : {1, 0}) {
+    std::tm fields{};
+    fields.tm_year = year - 1900;
+    fields.tm_mon = month - 1;
+    fields.tm_mday = day;
+    fields.tm_hour = hour;
+    fields.tm_min = minute;
+    fields.tm_sec = second;
+    fields.tm_isdst = dst;
+    const auto seconds = std::mktime(&fields);
+    if (seconds == static_cast<std::time_t>(-1)) continue;
+    const auto at = ScheduleClock::from_time_t(seconds);
+    // mktime() normalizes invalid dates and shifts times that the offset does not apply to, so read the result back.
+    const auto check = local_time(at);
+    if (check.tm_year != year - 1900 || check.tm_mon != month - 1 || check.tm_mday != day || check.tm_hour != hour ||
+        check.tm_min != minute || check.tm_sec != second)
+      continue;
+    if (!std::ranges::contains(instants, at)) instants.push_back(at);
+  }
+  std::ranges::sort(instants);
+  return instants;
+}
+
+// The earliest of `instants` after `now`.
+std::optional<ScheduleClock::time_point> first_after(std::span<const ScheduleClock::time_point> instants,
+                                                     ScheduleClock::time_point now) {
+  const auto found = std::ranges::find_if(instants, [&](auto at) { return at > now; });
+  return found == instants.end() ? std::nullopt : std::optional(*found);
 }
 
 std::string format_local(ScheduleClock::time_point at, const char* format) {
@@ -89,13 +103,15 @@ std::expected<ScheduleClock::time_point, std::string> parse_schedule_time(std::s
 
   if (date) {
     const auto [year, month, day] = *date;
-    if (!make_local(year, month, day, 12, 0)) return std::unexpected("Enter a valid date");
-    const auto at = make_local(year, month, day, *hour, *minute, *second);
-    if (!at) return std::unexpected("That time does not exist in the local time zone");
-    if (*at <= now) return std::unexpected("Choose a time in the future");
+    if (make_local(year, month, day, 12, 0).empty()) return std::unexpected("Enter a valid date");
+    const auto instants = make_local(year, month, day, *hour, *minute, *second);
+    if (instants.empty()) return std::unexpected("That time does not exist in the local time zone");
+    const auto at = first_after(instants, now);
+    if (!at) return std::unexpected("Choose a time in the future");
     return *at;
   }
-  // The next occurrence of the time of day: today if it is still ahead, otherwise the next day on which it exists.
+  // The earliest future occurrence of the time of day: today if it is still ahead, otherwise the next day on which it
+  // exists. A repeated time resolves to its first occurrence that is still ahead.
   const auto today = local_time(now);
   for (int offset = 0; offset < 3; ++offset) {
     std::tm day = today;
@@ -106,9 +122,9 @@ std::expected<ScheduleClock::time_point, std::string> parse_schedule_time(std::s
     const auto noon = std::mktime(&day);
     if (noon == static_cast<std::time_t>(-1)) break;
     const auto normalized = local_time(ScheduleClock::from_time_t(noon));
-    const auto at =
+    const auto instants =
         make_local(normalized.tm_year + 1900, normalized.tm_mon + 1, normalized.tm_mday, *hour, *minute, *second);
-    if (at && *at > now) return *at;
+    if (const auto at = first_after(instants, now)) return *at;
   }
   return std::unexpected("That time does not exist in the local time zone");
 }
@@ -119,7 +135,8 @@ std::string schedule_time_value(ScheduleClock::time_point at) {
 }
 
 std::string schedule_time_label(ScheduleClock::time_point at) {
-  return format_local(at, local_time(at).tm_sec ? "%a %Y-%m-%d %H:%M:%S" : "%a %Y-%m-%d %H:%M");
+  // The zone abbreviation tells the two occurrences of a repeated hour apart.
+  return format_local(at, local_time(at).tm_sec ? "%a %Y-%m-%d %H:%M:%S %Z" : "%a %Y-%m-%d %H:%M %Z");
 }
 
 void PromptSchedule::set(ScheduledPrompt prompt) {
@@ -136,6 +153,10 @@ std::optional<ScheduledPrompt> PromptSchedule::cancel(SessionHandle handle) {
   auto node = prompts_.extract(handle);
   if (!node) return std::nullopt;
   return std::move(node.mapped());
+}
+
+void PromptSchedule::cancel_if(const std::function<bool(const ScheduledPrompt&)>& cancelled) {
+  std::erase_if(prompts_, [&](const auto& entry) { return cancelled(entry.second); });
 }
 
 std::optional<ScheduleClock::time_point> PromptSchedule::next() const {

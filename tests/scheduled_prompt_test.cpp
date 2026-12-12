@@ -57,7 +57,7 @@ TEST_F(ScheduledPromptTime, TimeOfDayResolvesToItsNextOccurrence) {
   // The next day can be in a new month and year.
   EXPECT_EQ(parse_schedule_time("00:30", local(2026, 12, 31, 23, 0)), local(2027, 1, 1, 0, 30));
   EXPECT_EQ(schedule_time_value(*parse_schedule_time("0:30", now)), "2026-12-13 00:30");
-  EXPECT_EQ(schedule_time_label(*parse_schedule_time("0:30", now)), "Sun 2026-12-13 00:30");
+  EXPECT_EQ(schedule_time_label(*parse_schedule_time("0:30", now)), "Sun 2026-12-13 00:30 JST");
   // Seconds are optional and shown only when given.
   EXPECT_EQ(parse_schedule_time("20:15:45", now), local(2026, 12, 12, 20, 15) + std::chrono::seconds(45));
   EXPECT_EQ(parse_schedule_time("20:15:30", now), local(2026, 12, 13, 20, 15) + std::chrono::seconds(30));
@@ -88,8 +88,25 @@ TEST_F(ScheduledPromptTime, SkippedLocalTimesAreRejected) {
             "That time does not exist in the local time zone");
   // A time of day skipped on the next day resolves to the following day.
   EXPECT_EQ(parse_schedule_time("02:30", local(2027, 3, 13, 12, 0)), local(2027, 3, 15, 2, 30));
-  // A repeated hour resolves to one of its occurrences.
-  EXPECT_TRUE(parse_schedule_time("2027-11-07 01:30", local(2027, 11, 6, 12, 0)));
+}
+
+TEST_F(ScheduledPromptTime, RepeatedLocalTimesResolveToTheEarliestFutureOccurrence) {
+  // US Eastern time repeats 01:00-01:59 on 2027-11-07: first in EDT (UTC-4), then in EST (UTC-5).
+  use_zone("EST5EDT,M3.2.0,M11.1.0");
+  using namespace std::chrono;
+  constexpr auto day = sys_days{year{2027} / November / 7};
+  const ScheduleClock::time_point first = day + 5h + 30min;
+  const ScheduleClock::time_point second = day + 6h + 30min;
+  const ScheduleClock::time_point midnight = day + 4h + 30min;  // 00:30 EDT
+  EXPECT_EQ(parse_schedule_time("01:30", midnight), first);
+  EXPECT_EQ(parse_schedule_time("2027-11-07 01:30", midnight), first);
+  EXPECT_EQ(schedule_time_label(first), "Sun 2027-11-07 01:30 EDT");
+  // Once the first occurrence has passed, the second one is the next.
+  const ScheduleClock::time_point between = day + 5h + 45min;  // 01:45 EDT
+  EXPECT_EQ(parse_schedule_time("01:30", between), second);
+  EXPECT_EQ(parse_schedule_time("2027-11-07 01:30", between), second);
+  EXPECT_EQ(schedule_time_label(second), "Sun 2027-11-07 01:30 EST");
+  EXPECT_EQ(parse_schedule_time("2027-11-07 01:30", second).error(), "Choose a time in the future");
 }
 
 ScheduledPrompt prompt(SessionHandle handle, std::string text, ScheduleClock::time_point at) {
@@ -113,6 +130,12 @@ TEST(PromptSchedule, KeepsOneEditablePromptPerBuffer) {
   EXPECT_EQ(cancelled->text, "other");
   EXPECT_FALSE(schedule.cancel(2));
   EXPECT_EQ(schedule.find(2), nullptr);
+  EXPECT_EQ(schedule.next(), base + std::chrono::minutes(30));
+
+  schedule.set(prompt(4, "closed", base + std::chrono::minutes(5)));
+  schedule.cancel_if([](const ScheduledPrompt& entry) { return entry.handle == 4; });
+  EXPECT_EQ(schedule.find(4), nullptr);
+  EXPECT_NE(schedule.find(1), nullptr);
   EXPECT_EQ(schedule.next(), base + std::chrono::minutes(30));
 }
 

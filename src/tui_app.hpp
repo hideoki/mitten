@@ -119,6 +119,8 @@ private:
     ScheduleEditor(std::string message, std::optional<std::string> time, std::optional<std::string> text);
     ElicitationForm form;
     FormEditor editor;
+    // The instant the Time field resolved to, kept so that confirmation cannot reinterpret the shown local time.
+    std::optional<ScheduleClock::time_point> at{};
   };
 
   struct DirectoryEditor {
@@ -420,8 +422,10 @@ private:
   ftxui::Element render_auth_review(int width);
 
   void submit();
-  // Sends through the same path as the prompt input. Returns false when nothing was sent.
-  bool send_prompt(BufferView& view, std::string_view prompt, std::span<const acp::Content> attachments);
+  // Sends through the same path as the prompt input. Returns false when nothing was sent. With `error`, a rejection is
+  // stored there instead of being reported in the buffer.
+  bool send_prompt(BufferView& view, std::string_view prompt, std::span<const acp::Content> attachments,
+                   std::optional<IdleSubmission> idle = {}, std::string* error = nullptr);
   void submit_startup_prompt();
   void edit_schedule();
   void finish_schedule(FormEditor& editor, FormAction action);

@@ -386,6 +386,19 @@ def scheduled_prompts(executable):
             tty.wait("Cancelled the prompt scheduled for", strip_sgr=True)
             tty.cmd("cancel-scheduled-prompt")
             tty.wait("No prompt is scheduled for this session", strip_sgr=True)
+
+            # Closing a buffer cancels its schedule: nothing is sent and the other buffer stays usable after the due time.
+            schedule_in(tty, 3, "never sent")
+            tty.send(b"\x18k", label="close B")
+            tty.wait("y discard and close", strip_sgr=True)
+            tty.send(b"y")
+            watch(root, "session/close", lambda event: event["params"]["sessionId"] == "B")
+            tty.wait("A draft")
+            time.sleep(4)
+            tty.send(b" still usable")
+            tty.wait("A draft still usable")
+            prompts = [event for event in records(root) if event.get("method") == "session/prompt"]
+            assert len(prompts) == 1, prompts
             tty.close()
         finally:
             tty.cleanup()

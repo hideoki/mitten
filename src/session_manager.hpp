@@ -24,6 +24,13 @@ namespace mitten {
 
 class EventTrace;
 
+// Restricts a submission to an idle buffer that still shows this session. The executor checks it against the live
+// session in the same operation as the submission, so a stale snapshot cannot send a scheduled prompt to a busy,
+// waiting or replaced conversation.
+struct IdleSubmission {
+  std::string session_id;
+};
+
 struct SessionOpenOptions {
   bool review_settings = false;
   std::optional<std::vector<std::string>> roots{};
@@ -54,8 +61,10 @@ public:
                                                  SessionOpenOptions options = {});
   std::expected<void, std::string> complete_root_review(SessionTarget target,
                                                         std::optional<std::vector<std::string>> roots);
+  // With `idle`, a rejected precondition returns its reason as the error and nothing is sent.
   std::expected<bool, std::string> submit_prompt(SessionTarget target, std::string prompt,
-                                                 std::span<const acp::Content> attachments = {});
+                                                 std::span<const acp::Content> attachments = {},
+                                                 std::optional<IdleSubmission> idle = {});
   std::expected<bool, std::string> retry_prompt(SessionTarget target, std::uint64_t number);
   std::expected<void, std::string> cancel_turn(SessionTarget target);
   std::expected<bool, std::string> cancel_activity(SessionTarget target, const acp::ActivityId& activity);

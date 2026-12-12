@@ -71,18 +71,31 @@ void Tui::submit() {
   }
 }
 
-bool Tui::send_prompt(BufferView& view, std::string_view prompt, std::span<const acp::Content> attachments) {
+bool Tui::send_prompt(BufferView& view, std::string_view prompt, std::span<const acp::Content> attachments,
+                      std::optional<IdleSubmission> idle, std::string* error) {
   const auto& session = *view.snapshot;
-  if (session.agent_stopped()) return false;
+  if (session.agent_stopped()) {
+    if (error) *error = "the agent is disconnected";
+    return false;
+  }
   const bool empty_prompt = blank_prompt(prompt);
   if (empty_prompt && attachments.empty()) return false;
   const bool starts_turn = session.state() == State::Ready;
-  auto result = manager_.submit_prompt(session.target(), empty_prompt ? "" : std::string(prompt), attachments);
+  auto result =
+      manager_.submit_prompt(session.target(), empty_prompt ? "" : std::string(prompt), attachments, std::move(idle));
   if (!result) {
-    say(view, std::move(result.error()));
+    if (error) {
+      *error = std::move(result.error());
+    } else {
+      say(view, std::move(result.error()));
+    }
     return false;
   }
-  if (!*result) return false;
+  if (!*result) {
+    // The session has already reported why it did not send the prompt.
+    if (error) *error = "the agent did not accept it";
+    return false;
+  }
   const auto sent = empty_prompt ? std::string_view{} : prompt;
   view.prompt_history.submitted(sent);
   if (settings_.prompt_history && prompt_archive_) {

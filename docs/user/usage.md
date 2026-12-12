@@ -398,7 +398,10 @@ Run `M-x schedule-prompt` to send a prompt to the current session later,
 for example `resume` after an agent's usage limit resets. Enter the time
 as `HH:MM` for its next occurrence, or as `YYYY-MM-DD HH:MM`, in the local
 time zone. Seconds are optional. The form then shows the resolved date,
-and its heading names the target session and directory. The Prompt field
+and its heading names the target session and directory. A time skipped by
+a daylight saving change is rejected. A time repeated when the clocks go
+back means its earliest occurrence that is still ahead, and confirmations
+show the zone abbreviation, such as `EDT` or `EST`. The Prompt field
 accepts several lines: press `C-j` or Shift-Enter for a newline and Enter
 to keep the text. The draft and queued attachments in the prompt input are
 not changed, and a scheduled prompt carries no attachments.
