@@ -240,9 +240,7 @@ std::optional<std::string> Session::reconnect_after_terminal_authentication(Agen
     session_id_.clear();
     clear_session_data();
   }
-  permissions_.clear();
-  elicitations_.clear();
-  accepted_urls_.clear();
+  clear_interactions();
   early_updates_ = {};
   state_ = State::Starting;
   status_ = "Initializing ACP v1";
@@ -444,20 +442,30 @@ void Session::clear_session_data(bool preserve_turn_timing) {
   if (!preserve_turn_timing) turn_timing_.reset();
   session_metadata_ = {};
   commands_.clear();
-  turn_tools_.clear();
   config_options_.clear();
   initial_settings_.clear();
   plans_.clear();
   context_usage_.reset();
   session_cost_.reset();
+  clear_turn_state();
+}
+
+void Session::clear_turn_state() {
   foreground_ = Foreground::Idle;
   v2_stop_reason_.clear();
   v2_cancelling_ = false;
   v2_waiting_for_work_ = false;
   v2_prompts_.clear();
   v1_prompt_.reset();
+  turn_tools_.clear();
   activities_.clear();
   background_.reset();
+}
+
+void Session::clear_interactions() {
+  permissions_.clear();
+  elicitations_.clear();
+  accepted_urls_.clear();
 }
 
 bool Session::cancel_open_interactions() {
@@ -744,9 +752,7 @@ void Session::disconnected(std::string reason) {
   for (const auto& pending : elicitations_) {
     if (pending.recorded) emit(InteractionResolved{pending.history_id(), InteractionResolved::Outcome::Interrupted});
   }
-  permissions_.clear();
-  elicitations_.clear();
-  accepted_urls_.clear();
+  clear_interactions();
   early_updates_ = {};
   report(std::move(reason));
 }
