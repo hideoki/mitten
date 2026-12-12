@@ -1,8 +1,8 @@
 #pragma once
 
+#include <ftxui/component/mouse.hpp>
 #include <map>
 #include <set>
-#include <ftxui/component/mouse.hpp>
 
 #include "markdown_link.hpp"
 #include "transcript_content.hpp"
@@ -83,8 +83,16 @@ private:
     bool repeat = false;
   };
 
+  // Viewport and interaction helpers (tui_transcript.cpp).
   std::optional<RowMatch> find_match(int row, std::size_t offset, bool forward, std::string_view query) const;
   void update_search(bool rows_changed);
+  std::vector<Row> prompt_preview(int width, int height, int top) const;
+  std::optional<std::size_t> current_reply() const;
+
+  // Layout and cache helpers (tui_transcript_layout.cpp).
+  // Brings the cached rows up to date for the width and restores a remembered viewport. Returns whether rows
+  // changed.
+  bool update_layout(int width);
   const std::vector<std::size_t>& detail_headings() const;
   bool details_expanded(std::size_t entry) const;
   bool toggle_details(std::size_t entry);
@@ -96,9 +104,7 @@ private:
   void render_compact_activity(std::size_t first, int width);
   void render_message(const acp::Message& message, int width);
   void render_details(std::size_t index, int width, bool expanded, bool nested = false);
-  std::vector<Row> prompt_preview(int width, int height, int top) const;
   std::size_t entry_end(std::size_t index) const;
-  std::optional<std::size_t> current_reply() const;
 
   struct SelectionPoint {
     int row;

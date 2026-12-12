@@ -123,6 +123,7 @@ add_library(mitten_tui_support STATIC
     src/tui_style.cpp
     src/tui_tool_details.cpp
     src/tui_transcript.cpp
+    src/tui_transcript_layout.cpp
 )
 target_include_directories(mitten_tui_support SYSTEM PRIVATE "${ftxui_SOURCE_DIR}/src")
 target_link_libraries(mitten_tui_support PUBLIC mitten_core ftxui::dom PRIVATE glaze::glaze)
