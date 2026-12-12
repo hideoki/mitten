@@ -189,8 +189,19 @@ insertion and require no new foreground work.
 | Background snapshot | Activity references by kind and ID. An absent or null list means unknown. An empty list means no reported background work. |
 
 Tool and terminal patch fields keep their prior value when omitted and
-clear on explicit `null` where supported. Background work can remain
-visible while the foreground is idle.
+clear on explicit `null` where supported. A malformed field is treated as
+omitted. Background work can remain visible while the foreground is idle.
+
+V2 patch fields share one representation, `Patch<T>`: empty keeps the
+destination, an engaged empty value clears it, and an engaged value
+replaces it. `wire::read_patch` decodes a raw field as omitted, `null`,
+a valid value, or malformed, and each consumer applies its schema's rule
+for malformed values: activity updates treat them as omitted, permission
+subjects reject the request, and usage updates follow
+[usage updates](#usage-updates). Field-specific transforms and validation
+stay with each consumer.
+[Patch representation](../../src/acp_patch.hpp),
+[Wire decoding](../../src/acp_patch_wire.hpp).
 
 Each session owns an `ActivityTracker` keyed by activity kind and ID. It
 merges normalized patches and tracks cancellation candidates and pending

@@ -2,6 +2,8 @@
 
 #include <gtest/gtest.h>
 
+#include "acp_patch_wire.hpp"
+
 namespace mitten::acp {
 namespace {
 
@@ -28,13 +30,19 @@ TEST(ActivityTracker, MergesFieldsAndAppendsContentInUpdateOrder) {
   ASSERT_EQ(replaced.content->size(), 1);
   EXPECT_EQ(replaced.content->front().terminal_id, "replacement");
 
-  ActivityUpdate clear;
-  clear.title.emplace(std::nullopt);
-  clear.content.emplace(std::nullopt);
-  const auto& cleared = tracker.merge(id, std::move(clear));
+  const auto& cleared =
+      tracker.merge(id, {.title = clear_patch<std::string>(), .content = clear_patch<std::vector<ToolContent>>()});
   EXPECT_FALSE(cleared.title);
   EXPECT_FALSE(cleared.content);
   EXPECT_EQ(cleared.kind, "read");
+}
+
+TEST(ActivityTracker, ReadsPatchFieldsAsOmittedNullValueOrMalformed) {
+  using wire::read_patch;
+  EXPECT_EQ(read_patch<std::string>({}), Patch<std::string>{});
+  EXPECT_EQ(read_patch<std::string>({"null"}), clear_patch<std::string>());
+  EXPECT_EQ(read_patch<std::string>({R"("")"}), Patch<std::string>{std::string{}});
+  EXPECT_FALSE(read_patch<std::uint64_t>({"-1"}));
 }
 
 TEST(ActivityTracker, ScopesRecordsAndEscapeStateToTheActivity) {

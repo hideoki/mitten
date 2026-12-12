@@ -3,23 +3,20 @@
 #include <map>
 #include <set>
 
+#include "acp_patch.hpp"
 #include "acp_types.hpp"
 #include "terminal_text_filter.hpp"
 
 namespace mitten::acp {
 
-// An absent patch leaves the field alone. A present patch may clear it.
-template <class T>
-using ActivityField = std::optional<std::optional<T>>;
-
 struct ActivityUpdate {
-  ActivityField<std::string> title{};
-  ActivityField<std::string> kind{};
-  ActivityField<std::string> status{};
-  ActivityField<std::vector<Location>> locations{};
-  ActivityField<std::vector<ToolContent>> content{};
-  ActivityField<rpc::Raw> raw_input{};
-  ActivityField<rpc::Raw> raw_output{};
+  Patch<std::string> title{};
+  Patch<std::string> kind{};
+  Patch<std::string> status{};
+  Patch<std::vector<Location>> locations{};
+  Patch<std::vector<ToolContent>> content{};
+  Patch<rpc::Raw> raw_input{};
+  Patch<rpc::Raw> raw_output{};
   std::optional<bool> cancellable{};
 };
 

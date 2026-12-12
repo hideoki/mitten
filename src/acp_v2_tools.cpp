@@ -2,6 +2,7 @@
 #include <glaze/base64/base64.hpp>
 #include <set>
 
+#include "acp_patch_wire.hpp"
 #include "acp_session.hpp"
 #include "acp_wire.hpp"
 
@@ -138,37 +139,50 @@ namespace mitten::acp {
 namespace {
 
 namespace v2 = wire::v2;
+using wire::read_patch;
 
+// Activity updates treat a malformed field as omitted, as the schema's default-on-error rule requires. Permission
+// subjects reject a tool call with a malformed field, so this decoder also records whether any field was malformed.
 template <class T>
-ActivityField<T> decode_patch(const rpc::Raw& patch) {
-  if (patch.str == "null") return ActivityField<T>{std::in_place, std::nullopt};
-  if (auto value = rpc::read<T>(patch.str)) return ActivityField<T>{std::in_place, std::move(*value)};
-  return {};
-}
-
-std::optional<bool> decode_cancel_capability(const rpc::Raw& patch) {
-  if (patch.str == "null") return false;
-  if (const auto caps = rpc::read<v2::CancelCapabilities>(patch.str)) return caps->cancel.has_value();
-  return {};
-}
-
-ActivityUpdate decode_tool_patch(const v2::ToolUpdate& update) {
-  return {.title = decode_patch<std::string>(update.title),
-          .kind = decode_patch<std::string>(update.kind),
-          .status = decode_patch<std::string>(update.status),
-          .locations = decode_patch<std::vector<Location>>(update.locations),
-          .content = decode_patch<std::vector<ToolContent>>(update.content),
-          .raw_input = decode_patch<rpc::Raw>(update.raw_input),
-          .raw_output = decode_patch<rpc::Raw>(update.raw_output),
-          .cancellable = decode_cancel_capability(update.capabilities)};
+Patch<T> decode_patch(const rpc::Raw& raw, bool& malformed) {
+  auto patch = read_patch<T>(raw);
+  if (!patch) malformed = true;
+  return std::move(patch).value_or(Patch<T>{});
 }
 
 template <class T>
-bool valid_patch_field(const rpc::Raw& raw, const std::optional<T>& decoded) {
-  return raw.str.empty() || decoded.has_value();
+Patch<T> decode_patch(const rpc::Raw& raw) {
+  return read_patch<T>(raw).value_or(Patch<T>{});
+}
+
+// `null` capabilities withdraw cancellation, while omitted ones keep the previous capability.
+std::optional<bool> cancel_capability(const Patch<v2::CancelCapabilities>& patch) {
+  if (!patch) return {};
+  return *patch && (*patch)->cancel.has_value();
 }
 
 bool valid_metadata(const rpc::Raw& raw) { return raw.str.empty() || raw.str == "null" || raw.str.starts_with('{'); }
+
+struct ToolPatch {
+  ActivityUpdate update;
+  bool malformed = false;
+};
+
+ToolPatch decode_tool_patch(const v2::ToolUpdate& update) {
+  bool malformed = false;
+  ActivityUpdate patch{
+      .title = decode_patch<std::string>(update.title, malformed),
+      .kind = decode_patch<std::string>(update.kind, malformed),
+      .status = decode_patch<std::string>(update.status, malformed),
+      .locations = decode_patch<std::vector<Location>>(update.locations, malformed),
+      .content = decode_patch<std::vector<ToolContent>>(update.content, malformed),
+      .raw_input = decode_patch<rpc::Raw>(update.raw_input, malformed),
+      .raw_output = decode_patch<rpc::Raw>(update.raw_output, malformed),
+      .cancellable = cancel_capability(decode_patch<v2::CancelCapabilities>(update.capabilities, malformed))};
+  // `name` has no activity field, but a permission subject must still carry a valid one.
+  decode_patch<std::string>(update.name, malformed);
+  return {std::move(patch), malformed || !valid_metadata(update._meta)};
+}
 
 bool valid_permission_content(const ToolContent& item) {
   if (item.type == "content") {
@@ -187,13 +201,9 @@ bool valid_permission_content(const ToolContent& item) {
   return !item.type.empty();
 }
 
-bool valid_permission_tool_patch(const v2::ToolUpdate& update, const ActivityUpdate& patch) {
-  if (!valid_patch_field(update.title, patch.title) || !valid_patch_field(update.kind, patch.kind) ||
-      !valid_patch_field(update.status, patch.status) || !valid_patch_field(update.locations, patch.locations) ||
-      !valid_patch_field(update.content, patch.content) || !valid_patch_field(update.capabilities, patch.cancellable) ||
-      !valid_patch_field(update.name, decode_patch<std::string>(update.name)) || !valid_metadata(update._meta)) {
-    return false;
-  }
+bool valid_permission_tool_patch(const ToolPatch& tool) {
+  const auto& patch = tool.update;
+  if (tool.malformed) return false;
   if (patch.locations && *patch.locations && !std::ranges::all_of(**patch.locations, [](const Location& location) {
         return !location.path.empty() && !location.path.contains('\0') && (!location.line || *location.line > 0);
       })) {
@@ -210,23 +220,21 @@ std::optional<std::string> terminal_bytes(std::string_view encoded) {
   return glz::read_base64(digits);
 }
 
-ActivityField<std::vector<Location>> decode_terminal_cwd(const rpc::Raw& patch) {
-  if (patch.str == "null") return ActivityField<std::vector<Location>>{std::in_place, std::nullopt};
-  if (auto directory = rpc::read<std::string>(patch.str)) {
-    return ActivityField<std::vector<Location>>{std::in_place, std::vector{Location{std::move(*directory), {}}}};
-  }
-  return {};
+Patch<std::vector<Location>> decode_terminal_cwd(const rpc::Raw& raw) {
+  return decode_patch<std::string>(raw).transform([](std::optional<std::string> directory) {
+    return directory.transform([](std::string path) { return std::vector{Location{std::move(path), {}}}; });
+  });
 }
 
-ActivityField<std::string> decode_terminal_exit(const rpc::Raw& patch) {
-  if (patch.str == "null") return ActivityField<std::string>{std::in_place, std::nullopt};
-  if (const auto exit = rpc::read<v2::ExitStatus>(patch.str)) {
-    std::string status = "exited";
-    if (exit->exit_code) status += " (" + std::to_string(*exit->exit_code) + ")";
-    if (exit->signal) status += " " + *exit->signal;
-    return ActivityField<std::string>{std::in_place, std::move(status)};
-  }
-  return {};
+Patch<std::string> decode_terminal_exit(const rpc::Raw& raw) {
+  return decode_patch<v2::ExitStatus>(raw).transform([](const std::optional<v2::ExitStatus>& exit) {
+    return exit.transform([](const v2::ExitStatus& value) {
+      std::string status = "exited";
+      if (value.exit_code) status += " (" + std::to_string(*value.exit_code) + ")";
+      if (value.signal) status += " " + *value.signal;
+      return status;
+    });
+  });
 }
 
 std::optional<std::string> decode_terminal_output(const rpc::Raw& patch) {
@@ -258,7 +266,7 @@ const ToolCall* Session::on_v2_tool_update(std::string_view kind, std::string_vi
     return nullptr;
   }
 
-  return &merge_v2_tool_patch(std::move(update->tool_call_id), decode_tool_patch(*update));
+  return &merge_v2_tool_patch(std::move(update->tool_call_id), decode_tool_patch(*update).update);
 }
 
 const ToolCall& Session::merge_v2_tool_patch(std::string tool_call_id, ActivityUpdate patch) {
@@ -302,14 +310,14 @@ void Session::on_v2_permission_request(const rpc::Id& id, std::string_view param
         return;
       }
       auto patch = decode_tool_patch(*update);
-      if (!valid_permission_tool_patch(*update, patch)) {
+      if (!valid_permission_tool_patch(patch)) {
         respond_error(id, -32602, "Invalid permission tool call");
         return;
       }
       if (resuming) {
         resume_tool = std::move(details->tool_call);
       } else {
-        request.subject = merge_v2_tool_patch(std::move(update->tool_call_id), std::move(patch));
+        request.subject = merge_v2_tool_patch(std::move(update->tool_call_id), std::move(patch.update));
       }
     } else if (subject->type == "command") {
       auto command = rpc::read<v2::CommandPermissionSubject>(permission->subject->str);
@@ -350,7 +358,7 @@ void Session::on_v2_terminal_update(std::string_view kind, std::string_view payl
   ActivityUpdate patch{.title = decode_patch<std::string>(update->command),
                        .status = decode_terminal_exit(update->exit_status),
                        .locations = decode_terminal_cwd(update->cwd),
-                       .cancellable = decode_cancel_capability(update->capabilities)};
+                       .cancellable = cancel_capability(decode_patch<v2::CancelCapabilities>(update->capabilities))};
   emit(activities_.merge_terminal(update->terminal_id, std::move(patch), decode_terminal_output(update->output)));
 }
 
@@ -360,9 +368,9 @@ void Session::on_v2_subagent_update(std::string_view payload, bool replaying) {
   const ActivityId id{ActivityKind::Subagent, update->session_id};
   ActivityUpdate patch{.title = decode_patch<std::string>(update->title)};
   if (!replaying) {
-    patch.cancellable = decode_cancel_capability(update->capabilities);
+    patch.cancellable = cancel_capability(decode_patch<v2::CancelCapabilities>(update->capabilities));
     if (update->state.str == "null") {
-      patch.status.emplace(std::nullopt);
+      patch.status = clear_patch<std::string>();
     } else if (auto state = rpc::read<v2::SubagentState>(update->state.str); state && !state->state.empty()) {
       patch.status.emplace(std::move(state->state));
     }
