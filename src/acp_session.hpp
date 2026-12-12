@@ -153,6 +153,10 @@ public:
   const SessionMetadata& session_metadata() const { return session_metadata_; }
   const std::vector<Command>& commands() const { return commands_; }
   const std::vector<AuthMethod>& auth_methods() const { return connection_->auth_methods(); }
+  // Absent when the agent did not advertise quota. The connection's snapshot serves every session on it.
+  std::optional<QuotaStatus> quota() const {
+    return connection_->capabilities().quota ? std::optional{connection_->quota()} : std::nullopt;
+  }
   const std::vector<ConfigOption>& config_options() const { return config_options_; }
   const std::vector<Plan>& plans() const { return plans_; }
   const std::optional<ContextUsage>& context_usage() const { return context_usage_; }

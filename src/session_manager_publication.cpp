@@ -78,6 +78,7 @@ SessionSnapshot::SessionSnapshot(SessionTarget target, std::uint64_t revision, c
       plans_(session.plans()),
       context_usage_(session.context_usage()),
       session_cost_(session.session_cost()),
+      quota_(session.quota()),
       session_metadata_(session.session_metadata()),
       permission_(copy_question(session.permission())),
       elicitation_(copy_question(session.elicitation())),

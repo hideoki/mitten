@@ -118,6 +118,7 @@ target_compile_definitions(mitten_core PRIVATE MITTEN_VERSION="${PROJECT_VERSION
 # header and parses JSON, so those dependencies stay private.
 add_library(mitten_tui_support STATIC
     src/tui_markdown.cpp
+    src/tui_quota.cpp
     src/tui_rows.cpp
     src/tui_style.cpp
     src/tui_tool_details.cpp

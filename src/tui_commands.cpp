@@ -219,6 +219,13 @@ void Tui::run_local_command(LocalCommandId command, std::string_view argument) {
     case Plan:
       open_information(InformationView::Kind::Plan);
       break;
+    case Quota:
+      open_information(InformationView::Kind::Quota);
+      // Each opening refreshes the snapshot. Agent notifications keep it current while the view stays open.
+      if (active_session().quota()) {
+        if (auto result = manager_.refresh_quota(active_session().target()); !result) say(std::move(result.error()));
+      }
+      break;
     case EditPrompt:
       edit_prompt();
       break;

@@ -88,7 +88,7 @@ private:
 
   // A read-only bordered view for local inspection. Content is rebuilt from current state on every frame.
   struct InformationView {
-    enum class Kind { Help, AgentCommands, Debug, BuildInfo, Status, Plan, UnansweredPrompts };
+    enum class Kind { Help, AgentCommands, Debug, BuildInfo, Status, Plan, Quota, UnansweredPrompts };
     Kind kind = Kind::Help;
     int top = 0;
     int bottom = 0;

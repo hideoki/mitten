@@ -1,6 +1,8 @@
 #include "agent_connection.hpp"
 
 #include <algorithm>
+#include <chrono>
+#include <ranges>
 #include <utility>
 
 #include "acp_wire.hpp"
@@ -90,6 +92,7 @@ struct AgentCapabilities {
     std::optional<rpc::Raw> logout;
   };
   std::optional<rpc::Raw> auth;
+  std::optional<rpc::Raw> quota;
 };
 
 struct InitializeResult {
@@ -140,6 +143,7 @@ struct InitializeResult {
   Implementation info;
   struct Capabilities {
     std::optional<SessionCapabilities> session;
+    std::optional<rpc::Raw> quota;
   };
   std::optional<Capabilities> capabilities;
 };
@@ -187,8 +191,27 @@ struct glz::meta<mitten::acp::wire::v2::SessionCapabilities> {
       glz::object("delete", &T::delete_, "prompt", &T::prompt, "additionalDirectories", &T::additional_directories,
                   "options", &T::options, "systemPrompt", &T::system_prompt, "title", &T::title);
 };
+template <>
+struct glz::meta<mitten::acp::QuotaMeter> : glz::camel_case {};
+template <>
+struct glz::meta<mitten::acp::QuotaPool> : glz::camel_case {};
+
 namespace mitten::acp {
 namespace {
+
+struct QuotaSnapshot {
+  std::optional<std::vector<QuotaPool>> pools;
+};
+
+// Keeps the agent's order and drops entries without the identifiers that the schema requires.
+std::optional<std::vector<QuotaPool>> read_quota_pools(std::string_view payload) {
+  auto snapshot = rpc::read<QuotaSnapshot>(payload);
+  if (!snapshot || !snapshot->pools) return {};
+  auto& pools = *snapshot->pools;
+  std::erase_if(pools, [](const QuotaPool& pool) { return pool.pool_id.empty(); });
+  for (auto& pool : pools) std::erase_if(pool.meters, [](const QuotaMeter& meter) { return meter.meter_id.empty(); });
+  return std::move(pools);
+}
 
 namespace v1 = wire::v1;
 namespace v2 = wire::v2;
@@ -393,6 +416,7 @@ std::optional<rpc::Id> AgentConnection::initialize(bool terminal_auth, SessionHa
   pending_.clear();
   capabilities_ = {};
   auth_methods_.clear();
+  quota_ = {};
   agent_.clear();
   agent_name_.clear();
   if (use_v2_) return request("initialize", v2::InitializeParams{}, owner);
@@ -431,6 +455,7 @@ std::expected<void, std::string> AgentConnection::negotiate(const rpc::Incoming&
     capabilities_.logout = auth && auth->logout && rpc::read<EmptySessionResult>(auth->logout->str).has_value();
   }
   capabilities_.load = capabilities.load_session;
+  capabilities_.quota = capabilities.quota && rpc::read<EmptySessionResult>(capabilities.quota->str).has_value();
   capabilities_.images = capabilities.prompt_capabilities.value_or(v1::PromptCapabilities{}).image;
   const auto& session = capabilities.session_capabilities;
   capabilities_.resume =
@@ -477,6 +502,8 @@ std::expected<void, std::string> AgentConnection::negotiate_v2(std::string_view 
   capabilities_.list = true;
   capabilities_.resume = true;
   capabilities_.close = true;
+  const auto& quota = result->capabilities->quota;
+  capabilities_.quota = quota && rpc::read<v2::Empty>(quota->str).has_value();
   const auto& session = *result->capabilities->session;
   capabilities_.system_prompt = session.system_prompt && rpc::read<v2::Empty>(session.system_prompt->str).has_value();
   capabilities_.session_options = session.options && rpc::read<v2::Empty>(session.options->str).has_value();
@@ -490,6 +517,53 @@ std::expected<void, std::string> AgentConnection::negotiate_v2(std::string_view 
     capabilities_.images = prompt && prompt->image.has_value();
   }
   return {};
+}
+
+std::expected<bool, std::string_view> AgentConnection::request_quota(SessionHandle owner) {
+  if (!capabilities_.quota) return std::unexpected("The agent does not report account quota.");
+  // Every buffer on the connection shares one snapshot, so a pending read serves them all.
+  if (quota_pending()) return false;
+  if (auto sent = request_checked("quota/status", wire::EmptySessionResult{}, owner); !sent) {
+    return std::unexpected(sent.error());
+  }
+  return true;
+}
+
+bool AgentConnection::quota_pending() const {
+  return std::ranges::contains(pending_ | std::views::values, "quota/status", &PendingRpc::method);
+}
+
+QuotaStatus AgentConnection::quota() const {
+  auto status = quota_;
+  status.requesting = quota_pending();
+  return status;
+}
+
+void AgentConnection::apply_quota_response(const rpc::Incoming& response) {
+  if (response.error) {
+    const auto& error = *response.error;
+    quota_.error = error.code == AUTH_REQUIRED ? "Sign in to the agent to see account quota."
+                   : error.message.empty()     ? "Agent error " + std::to_string(error.code)
+                                               : error.message;
+    return;
+  }
+  if (!apply_quota_snapshot(response.result.str)) quota_.error = "The agent returned an invalid quota snapshot.";
+}
+
+bool AgentConnection::apply_quota_update(std::string_view params) {
+  // The agent must not send updates without the capability. Clients ignore notifications they do not support.
+  return capabilities_.quota && apply_quota_snapshot(params);
+}
+
+bool AgentConnection::apply_quota_snapshot(std::string_view payload) {
+  auto pools = read_quota_pools(payload);
+  if (!pools) return false;
+  // Each snapshot replaces the previous one in receipt order, including pools and meters that disappeared.
+  quota_.pools = std::move(*pools);
+  quota_.received_at =
+      std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+  quota_.error.reset();
+  return true;
 }
 
 }  // namespace mitten::acp

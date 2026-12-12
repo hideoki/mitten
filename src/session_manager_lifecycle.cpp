@@ -582,6 +582,20 @@ std::expected<void, std::string> SessionManager::Impl::finish_terminal_auth(Sess
       TransitionAccess::Owner);
 }
 
+std::expected<void, std::string> SessionManager::Impl::refresh_quota(SessionTarget target) {
+  return execute(target, [this](Buffer& buffer) -> std::expected<void, std::string> {
+    auto& connection = *buffer.connection;
+    if (!connection.active) return std::unexpected("The agent is not connected.");
+    const auto sent = connection.protocol.request_quota(buffer.target.handle);
+    if (!sent) return std::unexpected(std::string(sent.error()));
+    if (*sent) {
+      connection_changed(connection);
+      publish_changed();
+    }
+    return {};
+  });
+}
+
 std::expected<void, std::string> SessionManager::Impl::logout(SessionTarget target) {
   return execute(target, [this](Buffer& buffer) -> std::expected<void, std::string> {
     if (auto busy = busy_buffer(buffer)) return std::unexpected(std::move(*busy));

@@ -10,6 +10,14 @@ from acp_mock import send, send_update
 
 SCENARIOS = ("message", "activity", "markdown", "permission", "form")
 SESSION = "tui-check"
+# An account quota snapshot with a plan window near its limit and an unavailable extra usage pool.
+QUOTA = {"pools": [
+    {"poolId": "plan", "label": "Plan usage", "state": "available", "meters": [
+        {"meterId": "five_hour", "label": "5-hour limit", "usedPercent": 92, "window": "PT5H", "status": "warning"},
+        {"meterId": "seven_day", "label": "Weekly limit", "usedPercent": 41, "window": "P7D", "status": "ok"}]},
+    {"poolId": "extra_usage", "label": "Extra usage", "description": "Disabled by your organization",
+     "state": "unavailable", "meters": [
+        {"meterId": "monthly_cap", "label": "Monthly spend limit", "used": 12.4, "limit": 50, "unit": "USD"}]}]}
 
 
 def agent(version, scenario):
@@ -43,9 +51,9 @@ def agent(version, scenario):
             info = {"name": "TUI fixture", "version": "1"}
             result = {"protocolVersion": version}
             if version == 2:
-                result.update(info=info, capabilities={"session": {"title": {}}})
+                result.update(info=info, capabilities={"session": {"title": {}}, "quota": {}})
             else:
-                result.update(agentInfo=info, agentCapabilities={"sessionCapabilities": {"title": {}}})
+                result.update(agentInfo=info, agentCapabilities={"sessionCapabilities": {"title": {}}, "quota": {}})
             reply(request, result)
         elif method == "session/new":
             reply(request, {"sessionId": SESSION})
@@ -53,6 +61,8 @@ def agent(version, scenario):
             reply(request, {"sessions": []})
         elif method == "session/close":
             reply(request, {})
+        elif method == "quota/status":
+            reply(request, QUOTA)
         elif method == "session/set_title":
             reply(request, {"title": " ".join(request["params"]["title"].split())})
         elif method == "session/prompt":

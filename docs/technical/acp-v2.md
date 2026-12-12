@@ -48,11 +48,11 @@ values, session updates, and prompts are unchanged.
 | --- | --- |
 | The stable schema adds the `auth.status` agent capability, the `auth/status` request, and the `auth/status_update` notification. These were unstable in beta.4. | Mitten ignores the capability and does not send `auth/status`. The session manager does not route the notification, so the notification has no effect. V2 sign-in stays outside Mitten. |
 | The stable schema adds the `speed` configuration option category. | Categories are optional strings. The settings line already shows a speed option, and boolean values are sent with `"type":"boolean"`. |
-| The unstable schema adds the `quota` agent capability, the `quota/status` request, the `quota/status_update` notification, and error code `-32003` with `QuotaExceededErrorData`. | Mitten does not request quota status and ignores the notification. A `-32003` error is reported like other agent errors, and its data is ignored. Quota support is tracked in [#105](https://github.com/hideoki/mitten/issues/105). |
+| The unstable schema adds the `quota` agent capability, the `quota/status` request, the `quota/status_update` notification, and error code `-32003` with `QuotaExceededErrorData`. | Mitten reads quota on request and applies the notification when the agent advertises the capability. See [ACP support](specification.md#acp-support). A `-32003` error is reported like other agent errors, and its data is ignored. |
 
 The v1 schemas in the same release add the same authentication status,
-speed category, and unstable quota definitions. They do not affect the v1
-implementation either.
+speed category, and unstable quota definitions. Mitten supports the quota
+definitions with both versions and ignores authentication status.
 [Beta.6 release notes](https://github.com/agentclientprotocol/agent-client-protocol/releases/tag/schema-v2.0.0-beta.6) ·
 [Beta.6 schema](https://github.com/agentclientprotocol/agent-client-protocol/blob/schema-v2.0.0-beta.6/schema/v2/schema.json) ·
 [Beta.6 unstable schema](https://github.com/agentclientprotocol/agent-client-protocol/blob/schema-v2.0.0-beta.6/schema/v2/schema.unstable.json) ·

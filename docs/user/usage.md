@@ -433,8 +433,16 @@ in use and a nonzero window size. The session
 directory is the one Mitten configured, not a directory the agent may use
 internally.
 
-Information views (status, plan, build information, the unanswered prompt
-list, and help) appear in a bordered window at the bottom of the transcript
+`M-x quota` shows the usage limits of the agent's account, such as a
+5-hour or weekly window, a credit balance, or a spend cap. Each limit shows
+the values the agent reports: the percentage used, amounts, the window
+length, and the time until it resets. Sessions that share an agent process
+share the same quota. Opening the view asks the agent for the latest values.
+The agent can also send updates while the view is open. The view says when
+the agent does not report quota, and shows how long ago the values arrived.
+
+Information views (status, quota, plan, build information, the unanswered
+prompt list, and help) appear in a bordered window at the bottom of the transcript
 area. Short content leaves recent conversation visible above the window.
 The content updates as the session changes. Scroll with
 the arrow keys or Page Up and Page Down, press `w` or `M-w` to copy the full

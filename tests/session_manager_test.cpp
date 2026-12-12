@@ -1246,6 +1246,54 @@ TEST(SessionManager, AppliesAConfirmedTitleToTheMatchingBufferAndKeepsTitleTimeo
   EXPECT_EQ(manager.snapshot(*b_handle)->state(), State::Ready);
 }
 
+TEST(SessionManager, SharesConnectionQuotaAcrossBuffersAndKeepsQuotaTimeoutsLocal) {
+  const std::string script = R"(
+    IFS= read -r init
+    printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{"quota":{}}}}'
+    IFS= read -r first
+    printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"a"}}'
+    IFS= read -r second
+    printf '%s\n' '{"jsonrpc":"2.0","id":3,"result":{"sessionId":"b"}}'
+    IFS= read -r quota
+    case "$quota" in *'"id":4,"method":"quota/status"'*) ;; *) exit 2;; esac
+    printf '%s\n' '{"jsonrpc":"2.0","method":"quota/status_update","params":{"pools":[{"poolId":"plan","meters":[{"meterId":"five_hour","usedPercent":42}]}]}}'
+    printf '%s\n' '{"jsonrpc":"2.0","id":4,"result":{"pools":[{"poolId":"plan","meters":[{"meterId":"five_hour","usedPercent":50}]}]}}'
+    IFS= read -r unanswered
+    cat >/dev/null
+  )";
+  SessionManager manager({{"/bin/sh", "-c", script}, {}}, "/workspace", {}, {}, false, {.control = 300ms});
+  manager.start(false);
+  const auto ready = [](const SessionSnapshot& s) { return s.state() == State::Ready; };
+  const auto a = wait_for_snapshot(manager, ready);
+  ASSERT_TRUE(a && a->quota());
+  const auto b_handle = manager.open(a->target(), "/workspace/b");
+  ASSERT_TRUE(b_handle);
+  ASSERT_TRUE(wait_for_snapshot(manager, ready, *b_handle));
+
+  ASSERT_TRUE(manager.refresh_quota(a->target()));
+  const auto used = [](double percent) {
+    return [percent](const SessionSnapshot& s) {
+      const auto& quota = s.quota();
+      return quota && quota->pools && !quota->requesting && quota->pools->size() == 1 &&
+             quota->pools->front().meters.front().used_percent == percent;
+    };
+  };
+  // The response arrives after the update and replaces it on every buffer of the connection.
+  ASSERT_TRUE(wait_for_snapshot(manager, used(50)));
+  ASSERT_TRUE(wait_for_snapshot(manager, used(50), *b_handle));
+
+  ASSERT_TRUE(manager.refresh_quota(a->target()));
+  // The read is shared, so asking from another buffer does not send a second request.
+  ASSERT_TRUE(manager.refresh_quota(manager.snapshot(*b_handle)->target()));
+  const auto expired = wait_for_snapshot(
+      manager, [](const auto& s) { return s.quota() && s.quota()->error && !s.quota()->requesting; }, *b_handle);
+  ASSERT_TRUE(expired);
+  EXPECT_TRUE(expired->quota()->error->contains("No response to quota/status"));
+  EXPECT_EQ(expired->quota()->pools->front().meters.front().used_percent, 50);
+  EXPECT_EQ(expired->state(), State::Ready);
+  EXPECT_EQ(manager.snapshot()->state(), State::Ready);
+}
+
 TEST(SessionManager, AppliesATitleOnlyToTheSameSessionAcrossDedicatedConnections) {
   const std::string script = R"(
     IFS= read -r init

@@ -81,7 +81,9 @@ on any run.
 ## Scenarios
 
 Each prompt triggers the selected scenario. The default is `message` over
-ACP v2. Use `--acp-version 1` to check v1.
+ACP v2. Use `--acp-version 1` to check v1. In every scenario, the agent
+advertises account quota and answers `quota/status` with a fixed snapshot for
+`M-x quota`.
 
 | Scenario | Behavior |
 | --- | --- |

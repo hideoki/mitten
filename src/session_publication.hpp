@@ -80,6 +80,7 @@ public:
   const auto& plans() const { return plans_; }
   const auto& context_usage() const { return context_usage_; }
   const auto& session_cost() const { return session_cost_; }
+  const auto& quota() const { return quota_; }
   const auto& session_metadata() const { return session_metadata_; }
   const auto& unanswered_prompts() const { return unanswered_prompts_; }
   const acp::PermissionRequest* permission() const { return permission_ ? &*permission_ : nullptr; }
@@ -141,6 +142,7 @@ private:
   std::vector<acp::Plan> plans_;
   std::optional<acp::ContextUsage> context_usage_;
   std::optional<acp::SessionCost> session_cost_;
+  std::optional<acp::QuotaStatus> quota_;
   acp::SessionMetadata session_metadata_;
   std::vector<UnansweredSummary> unanswered_prompts_;
   std::optional<acp::PermissionRequest> permission_;
