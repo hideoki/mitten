@@ -4,14 +4,6 @@
 #include <utility>
 
 namespace mitten::acp {
-namespace {
-
-template <class T>
-void apply_patch(std::optional<T>& field, ActivityField<T>& patch) {
-  if (patch) field = std::move(*patch);
-}
-
-}  // namespace
 
 ActivityTracker::Activity& ActivityTracker::get_or_create(const ActivityId& id) {
   auto [entry, inserted] = activities_.try_emplace(id);
@@ -27,13 +19,13 @@ ActivityTracker::Activity& ActivityTracker::get_or_create(const ActivityId& id) 
 ActivityTracker::Activity& ActivityTracker::apply_update(const ActivityId& id, ActivityUpdate& update) {
   auto& activity = get_or_create(id);
   auto& tool = activity.tool;
-  apply_patch(tool.title, update.title);
-  apply_patch(tool.kind, update.kind);
-  apply_patch(tool.status, update.status);
-  apply_patch(tool.locations, update.locations);
-  apply_patch(tool.content, update.content);
-  apply_patch(tool.raw_input, update.raw_input);
-  apply_patch(tool.raw_output, update.raw_output);
+  apply_patch(tool.title, std::move(update.title));
+  apply_patch(tool.kind, std::move(update.kind));
+  apply_patch(tool.status, std::move(update.status));
+  apply_patch(tool.locations, std::move(update.locations));
+  apply_patch(tool.content, std::move(update.content));
+  apply_patch(tool.raw_input, std::move(update.raw_input));
+  apply_patch(tool.raw_output, std::move(update.raw_output));
   if (update.cancellable) activity.cancellable = *update.cancellable;
   update_cancel_candidates(id, activity);
   return activity;

@@ -1,9 +1,8 @@
 #include <algorithm>
 #include <cmath>
-#include <expected>
 #include <utility>
-#include <variant>
 
+#include "acp_patch_wire.hpp"
 #include "acp_session.hpp"
 #include "acp_wire.hpp"
 
@@ -114,22 +113,17 @@ std::optional<std::string> text_patch(const rpc::Raw& value) {
   return std::nullopt;
 }
 
-// An omitted field keeps the value, `null` clears it, and a value replaces it.
-template <class T>
-using Patch = std::optional<std::optional<T>>;
-
-// Returns an error for a malformed value so that the caller can reject the update.
-std::expected<Patch<std::uint64_t>, std::monostate> count_patch(const rpc::Raw& value) {
-  if (value.str.empty()) return Patch<std::uint64_t>{};
-  if (value.str == "null") return Patch<std::uint64_t>{std::optional<std::uint64_t>{}};
-  if (const auto count = rpc::read<std::uint64_t>(value.str)) return Patch<std::uint64_t>{*count};
-  return std::unexpected(std::monostate{});
-}
-
 std::optional<SessionCost> read_cost(std::string_view json) {
   auto cost = rpc::read<wire::UsageCost>(json);
   if (!cost || !cost->amount || !std::isfinite(*cost->amount) || cost->currency.empty()) return std::nullopt;
   return SessionCost{*cost->amount, std::move(cost->currency)};
+}
+
+// A malformed cost falls back to the default patch, which keeps the value.
+Patch<SessionCost> cost_patch(const rpc::Raw& raw) {
+  if (raw.str == "null") return clear_patch<SessionCost>();
+  if (auto cost = read_cost(raw.str)) return Patch<SessionCost>{std::move(*cost)};
+  return {};
 }
 
 std::vector<PlanEntry> plan_entries(const std::vector<rpc::Raw>& items) {
@@ -171,14 +165,14 @@ void Session::apply_v2_usage(std::string_view json) {
   if (!data) return;
   // `used` and `size` have no error default in the schema, so a malformed
   // value invalidates the whole update.
-  const auto used = count_patch(data->used);
-  const auto size = count_patch(data->size);
+  const auto used = wire::read_patch<std::uint64_t>(data->used);
+  const auto size = wire::read_patch<std::uint64_t>(data->size);
   if (!used || !size) return;
 
   if (*used || *size) {
     auto usage = context_usage_.value_or(ContextUsage{});
-    if (*used) usage.used = **used;
-    if (*size) usage.size = **size;
+    apply_patch(usage.used, *used);
+    apply_patch(usage.size, *size);
     if (usage.used || usage.size) {
       context_usage_ = usage;
     } else {
@@ -186,12 +180,7 @@ void Session::apply_v2_usage(std::string_view json) {
     }
   }
 
-  // A malformed cost falls back to the default patch, which keeps the value.
-  if (data->cost.str == "null") {
-    session_cost_.reset();
-  } else if (!data->cost.str.empty()) {
-    if (auto cost = read_cost(data->cost.str)) session_cost_ = std::move(cost);
-  }
+  apply_patch(session_cost_, cost_patch(data->cost));
 }
 
 void Session::on_notification(std::string_view method, std::string_view params) {
