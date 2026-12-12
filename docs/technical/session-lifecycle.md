@@ -134,6 +134,27 @@ for malformed responses on a v2 connection.
 [ACP v2 replay and turn state](../../src/acp_v2.cpp),
 [Generation and message validation](../../src/agent_connection.cpp).
 
+## Session state ownership
+
+`acp::Session` groups its private fields by lifetime. Each group has one
+reset rule, so a setup, disconnect, reopen, or close path can tell which
+state survives.
+
+| Group | Contents | Reset and retention |
+| --- | --- | --- |
+| Binding and setup inputs | Connection, handle, directory, options, preset and system prompt selection, effective system prompt | Survive every reset. A reopen or `bind_connection` replaces them. A successful open records the effective prompt for restart and terminal sign-in. |
+| Uncertain submissions | Unanswered prompts | Survive disconnects and connection replacement until the manager takes them or the user retries one. |
+| Lifecycle | State, status, the single outstanding lifecycle RPC, closed, restoring, and setup retry flags | Each transition sets them. A disconnect clears the outstanding RPC. |
+| Open transaction | Load target, workspace root lookup, staged early updates, options review | A commit, rejection, or disconnect discards staged updates. A failed reopen keeps the load target for restart. |
+| Attached session data | Remote ID, metadata, commands, configuration, initial settings, plans, context usage, cost | `clear_session_data` resets them when the attached remote session changes or closes. A restoring reopen keeps turn timing. |
+| Turn execution | V2 foreground state and submissions, the v1 prompt, turn tools, activities, background work | `clear_turn_state` resets them with the session data. A disconnect settles outstanding submissions as uncertain and keeps the last foreground state. The completed-turn counter is never reset. |
+| Interactions | Pending permissions, elicitations, accepted URL elicitations | Answered or cancelled one by one during normal work. A disconnect reports recorded questions as interrupted, then `clear_interactions` drops them; a terminal sign-in reconnect drops them too. Sequence counters never reset, so a stale answer cannot match a newer question. |
+| Side requests | Catalog query and reply, title requests and changes, session deletion | Run beside lifecycle work and do not use the lifecycle RPC. A disconnect clears the catalog query and reports pending titles as uncertain failures. Title requests are connection-scoped and move with the handle when another session takes it over on the same connection. |
+| Transcript output | Transcript epoch and unread events | `clear_transcript` starts a new epoch when a different session or a replay replaces the history. |
+
+[Field groups](../../src/acp_session.hpp) ·
+[Reset helpers](../../src/acp_session.cpp)
+
 ## Route wire messages
 
 Routing is scoped to the connection generation. Request IDs keep their
