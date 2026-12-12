@@ -127,6 +127,13 @@ add_library(mitten_tui_support STATIC
 target_include_directories(mitten_tui_support SYSTEM PRIVATE "${ftxui_SOURCE_DIR}/src")
 target_link_libraries(mitten_tui_support PUBLIC mitten_core ftxui::dom PRIVATE glaze::glaze)
 
+# Form editing needs FTXUI components and has no dependency on the Tui application state, so the TUI tests can
+# exercise it directly.
+add_library(mitten_tui_form STATIC
+    src/tui_form_editor.cpp
+)
+target_link_libraries(mitten_tui_form PUBLIC mitten_tui_support ftxui::component)
+
 add_executable(${PROJECT_NAME}
     src/main.cpp
     src/tui.cpp
@@ -172,13 +179,12 @@ add_dependencies(${PROJECT_NAME} mitten_build_info)
 target_link_libraries(${PROJECT_NAME}
     PRIVATE
         mitten_core
-        mitten_tui_support
-        ftxui::component
+        mitten_tui_form
         cli20::cli20
         glaze::glaze
 )
 
-foreach(target IN ITEMS mitten_core mitten_tui_support ${PROJECT_NAME})
+foreach(target IN ITEMS mitten_core mitten_tui_support mitten_tui_form ${PROJECT_NAME})
     target_compile_options(${target} PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-Wall;-Wextra;-Wpedantic>)
 endforeach()
 

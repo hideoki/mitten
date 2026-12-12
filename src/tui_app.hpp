@@ -23,6 +23,7 @@
 #include "session_types.hpp"
 #include "tui.hpp"
 #include "tui_commands.hpp"
+#include "tui_form_editor.hpp"
 #include "tui_single_flight.hpp"
 #include "tui_transcript.hpp"
 #include "tui_view_context.hpp"
@@ -101,34 +102,6 @@ private:
       std::optional<SessionManager::DebugSnapshot> snapshot{};
     };
     std::optional<DebugView> debug{};
-  };
-
-  struct FormEditor {
-    explicit FormEditor(const ElicitationForm& form, bool inline_fields = false);
-
-    FormEditor(FormEditor&&) = delete;
-
-    enum class Mode { Review, Text, Choices };
-    Mode mode = Mode::Review;
-    acp::FormValues values;
-    int selected = 0;
-    int choice = 0;
-    std::vector<std::string> checked;
-    std::string error;
-    std::string text;
-    int cursor = 0;
-    ftxui::Component input;
-    bool inline_fields;
-    bool sensitive = false;
-    std::string private_cut;
-    int top = 0;
-    int bottom = 0;
-    bool reveal_field = true;
-    int visible_width = 0;
-    int visible_height = 0;
-    std::optional<FormAction> rendered_action;
-
-    void focus(const ElicitationForm& form, bool from_below = false);
   };
 
   struct SnippetEditor {
@@ -460,7 +433,6 @@ private:
     std::optional<TextInput> text_input;
   };
 
-  static ftxui::InputOption text_input_options(int& cursor, bool multiline = false);
   bool handle_text_editing(const ftxui::Event& event, TextInput input);
   void kill_text(TextInput input, std::size_t begin, std::size_t end);
   void run_text_binding(std::string_view action, TextInput input);
@@ -474,7 +446,6 @@ private:
   void handle_history_search(const ftxui::Event& event);
   void poll_prompt_archive();
   void clear_prompt_history();
-  static int move_selection(const ftxui::Event& event, int selected, int count, int page_size);
   void move_choice(int step);
   void handle_sessions(const ftxui::Event& event);
   void handle_config(const ftxui::Event& event);
@@ -489,11 +460,9 @@ private:
 
   FormEditor* form_editor(InteractionView* interaction);
   const ElicitationForm& active_form();
-  void store_form_value(FormEditor& editor, const FormField& field, FormValue value);
-  void handle_form_edit(const ftxui::Event& event, FormEditor& editor, const FormField& field);
+  FormEditor::TextEditing form_text_editing();
   void finish_form(FormEditor& editor, FormAction action);
-  void handle_form(const ftxui::Event& event, FormEditor& editor);
-  void handle_inline_form(const ftxui::Event& event, FormEditor& editor, int scroll);
+  void handle_form(const ftxui::Event& event, FormEditor& editor, int scroll);
   void handle_url(const ftxui::Event& event, const acp::UrlElicitation& request, int scroll);
 
   ftxui::Element render();

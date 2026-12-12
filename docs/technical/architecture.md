@@ -56,7 +56,8 @@ flowchart TB
 | Component | Responsibility |
 | --- | --- |
 | Startup and configuration | CLI parsing, foreground-terminal checks, application settings, and resolution of an agent preset or explicit argument vector. See [main.cpp](../../src/main.cpp) and [agent_config.cpp](../../src/agent_config.cpp). |
-| `Tui` and `BufferView` | Active buffer, drafts, attachments, prompt history, form input, transcript layout, and terminal handoff. See [tui_app.hpp](../../src/tui_app.hpp) and [tui.cpp](../../src/tui.cpp). |
+| `Tui` and `BufferView` | Active buffer, drafts, attachments, prompt history, form selection and completion, transcript layout, and terminal handoff. See [tui_app.hpp](../../src/tui_app.hpp) and [tui.cpp](../../src/tui.cpp). |
+| `FormEditor` | Field values, focus, choice navigation, validation, text input, and rendering for one separate or inline form. It reads the caller's form on each call and returns the chosen action; the owning flow finishes the form and supplies workspace-specific value hooks. See [tui_form_editor.hpp](../../src/tui_form_editor.hpp). |
 | `SessionManager` | Local handles, connection generations, saved-session reservations, message routing, deadlines, and snapshot construction. See [manager API](../../src/session_manager.hpp) and [private executor and routing state](../../src/session_manager_impl.hpp). The implementation is split into [commands and API delegation](../../src/session_manager.cpp), the [executor](../../src/session_manager_executor.cpp) (wakes, drains, deadlines, transport retirement), [routing](../../src/session_manager_routing.cpp), [lifecycle and opens](../../src/session_manager_lifecycle.cpp), and [publication and diagnostics](../../src/session_manager_publication.cpp). |
 | `SessionPublicationStore` | Retains the latest immutable snapshot and unread updates for each buffer, stores diagnostic results, and coalesces subscriber notifications. See [publication types](../../src/session_publication.hpp) and [publication storage](../../src/session_publication_store.cpp). |
 | `acp::Session` | Session state for both ACP versions, including effective settings, turns, replay, interactions, and uncertain submissions. Its `ActivityTracker` merges ACP v2 activity updates and maintains cancellation candidates. See [session](../../src/acp_session.hpp) and [activity tracker](../../src/activity_tracker.hpp). The implementation is split into [shared lifecycle](../../src/acp_session.cpp), [settings and authentication](../../src/acp_session_config.cpp), [turns and interactions](../../src/acp_turn.cpp), [session updates](../../src/acp_updates.cpp), [ACP v1 setup and responses](../../src/acp_v1.cpp), [ACP v2 setup, replay, and turns](../../src/acp_v2.cpp), and [ACP v2 activities](../../src/acp_v2_tools.cpp). |
@@ -70,7 +71,10 @@ The executable adds FTXUI for terminal input and rendering and CLI20 for
 command-line parsing. The internal `mitten_tui_support` static library
 compiles the transcript, row, Markdown, style, quota, and tool detail rendering
 once for the executable, the TUI tests, and the transcript benchmark. It
-depends on `mitten_core` and the FTXUI DOM and keeps Glaze private.
+depends on `mitten_core` and the FTXUI DOM and keeps Glaze private. The
+internal `mitten_tui_form` library adds the form editor and shared selection
+and text-input helpers on top of it with FTXUI components, so the TUI tests
+exercise forms without the `Tui` class.
 Process and terminal management use POSIX APIs.
 Tests use GoogleTest and Python PTY fixtures. [Build targets](../../CMakeLists.txt),
 [Test registration](../../tests/CMakeLists.txt).
