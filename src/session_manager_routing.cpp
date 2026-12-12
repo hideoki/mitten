@@ -65,7 +65,7 @@ void SessionManager::Impl::connection_changed(const Connection& connection) {
 void SessionManager::Impl::route_response(Connection& connection, const acp::AgentConnection::PendingRpc& request,
                                           const rpc::Incoming& message) {
   if (request.method == "quota/status") {
-    // Quota belongs to the connection. The buffer that asked may have closed since.
+    // Quota belongs to the connection, which owns the read.
     connection.protocol.apply_quota_response(message);
     connection_changed(connection);
     return;

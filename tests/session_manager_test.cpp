@@ -1294,6 +1294,48 @@ TEST(SessionManager, SharesConnectionQuotaAcrossBuffersAndKeepsQuotaTimeoutsLoca
   EXPECT_EQ(manager.snapshot()->state(), State::Ready);
 }
 
+TEST(SessionManager, KeepsASharedQuotaReadWhenTheRequestingBufferCloses) {
+  const RemovedFile closed{title_flag("quota-requester-closed")};
+  const std::string script = R"(
+    IFS= read -r init
+    printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{"quota":{}}}}'
+    IFS= read -r first
+    printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"a"}}'
+    IFS= read -r second
+    printf '%s\n' '{"jsonrpc":"2.0","id":3,"result":{"sessionId":"b"}}'
+    IFS= read -r quota
+    case "$quota" in *'"id":4,"method":"quota/status"'*) ;; *) exit 2;; esac
+    while [ ! -e ')" + closed.path.string() +
+                             R"(' ]; do sleep 0.01; done
+    printf '%s\n' '{"jsonrpc":"2.0","id":4,"result":{"pools":[{"poolId":"plan","meters":[]}]}}'
+    cat >/dev/null
+  )";
+  SessionManager manager({{"/bin/sh", "-c", script}, {}}, "/workspace", {}, {}, false, {.control = 3s});
+  manager.start(false);
+  const auto ready = [](const SessionSnapshot& s) { return s.state() == State::Ready; };
+  const auto a = wait_for_snapshot(manager, ready);
+  ASSERT_TRUE(a);
+  const auto b_handle = manager.open(a->target(), "/workspace/b");
+  ASSERT_TRUE(b_handle);
+  const auto b = wait_for_snapshot(manager, ready, *b_handle);
+  ASSERT_TRUE(b);
+
+  ASSERT_TRUE(manager.refresh_quota(a->target()));
+  ASSERT_TRUE(manager.close(a->target()));
+  // The connection owns the read, so B still waits for it and does not send a second request.
+  const auto waiting = manager.snapshot(*b_handle);
+  ASSERT_TRUE(waiting && waiting->quota());
+  EXPECT_TRUE(waiting->quota()->requesting);
+  ASSERT_TRUE(manager.refresh_quota(b->target()));
+  std::ofstream{closed.path};
+
+  const auto answered = wait_for_snapshot(
+      manager, [](const auto& s) { return s.quota() && s.quota()->pools && !s.quota()->requesting; }, *b_handle);
+  ASSERT_TRUE(answered);
+  ASSERT_EQ(answered->quota()->pools->size(), 1u);
+  EXPECT_EQ(answered->quota()->pools->front().pool_id, "plan");
+}
+
 TEST(SessionManager, AppliesATitleOnlyToTheSameSessionAcrossDedicatedConnections) {
   const std::string script = R"(
     IFS= read -r init

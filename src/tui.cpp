@@ -139,6 +139,7 @@ int Tui::run() {
     std::jthread timer([this, &display_tick_pending](std::stop_token stop) {
       using Clock = std::chrono::steady_clock;
       auto display_at = Clock::now() + SEPARATOR_INTERVAL;
+      auto clock_at = Clock::now() + CLOCK_REFRESH_INTERVAL;
       Clock::time_point last_prefix_hint;
       const auto hint_pending = [&](Clock::time_point at) { return at != Clock::time_point{} && at != last_prefix_hint; };
       while (!stop.stop_requested()) {
@@ -150,6 +151,10 @@ int Tui::run() {
         if (hint_pending(pending_hint) && pending_hint <= now) {
           last_prefix_hint = pending_hint;
           wake_ui();
+        }
+        if (clock_at <= now) {
+          clock_at = now + CLOCK_REFRESH_INTERVAL;
+          if (tick_clock_) wake_ui();
         }
         if (display_at <= now) {
           display_at = now + SEPARATOR_INTERVAL;
@@ -166,6 +171,7 @@ int Tui::run() {
       const auto& timing = active_session().turn_timing();
       tick_display_ = !activity_box_.IsEmpty() || (!echo_box_.IsEmpty() && timing && !timing->finished_at) ||
                       std::ranges::any_of(spinners_, [](const auto& spinner) { return !spinner.box.IsEmpty(); });
+      tick_clock_ = information_view_ && information_view_->kind == InformationView::Kind::Quota;
       if (display_tick_pending.exchange(false)) draw_prompt_updates();
     }
   }

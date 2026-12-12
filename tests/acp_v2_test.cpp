@@ -865,7 +865,7 @@ TEST_F(AcpV2, ReadsTheQuotaCapabilityBesideTheSessionCapability) {
              R"("capabilities":{"session":{},"quota":{}}})");
   reply(R"({"sessionId":"session"})");
   ASSERT_TRUE(client.quota());
-  EXPECT_EQ(connection.request_quota(0), true);
+  EXPECT_EQ(connection.request_quota(), true);
   EXPECT_EQ(sent.back(), R"({"jsonrpc":"2.0","id":3,"method":"quota/status","params":{}})");
 }
 

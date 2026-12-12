@@ -672,7 +672,7 @@ TEST_F(AcpV1, ReadsAccountQuotaOnlyWithAnObjectCapability) {
   initialize(R"({"protocolVersion":1,"agentCapabilities":{"quota":null}})");
   reply(R"({"sessionId":"session"})");
   EXPECT_FALSE(client.quota());
-  EXPECT_FALSE(connection.request_quota(0));
+  EXPECT_FALSE(connection.request_quota());
   EXPECT_FALSE(connection.apply_quota_update(R"({"pools":[]})"));
   EXPECT_EQ(sent.size(), 2);
 }
@@ -682,9 +682,9 @@ TEST_F(AcpV1, ReplacesTheConnectionQuotaSnapshotInReceiptOrder) {
   reply(R"({"sessionId":"session"})");
   ASSERT_TRUE(client.quota());
   EXPECT_FALSE(client.quota()->pools);
-  EXPECT_EQ(connection.request_quota(0), true);
+  EXPECT_EQ(connection.request_quota(), true);
   EXPECT_EQ(sent.back(), R"({"jsonrpc":"2.0","id":3,"method":"quota/status","params":{}})");
-  EXPECT_EQ(connection.request_quota(0), false);
+  EXPECT_EQ(connection.request_quota(), false);
   EXPECT_EQ(sent.size(), 3);
   EXPECT_TRUE(client.quota()->requesting);
 
@@ -718,7 +718,7 @@ TEST_F(AcpV1, ReplacesTheConnectionQuotaSnapshotInReceiptOrder) {
   EXPECT_FALSE(quota->pools->front().meters[0].limit);
 
   // A failed read keeps the previous snapshot visible, and a later snapshot clears the failure.
-  ASSERT_EQ(connection.request_quota(0), true);
+  ASSERT_EQ(connection.request_quota(), true);
   response =
       connection.decode(R"({"jsonrpc":"2.0","id":4,"error":{"code":-32000,"message":"Authentication required"}})");
   ASSERT_TRUE(response.message);
@@ -727,11 +727,46 @@ TEST_F(AcpV1, ReplacesTheConnectionQuotaSnapshotInReceiptOrder) {
   EXPECT_EQ(quota->error, "Sign in to the agent to see account quota.");
   EXPECT_EQ(quota->pools->front().pool_id, "credits");
   EXPECT_FALSE(connection.apply_quota_update(R"({"pools":{}})"));
+  EXPECT_FALSE(connection.apply_quota_update(R"({"pools":null})"));
   EXPECT_FALSE(connection.apply_quota_update("{}"));
   ASSERT_TRUE(connection.apply_quota_update(R"({"pools":[]})"));
   quota = client.quota();
   EXPECT_FALSE(quota->error);
   EXPECT_TRUE(quota->pools->empty());
+}
+
+TEST_F(AcpV1, SkipsInvalidQuotaItemsAndReadsMalformedOptionalValuesAsUnreported) {
+  initialize(R"({"protocolVersion":1,"agentCapabilities":{"quota":{}}})");
+  reply(R"({"sessionId":"session"})");
+  ASSERT_TRUE(connection.apply_quota_update(R"({"pools":[
+    7,
+    {"poolId":"no_meters"},
+    {"poolId":42,"meters":[]},
+    {"poolId":"plan","label":["Plan"],"state":"exhausted","url":false,"meters":[
+      "invalid",
+      {"meterId":"five_hour","usedPercent":"42","used":3,"unit":5,"resetsAt":"2026-10-06T18:00:00Z","status":{}},
+      {"usedPercent":10},
+      {"meterId":"seven_day","window":"P7D"}]},
+    {"poolId":"credits","meters":null},
+    {"poolId":"extra_usage","meters":[]}]})"));
+  const auto quota = client.quota();
+  ASSERT_TRUE(quota && quota->pools);
+  const auto& pools = *quota->pools;
+  ASSERT_EQ(pools.size(), 2u);
+  EXPECT_EQ(pools[0].pool_id, "plan");
+  EXPECT_FALSE(pools[0].label);
+  EXPECT_FALSE(pools[0].url);
+  EXPECT_EQ(pools[0].state, "exhausted");
+  ASSERT_EQ(pools[0].meters.size(), 2u);
+  const auto& meter = pools[0].meters[0];
+  EXPECT_EQ(meter.meter_id, "five_hour");
+  EXPECT_FALSE(meter.used_percent);
+  EXPECT_EQ(meter.used, 3);
+  EXPECT_FALSE(meter.unit);
+  EXPECT_EQ(meter.resets_at, "2026-10-06T18:00:00Z");
+  EXPECT_FALSE(meter.status);
+  EXPECT_EQ(pools[0].meters[1].window, "P7D");
+  EXPECT_EQ(pools[1].pool_id, "extra_usage");
 }
 
 TEST_F(AcpV1, SignsOutAndRetriesSessionCreationAfterSigningIn) {

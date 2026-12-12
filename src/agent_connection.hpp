@@ -135,8 +135,9 @@ public:
   bool terminal_auth() const { return terminal_auth_; }
   const Capabilities& capabilities() const { return capabilities_; }
   const std::vector<AuthMethod>& auth_methods() const { return auth_methods_; }
-  // Sends quota/status unless a read is already pending. Returns whether it sent a request.
-  std::expected<bool, std::string_view> request_quota(SessionHandle owner);
+  // Sends quota/status unless a read is already pending. Returns whether it sent a request. The connection owns the
+  // read, so closing the buffer that asked does not cancel it for the others.
+  std::expected<bool, std::string_view> request_quota();
   void apply_quota_response(const rpc::Incoming& response);
   // Applies a quota/status_update notification. Returns whether it replaced the snapshot.
   bool apply_quota_update(std::string_view params);

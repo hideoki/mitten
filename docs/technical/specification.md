@@ -81,10 +81,15 @@ cost. When the agent advertises an object at `agentCapabilities.quota` (v1)
 or `capabilities.quota` (v2), `M-x quota` sends `quota/status` without a
 session parameter. Buffers on the same connection share one snapshot and one
 pending request. Each `quota/status` result and `quota/status_update`
-notification replaces the snapshot in receipt order. Mitten keeps the
-agent's pool and meter order, drops entries without their required
-identifiers, and treats an unknown pool state as unavailable. A failed read
-keeps the previous snapshot visible. Mitten does not poll, infer which model
+notification replaces the snapshot in receipt order. The connection owns the
+pending read, so closing the buffer that asked does not cancel it. Mitten
+keeps the agent's pool and meter order, skips invalid pool and meter items,
+including those without their required identifier or meter list, reads a
+malformed optional value as unreported, and treats an unknown pool state as
+unavailable. A snapshot without a `pools` array is rejected. A failed read
+keeps the previous snapshot visible. While the quota view is open, Mitten
+redraws it every 30 seconds so that reset countdowns and the snapshot age
+stay current. Mitten does not poll, infer which model
 a pool applies to, or fill in values the agent did not report. Without the
 capability, Mitten sends no quota request and ignores the notification. A
 `-32003` (Quota exceeded) error is reported like other agent errors.

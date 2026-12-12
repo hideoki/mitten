@@ -5,6 +5,7 @@
 #include <ranges>
 #include <utility>
 
+#include "acp_patch_wire.hpp"
 #include "acp_wire.hpp"
 
 #ifndef MITTEN_VERSION
@@ -25,8 +26,31 @@ struct ElicitationCapabilities {
 namespace mitten::acp::wire {
 
 // Glaze reflection needs external linkage under Clang, so wire DTOs stay out of anonymous namespaces.
+// Quota fields stay raw so that one malformed item or optional value cannot reject the rest of a snapshot.
 struct QuotaSnapshot {
-  std::optional<std::vector<QuotaPool>> pools;
+  rpc::Raw pools;
+};
+
+struct QuotaPool {
+  rpc::Raw pool_id;
+  rpc::Raw label;
+  rpc::Raw description;
+  rpc::Raw url;
+  rpc::Raw state;
+  rpc::Raw meters;
+};
+
+struct QuotaMeter {
+  rpc::Raw meter_id;
+  rpc::Raw label;
+  rpc::Raw used_percent;
+  rpc::Raw used;
+  rpc::Raw limit;
+  rpc::Raw remaining;
+  rpc::Raw unit;
+  rpc::Raw window;
+  rpc::Raw resets_at;
+  rpc::Raw status;
 };
 
 }  // namespace mitten::acp::wire
@@ -201,21 +225,68 @@ struct glz::meta<mitten::acp::wire::v2::SessionCapabilities> {
                   "options", &T::options, "systemPrompt", &T::system_prompt, "title", &T::title);
 };
 template <>
-struct glz::meta<mitten::acp::QuotaMeter> : glz::camel_case {};
+struct glz::meta<mitten::acp::wire::QuotaMeter> : glz::camel_case {};
 template <>
-struct glz::meta<mitten::acp::QuotaPool> : glz::camel_case {};
+struct glz::meta<mitten::acp::wire::QuotaPool> : glz::camel_case {};
 
 namespace mitten::acp {
 namespace {
 
-// Keeps the agent's order and drops entries without the identifiers that the schema requires.
+// The schema reads a malformed optional field as unreported (x-deserialize-default-on-error).
+template <class T>
+std::optional<T> quota_field(const rpc::Raw& raw) {
+  auto patch = wire::read_patch<T>(raw);
+  return patch && *patch ? std::move(**patch) : std::nullopt;
+}
+
+// The schema skips invalid pool and meter items (x-deserialize-skip-invalid-items), including items without their
+// required identifier or meter list. The rest keep the agent's order.
+std::optional<QuotaMeter> read_quota_meter(const rpc::Raw& raw) {
+  const auto meter = rpc::read<wire::QuotaMeter>(raw.str);
+  if (!meter) return {};
+  auto id = quota_field<std::string>(meter->meter_id);
+  if (!id || id->empty()) return {};
+  return QuotaMeter{.meter_id = std::move(*id),
+                    .label = quota_field<std::string>(meter->label),
+                    .used_percent = quota_field<double>(meter->used_percent),
+                    .used = quota_field<double>(meter->used),
+                    .limit = quota_field<double>(meter->limit),
+                    .remaining = quota_field<double>(meter->remaining),
+                    .unit = quota_field<std::string>(meter->unit),
+                    .window = quota_field<std::string>(meter->window),
+                    .resets_at = quota_field<std::string>(meter->resets_at),
+                    .status = quota_field<std::string>(meter->status)};
+}
+
+std::optional<QuotaPool> read_quota_pool(const rpc::Raw& raw) {
+  const auto pool = rpc::read<wire::QuotaPool>(raw.str);
+  if (!pool) return {};
+  auto id = quota_field<std::string>(pool->pool_id);
+  auto meters = quota_field<std::vector<rpc::Raw>>(pool->meters);
+  if (!id || id->empty() || !meters) return {};
+  QuotaPool result{.pool_id = std::move(*id),
+                   .label = quota_field<std::string>(pool->label),
+                   .description = quota_field<std::string>(pool->description),
+                   .url = quota_field<std::string>(pool->url),
+                   .state = quota_field<std::string>(pool->state),
+                   .meters = {}};
+  for (const auto& entry : *meters) {
+    if (auto meter = read_quota_meter(entry)) result.meters.push_back(std::move(*meter));
+  }
+  return result;
+}
+
+// A snapshot without a `pools` array is invalid as a whole.
 std::optional<std::vector<QuotaPool>> read_quota_pools(std::string_view payload) {
-  auto snapshot = rpc::read<wire::QuotaSnapshot>(payload);
-  if (!snapshot || !snapshot->pools) return {};
-  auto& pools = *snapshot->pools;
-  std::erase_if(pools, [](const QuotaPool& pool) { return pool.pool_id.empty(); });
-  for (auto& pool : pools) std::erase_if(pool.meters, [](const QuotaMeter& meter) { return meter.meter_id.empty(); });
-  return std::move(pools);
+  const auto snapshot = rpc::read<wire::QuotaSnapshot>(payload);
+  if (!snapshot) return {};
+  const auto entries = quota_field<std::vector<rpc::Raw>>(snapshot->pools);
+  if (!entries) return {};
+  std::vector<QuotaPool> pools;
+  for (const auto& entry : *entries) {
+    if (auto pool = read_quota_pool(entry)) pools.push_back(std::move(*pool));
+  }
+  return pools;
 }
 
 namespace v1 = wire::v1;
@@ -524,11 +595,11 @@ std::expected<void, std::string> AgentConnection::negotiate_v2(std::string_view 
   return {};
 }
 
-std::expected<bool, std::string_view> AgentConnection::request_quota(SessionHandle owner) {
+std::expected<bool, std::string_view> AgentConnection::request_quota() {
   if (!capabilities_.quota) return std::unexpected("The agent does not report account quota.");
   // Every buffer on the connection shares one snapshot, so a pending read serves them all.
   if (quota_pending()) return false;
-  if (auto sent = request_checked("quota/status", wire::EmptySessionResult{}, owner); !sent) {
+  if (auto sent = request_checked("quota/status", wire::EmptySessionResult{}, CONNECTION_OWNER); !sent) {
     return std::unexpected(sent.error());
   }
   return true;

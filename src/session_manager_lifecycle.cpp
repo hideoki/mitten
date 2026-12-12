@@ -586,7 +586,7 @@ std::expected<void, std::string> SessionManager::Impl::refresh_quota(SessionTarg
   return execute(target, [this](Buffer& buffer) -> std::expected<void, std::string> {
     auto& connection = *buffer.connection;
     if (!connection.active) return std::unexpected("The agent is not connected.");
-    const auto sent = connection.protocol.request_quota(buffer.target.handle);
+    const auto sent = connection.protocol.request_quota();
     if (!sent) return std::unexpected(std::string(sent.error()));
     if (*sent) {
       connection_changed(connection);
