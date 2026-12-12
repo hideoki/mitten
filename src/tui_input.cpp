@@ -62,14 +62,6 @@ std::size_t forward_word_end(std::string_view text, std::size_t position) {
 
 }  // namespace
 
-int Tui::move_selection(const Event& event, int selected, int count, int page_size) {
-  if (event == Event::ArrowUp || event == Event::CtrlP) --selected;
-  if (event == Event::ArrowDown || event == Event::CtrlN) ++selected;
-  if (event == Event::PageUp) selected -= page_size;
-  if (event == Event::PageDown) selected += page_size;
-  return std::clamp(selected, 0, count - 1);
-}
-
 void Tui::submit() {
   if (reject_locked_prompt()) return;
   if (send_prompt(active_view(), draft_, active_view().attachments)) {
@@ -141,18 +133,6 @@ bool Tui::reject_locked_prompt() {
 void Tui::insert_draft(std::string_view text) {
   draft_.insert(static_cast<std::size_t>(cursor_), text);
   cursor_ += static_cast<int>(text.size());
-}
-
-ftxui::InputOption Tui::text_input_options(int& cursor, bool multiline) {
-  auto options = InputOption::Default();
-  options.cursor_position = &cursor;
-  options.multiline = multiline;
-  options.transform = [](InputState state) {
-    if (state.is_placeholder) state.element |= dim;
-    if (state.hovered && !state.focused) state.element |= underlined;
-    return state.element;
-  };
-  return options;
 }
 
 void Tui::kill_text(TextInput input, std::size_t begin, std::size_t end) {
@@ -585,9 +565,8 @@ Tui::ViewContext Tui::view_context() {
   const auto target = layers.input_target();
   if (title_editor_) {
     context.text_input.emplace(title_editor_->text, title_editor_->cursor, title_editor_->input);
-  } else if (target == ViewSurface::Form && editor->mode == FormEditor::Mode::Text) {
-    context.text_input.emplace(editor->text, editor->cursor, editor->input, false,
-                               editor->sensitive ? &editor->private_cut : nullptr);
+  } else if (const auto field = target == ViewSurface::Form ? editor->text_field() : std::nullopt) {
+    context.text_input.emplace(field->text, field->cursor, field->input, false, field->private_cut);
   } else if (context.catalog_search && catalog_filter_->search) {
     auto& search = *catalog_filter_->search;
     context.text_input.emplace(search.text, search.cursor, search.input);
@@ -849,7 +828,7 @@ bool Tui::handle(Event event) {
     }
     return true;
   }
-  if (target == Url || (target == Form && context.editor->inline_fields)) {
+  if (target == Url || (target == Form && context.editor->inline_fields())) {
     const auto [width, height] = Terminal::Size();
     const auto& question = rendered_question_;
     if (!question || question->target != context.interaction->snapshot->target() ||
@@ -865,10 +844,7 @@ bool Tui::handle(Event event) {
       handle_url(event, *context.url, scroll);
       return true;
     case Form:
-      if (context.editor->inline_fields)
-        handle_inline_form(event, *context.editor, scroll);
-      else
-        handle_form(event, *context.editor);
+      handle_form(event, *context.editor, scroll);
       return true;
     case AuthReview:
       handle_auth_review(event);
