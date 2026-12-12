@@ -158,6 +158,7 @@ the prompt input. Short terminals can omit parts of the prompt area.
   [Rendering](../../src/tui_render.cpp), [Prompt area](../../src/tui_prompt.cpp),
   [Transcript model](../../src/transcript_content.cpp),
   [Transcript view](../../src/tui_transcript.cpp),
+  [Transcript layout](../../src/tui_transcript_layout.cpp),
   [Activity presentation](../../src/tui_tool_details.cpp),
   [Markdown layout](../../src/tui_markdown.cpp).
 - **Terminal styles.** Transcript rows cache semantic roles alongside text
