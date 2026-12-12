@@ -566,7 +566,7 @@ Tui::ViewContext Tui::view_context() {
   if (title_editor_) {
     context.text_input.emplace(title_editor_->text, title_editor_->cursor, title_editor_->input);
   } else if (const auto field = target == ViewSurface::Form ? editor->text_field() : std::nullopt) {
-    context.text_input.emplace(field->text, field->cursor, field->input, false, field->private_cut);
+    context.text_input.emplace(field->text, field->cursor, field->input, field->multiline, field->private_cut);
   } else if (context.catalog_search && catalog_filter_->search) {
     auto& search = *catalog_filter_->search;
     context.text_input.emplace(search.text, search.cursor, search.input);
@@ -825,6 +825,10 @@ bool Tui::handle(Event event) {
   if (newline && !(shift_enter && layers.sessions && !layers.url && !layers.form && !layers.auth_review)) {
     if (layers.prompt() && !layers.searching() && !reject_locked_prompt()) {
       insert_draft("\n");
+    } else if (const auto field = target == Form ? context.editor->text_field() : std::nullopt;
+               field && field->multiline) {
+      field->text.insert(static_cast<std::size_t>(field->cursor), "\n");
+      ++field->cursor;
     }
     return true;
   }

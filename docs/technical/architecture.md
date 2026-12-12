@@ -87,7 +87,7 @@ Tests use GoogleTest and Python PTY fixtures. [Build targets](../../CMakeLists.t
 | Manager executor | Owns sessions, connection records, routing tables, open reservations, and protocol deadlines. A condition variable wakes it for a queued command, transport wake, deadline, or shutdown. Transport wakes are deduplicated per connection generation in a [unique FIFO](../../src/unique_queue.hpp) until the executor takes the generation, so a repeated wake keeps its place and a drained generation can be queued again. |
 | One stdio worker per live connection | Owns the child and its pipe descriptors. It polls stdin, stdout, and stderr, assembles frames, and offers completed frames to the executor. |
 | Manager transport reaper | Owns transports of retired generations until their workers end the child and exit. It joins each worker in retirement order. |
-| UI timer | Posts ticks for visible activity and elapsed time, and wakes the UI when a prefix hint becomes due. The UI decides what to draw. |
+| UI timer | Posts ticks for visible activity and elapsed time, and wakes the UI when a prefix hint or a scheduled prompt becomes due. The UI decides what to draw and submits due prompts. |
 | File search and Git status workers | Read workspace paths and Git metadata. The UI uses result revisions to ignore outdated requests. |
 | Prompt archive worker | Runs archive reads, writes, and clears in queue order. The UI owns each buffer's in-memory history and applies archive replies by operation ID. |
 | External command and export workers | Write selected text to the clipboard command, reap background openers, and export a copy of the event trace. The UI applies completion results and shows failures. |

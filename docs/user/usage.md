@@ -392,6 +392,33 @@ shortcut and leaves the turn running. You can also run `M-x cancel` from the
 prompt. In v2, this also asks the agent to withdraw pending submissions
 that it has yet to insert.
 
+### Schedule a prompt
+
+Run `M-x schedule-prompt` to send a prompt to the current session later,
+for example `resume` after an agent's usage limit resets. Enter the time
+as `HH:MM` for its next occurrence, or as `YYYY-MM-DD HH:MM`, in the local
+time zone. Seconds are optional. The form then shows the resolved date,
+and its heading names the target session and directory. The Prompt field
+accepts several lines: press `C-j` or Shift-Enter for a newline and Enter
+to keep the text. The draft and queued attachments in the prompt input are
+not changed, and a scheduled prompt carries no attachments.
+
+Each session can have one scheduled prompt. Run `M-x schedule-prompt` again
+to review or edit it, `M-x cancel-scheduled-prompt` to cancel it, or
+`M-x status` to see when it is due. Closing the session or quitting Mitten
+cancels it. Schedules exist only while Mitten is running.
+
+At the scheduled time, Mitten sends the text once through ordinary prompt
+submission, even when another session is visible, and stays on the current
+view. The echo line names the session when it is not the visible one.
+Mitten does not send the prompt, and reports why in that session, when the
+agent is working, waits for a permission or question answer, is
+disconnected, or the buffer now shows a different conversation. It does
+not retry, reconnect, or interrupt a turn. `M-x schedule-prompt` then
+offers the unsent text again. A prompt with uncertain delivery follows the
+usual [retry rules](#retry-a-prompt-after-a-disconnect). While an external
+editor or pager is open, a due prompt is sent when Mitten returns.
+
 ## Follow the agent's work
 
 ### Progress and context

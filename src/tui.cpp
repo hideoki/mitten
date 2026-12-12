@@ -152,6 +152,8 @@ int Tui::run() {
           last_prefix_hint = pending_hint;
           wake_ui();
         }
+        // Wake the UI until it takes the due prompt and moves the due time.
+        if (schedule_due_at_.load() <= std::chrono::system_clock::now()) wake_ui();
         if (clock_at <= now) {
           clock_at = now + CLOCK_REFRESH_INTERVAL;
           if (tick_clock_) wake_ui();

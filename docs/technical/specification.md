@@ -185,7 +185,17 @@ sent prompt text by default. A worker accesses the owner-only archive.
 Optional protocol logs contain raw ACP content. Internal diagnostic snapshots
 and event trace exports carry local IDs, counts, and categories.
 
+A scheduled prompt is an in-memory, one-shot submission for one buffer and
+the session ID it showed when scheduled. The UI removes the entry before
+submitting it through the ordinary prompt path, so it is sent at most once.
+At the due time, it is sent only when that buffer still shows the same
+session, is ready, and has no pending permission or question. Otherwise
+the buffer reports that it was not sent. Closing the buffer or quitting
+cancels it. Due times use the system clock and the local time zone. The UI
+timer checks them on each tick.
+
 [Prompts and attachments](../user/usage.md#write-and-send-prompts) ·
+[Scheduled prompts](../user/usage.md#schedule-a-prompt) ·
 [Prompt history settings](../user/configuration.md#prompt-history) ·
 [Protocol log schema](diagnostics.md#protocol-log) ·
 [Using protocol logs](../user/usage.md#check-the-build-and-protocol-log)

@@ -14,6 +14,7 @@ add_executable(mitten_tests
     prompt_file_test.cpp
     prompt_history_test.cpp
     prompt_snippet_test.cpp
+    scheduled_prompt_test.cpp
     session_manager_test.cpp
     session_publication_store_test.cpp
     stdio_transport_test.cpp
@@ -197,6 +198,11 @@ if(Python3_Interpreter_FOUND)
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_multi_session_test.py"
             "$<TARGET_FILE:mitten>" v2-permissions)
     set_tests_properties(Mitten.MultiSession.V2Permissions PROPERTIES TIMEOUT 30)
+
+    add_test(NAME Mitten.MultiSession.ScheduledPrompts
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_multi_session_test.py"
+            "$<TARGET_FILE:mitten>" scheduled-prompts)
+    set_tests_properties(Mitten.MultiSession.ScheduledPrompts PROPERTIES TIMEOUT 60)
 
     add_test(NAME Mitten.MultiSession.AttachmentQueue
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_multi_session_test.py"

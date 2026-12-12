@@ -64,7 +64,7 @@ FormEditor::FormEditor(const ElicitationForm& form, bool inline_fields) : inline
 
 std::optional<FormEditor::TextField> FormEditor::text_field() {
   if (mode_ != Mode::Text) return std::nullopt;
-  return TextField{text_, cursor_, input_, sensitive_ ? &private_cut_ : nullptr};
+  return TextField{text_, cursor_, input_, sensitive_ ? &private_cut_ : nullptr, multiline_};
 }
 
 void FormEditor::focus(const ElicitationForm& form, bool from_below) {
@@ -89,6 +89,8 @@ void FormEditor::focus(const ElicitationForm& form, bool from_below) {
     mode_ = Mode::Text;
     text_ = value == values_.end() ? "" : form_value_label(field, value->second);
     cursor_ = static_cast<int>(text_.size());
+    // Inline fields render one input row, so they stay single-line.
+    multiline_ = false;
     auto options = text_input_options(cursor_);
     sensitive_ = acp::sensitive_form_field(field);
     options.password = sensitive_;
@@ -188,6 +190,10 @@ std::optional<FormAction> FormEditor::handle(const Event& event, const Elicitati
     mode_ = Mode::Text;
     text_ = current == values_.end() ? "" : form_value_label(field, current->second);
     cursor_ = static_cast<int>(text_.size());
+    if (field.multiline != multiline_) {
+      multiline_ = field.multiline;
+      input_ = Input(&text_, "Enter a value", text_input_options(cursor_, multiline_));
+    }
   }
   return std::nullopt;
 }
@@ -323,14 +329,19 @@ Element FormEditor::render(const ElicitationForm& form, int width, int height, c
       rows.push_back({prefix + display_text(choice.title, false)});
     }
   }
-  const bool error = !error_.empty() && height > editing_text;
-  const auto menu_height = height - editing_text - error;
+  // A multiline input grows with its text up to half of the view, keeping at least one row for the field heading.
+  const int input_rows =
+      !editing_text ? 0
+      : multiline_  ? std::clamp(static_cast<int>(std::ranges::count(text_, '\n')) + 1, 1, std::max(1, height / 2))
+                    : 1;
+  const bool error = !error_.empty() && height > input_rows;
+  const auto menu_height = height - input_rows - error;
   Elements layout;
   if (menu_height > 0) layout.push_back(render_menu(rows, menu_height, selection));
   if (editing_text) {
     layout.push_back(
         hbox({text(std::format("{} ", glyph::FORM_INPUT_MARKER)) | style(StyleRole::Action), input_->Render() | flex}) |
-        size(HEIGHT, EQUAL, 1));
+        size(HEIGHT, EQUAL, input_rows));
   }
   if (error) layout.push_back(text(display_text(error_, false)) | style(StyleRole::Warning));
   return vbox(std::move(layout));

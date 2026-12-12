@@ -135,6 +135,12 @@ void Tui::run_local_command(LocalCommandId command, std::string_view argument) {
     case RetryPrompt:
       retry_prompt(argument);
       break;
+    case SchedulePrompt:
+      edit_schedule();
+      break;
+    case CancelScheduledPrompt:
+      cancel_schedule();
+      break;
     case NewSession:
       open_buffer(argument);
       break;

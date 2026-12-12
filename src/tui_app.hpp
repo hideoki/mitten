@@ -19,6 +19,7 @@
 #include "prompt_archive.hpp"
 #include "prompt_history.hpp"
 #include "prompt_snippet.hpp"
+#include "scheduled_prompt.hpp"
 #include "session_manager.hpp"
 #include "session_types.hpp"
 #include "tui.hpp"
@@ -111,6 +112,15 @@ private:
     FormEditor form;
   };
 
+  // Edits the buffer's scheduled prompt. Submission replaces any pending schedule for the same buffer.
+  struct ScheduleEditor {
+    static constexpr std::string_view TIME_FIELD = "time";
+    static constexpr std::string_view TEXT_FIELD = "prompt";
+    ScheduleEditor(std::string message, std::optional<std::string> time, std::optional<std::string> text);
+    ElicitationForm form;
+    FormEditor editor;
+  };
+
   struct DirectoryEditor {
     DirectoryEditor(acp::SessionInfo saved, bool edit_options);
     acp::SessionInfo saved;
@@ -192,6 +202,9 @@ private:
     std::optional<int> attachment_selection;
     std::vector<acp::Content> attachments;
     std::optional<SnippetEditor> snippet_editor;
+    std::optional<ScheduleEditor> schedule_editor;
+    // The text of a scheduled prompt that was due but not sent, offered again when the next schedule is edited.
+    std::optional<std::string> unsent_schedule;
     std::optional<DirectoryEditor> directory_editor;
     std::optional<WorkspaceEditor> workspace_editor;
     PromptHistory prompt_history;
@@ -410,6 +423,12 @@ private:
   // Sends through the same path as the prompt input. Returns false when nothing was sent.
   bool send_prompt(BufferView& view, std::string_view prompt, std::span<const acp::Content> attachments);
   void submit_startup_prompt();
+  void edit_schedule();
+  void finish_schedule(FormEditor& editor, FormAction action);
+  void cancel_schedule();
+  // Submits due scheduled prompts once each and drops the entries of buffers that no longer exist.
+  void run_scheduled_prompts(const std::map<SessionHandle, SessionManager::Publication>& publications);
+  void sync_schedule_timer();
   // The startup draft is read-only until its automatic submission is sent or cancelled.
   bool prompt_locked() const { return startup_submission_ && startup_submission_->handle == active_handle_; }
   bool reject_locked_prompt();
@@ -538,6 +557,9 @@ private:
     std::string session_id;
   };
   std::optional<StartupSubmission> startup_submission_;
+  PromptSchedule prompt_schedule_;
+  // The earliest scheduled prompt, read by the timer thread to wake the UI when it is due.
+  std::atomic<ScheduleClock::time_point> schedule_due_at_{ScheduleClock::time_point::max()};
   SessionManager manager_;
   SessionHandle active_handle_ = 0;
   std::map<SessionHandle, BufferView> views_;

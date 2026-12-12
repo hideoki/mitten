@@ -322,6 +322,75 @@ def attachment_queue(executable):
             tty.cleanup()
 
 
+def schedule_in(tty, seconds, text):
+    """Schedule `text` for the active buffer `seconds` from now through the schedule form."""
+    at = time.strftime("%H:%M:%S", time.localtime(time.time() + seconds))
+    tty.cmd("schedule-prompt")
+    tty.wait("Schedule prompt")
+    tty.send(b"\r" + at.encode() + b"\r", label="enter the scheduled time")
+    # The form shows the resolved date before confirmation.
+    tty.wait(time.strftime("%Y-%m-%d ", time.localtime(time.time() + seconds)) + at)
+    tty.send(b"\x1b[B\r\x15" + text.replace("\n", "\x0a").encode() + b"\r", label="enter the prompt")
+    tty.send(b"\x1b[B\r", label="schedule the prompt")
+    tty.wait("Prompt scheduled for")
+    return at
+
+
+def scheduled_prompts(executable):
+    with TemporaryDirectory(prefix="mitten-scheduled-prompts-") as temporary:
+        root = Path(temporary).resolve()
+        setup(root)
+        tty = Terminal(executable, root)
+        try:
+            tty.wait(READY)
+            tty.cmd("new-session ../second folder")
+            watch(root, "session/new", lambda e: e["params"]["cwd"] == str(root / SECOND))
+            tty.wait(READY)
+            tty.send(b"B draft")
+            tty.wait("B draft")
+            schedule_in(tty, 4, "resume\nnow")
+
+            # The prompt goes to B while A is active, and neither draft changes.
+            tty.switch(b"\x1b[A")
+            tty.wait(READY)
+            tty.send(b"A draft")
+            tty.wait("A draft")
+            sent = watch(root, "session/prompt", lambda event: event["params"]["sessionId"] == "B")
+            assert sent["params"]["prompt"] == [{"type": "text", "text": "resume\nnow"}], sent
+            tty.wait("Sent the scheduled prompt for", strip_sgr=True)
+            assert not any(event.get("method") == "session/prompt" and event["params"]["sessionId"] == "A"
+                           for event in records(root)), records(root)
+
+            # A busy target is reported instead of sent, and its text is offered again.
+            tty.switch(b"\x1b[B")
+            tty.wait("B draft")
+            schedule_in(tty, 3, "again")
+            tty.switch(b"\x1b[A")
+            tty.wait("A draft")
+            tty.wait("Did not send the scheduled prompt for", strip_sgr=True)
+            prompts = [event for event in records(root) if event.get("method") == "session/prompt"]
+            assert len(prompts) == 1, prompts
+            (root / "complete-b").touch()
+            tty.switch(b"\x1b[B")
+            tty.wait("was not sent because the agent is busy", strip_sgr=True)
+            tty.cmd("schedule-prompt")
+            tty.wait("again")
+            tty.send(b"\x1b", label="leave the schedule form")
+
+            # A pending schedule is shown in the status view and can be cancelled.
+            at = schedule_in(tty, 3600, "later")
+            tty.cmd("status")
+            tty.wait(at, strip_sgr=True)
+            tty.send(b"\x07")
+            tty.cmd("cancel-scheduled-prompt")
+            tty.wait("Cancelled the prompt scheduled for", strip_sgr=True)
+            tty.cmd("cancel-scheduled-prompt")
+            tty.wait("No prompt is scheduled for this session", strip_sgr=True)
+            tty.close()
+        finally:
+            tty.cleanup()
+
+
 def overrides_and_empty(executable):
     with TemporaryDirectory(prefix="mitten-buffer-keys-") as temporary:
         root = Path(temporary).resolve()
@@ -1766,6 +1835,8 @@ if __name__ == "__main__":
         rename_sessions(sys.argv[1])
     elif len(sys.argv) > 2 and sys.argv[2] == "combined-switcher":
         combined_switcher(sys.argv[1])
+    elif len(sys.argv) > 2 and sys.argv[2] == "scheduled-prompts":
+        scheduled_prompts(sys.argv[1])
     elif len(sys.argv) > 2 and sys.argv[2] == "v2-permissions":
         v2_permissions(sys.argv[1])
     elif len(sys.argv) > 2 and sys.argv[2] == "background-notices":
