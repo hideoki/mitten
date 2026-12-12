@@ -17,7 +17,7 @@
 namespace mitten {
 
 std::string_view diagnostic_rpc_method(std::string_view method) {
-  static constexpr std::array<std::string_view, 19> methods{"initialize",
+  static constexpr std::array<std::string_view, 20> methods{"initialize",
                                                             "authenticate",
                                                             "logout",
                                                             "session/new",
@@ -35,7 +35,8 @@ std::string_view diagnostic_rpc_method(std::string_view method) {
                                                             "terminal/cancel",
                                                             "subagent/cancel",
                                                             "session/request_permission",
-                                                            "elicitation/create"};
+                                                            "elicitation/create",
+                                                            "quota/status"};
   const auto found = std::ranges::find(methods, method);
   return found == methods.end() ? "other" : *found;
 }

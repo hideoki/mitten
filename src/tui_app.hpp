@@ -46,6 +46,8 @@ using State = acp::SessionState;
 
 inline constexpr auto SPINNER_INTERVAL = std::chrono::milliseconds(120);
 inline constexpr auto SEPARATOR_INTERVAL = std::chrono::milliseconds(80);
+// Relative times show whole minutes, so this redraw keeps them at most half a minute behind without polling the agent.
+inline constexpr auto CLOCK_REFRESH_INTERVAL = std::chrono::seconds(30);
 inline constexpr auto PREFIX_HINT_DELAY = std::chrono::milliseconds(500);
 
 class Tui {
@@ -88,7 +90,7 @@ private:
 
   // A read-only bordered view for local inspection. Content is rebuilt from current state on every frame.
   struct InformationView {
-    enum class Kind { Help, AgentCommands, Debug, BuildInfo, Status, Plan, UnansweredPrompts };
+    enum class Kind { Help, AgentCommands, Debug, BuildInfo, Status, Plan, Quota, UnansweredPrompts };
     Kind kind = Kind::Help;
     int top = 0;
     int bottom = 0;
@@ -632,6 +634,8 @@ private:
   std::deque<Spinner> spinners_;
   std::string_view drawn_spinner_;
   std::atomic_bool tick_display_ = false;
+  // Set while a view shows times relative to the wall clock, such as quota reset countdowns.
+  std::atomic_bool tick_clock_ = false;
   SingleFlightTask<std::string> clipboard_{[this] { wake_ui(); }};
   SingleFlightTask<std::string> event_trace_export_{[this] { wake_ui(); }};
 };

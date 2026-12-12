@@ -56,8 +56,20 @@ SessionManager::Impl::Buffer* SessionManager::Impl::find_remote(const Connection
   return entry == connection.remote_routes.end() ? nullptr : &buffers_.at(entry->second);
 }
 
+void SessionManager::Impl::connection_changed(const Connection& connection) {
+  for (const auto& [handle, buffer] : buffers_) {
+    if (buffer.connection.get() == &connection) changed_.insert(handle);
+  }
+}
+
 void SessionManager::Impl::route_response(Connection& connection, const acp::AgentConnection::PendingRpc& request,
                                           const rpc::Incoming& message) {
+  if (request.method == "quota/status") {
+    // Quota belongs to the connection, which owns the read.
+    connection.protocol.apply_quota_response(message);
+    connection_changed(connection);
+    return;
+  }
   const auto found = buffers_.find(request.owner);
   if (found == buffers_.end()) {
     if (connection.opening == request.owner) {
@@ -232,6 +244,8 @@ void SessionManager::Impl::route_notification(Connection& connection, const rpc:
     buffer.session.apply(message);
     update_routes(buffer);
     changed_.insert(buffer.target.handle);
+  } else if (message.method == "quota/status_update") {
+    if (connection.protocol.apply_quota_update(message.params.str)) connection_changed(connection);
   } else if (message.method == "elicitation/complete") {
     const auto complete = rpc::read<acp::wire::ElicitationComplete>(message.params.str);
     if (!complete) return;

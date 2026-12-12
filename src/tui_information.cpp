@@ -1,11 +1,13 @@
 #include <algorithm>
 #include <array>
+#include <ctime>
 #include <format>
 #include <ftxui/screen/string.hpp>
 #include <utility>
 
 #include "build_info.hpp"
 #include "tui_app.hpp"
+#include "tui_quota.hpp"
 
 namespace mitten::tui {
 
@@ -233,6 +235,9 @@ std::vector<Row> Tui::information_rows(ViewSurface surface, int width) {
     case InformationView::Kind::Plan:
       append_plan_rows(rows, width);
       break;
+    case InformationView::Kind::Quota:
+      append_quota_rows(rows, active_session().quota(), width, std::time(nullptr));
+      break;
     case InformationView::Kind::UnansweredPrompts:
       append_unanswered_prompt_rows(rows, width);
       break;
@@ -255,6 +260,8 @@ std::string Tui::information_title(ViewSurface surface) const {
       return "Session status";
     case InformationView::Kind::Plan:
       return "Plan";
+    case InformationView::Kind::Quota:
+      return "Account quota";
     case InformationView::Kind::UnansweredPrompts:
       return "Unanswered prompts";
   }

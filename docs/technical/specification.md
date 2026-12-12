@@ -76,6 +76,24 @@ use `session/set_title` when the agent advertises an object at
 Mitten applies preset agent settings with the model first. Reopening uses
 the saved settings.
 
+Account quota is connection state, separate from session context usage and
+cost. When the agent advertises an object at `agentCapabilities.quota` (v1)
+or `capabilities.quota` (v2), `M-x quota` sends `quota/status` without a
+session parameter. Buffers on the same connection share one snapshot and one
+pending request. Each `quota/status` result and `quota/status_update`
+notification replaces the snapshot in receipt order. The connection owns the
+pending read, so closing the buffer that asked does not cancel it. Mitten
+keeps the agent's pool and meter order, skips invalid pool and meter items,
+including those without their required identifier or meter list, reads a
+malformed optional value as unreported, and treats an unknown pool state as
+unavailable. A snapshot without a `pools` array is rejected. A failed read
+keeps the previous snapshot visible. While the quota view is open, Mitten
+redraws it every 30 seconds so that reset countdowns and the snapshot age
+stay current. Mitten does not poll, infer which model
+a pool applies to, or fill in values the agent did not report. Without the
+capability, Mitten sends no quota request and ignores the notification. A
+`-32003` (Quota exceeded) error is reported like other agent errors.
+
 [ACP v2 preview](acp-v2.md) ·
 [Session settings](../../src/acp_session_config.cpp) ·
 [ACP v1 session setup](../../src/acp_v1.cpp) ·
@@ -123,7 +141,7 @@ See [Session lifecycle](session-lifecycle.md) ·
 | Operation or data | Limit and behavior |
 | --- | --- |
 | Session creation, load, resume, and ACP agent sign-in | 120 seconds. A timeout retires the affected connection. |
-| Other control requests, including `initialize` | 30 seconds. A timed-out session list or title change fails only that request. Other expired control requests retire the connection. |
+| Other control requests, including `initialize` | 30 seconds. A timed-out session list, title change, or quota read fails only that request. Other expired control requests retire the connection. |
 | Prompt and foreground cancellation | Prompts have no request deadline. Mitten reports stalled cancellation after 10 seconds and still accepts a late completion. A stopped child pauses its control deadlines. |
 | Stdio frame | 8 MiB per JSON-RPC message. |
 | Early session updates | At most 65,536 updates and 64 MiB of session IDs and update payloads per open. Overflow fails the open and discards staged updates. |

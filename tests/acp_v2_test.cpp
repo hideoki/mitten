@@ -860,6 +860,15 @@ TEST_F(AcpV2, IgnoresTheV1TitleCapabilityLocation) {
   EXPECT_FALSE(client.set_title({"session", "/workspace"}, "Title"));
 }
 
+TEST_F(AcpV2, ReadsTheQuotaCapabilityBesideTheSessionCapability) {
+  initialize(R"({"protocolVersion":2,"info":{"name":"fixture","version":"2"},)"
+             R"("capabilities":{"session":{},"quota":{}}})");
+  reply(R"({"sessionId":"session"})");
+  ASSERT_TRUE(client.quota());
+  EXPECT_EQ(connection.request_quota(), true);
+  EXPECT_EQ(sent.back(), R"({"jsonrpc":"2.0","id":3,"method":"quota/status","params":{}})");
+}
+
 TEST_F(AcpV2, ReadsInitialSettingsAndSendsTypedConfigValues) {
   initialize(V2_INITIALIZE);
   reply(R"({"sessionId":"session","configOptions":[
@@ -908,7 +917,7 @@ TEST_F(AcpV2, SendsASpeedCategoryToggleAsABooleanSetting) {
 }
 
 // Schema beta.5 adds these agent capabilities, notifications, and error code. Mitten implements none of them.
-TEST_F(AcpV2, IgnoresUnimplementedStatusNotificationsAndReportsQuotaErrorsAsAgentErrors) {
+TEST_F(AcpV2, LeavesConnectionStatusNotificationsToTheManagerAndReportsQuotaErrorsAsAgentErrors) {
   initialize(R"({"protocolVersion":2,"info":{"name":"fixture","version":"2"},)"
              R"("capabilities":{"session":{},"auth":{"status":{}},"quota":{}}})");
   reply(R"({"sessionId":"session"})");

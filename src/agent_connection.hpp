@@ -42,6 +42,7 @@ public:
     bool additional_directories = false;
     bool http_mcp = false;
     bool sse_mcp = false;
+    bool quota = false;
   };
 
   explicit AgentConnection(bool prefer_v2 = false, AgentDeadlines deadlines = {});
@@ -134,6 +135,13 @@ public:
   bool terminal_auth() const { return terminal_auth_; }
   const Capabilities& capabilities() const { return capabilities_; }
   const std::vector<AuthMethod>& auth_methods() const { return auth_methods_; }
+  // Sends quota/status unless a read is already pending. Returns whether it sent a request. The connection owns the
+  // read, so closing the buffer that asked does not cancel it for the others.
+  std::expected<bool, std::string_view> request_quota();
+  void apply_quota_response(const rpc::Incoming& response);
+  // Applies a quota/status_update notification. Returns whether it replaced the snapshot.
+  bool apply_quota_update(std::string_view params);
+  QuotaStatus quota() const;
   std::string_view agent() const { return agent_; }
   const std::string& agent_name() const { return agent_name_; }
 
@@ -143,6 +151,8 @@ private:
   Decoded reject_v2(std::optional<rpc::Id> id, std::string reason);
   std::optional<PendingRpc> take_response(const std::optional<rpc::Id>& id);
   std::expected<void, std::string> negotiate_v2(std::string_view payload);
+  bool apply_quota_snapshot(std::string_view payload);
+  bool quota_pending() const;
 
   Clock::time_point request_deadline(std::string_view method) const;
 
@@ -155,6 +165,7 @@ private:
   std::string agent_name_;
   Capabilities capabilities_;
   std::vector<AuthMethod> auth_methods_;
+  QuotaStatus quota_;  // `requesting` is derived from the pending requests.
   std::int64_t next_id_ = 0;
   ConnectionGeneration generation_ = 0;
   EventTrace* trace_ = nullptr;

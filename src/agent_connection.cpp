@@ -1,8 +1,11 @@
 #include "agent_connection.hpp"
 
 #include <algorithm>
+#include <chrono>
+#include <ranges>
 #include <utility>
 
+#include "acp_patch_wire.hpp"
 #include "acp_wire.hpp"
 
 #ifndef MITTEN_VERSION
@@ -16,6 +19,38 @@ struct ElicitationCapabilities {
   } form;
   struct Url {
   } url;
+};
+
+}  // namespace mitten::acp::wire
+
+namespace mitten::acp::wire {
+
+// Glaze reflection needs external linkage under Clang, so wire DTOs stay out of anonymous namespaces.
+// Quota fields stay raw so that one malformed item or optional value cannot reject the rest of a snapshot.
+struct QuotaSnapshot {
+  rpc::Raw pools;
+};
+
+struct QuotaPool {
+  rpc::Raw pool_id;
+  rpc::Raw label;
+  rpc::Raw description;
+  rpc::Raw url;
+  rpc::Raw state;
+  rpc::Raw meters;
+};
+
+struct QuotaMeter {
+  rpc::Raw meter_id;
+  rpc::Raw label;
+  rpc::Raw used_percent;
+  rpc::Raw used;
+  rpc::Raw limit;
+  rpc::Raw remaining;
+  rpc::Raw unit;
+  rpc::Raw window;
+  rpc::Raw resets_at;
+  rpc::Raw status;
 };
 
 }  // namespace mitten::acp::wire
@@ -90,6 +125,7 @@ struct AgentCapabilities {
     std::optional<rpc::Raw> logout;
   };
   std::optional<rpc::Raw> auth;
+  std::optional<rpc::Raw> quota;
 };
 
 struct InitializeResult {
@@ -140,6 +176,7 @@ struct InitializeResult {
   Implementation info;
   struct Capabilities {
     std::optional<SessionCapabilities> session;
+    std::optional<rpc::Raw> quota;
   };
   std::optional<Capabilities> capabilities;
 };
@@ -187,8 +224,70 @@ struct glz::meta<mitten::acp::wire::v2::SessionCapabilities> {
       glz::object("delete", &T::delete_, "prompt", &T::prompt, "additionalDirectories", &T::additional_directories,
                   "options", &T::options, "systemPrompt", &T::system_prompt, "title", &T::title);
 };
+template <>
+struct glz::meta<mitten::acp::wire::QuotaMeter> : glz::camel_case {};
+template <>
+struct glz::meta<mitten::acp::wire::QuotaPool> : glz::camel_case {};
+
 namespace mitten::acp {
 namespace {
+
+// The schema reads a malformed optional field as unreported (x-deserialize-default-on-error).
+template <class T>
+std::optional<T> quota_field(const rpc::Raw& raw) {
+  auto patch = wire::read_patch<T>(raw);
+  return patch && *patch ? std::move(**patch) : std::nullopt;
+}
+
+// The schema skips invalid pool and meter items (x-deserialize-skip-invalid-items), including items without their
+// required identifier or meter list. The rest keep the agent's order.
+std::optional<QuotaMeter> read_quota_meter(const rpc::Raw& raw) {
+  const auto meter = rpc::read<wire::QuotaMeter>(raw.str);
+  if (!meter) return {};
+  auto id = quota_field<std::string>(meter->meter_id);
+  if (!id || id->empty()) return {};
+  return QuotaMeter{.meter_id = std::move(*id),
+                    .label = quota_field<std::string>(meter->label),
+                    .used_percent = quota_field<double>(meter->used_percent),
+                    .used = quota_field<double>(meter->used),
+                    .limit = quota_field<double>(meter->limit),
+                    .remaining = quota_field<double>(meter->remaining),
+                    .unit = quota_field<std::string>(meter->unit),
+                    .window = quota_field<std::string>(meter->window),
+                    .resets_at = quota_field<std::string>(meter->resets_at),
+                    .status = quota_field<std::string>(meter->status)};
+}
+
+std::optional<QuotaPool> read_quota_pool(const rpc::Raw& raw) {
+  const auto pool = rpc::read<wire::QuotaPool>(raw.str);
+  if (!pool) return {};
+  auto id = quota_field<std::string>(pool->pool_id);
+  auto meters = quota_field<std::vector<rpc::Raw>>(pool->meters);
+  if (!id || id->empty() || !meters) return {};
+  QuotaPool result{.pool_id = std::move(*id),
+                   .label = quota_field<std::string>(pool->label),
+                   .description = quota_field<std::string>(pool->description),
+                   .url = quota_field<std::string>(pool->url),
+                   .state = quota_field<std::string>(pool->state),
+                   .meters = {}};
+  for (const auto& entry : *meters) {
+    if (auto meter = read_quota_meter(entry)) result.meters.push_back(std::move(*meter));
+  }
+  return result;
+}
+
+// A snapshot without a `pools` array is invalid as a whole.
+std::optional<std::vector<QuotaPool>> read_quota_pools(std::string_view payload) {
+  const auto snapshot = rpc::read<wire::QuotaSnapshot>(payload);
+  if (!snapshot) return {};
+  const auto entries = quota_field<std::vector<rpc::Raw>>(snapshot->pools);
+  if (!entries) return {};
+  std::vector<QuotaPool> pools;
+  for (const auto& entry : *entries) {
+    if (auto pool = read_quota_pool(entry)) pools.push_back(std::move(*pool));
+  }
+  return pools;
+}
 
 namespace v1 = wire::v1;
 namespace v2 = wire::v2;
@@ -393,6 +492,7 @@ std::optional<rpc::Id> AgentConnection::initialize(bool terminal_auth, SessionHa
   pending_.clear();
   capabilities_ = {};
   auth_methods_.clear();
+  quota_ = {};
   agent_.clear();
   agent_name_.clear();
   if (use_v2_) return request("initialize", v2::InitializeParams{}, owner);
@@ -431,6 +531,7 @@ std::expected<void, std::string> AgentConnection::negotiate(const rpc::Incoming&
     capabilities_.logout = auth && auth->logout && rpc::read<EmptySessionResult>(auth->logout->str).has_value();
   }
   capabilities_.load = capabilities.load_session;
+  capabilities_.quota = capabilities.quota && rpc::read<EmptySessionResult>(capabilities.quota->str).has_value();
   capabilities_.images = capabilities.prompt_capabilities.value_or(v1::PromptCapabilities{}).image;
   const auto& session = capabilities.session_capabilities;
   capabilities_.resume =
@@ -477,6 +578,8 @@ std::expected<void, std::string> AgentConnection::negotiate_v2(std::string_view 
   capabilities_.list = true;
   capabilities_.resume = true;
   capabilities_.close = true;
+  const auto& quota = result->capabilities->quota;
+  capabilities_.quota = quota && rpc::read<v2::Empty>(quota->str).has_value();
   const auto& session = *result->capabilities->session;
   capabilities_.system_prompt = session.system_prompt && rpc::read<v2::Empty>(session.system_prompt->str).has_value();
   capabilities_.session_options = session.options && rpc::read<v2::Empty>(session.options->str).has_value();
@@ -490,6 +593,53 @@ std::expected<void, std::string> AgentConnection::negotiate_v2(std::string_view 
     capabilities_.images = prompt && prompt->image.has_value();
   }
   return {};
+}
+
+std::expected<bool, std::string_view> AgentConnection::request_quota() {
+  if (!capabilities_.quota) return std::unexpected("The agent does not report account quota.");
+  // Every buffer on the connection shares one snapshot, so a pending read serves them all.
+  if (quota_pending()) return false;
+  if (auto sent = request_checked("quota/status", wire::EmptySessionResult{}, CONNECTION_OWNER); !sent) {
+    return std::unexpected(sent.error());
+  }
+  return true;
+}
+
+bool AgentConnection::quota_pending() const {
+  return std::ranges::contains(pending_ | std::views::values, "quota/status", &PendingRpc::method);
+}
+
+QuotaStatus AgentConnection::quota() const {
+  auto status = quota_;
+  status.requesting = quota_pending();
+  return status;
+}
+
+void AgentConnection::apply_quota_response(const rpc::Incoming& response) {
+  if (response.error) {
+    const auto& error = *response.error;
+    quota_.error = error.code == AUTH_REQUIRED ? "Sign in to the agent to see account quota."
+                   : error.message.empty()     ? "Agent error " + std::to_string(error.code)
+                                               : error.message;
+    return;
+  }
+  if (!apply_quota_snapshot(response.result.str)) quota_.error = "The agent returned an invalid quota snapshot.";
+}
+
+bool AgentConnection::apply_quota_update(std::string_view params) {
+  // The agent must not send updates without the capability. Clients ignore notifications they do not support.
+  return capabilities_.quota && apply_quota_snapshot(params);
+}
+
+bool AgentConnection::apply_quota_snapshot(std::string_view payload) {
+  auto pools = read_quota_pools(payload);
+  if (!pools) return false;
+  // Each snapshot replaces the previous one in receipt order, including pools and meters that disappeared.
+  quota_.pools = std::move(*pools);
+  quota_.received_at =
+      std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+  quota_.error.reset();
+  return true;
 }
 
 }  // namespace mitten::acp

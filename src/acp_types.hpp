@@ -274,6 +274,39 @@ struct SessionCost {
   std::string currency;
 };
 
+// Account quota is connection state, not session usage. Every optional value is absent when the agent did not
+// report it, and none of them means zero or unlimited.
+struct QuotaMeter {
+  std::string meter_id;
+  std::optional<std::string> label;
+  std::optional<double> used_percent;
+  std::optional<double> used;
+  std::optional<double> limit;
+  std::optional<double> remaining;
+  std::optional<std::string> unit;
+  std::optional<std::string> window;
+  std::optional<std::string> resets_at;
+  std::optional<std::string> status;
+};
+
+struct QuotaPool {
+  std::string pool_id;
+  std::optional<std::string> label;
+  std::optional<std::string> description;
+  std::optional<std::string> url;
+  std::optional<std::string> state;
+  std::vector<QuotaMeter> meters;
+};
+
+struct QuotaStatus {
+  // The latest snapshot in receipt order. Absent until the first response or notification.
+  std::optional<std::vector<QuotaPool>> pools;
+  std::optional<std::int64_t> received_at;  // Unix seconds of the latest snapshot.
+  // The latest failed read. A later snapshot clears it, and the previous snapshot stays visible.
+  std::optional<std::string> error;
+  bool requesting = false;
+};
+
 struct UnansweredPrompt {
   std::uint64_t number;
   std::string session_id;

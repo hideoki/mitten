@@ -67,6 +67,8 @@ public:
                                                     const std::optional<std::string>& cursor = {},
                                                     std::string_view directory = {});
   std::expected<void, std::string> authenticate(SessionTarget target, std::string_view method);
+  // Reads the account quota of the target's connection. Snapshots of every buffer on it show the result.
+  std::expected<void, std::string> refresh_quota(SessionTarget target);
 
   enum class RestartMode { Reopen, NewSession };
 

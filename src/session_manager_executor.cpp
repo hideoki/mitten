@@ -259,7 +259,7 @@ void SessionManager::Impl::expire_deadlines() {
       event_trace_.record(Trace::RpcTimeout, request.owner, generation, std::get<std::int64_t>(id), request.method);
       auto reason = "No response to " + request.method + " before its deadline.";
       if (request.method == "session/list" || request.method == "session/options" ||
-          request.method == "session/set_title") {
+          request.method == "session/set_title" || request.method == "quota/status") {
         // Read-only queries and title changes can fail without disconnecting other sessions. A late title change
         // remains visible through later listings.
         route_response(*connection, request,

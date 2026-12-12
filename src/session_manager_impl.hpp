@@ -53,6 +53,7 @@ public:
                                                     const std::optional<std::string>& cursor,
                                                     std::string_view directory);
   std::expected<void, std::string> authenticate(SessionTarget target, std::string_view method);
+  std::expected<void, std::string> refresh_quota(SessionTarget target);
 
   std::expected<SessionHandle, std::string> restart(SessionTarget target, AgentCommand command, RestartMode mode,
                                                     bool terminal_auth, bool force);
@@ -200,6 +201,7 @@ private:
   void update_routes(Buffer& buffer);
   void share_title_changes(Buffer& buffer);
   void report_connection(Connection& connection, std::string text);
+  void connection_changed(const Connection& connection);
   Buffer* find_remote(const Connection& connection, std::string_view id);
 
   // session_manager_publication.cpp: snapshots and diagnostics.

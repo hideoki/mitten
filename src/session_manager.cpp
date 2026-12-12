@@ -238,6 +238,10 @@ std::expected<void, std::string> SessionManager::authenticate(SessionTarget targ
   return impl_->authenticate(target, method);
 }
 
+std::expected<void, std::string> SessionManager::refresh_quota(SessionTarget target) {
+  return impl_->refresh_quota(target);
+}
+
 std::expected<void, std::string> SessionManager::cancel_creation(SessionTarget target) {
   return impl_->cancel_creation(target);
 }

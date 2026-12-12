@@ -66,6 +66,7 @@ between form fields. Up and Down or C-p and C-n also work.
 | --- | --- |
 | Open session settings | C-c c |
 | Show session status | C-c i or `M-x status` |
+| Show account usage limits | `M-x quota` |
 | Cycle the agent's session modes | C-c m or `M-x cycle-mode` |
 | Open the agent's model picker | C-c p or M-p |
 | Cancel the current turn | C-c C-c |

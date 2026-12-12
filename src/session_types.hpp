@@ -8,6 +8,9 @@
 namespace mitten {
 
 using SessionHandle = std::uint64_t;
+// Owns requests that belong to a connection rather than a buffer. Buffer handles start at 1, so removing a buffer
+// never cancels them.
+inline constexpr SessionHandle CONNECTION_OWNER = 0;
 using ConnectionGeneration = std::uint64_t;
 
 struct SessionTarget {
