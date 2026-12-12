@@ -17,6 +17,7 @@
 #include "session_manager.hpp"
 #include "session_publication_store.hpp"
 #include "stdio_transport.hpp"
+#include "unique_queue.hpp"
 
 namespace mitten {
 
@@ -167,14 +168,14 @@ private:
     return future.get();
   }
 
+  // session_manager.cpp: post-command bookkeeping shared by every command.
+  void command_applied(SessionHandle handle);
+
+  // session_manager_executor.cpp: executor loop, transport wakes and drains, deadlines, and transport retirement.
   bool post(std::function<void()> operation);
   void run();
-  std::shared_ptr<Connection> make_connection(const AgentCommand& command, bool catalog_only = false);
-  std::shared_ptr<Connection> find_shared_connection(const AgentIdentity& agent) const;
   void start_transport(Connection& connection);
   void wake_transport(ConnectionGeneration generation);
-  void publish(Buffer& buffer);
-  DebugSnapshot collect_debug_snapshot(SessionHandle active, std::uint64_t request, Clock::time_point requested);
   void stop_transport(Connection& connection);
   void retire_connection(Connection& connection);
   void reap(const AgentIdentity& agent, std::unique_ptr<StdioTransport> transport);
@@ -187,6 +188,8 @@ private:
   void expire_deadlines();
   bool disconnect_after_reply_failure(Connection& connection);
   void apply_batch(Connection& connection, StdioTransport::Batch& batch);
+
+  // session_manager_routing.cpp: frame routing, route tables, and title propagation.
   // Returns true when a fatal protocol error disconnected the connection.
   bool route(Connection& connection, std::string_view line);
   void route_response(Connection& connection, const acp::AgentConnection::PendingRpc& request,
@@ -196,8 +199,17 @@ private:
   void route_notification(Connection& connection, const rpc::Incoming& message);
   void update_routes(Buffer& buffer);
   void share_title_changes(Buffer& buffer);
-  void command_applied(SessionHandle handle);
+  void report_connection(Connection& connection, std::string text);
+  Buffer* find_remote(const Connection& connection, std::string_view id);
+
+  // session_manager_publication.cpp: snapshots and diagnostics.
+  void publish(Buffer& buffer);
   void publish_changed();
+  DebugSnapshot collect_debug_snapshot(SessionHandle active, std::uint64_t request, Clock::time_point requested);
+
+  // session_manager_lifecycle.cpp: connection selection, opens, disconnection, and buffer removal.
+  std::shared_ptr<Connection> make_connection(const AgentCommand& command, bool catalog_only = false);
+  std::shared_ptr<Connection> find_shared_connection(const AgentIdentity& agent) const;
   void start_open(Buffer& buffer, bool terminal_auth);
   void start_next_open(Connection& connection);
   SessionHandle open_on_new_connection(const AgentCommand& command, std::string cwd,
@@ -212,9 +224,7 @@ private:
                   DebugSnapshot::Failure failure = DebugSnapshot::Failure::None);
   void remove_buffer(SessionHandle handle, bool retain_connection = false);
   std::optional<std::string> busy_buffer(const Buffer& invoking) const;
-  void report_connection(Connection& connection, std::string text);
   void bind_buffer(Buffer& buffer, std::shared_ptr<Connection> connection);
-  Buffer* find_remote(const Connection& connection, std::string_view id);
 
   AgentCommand command_;
   const std::string startup_cwd_;
@@ -234,8 +244,8 @@ private:
   std::mutex queue_mutex_;
   std::condition_variable work_;
   std::deque<std::function<void()>> queue_;
-  std::deque<ConnectionGeneration> transport_pending_;
-  std::set<ConnectionGeneration> queued_transport_;
+  // A connection with undrained input is queued once until the executor takes it.
+  UniqueQueue<ConnectionGeneration> transport_pending_;
   bool stopping_ = false;
   struct Retiring {
     AgentIdentity agent;

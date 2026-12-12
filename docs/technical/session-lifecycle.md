@@ -47,7 +47,7 @@ The agent decides how to schedule them. In `per-session` mode, each
 conversation gets an independently initialized child. Mitten selects
 the mode from the preset. The agent must be able to reopen saved history
 from a fresh process to use it in a new dedicated child.
-[Connection selection](../../src/session_manager.cpp),
+[Connection selection](../../src/session_manager_lifecycle.cpp),
 [Preset option](../user/configuration.md#connection-mode).
 
 Relative attachment and file-link paths, editor launches, and Git lookups
@@ -103,7 +103,7 @@ operations to apply the guards on the executor.
 
 [Session predicates](../../src/acp_session.cpp) ·
 [Turn predicates](../../src/acp_turn.cpp) ·
-[Snapshot](../../src/session_manager.cpp) ·
+[Snapshot](../../src/session_manager_publication.cpp) ·
 [Manager guards](../../src/session_manager_impl.hpp) ·
 [Connection-wide work checks](../../src/session_manager_lifecycle.cpp)
 
@@ -159,7 +159,7 @@ The executor normally routes complete queued frames before applying a worker
 disconnect report. After a fatal protocol decoding error it stops routing that
 generation immediately. The failure remains classified as `Protocol` even if
 the same receive batch reports EOF.
-[Message routing](../../src/session_manager.cpp),
+[Message routing](../../src/session_manager_routing.cpp),
 [Interaction validation](../../src/session_manager_lifecycle.cpp),
 [Catalog view](../../src/tui_catalog.cpp).
 
@@ -297,7 +297,7 @@ buffer lets the agent establish new interactions.
 A rejected outbound turn or activity cancellation leaves the corresponding
 work pending. If a v1 turn cancellation is queued but a required interaction
 reply fails, the reply failure retires the generation.
-[Connection sends](../../src/agent_connection.hpp) · [Executor](../../src/session_manager.cpp) ·
+[Connection sends](../../src/agent_connection.hpp) · [Executor](../../src/session_manager_executor.cpp) ·
 [Interaction response routing](../../src/session_manager_lifecycle.cpp)
 
 ## Open and restore a buffer
@@ -397,7 +397,8 @@ ACP v2 [validates full replay](acp-v2.md#restore-history-and-live-state)
 before replacing the transcript. A delayed successful open is available in
 the switcher. The TUI focuses it only if the original navigation is still
 current.
-[Open queue and routing](../../src/session_manager.cpp),
+[Open queue](../../src/session_manager_lifecycle.cpp),
+[Routing](../../src/session_manager_routing.cpp),
 [Staging and failure cleanup](../../src/acp_session.cpp),
 [Buffer focus](../../src/tui_sessions.cpp).
 
@@ -460,7 +461,7 @@ is also applied to that query's reply, which can carry the older title. The
 TUI does not depend on `session_info_update`.
 [Catalog query state](../../src/tui_catalog.cpp),
 [Close, delete, and rename](../../src/session_manager_lifecycle.cpp),
-[Title propagation](../../src/session_manager.cpp).
+[Title propagation](../../src/session_manager_routing.cpp).
 
 ## Replace or recover a connection
 

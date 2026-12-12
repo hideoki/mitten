@@ -28,7 +28,8 @@ confirmation and reply delivery.
 | Keep drafts, view state, transcript, and relative paths scoped to the owning buffer. Check connection-wide work before a disruptive operation and apply failures to the affected generation. | Switching views must preserve background work and user input. Restarting one child can interrupt its shared sessions, while independent children can continue. |
 | Report uncertain delivery and require explicit retry against the original session. Treat catalog and title-change timeouts as request-local and cancellation timeout as a recovery hint. | An agent may have acted before a reply was lost. Read-only failures, a title change that later listings reveal, and slow cancellation should leave other or late work intact. |
 
-[Executor and routing](../../src/session_manager.cpp),
+[Executor](../../src/session_manager_executor.cpp),
+[Routing](../../src/session_manager_routing.cpp),
 [Lifecycle and ownership](../../src/session_manager_lifecycle.cpp),
 [Invariants and regression coverage](session-lifecycle.md#invariants-and-regression-coverage).
 
@@ -56,7 +57,7 @@ flowchart TB
 | --- | --- |
 | Startup and configuration | CLI parsing, foreground-terminal checks, application settings, and resolution of an agent preset or explicit argument vector. See [main.cpp](../../src/main.cpp) and [agent_config.cpp](../../src/agent_config.cpp). |
 | `Tui` and `BufferView` | Active buffer, drafts, attachments, prompt history, form input, transcript layout, and terminal handoff. See [tui_app.hpp](../../src/tui_app.hpp) and [tui.cpp](../../src/tui.cpp). |
-| `SessionManager` | Local handles, connection generations, saved-session reservations, message routing, deadlines, and snapshot construction. See [manager API](../../src/session_manager.hpp) and [private executor and routing state](../../src/session_manager_impl.hpp). |
+| `SessionManager` | Local handles, connection generations, saved-session reservations, message routing, deadlines, and snapshot construction. See [manager API](../../src/session_manager.hpp) and [private executor and routing state](../../src/session_manager_impl.hpp). The implementation is split into [commands and API delegation](../../src/session_manager.cpp), the [executor](../../src/session_manager_executor.cpp) (wakes, drains, deadlines, transport retirement), [routing](../../src/session_manager_routing.cpp), [lifecycle and opens](../../src/session_manager_lifecycle.cpp), and [publication and diagnostics](../../src/session_manager_publication.cpp). |
 | `SessionPublicationStore` | Retains the latest immutable snapshot and unread updates for each buffer, stores diagnostic results, and coalesces subscriber notifications. See [publication types](../../src/session_publication.hpp) and [publication storage](../../src/session_publication_store.cpp). |
 | `acp::Session` | Session state for both ACP versions, including effective settings, turns, replay, interactions, and uncertain submissions. Its `ActivityTracker` merges ACP v2 activity updates and maintains cancellation candidates. See [session](../../src/acp_session.hpp) and [activity tracker](../../src/activity_tracker.hpp). The implementation is split into [shared lifecycle](../../src/acp_session.cpp), [settings and authentication](../../src/acp_session_config.cpp), [turns and interactions](../../src/acp_turn.cpp), [session updates](../../src/acp_updates.cpp), [ACP v1 setup and responses](../../src/acp_v1.cpp), [ACP v2 setup, replay, and turns](../../src/acp_v2.cpp), and [ACP v2 activities](../../src/acp_v2_tools.cpp). |
 | `AgentConnection` and `rpc` | Connection-level negotiation and capabilities, JSON-RPC envelopes, and pending outbound calls with their owners, methods, and deadlines. See [agent_connection.hpp](../../src/agent_connection.hpp) and [json_rpc.hpp](../../src/json_rpc.hpp). |
@@ -79,7 +80,7 @@ Tests use GoogleTest and Python PTY fixtures. [Build targets](../../CMakeLists.t
 | Execution context | Mutable state and work |
 | --- | --- |
 | Main thread | Runs the FTXUI event loop. Owns terminal input, event dispatch, all buffer views, layout, and rendering. |
-| Manager executor | Owns sessions, connection records, routing tables, open reservations, and protocol deadlines. A condition variable wakes it for a queued command, transport wake, deadline, or shutdown. |
+| Manager executor | Owns sessions, connection records, routing tables, open reservations, and protocol deadlines. A condition variable wakes it for a queued command, transport wake, deadline, or shutdown. Transport wakes are deduplicated per connection generation in a [unique FIFO](../../src/unique_queue.hpp) until the executor takes the generation, so a repeated wake keeps its place and a drained generation can be queued again. |
 | One stdio worker per live connection | Owns the child and its pipe descriptors. It polls stdin, stdout, and stderr, assembles frames, and offers completed frames to the executor. |
 | Manager transport reaper | Owns transports of retired generations until their workers end the child and exit. It joins each worker in retirement order. |
 | UI timer | Posts ticks for visible activity and elapsed time, and wakes the UI when a prefix hint becomes due. The UI decides what to draw. |
@@ -99,7 +100,7 @@ posts a UI event. Detaching the subscriber waits for an in-flight callback.
 `read()` and `read_all()` rearm notifications, while taking a diagnostic
 result uses a try-lock and leaves the notification state alone. Protocol log
 writes use a separate mutex across transport workers.
-[Executor](../../src/session_manager.cpp),
+[Executor](../../src/session_manager_executor.cpp),
 [Publication synchronization](../../src/session_publication_store.cpp),
 [Transport queues](../../src/stdio_transport.cpp),
 [Status helpers](../../src/tui.cpp) and [working_directory.cpp](../../src/working_directory.cpp).
@@ -175,7 +176,7 @@ commands, finishes queued commands, and joins its executor after it
 stops and joins the live workers and the transport reaper.
 [Child lifetime](../../src/stdio_transport.cpp),
 [Spawn arguments](../../src/process_spawn.hpp),
-[Shutdown](../../src/tui.cpp) and [session_manager.cpp](../../src/session_manager.cpp).
+[Shutdown](../../src/tui.cpp) and [manager executor](../../src/session_manager_executor.cpp).
 
 `AgentConnection` handles envelope decoding, negotiation, and outbound
 request tracking. `SessionManager` owns the routing indexes for each
@@ -224,7 +225,7 @@ incoming messages using the semantics of the negotiated protocol.
   work scales with candidates and pending cancellations.
   [Benchmark](../benchmarks/transcript-benchmark.md#effect-of-tracking-cancellable-activities),
   [Activity tracker](../../src/activity_tracker.cpp),
-  [Snapshot constructor](../../src/session_manager.cpp).
+  [Snapshot constructor](../../src/session_manager_publication.cpp).
 - **Executor latency under sustained output.** The normal drain limit gives
   commands a chance between batches. Deadline handling drains everything
   currently queued for a due generation, and each batch can publish
@@ -234,5 +235,6 @@ incoming messages using the semantics of the negotiated protocol.
   latency benchmark measures command wait under streaming, replay, deadline,
   and shutdown workloads.
   [Manager latency benchmark](../benchmarks/manager-latency.md),
-  [Drain and publication](../../src/session_manager.cpp),
+  [Drain](../../src/session_manager_executor.cpp),
+  [Publication](../../src/session_manager_publication.cpp),
   [Manager tests](../../tests/session_manager_test.cpp).
