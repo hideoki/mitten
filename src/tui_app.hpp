@@ -121,6 +121,12 @@ private:
     FormEditor editor;
     // The instant the Time field resolved to, kept so that confirmation cannot reinterpret the shown local time.
     std::optional<ScheduleClock::time_point> at{};
+    // The session and directory the prompt goes to, and the due time of the schedule this form would replace.
+    std::string target{};
+    std::optional<ScheduleClock::time_point> pending{};
+    // Rebuilds the form message from the target and the resolved instant. The Time field keeps the editable syntax,
+    // so the message carries the zone abbreviation that tells a repeated hour's occurrences apart.
+    void describe();
   };
 
   struct DirectoryEditor {

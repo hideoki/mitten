@@ -328,8 +328,9 @@ def schedule_in(tty, seconds, text):
     tty.cmd("schedule-prompt")
     tty.wait("Schedule prompt")
     tty.send(b"\r" + at.encode() + b"\r", label="enter the scheduled time")
-    # The form shows the resolved date before confirmation.
-    tty.wait(time.strftime("%Y-%m-%d ", time.localtime(time.time() + seconds)) + at)
+    # The form shows the resolved date and zone before confirmation.
+    tty.wait("Sends at " + time.strftime("%a %Y-%m-%d ", time.localtime(time.time() + seconds)) + at + " "
+             + time.strftime("%Z", time.localtime(time.time() + seconds)), strip_sgr=True)
     tty.send(b"\x1b[B\r\x15" + text.replace("\n", "\x0a").encode() + b"\r", label="enter the prompt")
     tty.send(b"\x1b[B\r", label="schedule the prompt")
     tty.wait("Prompt scheduled for")

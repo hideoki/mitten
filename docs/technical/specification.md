@@ -195,9 +195,11 @@ question and a running connection. ACP v2 follow-ups during a turn are
 therefore refused for scheduled prompts but stay available to typed ones.
 A refused submission is reported in the buffer and is not retried. Closing
 the buffer or quitting cancels it. Due times are instants on the system
-clock resolved from local wall time. The form keeps the resolved instant
-until confirmation, and a repeated local time resolves to its earliest
-future occurrence. The UI timer checks due times on each tick.
+clock resolved from local wall time. An explicit date with a time that the
+local zone skips is rejected, while `HH:MM` resolves to the next day on
+which that time exists. A repeated local time resolves to its earliest
+future occurrence. The form shows the resolved instant with its zone
+abbreviation and keeps it until confirmation. The UI timer checks due times on each tick.
 
 [Prompts and attachments](../user/usage.md#write-and-send-prompts) ·
 [Scheduled prompts](../user/usage.md#schedule-a-prompt) ·

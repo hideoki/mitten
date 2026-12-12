@@ -29,6 +29,12 @@ Tui::ScheduleEditor::ScheduleEditor(std::string message, std::optional<std::stri
            }},
       editor(form) {}
 
+void Tui::ScheduleEditor::describe() {
+  // The time leads, so it stays on the first row when a long directory wraps.
+  form.message = (at ? "Sends at " + schedule_time_label(*at) : std::string("No time set")) + " · " + target;
+  if (pending && pending != at) form.message += " · Replaces the prompt pending for " + schedule_time_label(*pending);
+}
+
 void Tui::edit_schedule() {
   auto& view = active_view();
   const auto& session = active_session();
@@ -39,14 +45,14 @@ void Tui::edit_schedule() {
   const auto* pending = prompt_schedule_.find(active_handle_);
   std::optional<std::string> time;
   std::optional<std::string> text = view.unsent_schedule;
-  auto message = std::format("Send to {} · {}", view.switcher_title(), session.cwd());
   if (pending) {
     time = schedule_time_value(pending->at);
     text = pending->text;
-    message += std::format(" · Pending for {}", schedule_time_label(pending->at));
   }
-  view.schedule_editor.emplace(std::move(message), std::move(time), std::move(text));
-  if (pending) view.schedule_editor->at = pending->at;
+  auto& schedule = view.schedule_editor.emplace(std::string{}, std::move(time), std::move(text));
+  schedule.target = std::format("To {} · {}", view.switcher_title(), session.cwd());
+  if (pending) schedule.at = schedule.pending = pending->at;
+  schedule.describe();
   view.schedule_editor->editor.set_hooks({
       .store =
           [this](const FormField& field, FormValue value) {
@@ -65,10 +71,18 @@ void Tui::edit_schedule() {
             // Keep the instant itself: rereading the shown local time could pick the other occurrence of a repeated
             // hour.
             schedule.at = *at;
+            schedule.describe();
             editor.values().insert_or_assign(field.name, schedule_time_value(*at));
             return true;
           },
-      .clear = {},
+      .clear =
+          [this](const FormField& field) {
+            auto& schedule = *active_view().schedule_editor;
+            schedule.editor.values().erase(field.name);
+            if (field.name != ScheduleEditor::TIME_FIELD) return;
+            schedule.at.reset();
+            schedule.describe();
+          },
   });
 }
 
