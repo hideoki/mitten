@@ -22,6 +22,15 @@ struct ElicitationCapabilities {
 
 }  // namespace mitten::acp::wire
 
+namespace mitten::acp::wire {
+
+// Glaze reflection needs external linkage under Clang, so wire DTOs stay out of anonymous namespaces.
+struct QuotaSnapshot {
+  std::optional<std::vector<QuotaPool>> pools;
+};
+
+}  // namespace mitten::acp::wire
+
 namespace mitten::acp::wire::v1 {
 
 inline constexpr int PROTOCOL_VERSION = 1;
@@ -199,13 +208,9 @@ struct glz::meta<mitten::acp::QuotaPool> : glz::camel_case {};
 namespace mitten::acp {
 namespace {
 
-struct QuotaSnapshot {
-  std::optional<std::vector<QuotaPool>> pools;
-};
-
 // Keeps the agent's order and drops entries without the identifiers that the schema requires.
 std::optional<std::vector<QuotaPool>> read_quota_pools(std::string_view payload) {
-  auto snapshot = rpc::read<QuotaSnapshot>(payload);
+  auto snapshot = rpc::read<wire::QuotaSnapshot>(payload);
   if (!snapshot || !snapshot->pools) return {};
   auto& pools = *snapshot->pools;
   std::erase_if(pools, [](const QuotaPool& pool) { return pool.pool_id.empty(); });
