@@ -391,15 +391,15 @@ void Tui::open_saved(acp::SessionInfo session, bool all, bool edit_options, cons
 
 void Tui::finish_directory(FormEditor& editor, FormAction action) {
   if (action == FormAction::Accept) {
-    const auto path = editor.values.find("path");
-    if (path == editor.values.end() || std::get<std::string>(path->second).empty()) {
-      editor.error = "Enter a directory.";
+    const auto path = editor.values().find("path");
+    if (path == editor.values().end() || std::get<std::string>(path->second).empty()) {
+      editor.set_error("Enter a directory.");
       return;
     }
     if (active_view().directory_editor->edit_options) {
       auto directory = resolve_directory(active_session().cwd(), std::get<std::string>(path->second));
       if (!directory) {
-        editor.error = std::move(directory.error());
+        editor.set_error(std::move(directory.error()));
         return;
       }
       auto saved = std::move(active_view().directory_editor->saved);
@@ -410,7 +410,7 @@ void Tui::finish_directory(FormEditor& editor, FormAction action) {
     }
     auto opened = request_open(std::get<std::string>(path->second), active_view().directory_editor->saved);
     if (!opened) {
-      editor.error = std::move(opened.error());
+      editor.set_error(std::move(opened.error()));
       return;
     }
   }
@@ -451,22 +451,42 @@ Tui::WorkspaceEditor::WorkspaceEditor(Mode mode, std::string cwd, std::span<cons
                        this->cwd),
            {}},
       editor(form) {
+  // The system prompt selection replaces the snippet's fields, and answering the last directory adds another.
+  editor.set_hooks({
+      .store =
+          [this](const FormField& field, FormValue value) {
+            if (field.name == SYSTEM_PROMPT_FIELD) return select_system_prompt(std::get<std::string>(value));
+            // Only the last field is a directory, so only its value is known to be text.
+            const bool add = &field == &form.fields.back() && !std::get<std::string>(value).empty();
+            editor.values().insert_or_assign(field.name, std::move(value));
+            if (add) add_directory_field();
+            return true;
+          },
+      .clear =
+          [this](const FormField& field) {
+            if (field.name == SYSTEM_PROMPT_FIELD) {
+              select_system_prompt("preset");
+            } else {
+              editor.values().erase(field.name);
+            }
+          },
+  });
   if (mode != Mode::Pending) {
     auto files = agent_config_directory().and_then(
         [](const auto& directory) { return list_prompt_snippets(directory / "prompts"); });
     if (files)
       snippets = std::move(*files);
     else
-      editor.error = std::move(files.error());
+      editor.set_error(std::move(files.error()));
     std::vector<acp::FormChoice> choices{{"preset", "Use preset default"}, {"omit", "Send no system prompt"}};
     for (const auto& [name, path] : snippets) choices.push_back({std::string(SNIPPET_FIELD_PREFIX) + name, name});
     form.fields.push_back(
         {std::string(SYSTEM_PROMPT_FIELD), "System prompt", {}, FormField::Type::Select, false, std::move(choices)});
-    editor.values.emplace(SYSTEM_PROMPT_FIELD, std::string("preset"));
+    editor.values().emplace(SYSTEM_PROMPT_FIELD, std::string("preset"));
   }
   for (const auto& path : roots) {
     add_directory_field();
-    editor.values.emplace(form.fields.back().name, path);
+    editor.values().emplace(form.fields.back().name, path);
   }
   add_directory_field();
 }
@@ -478,21 +498,21 @@ void Tui::WorkspaceEditor::add_directory_field() {
 }
 
 bool Tui::WorkspaceEditor::select_system_prompt(const std::string& choice) {
-  const auto current = editor.values.find(SYSTEM_PROMPT_FIELD);
-  if (current != editor.values.end() && std::get<std::string>(current->second) == choice) return true;
+  const auto current = editor.values().find(SYSTEM_PROMPT_FIELD);
+  if (current != editor.values().end() && std::get<std::string>(current->second) == choice) return true;
   std::optional<PromptSnippet> next;
   if (choice.starts_with(SNIPPET_FIELD_PREFIX)) {
     const auto name = std::string_view(choice).substr(SNIPPET_FIELD_PREFIX.size());
     auto loaded = load_prompt_snippet(snippets.find(name)->second);
     if (!loaded) {
-      editor.error = std::move(loaded.error());
+      editor.set_error(std::move(loaded.error()));
       return false;
     }
     next = std::move(*loaded);
   }
   auto begin = form.fields.begin() + 1;
   const auto end = begin + (snippet ? snippet->form.fields.size() : 0);
-  for (auto field = begin; field != end; ++field) editor.values.erase(field->name);
+  for (auto field = begin; field != end; ++field) editor.values().erase(field->name);
   begin = form.fields.erase(begin, end);
   if (next) {
     auto fields = next->form.fields;
@@ -500,7 +520,7 @@ bool Tui::WorkspaceEditor::select_system_prompt(const std::string& choice) {
     form.fields.insert(begin, std::make_move_iterator(fields.begin()), std::make_move_iterator(fields.end()));
   }
   snippet = std::move(next);
-  editor.values.insert_or_assign(std::string(SYSTEM_PROMPT_FIELD), choice);
+  editor.values().insert_or_assign(std::string(SYSTEM_PROMPT_FIELD), choice);
   return true;
 }
 
@@ -528,30 +548,30 @@ void Tui::finish_workspace(FormEditor& editor, FormAction action) {
     std::vector<std::string> paths;
     for (const auto& field : workspace.form.fields) {
       if (!field.name.starts_with(DIRECTORY_FIELD_PREFIX)) continue;
-      const auto found = editor.values.find(field.name);
-      if (found == editor.values.end()) continue;
+      const auto found = editor.values().find(field.name);
+      if (found == editor.values().end()) continue;
       const auto& path = std::get<std::string>(found->second);
       if (!path.empty()) paths.push_back(path);
     }
     auto roots = resolve_workspace_roots(workspace.cwd, paths);
     if (!roots) {
-      editor.error = std::move(roots.error());
+      editor.set_error(std::move(roots.error()));
       return;
     }
     SessionOpenOptions options{.roots = std::move(*roots)};
     if (workspace.snippet) {
       acp::FormValues values;
       for (const auto& field : workspace.snippet->form.fields) {
-        const auto found = editor.values.find(std::string(SNIPPET_FIELD_PREFIX) + field.name);
-        if (found != editor.values.end()) values.emplace(field.name, found->second);
+        const auto found = editor.values().find(std::string(SNIPPET_FIELD_PREFIX) + field.name);
+        if (found != editor.values().end()) values.emplace(field.name, found->second);
       }
       if (const auto valid = acp::validate_form(workspace.snippet->form, values); !valid) {
-        editor.error = valid.error();
+        editor.set_error(valid.error());
         return;
       }
       options.system_prompt = FilledPromptSnippet{*workspace.snippet, std::move(values)};
-    } else if (const auto selected = editor.values.find(WorkspaceEditor::SYSTEM_PROMPT_FIELD);
-               selected != editor.values.end() && std::get<std::string>(selected->second) == "omit") {
+    } else if (const auto selected = editor.values().find(WorkspaceEditor::SYSTEM_PROMPT_FIELD);
+               selected != editor.values().end() && std::get<std::string>(selected->second) == "omit") {
       options.system_prompt = OmitSystemPrompt{};
     }
     switch (workspace.mode) {
@@ -570,7 +590,7 @@ void Tui::finish_workspace(FormEditor& editor, FormAction action) {
     result = manager_.complete_root_review(active_session().target(), std::nullopt);
   }
   if (!result) {
-    editor.error = std::move(result.error());
+    editor.set_error(std::move(result.error()));
     return;
   }
   const bool restore_switcher = workspace.from_switcher && action != FormAction::Accept;

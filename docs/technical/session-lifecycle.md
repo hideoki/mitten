@@ -269,7 +269,7 @@ selection or scrolling invalidates confirmation until the action appears
 again. Editing a value requires moving focus off the action, which also
 invalidates confirmation. Escape and `C-c` can cancel a displayed form
 regardless of the selected action or scroll position.
-[TUI form](../../src/tui_form.cpp) · [TUI input](../../src/tui_input.cpp)
+[Form editor](../../src/tui_form_editor.cpp) · [TUI input](../../src/tui_input.cpp)
 
 ### URL confirmation
 

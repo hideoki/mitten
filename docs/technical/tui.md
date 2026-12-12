@@ -211,6 +211,12 @@ permission details can expand to use the body of the screen. Keyboard input
 goes to the active interaction. The mouse wheel scrolls the region under the
 pointer. In a form, Tab moves focus between fields and explicit actions.
 Session options and prompt snippets use the existing review and edit controls.
+`FormEditor` implements both layouts. The TUI selects the active form,
+supplies headings, action labels, and shared line editing, and finishes the
+form with the action that the editor returns. Session options supply hooks
+that replace system prompt fields and add directory fields.
+[Form editor](../../src/tui_form_editor.cpp), [Form flow](../../src/tui_form.cpp),
+[Form editor tests](../../tests/tui_form_editor_test.cpp).
 
 The prompt footer stays at the bottom as the draft grows. The settings line
 resolves labels from the reported categories and current choices. Available

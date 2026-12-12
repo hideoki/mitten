@@ -329,7 +329,7 @@ Element Tui::render_pane(int width, bool working, const ViewContext& context) {
       return render_url(width, *context.url, pane_height_, false) | size(HEIGHT, EQUAL, allocated);
     }
     case Form: {
-      if (!context.editor->inline_fields) return render_form(width, *context.editor);
+      if (!context.editor->inline_fields()) return render_form(width, *context.editor);
       const int allocated = pane_height_;
       return render_inline_form(width, *context.editor, pane_height_, false) | size(HEIGHT, EQUAL, allocated);
     }
@@ -515,7 +515,7 @@ Element Tui::render() {
     if (prefix_hints) rendered_permission_.reset();
   }
   if (!prefix_hints && pane_rows > 0 && pane == layers.input_target() &&
-      (pane == ViewSurface::Url || (pane == ViewSurface::Form && context.editor->inline_fields))) {
+      (pane == ViewSurface::Url || (pane == ViewSurface::Form && context.editor->inline_fields()))) {
     if (const auto sequence = context.interaction->question_sequence()) {
       rendered_question_ = RenderedQuestion{context.interaction->snapshot->target(), *sequence, width, lines};
     }
@@ -640,11 +640,11 @@ std::string Tui::view_hint(const ViewContext& context) {
                                                     : "PgDn review URL · d decline · Esc cancel";
   }
   if (pane == Form) {
-    if (context.editor->inline_fields) {
+    if (context.editor->inline_fields()) {
       echo_hint_keyed_ = true;
       return key_hints({"Tab field", "↑/↓ choice", "Space select", "PgUp/PgDn scroll", "Esc cancel"});
     }
-    switch (context.editor->mode) {
+    switch (context.editor->mode()) {
       case FormEditor::Mode::Review:
         return ((context.interaction && context.interaction->form_editor) || active_view().directory_editor ||
                 active_view().workspace_editor)

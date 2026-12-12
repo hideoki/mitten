@@ -37,6 +37,7 @@ gtest_discover_tests(mitten_tests TEST_FILTER "-${MITTEN_PROTOCOL_SUITES}:${MITT
 
 add_executable(mitten_tui_tests
     tui_commands_test.cpp
+    tui_form_editor_test.cpp
     tui_quota_test.cpp
     tui_review_coverage_test.cpp
     tui_single_flight_test.cpp
@@ -44,7 +45,7 @@ add_executable(mitten_tui_tests
     tui_transcript_test.cpp
     tui_view_context_test.cpp
 )
-target_link_libraries(mitten_tui_tests PRIVATE mitten_tui_support GTest::gtest_main)
+target_link_libraries(mitten_tui_tests PRIVATE mitten_tui_form GTest::gtest_main)
 gtest_discover_tests(mitten_tui_tests PROPERTIES LABELS "unit;core")
 
 add_test(NAME Mitten.BuildInfo
