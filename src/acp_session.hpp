@@ -330,10 +330,12 @@ private:
   // Submissions with unknown delivery. They outlive disconnects and connection replacement until taken or retried.
   std::vector<UnansweredPrompt> unanswered_prompts_;
 
-  // Lifecycle. pending_ is the one outstanding lifecycle RPC (initialize, open, prompt in v1, config, close...).
+  // Lifecycle. pending_ is the one outstanding lifecycle RPC (initialize, open, v1 prompt, config, close, delete).
   State state_ = State::Starting;
   std::string status_ = "Initializing ACP v1";
   std::optional<rpc::Id> pending_;
+  // Target of the session/delete request in pending_. Cleared when its response arrives or sign-in interrupts it.
+  std::optional<std::string> deleting_session_;
   bool session_closed_ = false;
   bool restoring_ = false;
   bool retry_session_setup_ = false;
@@ -348,7 +350,9 @@ private:
   bool options_unavailable_ = false;
   std::optional<std::vector<wire::InitialConfig>> initial_config_;
 
-  // Attached session data. clear_session_data resets it whenever the attached remote session changes.
+  // Attached session data. clear_session_data resets everything except session_id_, which only an open commit, a
+  // successful close or deletion, or a non-restoring terminal sign-in reconnect replaces. The old ID and metadata
+  // stay available during a restoring or rejected open. A disconnect clears only initial_settings_.
   std::string session_id_;
   SessionMetadata session_metadata_;
   bool awaiting_first_prompt_ = true;
@@ -359,9 +363,10 @@ private:
   std::optional<ContextUsage> context_usage_;
   std::optional<SessionCost> session_cost_;
 
-  // Turn execution. clear_turn_state resets it with the session data. A disconnect settles submissions as uncertain
-  // and keeps the last reported foreground state. completed_turns_ is a per-buffer counter and is never reset;
-  // turn_timing_ survives a restoring reopen.
+  // Turn execution. clear_turn_state resets it with the session data. A disconnect settles submissions as uncertain,
+  // clears background work and pending activity cancellations, finishes turn_timing_, and keeps the last reported
+  // foreground state. completed_turns_ is a per-buffer counter and is never reset; turn_timing_ survives a
+  // restoring reopen.
   Foreground foreground_ = Foreground::Idle;
   std::map<rpc::Id, PendingPrompt> v2_prompts_;
   std::optional<UnansweredPrompt> v1_prompt_;
@@ -383,14 +388,15 @@ private:
   std::uint64_t permission_sequence_ = 0;
   std::uint64_t next_elicitation_sequence_ = 0;
 
-  // Side requests. They run beside lifecycle work and do not use pending_. A disconnect clears the catalog query and
-  // reports title requests as uncertain failures. Title requests are scoped to the connection and can move to the
-  // session that takes over this handle.
+  // Side requests. Catalog and title requests run beside lifecycle work and do not use pending_. A disconnect clears
+  // the catalog query and reports title requests as uncertain failures. Title requests are scoped to the connection
+  // and can move to the session that takes over this handle.
   std::optional<rpc::Id> pending_catalog_;
   std::optional<CatalogReply> catalog_reply_;
   std::map<rpc::Id, TitleTarget> pending_titles_;
   std::vector<TitleChange> title_changes_;
-  std::optional<std::string> deleting_session_;
+
+  // Completed deletion handed off to the manager through take_deleted_session.
   std::optional<std::string> deleted_session_;
 
   // Transcript output for the manager. clear_transcript starts a new epoch.
