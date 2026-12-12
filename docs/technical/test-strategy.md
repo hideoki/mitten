@@ -9,8 +9,13 @@ separate records, listed under [Not implemented](#not-implemented).
 The [Tests workflow](../../.github/workflows/tests.yml) runs on pushes to
 `main`, pull requests, and manual dispatches. Each of its two jobs
 configures with CMake and Ninja and builds with `--parallel 2`. It runs
-the registered tests serially with `ctest --output-on-failure --no-tests=error`,
-selecting them by [label](#ctest-labels) as follows.
+the registered tests two at a time with
+`ctest --output-on-failure --no-tests=error --parallel 2`, selecting them by
+[label](#ctest-labels) as follows. A manual dispatch can set the
+`ctest-parallel` input to `1` to run the selection serially, for example to
+check whether a failure depends on concurrent tests. The
+[CI performance record](../benchmarks/ci-performance.md#parallel-ctest-on-ci-runners)
+holds the measurements behind this setting.
 
 | Trigger | Debian 13 | macOS 26 |
 | --- | --- | --- |
@@ -137,6 +142,14 @@ before and after a change to registration.
 - Keep scenarios focused. Reuse existing fixture helpers; extract a small
   testable component when a recurring contract warrants it, not a speculative
   abstraction or a production hook solely for tests.
+- Keep every test safe to run alongside the others, as CI runs two at a time.
+  Create files under a private temporary directory, never at a fixed path.
+  CMake gives each PTY test its own `XDG_STATE_HOME` and PTY log directory;
+  set `XDG_CONFIG_HOME` or `HOME` to a private directory when the scenario
+  reads configuration. Reap every child the test starts. If tests must share
+  a resource, serialize them with the CTest
+  [`RESOURCE_LOCK`](https://cmake.org/cmake/help/latest/prop_test/RESOURCE_LOCK.html)
+  property rather than relying on serial execution.
 
 ### Version and mode coverage in PTY scenarios
 
@@ -396,4 +409,4 @@ selections, or measurements when running or changing CI.
   with the regressions to preserve, and follow-up ideas from
   [#44](https://github.com/hideoki/mitten/issues/44).
 - [CI performance record](../benchmarks/ci-performance.md): runner timings
-  and a local parallelism check at specific revisions.
+  for serial and parallel CTest at specific revisions.

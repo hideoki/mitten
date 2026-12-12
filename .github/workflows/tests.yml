@@ -5,6 +5,13 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      ctest-parallel:
+        # Serial runs remain available to diagnose a failure that may depend on concurrent tests.
+        description: Number of tests CTest runs at once
+        type: choice
+        options: ['2', '1']
+        default: '2'
 
 permissions:
   contents: read
@@ -88,7 +95,8 @@ jobs:
         env:
           # Pull requests run the core and smoke selections. Pushes to main and manual runs run everything.
           LABELS: ${{ github.event_name == 'pull_request' && 'core|smoke' || '' }}
-        run: ctest --test-dir build --output-on-failure --no-tests=error ${LABELS:+-L "$LABELS"}
+          PARALLEL: ${{ inputs.ctest-parallel || '2' }}
+        run: ctest --test-dir build --output-on-failure --no-tests=error --parallel "$PARALLEL" ${LABELS:+-L "$LABELS"}
 
       # Failed PTY tests keep their raw terminal logs here; successful runs remove them.
       - name: Upload PTY logs
@@ -134,7 +142,8 @@ jobs:
         env:
           # Pushes to main run the core and platform-sensitive selections. Manual runs run everything.
           LABELS: ${{ github.event_name == 'push' && 'core|platform-sensitive' || '' }}
-        run: ctest --test-dir build --output-on-failure --no-tests=error ${LABELS:+-L "$LABELS"}
+          PARALLEL: ${{ inputs.ctest-parallel || '2' }}
+        run: ctest --test-dir build --output-on-failure --no-tests=error --parallel "$PARALLEL" ${LABELS:+-L "$LABELS"}
 
       # Failed PTY tests keep their raw terminal logs here; successful runs remove them.
       - name: Upload PTY logs
