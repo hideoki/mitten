@@ -29,15 +29,15 @@ std::string session_label(const SessionSnapshot& snapshot) {
 }  // namespace
 
 Tui::BufferView::UserPrompts Tui::BufferView::user_prompts() const {
-  UserPrompts prompts;
-  for (const auto& entry : transcript.content().entries()) {
-    if (const auto* prompt = std::get_if<Message>(&entry);
-        prompt && prompt->role == Message::Role::User && !prompt->text.empty()) {
-      if (!prompts.first) prompts.first = prompt;
-      prompts.last = prompt;
-    }
-  }
-  return prompts;
+  constexpr auto prompt = [](const auto& entry) -> const Message* {
+    const auto* message = std::get_if<Message>(&entry);
+    return message && message->role == Message::Role::User && !message->text.empty() ? message : nullptr;
+  };
+  // Search from each end so that a long transcript is not walked in full on every redraw of the switcher.
+  const auto& entries = transcript.content().entries();
+  const auto first = std::ranges::find_if(entries, prompt);
+  if (first == entries.end()) return {};
+  return {prompt(*first), prompt(*std::ranges::find_if(entries | std::views::reverse, prompt))};
 }
 
 std::string Tui::BufferView::switcher_title() const {

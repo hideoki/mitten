@@ -30,6 +30,9 @@ def agent():
         else:
             assert method == "session/prompt", method
             session_id = request["params"]["sessionId"]
+            if request["params"]["prompt"][0].get("text", "").startswith("summary"):
+                send({"id": request["id"], "result": {"stopReason": "end_turn"}})
+                continue
             if request["params"]["prompt"][0].get("text") == "clipboard":
                 update("agent_message_chunk", content={"type": "text", "text": CLIPBOARD_REPLY})
                 send({"id": request["id"], "result": {"stopReason": "end_turn"}})
@@ -73,6 +76,7 @@ def begin_session(tty):
     tty.send(b"\r")
 
 
+LONG_PROMPT_LINE = " ".join(f"word{index}" for index in range(60))
 CLIPBOARD_REPLY = "Select this sentence\n\n```cpp\n  // 世界\n  int n = 1;\n```"
 
 
@@ -100,9 +104,16 @@ def check_clipboard(tty, directory):
         tty.wait_text("Select transcript text with the mouse first")
         tty.send(f"\x1bx{command}\r".encode())
         copied(expected)
+    # The status preview shortens this prompt to three rows. The copy keeps its line breaks and indentation.
+    tty.send(b"summary\x0f    " + LONG_PROMPT_LINE.encode() + b"\x0fend\r")
+    view(tty, "Type a prompt", "word59")
     tty.send(b"\x03i")
     screen = tty.wait_text("Session status")
-    assert "int n = 1;" in screen.text().split("Session status")[0], screen.text()
+    # The view overlays the transcript, which still shows the end of the last prompt above it.
+    assert "  end" in screen.text().split("Session status")[0], screen.text()
+    label = screen.row_of("Last prompt")
+    preview = screen.lines[label + 1:label + 4]
+    assert preview[0].startswith("│   summary") and preview[2].endswith("… │"), screen.numbered()
     tty.send(b"w")
     tty.wait_text("Copied information")
     copied_lines = target.read_text(encoding="utf-8").splitlines()
@@ -110,7 +121,9 @@ def check_clipboard(tty, directory):
     assert directory_line.endswith(Path(directory).name), copied_lines
     assert "Protocol           ACP v1" in copied_lines, copied_lines
     conversation = copied_lines[copied_lines.index("Conversation"):]
-    assert conversation[1:5] == ["First prompt", "  probe", "Last prompt", "  clipboard"], copied_lines
+    assert conversation[1:6] == ["First prompt", "  probe", "Last prompt", "  summary", "      " + LONG_PROMPT_LINE], \
+        copied_lines
+    assert conversation[6] == "  end", copied_lines
     tty.send(b"\x07")
     view(tty, absent=("Session status",))
     tty.send(b"kill me")

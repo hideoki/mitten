@@ -535,11 +535,12 @@ private:
   ftxui::Element render_links(int width) const;
   ftxui::Element render_attachments(int width) const;
   void open_information(InformationView::Kind kind);
-  std::vector<Row> information_rows(ViewSurface surface, int width);
+  // copy renders text for the clipboard, keeping values that the screen shortens.
+  std::vector<Row> information_rows(ViewSurface surface, int width, bool copy = false);
   std::string information_title(ViewSurface surface) const;
   ftxui::Element render_information(ViewSurface surface, int width, int& height);
   void append_help_rows(std::vector<Row>& rows, int width, bool agent_commands) const;
-  void append_status_rows(std::vector<Row>& rows, int width) const;
+  void append_status_rows(std::vector<Row>& rows, int width, bool copy) const;
   void append_plan_rows(std::vector<Row>& rows, int width) const;
   void append_unanswered_prompt_rows(std::vector<Row>& rows, int width) const;
   std::string agent_display_name() const;

@@ -3,6 +3,7 @@
 #include <ctime>
 #include <format>
 #include <iterator>
+#include <ranges>
 #include <ftxui/screen/string.hpp>
 #include <utility>
 
@@ -79,12 +80,22 @@ void field_row(std::vector<Row>& rows, std::string_view label, std::string_view 
   if (first < rows.size()) rows[first].spans.push_back({0, label.size(), StyleRole::Secondary});
 }
 
-// Shows a free-form value below its label, limited to a few rows so that a long prompt leaves room for the other fields.
-void preview_row(std::vector<Row>& rows, std::string_view label, std::string_view value, int width) {
+// Shows a free-form value below its label. The screen preview is limited to a few rows so that a long prompt leaves
+// room for the other fields, and only the clipped text is wrapped. A copy keeps the full value and its line breaks.
+void preview_row(std::vector<Row>& rows, std::string_view label, std::string_view value, int width, bool copy) {
   constexpr std::size_t PREVIEW_ROWS = 3;
+  constexpr std::string_view INDENT = "  ";
   rows.push_back({std::string(label), StyleRole::Secondary});
+  if (copy) {
+    for (const auto line : std::views::split(value, '\n'))
+      rows.push_back({std::string(INDENT) + std::string(std::string_view(line))});
+    return;
+  }
+  const int text_width = std::max(1, width - static_cast<int>(INDENT.size()));
   std::vector<Row> preview;
-  wrap(preview, display_text(value, false), width, StyleRole::Plain, "  ");
+  wrap(preview, fit_head(display_text(value, false), text_width * static_cast<int>(PREVIEW_ROWS)), width,
+       StyleRole::Plain, INDENT);
+  // Wide characters can leave cells unused at row ends, so the clipped text may still need another row.
   if (preview.size() > PREVIEW_ROWS) {
     // Joining the next row makes the last kept row overflow, so fit_head marks the omission with an ellipsis.
     preview[PREVIEW_ROWS - 1].text = fit_head(preview[PREVIEW_ROWS - 1].text + preview[PREVIEW_ROWS].text, width);
@@ -158,7 +169,7 @@ void Tui::append_help_rows(std::vector<Row>& rows, int width, bool agent_command
   }
 }
 
-void Tui::append_status_rows(std::vector<Row>& rows, int width) const {
+void Tui::append_status_rows(std::vector<Row>& rows, int width, bool copy) const {
   const auto& session = active_session();
   const auto& metadata = session.session_metadata();
   rows.push_back({"Session", StyleRole::Heading});
@@ -190,10 +201,10 @@ void Tui::append_status_rows(std::vector<Row>& rows, int width) const {
   if (const auto prompts = active_view().user_prompts(); !prompts.first) {
     rows.push_back({"No prompts in the available transcript.", StyleRole::Secondary});
   } else if (prompts.first == prompts.last) {
-    preview_row(rows, "Prompt", prompts.first->text, width);
+    preview_row(rows, "Prompt", prompts.first->text, width, copy);
   } else {
-    preview_row(rows, "First prompt", prompts.first->text, width);
-    preview_row(rows, "Last prompt", prompts.last->text, width);
+    preview_row(rows, "First prompt", prompts.first->text, width, copy);
+    preview_row(rows, "Last prompt", prompts.last->text, width, copy);
   }
 
   rows.emplace_back();
@@ -245,7 +256,7 @@ void Tui::append_unanswered_prompt_rows(std::vector<Row>& rows, int width) const
        width, StyleRole::Secondary);
 }
 
-std::vector<Row> Tui::information_rows(ViewSurface surface, int width) {
+std::vector<Row> Tui::information_rows(ViewSurface surface, int width, bool copy) {
   std::vector<Row> rows;
   if (surface == ViewSurface::QuitConfirmation) {
     append_quit_confirmation_rows(rows, width);
@@ -263,7 +274,7 @@ std::vector<Row> Tui::information_rows(ViewSurface surface, int width) {
       wrap(rows, build_info(), width);
       break;
     case InformationView::Kind::Status:
-      append_status_rows(rows, width);
+      append_status_rows(rows, width, copy);
       break;
     case InformationView::Kind::Plan:
       append_plan_rows(rows, width);
@@ -334,7 +345,7 @@ void Tui::handle_information(const Event& event, int scroll) {
   } else if (event == Event::Tab && help) {
     open_information(view.kind == InformationView::Kind::Help ? InformationView::Kind::AgentCommands : InformationView::Kind::Help);
   } else if (event == Event::Character('w') || event == Event::AltW) {
-    copy_transcript_text(copy_text(information_rows(ViewSurface::Information, COPY_WIDTH)), "Copied information");
+    copy_transcript_text(copy_text(information_rows(ViewSurface::Information, COPY_WIDTH, true)), "Copied information");
   } else if (event == Event::Home) {
     view.top = 0;
   } else if (event == Event::End) {
