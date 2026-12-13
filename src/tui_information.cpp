@@ -2,6 +2,7 @@
 #include <array>
 #include <ctime>
 #include <format>
+#include <iterator>
 #include <ftxui/screen/string.hpp>
 #include <utility>
 
@@ -78,6 +79,20 @@ void field_row(std::vector<Row>& rows, std::string_view label, std::string_view 
   if (first < rows.size()) rows[first].spans.push_back({0, label.size(), StyleRole::Secondary});
 }
 
+// Shows a free-form value below its label, limited to a few rows so that a long prompt leaves room for the other fields.
+void preview_row(std::vector<Row>& rows, std::string_view label, std::string_view value, int width) {
+  constexpr std::size_t PREVIEW_ROWS = 3;
+  rows.push_back({std::string(label), StyleRole::Secondary});
+  std::vector<Row> preview;
+  wrap(preview, display_text(value, false), width, StyleRole::Plain, "  ");
+  if (preview.size() > PREVIEW_ROWS) {
+    // Joining the next row makes the last kept row overflow, so fit_head marks the omission with an ellipsis.
+    preview[PREVIEW_ROWS - 1].text = fit_head(preview[PREVIEW_ROWS - 1].text + preview[PREVIEW_ROWS].text, width);
+    preview.resize(PREVIEW_ROWS);
+  }
+  std::ranges::move(preview, std::back_inserter(rows));
+}
+
 std::string config_value(const acp::ConfigOption& option) {
   const auto choice = std::ranges::find(option.choices, option.current, &acp::ConfigChoice::value);
   if (choice != option.choices.end() && !choice->name.empty()) return choice->name;
@@ -146,29 +161,45 @@ void Tui::append_help_rows(std::vector<Row>& rows, int width, bool agent_command
 void Tui::append_status_rows(std::vector<Row>& rows, int width) const {
   const auto& session = active_session();
   const auto& metadata = session.session_metadata();
+  rows.push_back({"Session", StyleRole::Heading});
   if (metadata.title) field_row(rows, "Title", *metadata.title, width);
-  field_row(rows, "Session ID", session.session_id(), width);
   // This is the directory Mitten configured for the session. Agents do not report their internal working directory.
   field_row(rows, "Session directory", session.cwd(), width);
   field_row(rows, "Git branch", git_branch_status_.branch(), width);
   field_row(rows, "Agent", agent_display_name(), width);
-  field_row(rows, "Protocol", std::format("ACP v{}", session.protocol_version()), width);
-  field_row(rows, "State", session.status(), width);
   for (const auto& option : session.config_options()) {
     field_row(rows, option.name.empty() ? option.id : option.name, config_value(option), width);
   }
+  field_row(rows, "State", session.status(), width);
   if (const auto& usage = session.context_usage()) {
     const auto count = [](const auto& value) { return value ? std::to_string(*value) : std::string{"?"}; };
     const auto tokens = std::format("{}/{} tokens", count(usage->used), count(usage->size));
     const auto rate = usage->percent();
     field_row(rows, "Context", rate ? std::format("{:.0f}% ({})", *rate, tokens) : tokens, width);
   }
-  if (metadata.updated_at) field_row(rows, "Updated", *metadata.updated_at, width);
-  if (const auto* scheduled = prompt_schedule_.find(active_handle_))
-    field_row(rows, "Scheduled prompt", schedule_time_label(scheduled->at), width);
   if (const auto& cost = session.session_cost()) {
     field_row(rows, "Session cost", std::format("{} {}", cost->amount, cost->currency), width);
   }
+  if (metadata.updated_at) field_row(rows, "Updated", *metadata.updated_at, width);
+  if (const auto* scheduled = prompt_schedule_.find(active_handle_))
+    field_row(rows, "Scheduled prompt", schedule_time_label(scheduled->at), width);
+
+  rows.emplace_back();
+  rows.push_back({"Conversation", StyleRole::Heading});
+  // Summarize only the transcript already in memory. A restored session shows what the agent replayed.
+  if (const auto prompts = active_view().user_prompts(); !prompts.first) {
+    rows.push_back({"No prompts in the available transcript.", StyleRole::Secondary});
+  } else if (prompts.first == prompts.last) {
+    preview_row(rows, "Prompt", prompts.first->text, width);
+  } else {
+    preview_row(rows, "First prompt", prompts.first->text, width);
+    preview_row(rows, "Last prompt", prompts.last->text, width);
+  }
+
+  rows.emplace_back();
+  rows.push_back({"Identifiers", StyleRole::Heading});
+  field_row(rows, "Session ID", session.session_id(), width);
+  field_row(rows, "Protocol", std::format("ACP v{}", session.protocol_version()), width);
 }
 
 void Tui::append_plan_rows(std::vector<Row>& rows, int width) const {

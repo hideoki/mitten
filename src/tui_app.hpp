@@ -198,6 +198,12 @@ private:
     std::uint64_t link_operation = 0;
     std::uint64_t visited = 0;
     std::uint64_t seen_turns = 0;
+    // The first and last user prompts with text in the loaded transcript, or null when there are none.
+    struct UserPrompts {
+      const Message* first = nullptr;
+      const Message* last = nullptr;
+    };
+    UserPrompts user_prompts() const;
     std::string switcher_title() const;
     bool waiting() const;
     // A running turn or pending agent request that quitting would interrupt.

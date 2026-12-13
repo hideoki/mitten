@@ -109,6 +109,8 @@ def check_clipboard(tty, directory):
     directory_line = next(line for line in copied_lines if line.startswith("Session directory"))
     assert directory_line.endswith(Path(directory).name), copied_lines
     assert "Protocol           ACP v1" in copied_lines, copied_lines
+    conversation = copied_lines[copied_lines.index("Conversation"):]
+    assert conversation[1:5] == ["First prompt", "  probe", "Last prompt", "  clipboard"], copied_lines
     tty.send(b"\x07")
     view(tty, absent=("Session status",))
     tty.send(b"kill me")
