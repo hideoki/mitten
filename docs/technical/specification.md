@@ -141,7 +141,7 @@ See [Session lifecycle](session-lifecycle.md) ·
 | Operation or data | Limit and behavior |
 | --- | --- |
 | Session creation, load, resume, and ACP agent sign-in | 120 seconds. A timeout retires the affected connection. |
-| Other control requests, including `initialize` | 30 seconds. A timed-out session list, title change, or quota read fails only that request. Other expired control requests retire the connection. |
+| Other control requests, including `initialize` | 30 seconds. Expiry of `session/list`, `session/options`, `session/set_title`, or `quota/status` fails only that request. Other expired control requests retire the connection. |
 | Prompt and foreground cancellation | Prompts have no request deadline. Mitten reports stalled cancellation after 10 seconds and still accepts a late completion. A stopped child pauses its control deadlines. |
 | Stdio frame | 8 MiB per JSON-RPC message. |
 | Early session updates | At most 65,536 updates and 64 MiB of session IDs and update payloads per open. Overflow fails the open and discards staged updates. |

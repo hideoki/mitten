@@ -2,12 +2,12 @@
 
 This reference describes the implemented test layers, local verification,
 and CI execution. Proposed changes and historical measurements live in
-separate records, listed under [Not implemented](#not-implemented).
+separate records, listed under [Historical records](#historical-records).
 
 ## Current CI
 
 The [Tests workflow](../../.github/workflows/tests.yml) runs on pushes to
-`main`, pull requests, and manual dispatches. Each of its two jobs
+`main`, pull requests, and manual dispatches. Each of its two build jobs
 configures with CMake and Ninja and builds with `--parallel 2`. It runs
 the registered tests two at a time with
 `ctest --output-on-failure --no-tests=error --parallel 2`, selecting them by
@@ -166,25 +166,10 @@ in a comment where the choice is not obvious.
 | `Mitten.SessionKeybindings` | v1, which adds the busy and permission states. | Typed v2 option values in `AcpV2.ReadsInitialSettingsAndSendsTypedConfigValues` and `AcpV2PresetSettings.WaitsForIdleAndContinuesAfterAnAgentRejectsASetting`. |
 | `Mitten.MultiSession.BackgroundNotices` | v1. | A v2 idle state completing a turn in `AcpV2.PublishesInterleavedMessageEventsAndSettlesTurn`, and a pending v2 form in `AcpV2.CancelsOnlyTheWithdrawnInteractionAndIgnoresRepeatedNotifications`. |
 
-`Mitten.TranscriptDetails` checks that keys, commands, the mouse, and the
-details picker reach the transcript, that the draft survives each view, and
-that levels apply to the right buffer. The `Transcript` component tests
-cover what each detail level renders. Each wait matches the whole intended
-view, such as the draft without the picker, so a frame of the previous view
-cannot satisfy it. A repeated notice proves nothing, so the clipboard checks
-replace the notice before each copy and then wait for it.
-
-Matrix and BackgroundNotices match each session's conversation view on one
-screen. The session switcher also shows draft previews and statuses. Matrix
-checks that neither session's transcript shows the other's output, and
-BackgroundNotices reads its notices from the echo row of the active
-conversation.
-
-PermissionReview, SetupReview, and SessionSystemPrompts keep both versions
-because their requests and option identifiers differ on the wire.
-DedicatedLifecycle and SwitcherRestart keep their length. They are the only
-checks of agent process lifetime across close, restart, and connection-mode
-changes, and they already end their counts at causal endpoints.
+PermissionReview, SetupReview, and SessionSystemPrompts exercise both ACP
+versions because their requests and option identifiers differ on the wire.
+DedicatedLifecycle and SwitcherRestart cover child process lifetime across
+close, restart, and connection-mode changes.
 
 ### Asynchronous tests and failures
 
@@ -364,12 +349,15 @@ unsupported layouts.
 Reuse a build directory configured for this checkout. Build the affected
 target and select the smallest test set that observes the changed behavior.
 
-| Change | Local checks |
-| --- | --- |
-| Terminal layout, colors, focus, or modal navigation | Use the [TUI screen tool](tui-check.md) with the relevant scenario. Add a focused PTY test when the behavior depends on terminal input, drawing, or process handoff. |
-| Text formatting or transcript grouping observable without a terminal | Run the component tests for the relevant renderer, style, or editor. |
-| ACP messages, state, or request handling | Run the relevant protocol and session tests. Use PTY tests when the change also affects input routing or what the user can see. |
-| Shared infrastructure or platform-sensitive changes | Run the affected layers and relevant PTY scenarios on the affected hosts. Expand to the full suite when risk warrants it. |
+| Change | Build target | Focused check (example CTest filter) |
+| --- | --- | --- |
+| Terminal layout, colors, focus, or modal navigation | `mitten` | Use the [screen tool](tui-check.md) for visual checks. For end-to-end behavior, select the PTY scenario, e.g. `-R '^Mitten\.MultiSession\.PermissionReview\.v2$'`. |
+| Transcript rendering, style, or form editing | `mitten_tui_tests` | Select the component suite, e.g. `-R '^TuiStyle\.'`. |
+| ACP messages, session state, or routing | `mitten_tests` | Select the affected protocol or manager cases, e.g. `-R '^SessionManager\.OptionsTimeoutLeavesTheSharedSessionUsable$'`. |
+
+For shared infrastructure or platform-sensitive changes, build each affected
+target and run its checks on the affected hosts. Expand to the full suite
+when warranted.
 
 `tools/verify.sh` passes trailing arguments to CMake or CTest, prints a
 one-line result with the log path, and returns the wrapped command's exit
@@ -380,8 +368,7 @@ tools/verify.sh build build --target mitten
 tools/verify.sh test build -R '^Mitten\.MultiSession\.PermissionReview\.v2$'
 ```
 
-Build the corresponding test targets before running component or protocol
-tests. See the [CI matrix](#current-ci) for test coverage by platform and trigger.
+See the [CI matrix](#current-ci) for test coverage by platform and trigger.
 
 ## Verification commands
 
@@ -399,7 +386,7 @@ ctest --test-dir build --output-on-failure --no-tests=error -R '^Mitten\.(AgentJ
 ctest --test-dir build --output-on-failure --no-tests=error --parallel 1
 ```
 
-## Not implemented
+## Historical records
 
 These records are not current policy. Do not rely on their labels,
 selections, or measurements when running or changing CI.

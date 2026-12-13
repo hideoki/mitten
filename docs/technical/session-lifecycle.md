@@ -503,9 +503,7 @@ background work. Independent children can keep working.
 ### Recover from an unresponsive connection
 
 See the [timeout table](specification.md#timeouts-and-resource-limits) for
-deadline values. Catalog list and title-change expiry is request-local; other
-control timeouts disconnect the affected connection because the remote state
-is uncertain. A title that the agent saved after the deadline appears in later
+deadline values and the requests that can expire without disconnecting other sessions. A title that the agent saved after the deadline appears in later
 listings.
 The executor checks for queued responses before expiring requests.
 
