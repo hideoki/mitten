@@ -100,9 +100,26 @@ void SessionManager::Impl::command_applied(SessionHandle handle) {
 }
 
 std::expected<bool, std::string> SessionManager::Impl::submit_prompt(SessionTarget target, std::string prompt,
-                                                                     std::span<const acp::Content> attachments) {
+                                                                     std::span<const acp::Content> attachments,
+                                                                     std::optional<IdleSubmission> idle) {
   return execute(target,
-                 [prompt = std::move(prompt), attachments](Buffer& buffer) mutable -> std::expected<bool, std::string> {
+                 [prompt = std::move(prompt), attachments,
+                  idle = std::move(idle)](Buffer& buffer) mutable -> std::expected<bool, std::string> {
+                   if (idle) {
+                     const auto& session = buffer.session;
+                     const auto state = session.state();
+                     // ACP v2 accepts prompts during a turn, so idleness is checked here rather than by submit().
+                     if (session.session_id() != idle->session_id)
+                       return std::unexpected("this buffer now shows a different conversation");
+                     if (buffer.connection->agent_stopped || state == State::Failed)
+                       return std::unexpected("the agent is disconnected");
+                     if (session.permission_sequence() || session.elicitation())
+                       return std::unexpected("the session is waiting for your response");
+                     if (state == State::Running || state == State::Cancelling)
+                       return std::unexpected("the agent is busy");
+                     if (state != State::Ready || !session.can_submit())
+                       return std::unexpected("the session cannot accept a prompt");
+                   }
                    return buffer.session.submit(std::move(prompt), attachments);
                  });
 }
@@ -202,8 +219,9 @@ std::expected<void, std::string> SessionManager::complete_root_review(SessionTar
 }
 
 std::expected<bool, std::string> SessionManager::submit_prompt(SessionTarget target, std::string prompt,
-                                                               std::span<const acp::Content> attachments) {
-  return impl_->submit_prompt(target, std::move(prompt), attachments);
+                                                               std::span<const acp::Content> attachments,
+                                                               std::optional<IdleSubmission> idle) {
+  return impl_->submit_prompt(target, std::move(prompt), attachments, std::move(idle));
 }
 
 std::expected<bool, std::string> SessionManager::retry_prompt(SessionTarget target, std::uint64_t number) {

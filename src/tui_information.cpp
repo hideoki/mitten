@@ -164,6 +164,8 @@ void Tui::append_status_rows(std::vector<Row>& rows, int width) const {
     field_row(rows, "Context", rate ? std::format("{:.0f}% ({})", *rate, tokens) : tokens, width);
   }
   if (metadata.updated_at) field_row(rows, "Updated", *metadata.updated_at, width);
+  if (const auto* scheduled = prompt_schedule_.find(active_handle_))
+    field_row(rows, "Scheduled prompt", schedule_time_label(scheduled->at), width);
   if (const auto& cost = session.session_cost()) {
     field_row(rows, "Session cost", std::format("{} {}", cost->amount, cost->currency), width);
   }

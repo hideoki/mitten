@@ -1152,6 +1152,51 @@ TEST(SessionManager, OpensV2ReplayWithItsRunningForegroundAndRoutesAQuestion) {
   ASSERT_TRUE(wait_for_snapshot(manager, [](const auto& snapshot) { return snapshot.state() == State::Ready; }, *b));
 }
 
+TEST(SessionManager, IdleSubmissionChecksTheLiveSessionOnTheExecutor) {
+  const std::string script = R"(
+    IFS= read -r init
+    printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":2,"info":{"name":"fixture","version":"2"},"capabilities":{"session":{}}}}'
+    IFS= read -r first
+    printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"a"}}'
+    printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"a","update":{"sessionUpdate":"state_update","state":"running"}}}'
+    IFS= read -r manual
+    case "$manual" in *'"method":"session/prompt"'*'"text":"Manual"'*) ;; *) exit 2 ;; esac
+    printf '%s\n' '{"jsonrpc":"2.0","id":3,"result":{"messageId":"manual"}}'
+    printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"a","update":{"sessionUpdate":"state_update","state":"idle"}}}'
+    printf '%s\n' '{"jsonrpc":"2.0","id":"question","method":"elicitation/create","params":{"sessionId":"a","mode":"form","message":"Continue?","requestedSchema":{"type":"object"}}}'
+    IFS= read -r answer
+    case "$answer" in *'"id":"question"'*) ;; *) exit 3 ;; esac
+    IFS= read -r scheduled
+    case "$scheduled" in *'"method":"session/prompt"'*'"text":"Scheduled"'*) ;; *) exit 4 ;; esac
+    printf '%s\n' '{"jsonrpc":"2.0","id":4,"result":{"messageId":"scheduled"}}'
+    while IFS= read -r line; do :; done
+  )";
+  SessionManager manager({{"/bin/sh", "-c", script}, {}}, "/workspace", {}, {}, true);
+  manager.start(false);
+  const auto opened = wait_for_snapshot(manager, [](const auto& snapshot) { return snapshot.session_id() == "a"; });
+  ASSERT_TRUE(opened);
+  // The target comes from an earlier snapshot, while the live session has started a turn.
+  const auto target = opened->target();
+  ASSERT_TRUE(wait_for_snapshot(manager, [](const auto& snapshot) { return snapshot.state() == State::Running; }));
+  const auto idle = [] { return IdleSubmission{"a"}; };
+  EXPECT_EQ(manager.submit_prompt(target, "Scheduled", {}, idle()).error(), "the agent is busy");
+  // Ordinary submission keeps the ACP v2 follow-up semantics.
+  ASSERT_TRUE(manager.submit_prompt(target, "Manual").value_or(false));
+
+  const auto waiting = wait_for_snapshot(
+      manager, [](const auto& snapshot) { return snapshot.state() == State::Ready && snapshot.form(); });
+  ASSERT_TRUE(waiting && waiting->elicitation_sequence());
+  EXPECT_EQ(manager.submit_prompt(target, "Scheduled", {}, idle()).error(), "the session is waiting for your response");
+  EXPECT_EQ(manager.submit_prompt(target, "Scheduled", {}, IdleSubmission{"replaced"}).error(),
+            "this buffer now shows a different conversation");
+  ASSERT_TRUE(manager.answer_elicitation(target, *waiting->elicitation_sequence(), acp::FormAction::Accept,
+                                         acp::FormValues{}));
+  ASSERT_TRUE(wait_for_snapshot(manager, [](const auto& snapshot) { return !snapshot.form(); }));
+  EXPECT_TRUE(manager.submit_prompt(target, "Scheduled", {}, idle()).value_or(false));
+  EXPECT_TRUE(
+      wait_for_snapshot(manager, [](const auto& snapshot) { return snapshot.unanswered_prompts().empty(); }));
+}
+
 TEST(SessionManager, AppliesRemoteCloseSuccessAbsenceAndFailureWithoutDeletingHistory) {
   const std::string script = R"(
     IFS= read -r init

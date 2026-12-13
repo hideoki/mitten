@@ -101,6 +101,7 @@ add_library(mitten_core STATIC
     src/session_manager_lifecycle.cpp
     src/session_manager_publication.cpp
     src/session_manager_routing.cpp
+    src/scheduled_prompt.cpp
     src/session_publication_store.cpp
     src/stdio_transport.cpp
     src/terminal_text_filter.cpp
@@ -148,6 +149,7 @@ add_executable(${PROJECT_NAME}
     src/tui_links.cpp
     src/tui_prompt.cpp
     src/tui_render.cpp
+    src/tui_schedule.cpp
     src/tui_sessions.cpp
 )
 

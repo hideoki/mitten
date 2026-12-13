@@ -38,6 +38,7 @@ public:
     int& cursor;
     const ftxui::Component& input;
     std::string* private_cut;
+    bool multiline = false;
   };
   // Shared line-editing keys for the focused text input. Returns true when it consumed the event.
   using TextEditing = std::function<bool(const ftxui::Event&, const TextField&)>;
@@ -103,6 +104,7 @@ private:
   int cursor_ = 0;
   ftxui::Component input_;
   bool sensitive_ = false;
+  bool multiline_ = false;
   std::string private_cut_;
   int top_ = 0;
   int bottom_ = 0;

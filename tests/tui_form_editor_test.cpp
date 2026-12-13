@@ -72,6 +72,31 @@ TEST(TuiFormEditor, HooksReplaceStoringAndClearing) {
   EXPECT_EQ(cleared, std::vector<std::string>{"name"});
 }
 
+TEST(TuiFormEditor, MultilineFieldKeepsNewlinesAndReturnStores) {
+  ElicitationForm form{"Schedule", {FormField{"prompt", "Prompt", {}, FormField::Type::Text, true, {}}}};
+  form.fields.front().initial = std::string("first");
+  form.fields.front().multiline = true;
+  FormEditor editor(form);
+  editor.handle(Event::Return, form, 10, no_text_editing);
+  auto field = editor.text_field();
+  ASSERT_TRUE(field);
+  EXPECT_TRUE(field->multiline);
+  // The owner inserts a newline for the newline keys; Return still keeps the value.
+  field->text.insert(static_cast<std::size_t>(field->cursor), "\n");
+  ++field->cursor;
+  type(editor, form, "second", false);
+  EXPECT_EQ(editor.handle(Event::Return, form, 10, no_text_editing), std::nullopt);
+  EXPECT_EQ(editor.mode(), FormEditor::Mode::Review);
+  EXPECT_EQ(editor.values().at("prompt"), acp::FormValue{std::string("first\nsecond")});
+
+  // Single-line fields stay single-line.
+  const auto single = sample_form();
+  FormEditor plain(single);
+  plain.handle(Event::Return, single, 10, no_text_editing);
+  ASSERT_TRUE(plain.text_field());
+  EXPECT_FALSE(plain.text_field()->multiline);
+}
+
 TEST(TuiFormEditor, InlineSubmitRequiresRenderedAction) {
   const auto form = sample_form();
   FormEditor editor(form, true);

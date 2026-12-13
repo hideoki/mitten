@@ -41,7 +41,8 @@ public:
   std::expected<void, std::string> complete_root_review(SessionTarget target,
                                                         std::optional<std::vector<std::string>> roots);
   std::expected<bool, std::string> submit_prompt(SessionTarget target, std::string prompt,
-                                                 std::span<const acp::Content> attachments);
+                                                 std::span<const acp::Content> attachments,
+                                                 std::optional<IdleSubmission> idle);
   std::expected<bool, std::string> retry_prompt(SessionTarget target, std::uint64_t number);
   std::expected<void, std::string> cancel_turn(SessionTarget target);
   std::expected<bool, std::string> cancel_activity(SessionTarget target, const acp::ActivityId& activity);

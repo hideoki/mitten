@@ -44,6 +44,8 @@ struct FormField {
   FormRange<double> numbers{};
   FormRange<std::int64_t> integers{};
   bool write_only = false;
+  // Local forms only: the text input accepts newlines. Agent schemas never set it.
+  bool multiline = false;
 };
 
 struct ElicitationForm {

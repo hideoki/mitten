@@ -647,10 +647,12 @@ std::string Tui::view_hint(const ViewContext& context) {
     switch (context.editor->mode()) {
       case FormEditor::Mode::Review:
         return ((context.interaction && context.interaction->form_editor) || active_view().directory_editor ||
-                active_view().workspace_editor)
+                active_view().workspace_editor || active_view().schedule_editor)
                    ? "↑/↓ select · Enter edit or submit · Del clear · Esc cancel"
                    : "↑/↓ select · Enter edit or insert · Del clear · Esc cancel";
       case FormEditor::Mode::Text:
+        if (const auto field = context.editor->text_field(); field && field->multiline)
+          return std::format("Enter keep value · C-j newline · {} back · C-c cancel", escape);
         return std::format("Enter keep value · {} back · C-c cancel", escape);
       case FormEditor::Mode::Choices:
         return "↑/↓ select · Space toggle multiple · Enter keep · Esc back";

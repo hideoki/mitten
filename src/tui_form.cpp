@@ -19,6 +19,7 @@ FormEditor* Tui::form_editor(InteractionView* interaction) {
   if (session_browser_ || active_session().state() == State::ClosingSession) return nullptr;
   if (active_view().directory_editor) return &active_view().directory_editor->editor;
   if (active_view().workspace_editor) return &active_view().workspace_editor->editor;
+  if (active_view().schedule_editor) return &active_view().schedule_editor->editor;
   return active_view().snippet_editor ? &active_view().snippet_editor->form : nullptr;
 }
 
@@ -28,6 +29,7 @@ const ElicitationForm& Tui::active_form() {
   }
   if (active_view().directory_editor) return active_view().directory_editor->form;
   if (active_view().workspace_editor) return active_view().workspace_editor->form;
+  if (active_view().schedule_editor) return active_view().schedule_editor->form;
   return active_view().snippet_editor->snippet.form;
 }
 
@@ -44,6 +46,10 @@ void Tui::finish_form(FormEditor& editor, FormAction action) {
     finish_workspace(editor, action);
     return;
   }
+  if (active_view().schedule_editor) {
+    finish_schedule(editor, action);
+    return;
+  }
   if (action == FormAction::Accept) {
     const auto expanded =
         expand_prompt_snippet(active_view().snippet_editor->snippet, snippet_context(), editor.values());
@@ -58,7 +64,7 @@ void Tui::finish_form(FormEditor& editor, FormAction action) {
 
 FormEditor::TextEditing Tui::form_text_editing() {
   return [this](const Event& event, const FormEditor::TextField& field) {
-    return handle_text_editing(event, {field.text, field.cursor, field.input, false, field.private_cut});
+    return handle_text_editing(event, {field.text, field.cursor, field.input, field.multiline, field.private_cut});
   };
 }
 
@@ -124,13 +130,21 @@ Element Tui::render_form(int width, const FormEditor& editor) {
   const bool agent_form = interaction && interaction->form_editor;
   const bool workspace = !agent_form && active_view().workspace_editor.has_value() &&
                          !active_view().directory_editor.has_value();
-  const bool snippet = !agent_form && !workspace;
+  const bool schedule = !agent_form && !workspace && active_view().schedule_editor.has_value();
+  const bool snippet = !agent_form && !workspace && !schedule;
   FormEditor::Labels labels{
       .heading = std::nullopt,
-      .submit = workspace ? "Submit" : snippet ? "Insert into prompt" : "Submit answer",
+      .submit = workspace  ? "Submit"
+                : schedule ? "Schedule prompt"
+                : snippet  ? "Insert into prompt"
+                           : "Submit answer",
       .cancel = agent_form ? "Decline" : "Cancel",
   };
-  if (!workspace) labels.heading = snippet ? "Prompt snippet" : "Question from " + agent_name(*interaction->snapshot);
+  if (schedule) {
+    labels.heading = "Schedule prompt";
+  } else if (!workspace) {
+    labels.heading = snippet ? "Prompt snippet" : "Question from " + agent_name(*interaction->snapshot);
+  }
   return editor.render(active_form(), width, pane_height_, labels);
 }
 

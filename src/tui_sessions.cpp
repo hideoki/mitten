@@ -311,6 +311,7 @@ void Tui::update() {
       !active_view().directory_editor && !information_view_ && !palette_open_)
     show_buffers(false);
   submit_startup_prompt();
+  run_scheduled_prompts(publications);
 }
 
 std::expected<void, std::string> Tui::request_open(std::string_view path, std::optional<acp::SessionInfo> saved,
