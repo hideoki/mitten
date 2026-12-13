@@ -55,6 +55,34 @@ TEST(TuiViewContext, RecoveryPaletteCoexistsWithPermissionPane) {
   EXPECT_EQ(layers.input_target(), Debug);
 }
 
+TEST(TuiViewContext, DisplayCommandsReachTheTranscriptAbovePendingInteractions) {
+  EXPECT_TRUE(ViewLayers{}.display_allowed("Shift-Tab"));
+  EXPECT_FALSE((ViewLayers{.tools = true}.display_allowed("F2")));
+
+  ViewLayers layers{.permission = true};
+  EXPECT_FALSE(layers.local_allowed());
+  EXPECT_TRUE(layers.display_allowed("Shift-Tab"));
+  EXPECT_TRUE(layers.display_allowed("Shift-Tab x"));
+  layers.palette_open = true;
+  layers.palette_mode = PaletteMode::Recovery;
+  EXPECT_FALSE(layers.display_allowed("F2"));
+
+  // Forms keep Shift-Tab for field navigation, also as a sequence prefix. Other display bindings still apply.
+  layers = ViewLayers{.form = true, .elicitation = true};
+  EXPECT_TRUE(layers.display_allowed("F2"));
+  EXPECT_TRUE(layers.display_allowed("C-x Shift-Tab"));
+  EXPECT_FALSE(layers.display_allowed("Shift-Tab"));
+  EXPECT_FALSE(layers.display_allowed("Shift-Tab x"));
+  layers.url = true;
+  EXPECT_TRUE(layers.display_allowed("Shift-Tab"));
+
+  // An interaction reviewed from the session switcher does not sit below the transcript.
+  layers.sessions = true;
+  EXPECT_FALSE(layers.display_allowed("F2"));
+  layers = ViewLayers{.form = true};
+  EXPECT_FALSE(layers.display_allowed("F2"));
+}
+
 TEST(TuiViewContext, CatalogInteractionCanOwnAnOpenBufferPicker) {
   ViewLayers layers{.buffer_picker_open = true,
                     .form = true,

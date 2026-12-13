@@ -1,5 +1,7 @@
 #pragma once
 
+#include <string_view>
+
 namespace mitten::tui {
 
 enum class PaletteMode { Commands, FileMention, Recovery };
@@ -101,6 +103,16 @@ struct ViewLayers {
   constexpr bool below_transcript(ViewSurface surface) const {
     return surface == ViewSurface::Permission ||
            (!sessions && (surface == ViewSurface::Url || (surface == ViewSurface::Form && elicitation)));
+  }
+
+  // Transcript display commands also work while an interaction below the transcript owns input. Forms keep
+  // Shift-Tab for field navigation, including as the first stroke of a custom sequence. Other interaction
+  // inputs stay with the interaction.
+  constexpr bool display_allowed(std::string_view sequence) const {
+    if (local_allowed()) return true;
+    const auto target = input_target();
+    const bool shift_tab = sequence.substr(0, sequence.find(' ')) == "Shift-Tab";
+    return below_transcript(target) && !(shift_tab && target == ViewSurface::Form);
   }
 
   constexpr bool information_window(ViewSurface surface) const {

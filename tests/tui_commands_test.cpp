@@ -9,11 +9,12 @@ namespace mitten::tui {
 namespace {
 
 std::vector<std::string_view> matching_names(std::string_view text,
-                                             LocalCommandScope scope = LocalCommandScope::Commands) {
+                                             LocalCommandScope scope = LocalCommandScope::Commands,
+                                             bool display = false) {
   const LocalCommandQuery query(text);
   std::vector<std::string_view> names;
   for (const auto& command : LOCAL_COMMANDS) {
-    if (query.matches(command, scope)) names.push_back(command.name);
+    if (query.matches(command, scope, display)) names.push_back(command.name);
   }
   return names;
 }
@@ -58,6 +59,31 @@ TEST(TuiLocalCommands, RecoveryPaletteKeepsItsAllowlist) {
   EXPECT_EQ(matching_names("restart-agent force", Recovery), (std::vector<std::string_view>{"restart-agent"}));
   EXPECT_TRUE(matching_names("debug-info unexpected", Recovery).empty());
   EXPECT_TRUE(matching_names("quit", Recovery).empty());
+  EXPECT_TRUE(matching_names("collapse-all-details", Recovery).empty());
+}
+
+TEST(TuiLocalCommands, RecoveryPaletteAddsDisplayCommandsDuringInteractions) {
+  using enum LocalCommandScope;
+  EXPECT_EQ(matching_names("", Recovery, true),
+            (std::vector<std::string_view>{"collapse-all-details", "compact-all-details", "cycle-all-details",
+                                           "debug-info", "dump-event-trace", "expand-all-details", "restart-agent"}));
+  EXPECT_TRUE(matching_names("toggle-details", Recovery, true).empty());
+  EXPECT_TRUE(matching_names("collapse-all-details now", Recovery, true).empty());
+  EXPECT_EQ(matching_names("c", Commands, true), matching_names("c"));
+}
+
+TEST(TuiLocalCommands, ReselectsTheSameCandidateWhenTheListChanges) {
+  using enum LocalCommandScope;
+  const auto during = matching_names("", Recovery, true);
+  const auto after = matching_names("", Recovery);
+  // An index that remains in range must not select a different command.
+  EXPECT_EQ(during[4], "dump-event-trace");
+  EXPECT_EQ(after[reselect_by_name(during, 4, after)], "dump-event-trace");
+  EXPECT_EQ(after[reselect_by_name(during, 6, after)], "restart-agent");
+  EXPECT_EQ(reselect_by_name(during, 1, after), 0);
+  EXPECT_EQ(during[reselect_by_name(after, 2, during)], "restart-agent");
+  EXPECT_EQ(reselect_by_name(after, 3, during), 0);
+  EXPECT_EQ(reselect_by_name(after, 0, {}), 0);
 }
 
 }  // namespace

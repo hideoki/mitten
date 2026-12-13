@@ -330,6 +330,8 @@ void Tui::open_palette(std::string query, PaletteMode mode) {
   palette_selected_ = 0;
   snippet_files_.reset();
   palette_mode_ = mode;
+  palette_display_ = palette_offers_display();
+  palette_selection_stale_ = false;
   palette_placeholder_ = mode == PaletteMode::FileMention ? "" : "Local command";
   palette_open_ = true;
   if (mode == PaletteMode::FileMention) update_mention_matches(true);
@@ -362,7 +364,23 @@ bool Tui::replay_mention_keys() {
   return replayed;
 }
 
-std::vector<CommandSuggestion> Tui::local_suggestions() {
+bool Tui::palette_offers_display() const { return active_session().permission() || active_session().elicitation(); }
+
+void Tui::sync_palette_candidates() {
+  const bool display = palette_offers_display();
+  if (!palette_open_ || palette_mode_ == PaletteMode::FileMention || display == palette_display_) return;
+  const auto names = [](const std::vector<CommandSuggestion>& suggestions) {
+    std::vector<std::string_view> result;
+    for (const auto& suggestion : suggestions) result.push_back(suggestion.name);
+    return result;
+  };
+  palette_selected_ = reselect_by_name(names(local_suggestions(palette_display_)), palette_selected_,
+                                       names(local_suggestions(display)));
+  palette_display_ = display;
+  palette_selection_stale_ = true;
+}
+
+std::vector<CommandSuggestion> Tui::local_suggestions(bool display) {
   if (const auto prefix = snippet_prefix()) {
     if (!snippet_files_) {
       snippet_files_ = agent_config_directory().and_then(
@@ -382,7 +400,7 @@ std::vector<CommandSuggestion> Tui::local_suggestions() {
   const auto scope = palette_mode_ == PaletteMode::Recovery ? LocalCommandScope::Recovery : LocalCommandScope::Commands;
   std::vector<CommandSuggestion> matches;
   for (const auto& command : LOCAL_COMMANDS) {
-    if (query.matches(command, scope))
+    if (query.matches(command, scope, display))
       matches.push_back({command.name, command.description, command.accepts_argument()});
   }
   return matches;
@@ -439,6 +457,9 @@ void Tui::handle_palette(Event event) {
       return;
     }
   } else if (selecting || event == Event::Tab || event == Event::Return) {
+    // Act only on a selection that has been drawn with the current candidates.
+    sync_palette_candidates();
+    if (palette_selection_stale_) return;
     const auto matches = local_suggestions();
     if (matches.empty()) return;
     if (selecting) {

@@ -612,6 +612,13 @@ cursor, and queued attachments return after the interaction. Switch sessions as 
 Use `M-v` and `C-v` or the mouse wheel over the transcript to scroll it
 independently. Use Page Up and Page Down to scroll the interaction.
 
+You can change how the transcript shows details before you answer. Shift-Tab
+cycles the detail level, except in forms, where it moves to the previous
+field. `M-x` offers `cycle-all-details`, `expand-all-details`,
+`collapse-all-details`, and `compact-all-details` beside the recovery
+commands. Click a heading in the transcript to expand or collapse it. These
+changes keep the request, its selection, and the values you entered.
+
 ### Tool permission requests
 
 Read the request and any command arguments, working directory, paths,
