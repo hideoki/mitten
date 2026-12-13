@@ -88,7 +88,7 @@ void preview_row(std::vector<Row>& rows, std::string_view label, std::string_vie
   rows.push_back({std::string(label), StyleRole::Secondary});
   if (copy) {
     for (const auto line : std::views::split(value, '\n'))
-      rows.push_back({std::string(INDENT) + std::string(std::string_view(line))});
+      rows.push_back({.text = std::string(INDENT) + std::string(std::string_view(line)), .verbatim = true});
     return;
   }
   const int text_width = std::max(1, width - static_cast<int>(INDENT.size()));
@@ -115,8 +115,9 @@ std::string config_value(const acp::ConfigOption& option) {
 std::string copy_text(const std::vector<Row>& rows) {
   std::string text;
   for (const auto& row : rows) {
-    const auto end = row.text.find_last_not_of(' ');
-    text.append(row.text, 0, end == std::string::npos ? 0 : end + 1);
+    // npos + 1 wraps to zero, so a row of spaces copies as an empty line.
+    const auto end = row.verbatim ? row.text.size() : row.text.find_last_not_of(' ') + 1;
+    text.append(row.text, 0, end);
     text += '\n';
   }
   while (text.ends_with('\n')) text.pop_back();

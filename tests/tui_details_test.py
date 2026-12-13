@@ -104,8 +104,9 @@ def check_clipboard(tty, directory):
         tty.wait_text("Select transcript text with the mouse first")
         tty.send(f"\x1bx{command}\r".encode())
         copied(expected)
-    # The status preview shortens this prompt to three rows. The copy keeps its line breaks and indentation.
-    tty.send(b"summary\x0f    " + LONG_PROMPT_LINE.encode() + b"\x0fend\r")
+    # The status preview shortens this prompt to three rows. The copy keeps its line breaks,
+    # indentation, and the trailing spaces of a Markdown hard break.
+    tty.send(b"summary  \x0f    " + LONG_PROMPT_LINE.encode() + b"\x0fend\r")
     view(tty, "Type a prompt", "word59")
     tty.send(b"\x03i")
     screen = tty.wait_text("Session status")
@@ -121,7 +122,7 @@ def check_clipboard(tty, directory):
     assert directory_line.endswith(Path(directory).name), copied_lines
     assert "Protocol           ACP v1" in copied_lines, copied_lines
     conversation = copied_lines[copied_lines.index("Conversation"):]
-    assert conversation[1:6] == ["First prompt", "  probe", "Last prompt", "  summary", "      " + LONG_PROMPT_LINE], \
+    assert conversation[1:6] == ["First prompt", "  probe", "Last prompt", "  summary  ", "      " + LONG_PROMPT_LINE], \
         copied_lines
     assert conversation[6] == "  end", copied_lines
     tty.send(b"\x07")
