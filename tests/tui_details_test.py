@@ -37,6 +37,22 @@ def agent():
                 update("agent_message_chunk", content={"type": "text", "text": CLIPBOARD_REPLY})
                 send({"id": request["id"], "result": {"stopReason": "end_turn"}})
                 continue
+            if request["params"]["prompt"][0].get("text") == "install":
+                update("tool_call", toolCallId="install", title="make install", kind="execute",
+                       status="pending", content=[{"type": "content",
+                                                   "content": {"type": "text", "text": "Install plan line"}}])
+                send({"id": "permission", "method": "session/request_permission", "params": {
+                    "sessionId": session_id, "toolCall": {"toolCallId": "install"}, "options": [
+                        {"optionId": "allow", "name": "Allow once", "kind": "allow_once"},
+                        {"optionId": "reject", "name": "Reject once", "kind": "reject_once"},
+                    ],
+                }})
+                answer = json.loads(sys.stdin.readline())
+                assert answer["id"] == "permission", answer
+                Path("answer").write_text(answer["result"]["outcome"]["optionId"], encoding="utf-8")
+                update("tool_call_update", toolCallId="install", status="completed")
+                send({"id": request["id"], "result": {"stopReason": "end_turn"}})
+                continue
             if session_id == "details-test-2":
                 update("agent_thought_chunk", content={"type": "text", "text": "A second buffer thought"})
                 update("agent_message_chunk", content={"type": "text", "text": "A second buffer reply"})
@@ -135,6 +151,39 @@ def check_clipboard(tty, directory):
     tty.wait_text("kill me")
 
 
+def check_pending_permission(tty, directory):
+    """Change transcript details while a permission request waits, then answer it with the earlier selection."""
+    answer = Path(directory, "answer")
+
+    def transcript(notice, *present, absent=()):
+        # The request pane repeats the tool content, so only the rows above it show the transcript level.
+        def check(screen):
+            pane = screen.row_of("Permission request · Waiting")
+            rows = screen.lines[:pane or 0]
+            return (pane is not None and screen.contains(notice) and
+                    all(any(text in row for row in rows) for text in present) and
+                    not any(text in row for row in rows for text in absent))
+        return tty.wait_screen(check, f"{notice!r}, transcript {present!r} without {absent!r}")
+
+    tty.send(b"install\r")
+    tty.wait_text("Reject once")
+    tty.send(b"\x1b[B")
+    tty.wait_screen(lambda screen: screen.highlighted("Allow once"), "the highlighted first choice")
+    tty.send(b"\x1b[Z")
+    transcript("Transcript details · expanded", "- Run make install", "Install plan line")
+    # The recovery palette offers display commands during the request and leaves the request open.
+    tty.send(b"\x1bxcollapse-all\t\r")
+    screen = transcript("Transcript details · collapsed", "+ Run make install", absent=("Install plan line",))
+    click_heading(tty, screen, "+ Run make install")
+    screen = transcript("Reject once", "- Run make install", "Install plan line")
+    assert screen.highlighted("Allow once"), screen.numbered()
+    assert not answer.exists()
+    tty.send(b"\r")
+    view(tty, "Type a prompt", absent=("Reject once",))
+    wait_for_file(answer)
+    assert answer.read_text(encoding="utf-8") == "allow"
+
+
 def idle(screen):
     lines = screen.lines
     return len(lines) >= 4 and "─" in lines[-4] and bool(lines[-2].strip()) and not lines[-1].strip()
@@ -231,6 +280,7 @@ def test(executable):
             view(tty, "next draft", "Succeeded - Run(1)", absent=("Switch session", "A second buffer reply"))
             tty.send(b"\x15")
             view(tty, absent=("next draft",))
+            check_pending_permission(tty, directory)
             check_clipboard(tty, directory)
             tty.send(b"\x18\x03", label="quit")
             assert tty.wait_exit() == 0, tty.status

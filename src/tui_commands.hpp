@@ -57,7 +57,8 @@ enum class LocalCommandId {
 };
 
 enum class LocalCommandArgument { None, Text, Snippet };
-enum class LocalCommandBinding { Local, Always, BufferPicker, Prompt, TurnCancel };
+// Display commands change only how the transcript is shown, so they stay available during pending interactions.
+enum class LocalCommandBinding { Local, Always, BufferPicker, Display, Prompt, TurnCancel };
 enum class LocalCommandScope { Commands, Recovery };
 
 struct LocalCommand {
@@ -89,12 +90,15 @@ inline constexpr std::array LOCAL_COMMANDS{
     LocalCommand{LocalCommandId::CloseSession, "close-session", "Close the current session and keep its history",
                  LocalCommandArgument::None, LocalCommandBinding::BufferPicker},
     LocalCommand{LocalCommandId::CollapseAllDetails, "collapse-all-details",
-                 "Collapse transcript details in this buffer"},
+                 "Collapse transcript details in this buffer", LocalCommandArgument::None,
+                 LocalCommandBinding::Display},
     LocalCommand{LocalCommandId::CompactAllDetails, "compact-all-details",
-                 "Summarize transcript activity in this buffer"},
+                 "Summarize transcript activity in this buffer", LocalCommandArgument::None,
+                 LocalCommandBinding::Display},
     LocalCommand{LocalCommandId::CopyCode, "copy-code", "Copy the fenced code block nearest the visible reply"},
     LocalCommand{LocalCommandId::CopyReply, "copy-reply", "Copy the current agent reply as Markdown"},
-    LocalCommand{LocalCommandId::CycleAllDetails, "cycle-all-details", "Cycle transcript detail levels in this buffer"},
+    LocalCommand{LocalCommandId::CycleAllDetails, "cycle-all-details", "Cycle transcript detail levels in this buffer",
+                 LocalCommandArgument::None, LocalCommandBinding::Display},
     LocalCommand{LocalCommandId::CycleMode, "cycle-mode", "Cycle the agent's session modes", LocalCommandArgument::None,
                  LocalCommandBinding::Prompt},
     LocalCommand{LocalCommandId::DebugInfo, "debug-info", "Inspect an internal state snapshot",
@@ -103,7 +107,8 @@ inline constexpr std::array LOCAL_COMMANDS{
     LocalCommand{LocalCommandId::DumpEventTrace, "dump-event-trace", "Export the recent internal event trace to a file",
                  LocalCommandArgument::Text, LocalCommandBinding::Local, LocalCommandScope::Recovery},
     LocalCommand{LocalCommandId::EditPrompt, "edit-prompt", "Edit the draft in an external editor"},
-    LocalCommand{LocalCommandId::ExpandAllDetails, "expand-all-details", "Expand transcript details in this buffer"},
+    LocalCommand{LocalCommandId::ExpandAllDetails, "expand-all-details", "Expand transcript details in this buffer",
+                 LocalCommandArgument::None, LocalCommandBinding::Display},
     LocalCommand{LocalCommandId::Links, "links", "Open links in the conversation"},
     LocalCommand{LocalCommandId::Logout, "logout", "Sign out of the agent"},
     LocalCommand{LocalCommandId::NewSession, "new-session", "Start a conversation in an optional directory",
@@ -168,8 +173,11 @@ struct LocalCommandQuery {
         name(query.substr(0, separator)),
         argument(query.substr(std::min(query.find_first_not_of(" \t", separator), query.size()))) {}
 
-  constexpr bool matches(const LocalCommand& command, LocalCommandScope scope) const {
-    if (scope == LocalCommandScope::Recovery && command.scope != LocalCommandScope::Recovery) return false;
+  // The recovery palette adds display commands while the agent waits for an interaction answer.
+  constexpr bool matches(const LocalCommand& command, LocalCommandScope scope, bool display = false) const {
+    if (scope == LocalCommandScope::Recovery && command.scope != LocalCommandScope::Recovery &&
+        !(display && command.binding == LocalCommandBinding::Display))
+      return false;
     return separator == std::string_view::npos
                ? command.name.starts_with(name)
                : command.name == name && (argument.empty() || command.accepts_argument());

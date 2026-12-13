@@ -103,6 +103,14 @@ struct ViewLayers {
            (!sessions && (surface == ViewSurface::Url || (surface == ViewSurface::Form && elicitation)));
   }
 
+  // Transcript display commands also work while an interaction below the transcript owns input. Forms keep
+  // Shift-Tab for field navigation, and the other interaction inputs stay with the interaction.
+  constexpr bool display_allowed(bool shift_tab) const {
+    if (local_allowed()) return true;
+    const auto target = input_target();
+    return below_transcript(target) && !(shift_tab && target == ViewSurface::Form);
+  }
+
   constexpr bool information_window(ViewSurface surface) const {
     return surface == ViewSurface::Information || surface == ViewSurface::Debug ||
            surface == ViewSurface::QuitConfirmation;

@@ -380,9 +380,10 @@ std::vector<CommandSuggestion> Tui::local_suggestions() {
 
   const LocalCommandQuery query(palette_query_);
   const auto scope = palette_mode_ == PaletteMode::Recovery ? LocalCommandScope::Recovery : LocalCommandScope::Commands;
+  const bool display = active_session().permission() || active_session().elicitation();
   std::vector<CommandSuggestion> matches;
   for (const auto& command : LOCAL_COMMANDS) {
-    if (query.matches(command, scope))
+    if (query.matches(command, scope, display))
       matches.push_back({command.name, command.description, command.accepts_argument()});
   }
   return matches;

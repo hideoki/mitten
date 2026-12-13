@@ -604,6 +604,8 @@ bool Tui::keybinding_available(const NamedValues::value_type& binding, const Vie
         return true;
       case BufferPicker:
         return layers.local_allowed() || layers.buffer_picker_open;
+      case Display:
+        return layers.display_allowed(sequence == "Shift-Tab");
       case Prompt:
         return layers.prompt() && !layers.history_searching;
       case TurnCancel:
@@ -786,9 +788,17 @@ bool Tui::handle(Event event) {
       transcript.follow();
       return true;
     }
-    if (event.is_mouse() && event.mouse().y < interaction_box_.y_min && scroll) {
-      transcript.scroll(scroll);
-      return true;
+    if (event.is_mouse() && event.mouse().y < interaction_box_.y_min) {
+      const auto& mouse = event.mouse();
+      if (scroll) {
+        transcript.scroll(scroll);
+        return true;
+      }
+      // A click on a transcript heading toggles it without moving focus away from the interaction.
+      if (mouse.button == Mouse::Left && !mouse.shift && !mouse.meta && !mouse.control) {
+        if (mouse.motion == Mouse::Released) transcript.toggle_details_at(mouse.x, mouse.y);
+        return true;
+      }
     }
   }
   if (target == Debug) {

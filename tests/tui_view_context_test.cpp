@@ -55,6 +55,31 @@ TEST(TuiViewContext, RecoveryPaletteCoexistsWithPermissionPane) {
   EXPECT_EQ(layers.input_target(), Debug);
 }
 
+TEST(TuiViewContext, DisplayCommandsReachTheTranscriptAbovePendingInteractions) {
+  EXPECT_TRUE(ViewLayers{}.display_allowed(true));
+  EXPECT_FALSE((ViewLayers{.tools = true}.display_allowed(false)));
+
+  ViewLayers layers{.permission = true};
+  EXPECT_FALSE(layers.local_allowed());
+  EXPECT_TRUE(layers.display_allowed(true));
+  layers.palette_open = true;
+  layers.palette_mode = PaletteMode::Recovery;
+  EXPECT_FALSE(layers.display_allowed(false));
+
+  // Forms keep Shift-Tab for field navigation. Other display bindings still apply.
+  layers = ViewLayers{.form = true, .elicitation = true};
+  EXPECT_TRUE(layers.display_allowed(false));
+  EXPECT_FALSE(layers.display_allowed(true));
+  layers.url = true;
+  EXPECT_TRUE(layers.display_allowed(true));
+
+  // An interaction reviewed from the session switcher does not sit below the transcript.
+  layers.sessions = true;
+  EXPECT_FALSE(layers.display_allowed(false));
+  layers = ViewLayers{.form = true};
+  EXPECT_FALSE(layers.display_allowed(false));
+}
+
 TEST(TuiViewContext, CatalogInteractionCanOwnAnOpenBufferPicker) {
   ViewLayers layers{.buffer_picker_open = true,
                     .form = true,

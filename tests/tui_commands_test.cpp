@@ -9,11 +9,12 @@ namespace mitten::tui {
 namespace {
 
 std::vector<std::string_view> matching_names(std::string_view text,
-                                             LocalCommandScope scope = LocalCommandScope::Commands) {
+                                             LocalCommandScope scope = LocalCommandScope::Commands,
+                                             bool display = false) {
   const LocalCommandQuery query(text);
   std::vector<std::string_view> names;
   for (const auto& command : LOCAL_COMMANDS) {
-    if (query.matches(command, scope)) names.push_back(command.name);
+    if (query.matches(command, scope, display)) names.push_back(command.name);
   }
   return names;
 }
@@ -58,6 +59,17 @@ TEST(TuiLocalCommands, RecoveryPaletteKeepsItsAllowlist) {
   EXPECT_EQ(matching_names("restart-agent force", Recovery), (std::vector<std::string_view>{"restart-agent"}));
   EXPECT_TRUE(matching_names("debug-info unexpected", Recovery).empty());
   EXPECT_TRUE(matching_names("quit", Recovery).empty());
+  EXPECT_TRUE(matching_names("collapse-all-details", Recovery).empty());
+}
+
+TEST(TuiLocalCommands, RecoveryPaletteAddsDisplayCommandsDuringInteractions) {
+  using enum LocalCommandScope;
+  EXPECT_EQ(matching_names("", Recovery, true),
+            (std::vector<std::string_view>{"collapse-all-details", "compact-all-details", "cycle-all-details",
+                                           "debug-info", "dump-event-trace", "expand-all-details", "restart-agent"}));
+  EXPECT_TRUE(matching_names("toggle-details", Recovery, true).empty());
+  EXPECT_TRUE(matching_names("collapse-all-details now", Recovery, true).empty());
+  EXPECT_EQ(matching_names("c", Commands, true), matching_names("c"));
 }
 
 }  // namespace

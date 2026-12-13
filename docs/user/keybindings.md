@@ -112,8 +112,10 @@ In the session switcher, Shift-Enter reviews the
 options for a saved session when the terminal sends a distinct modified-key
 sequence. Press `e` outside search to review the same options.
 
-Shift-Tab cycles transcript detail while you edit the prompt or select a
-conversation heading. Tab still completes commands. If your terminal sends
+Shift-Tab cycles transcript detail while you edit the prompt, select a
+conversation heading, or review a permission request or URL question. In
+forms, Shift-Tab moves to the previous field instead. Tab still completes
+commands. If your terminal sends
 plain Tab for Shift-Tab, bind `cycle-all-details` to another key or run it
 from the command palette.
 
@@ -144,7 +146,8 @@ The `escape` action follows Escape in views that can be dismissed. It is
 bound to C-g by default. Set `"C-g": ""` to remove that alias.
 
 Local commands run from the conversation. Switching sessions, browsing saved
-sessions, and quitting also work during agent questions. Commands that take
+sessions, quitting, and the transcript detail-level commands also work during
+agent questions. Commands that take
 an argument open the palette with the command name filled in.
 
 `search-history`, `cycle-mode`, and `select-model` apply at the prompt.
