@@ -414,7 +414,10 @@ private:
   std::string plan_summary() const;
 
   std::vector<CommandSuggestion> agent_suggestions() const;
-  std::vector<CommandSuggestion> local_suggestions();
+  std::vector<CommandSuggestion> local_suggestions() { return local_suggestions(palette_offers_display()); }
+  std::vector<CommandSuggestion> local_suggestions(bool display);
+  bool palette_offers_display() const;
+  void sync_palette_candidates();
   void attach(std::string_view file);
   void retry_prompt(std::string_view argument);
   void request_quit();
@@ -611,6 +614,10 @@ private:
   bool mention_selection_moved_ = false;
   int palette_cursor_ = 0;
   int palette_selected_ = 0;
+  // A pending interaction adds display commands to the recovery palette and can end without input. These record
+  // the candidate set that was last drawn, and whether the selection has moved since then and must be drawn first.
+  bool palette_display_ = false;
+  bool palette_selection_stale_ = false;
   ftxui::Component palette_input_;
   std::string draft_;
   std::string kill_buffer_;

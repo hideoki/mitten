@@ -37,16 +37,24 @@ def agent():
                 update("agent_message_chunk", content={"type": "text", "text": CLIPBOARD_REPLY})
                 send({"id": request["id"], "result": {"stopReason": "end_turn"}})
                 continue
-            if request["params"]["prompt"][0].get("text") == "install":
-                update("tool_call", toolCallId="install", title="make install", kind="execute",
+            prompt = request["params"]["prompt"][0].get("text")
+            if prompt in ("install", "withdraw"):
+                update("tool_call", toolCallId=prompt, title="make " + prompt, kind="execute",
                        status="pending", content=[{"type": "content",
                                                    "content": {"type": "text", "text": "Install plan line"}}])
                 send({"id": "permission", "method": "session/request_permission", "params": {
-                    "sessionId": session_id, "toolCall": {"toolCallId": "install"}, "options": [
+                    "sessionId": session_id, "toolCall": {"toolCallId": prompt}, "options": [
                         {"optionId": "allow", "name": "Allow once", "kind": "allow_once"},
                         {"optionId": "reject", "name": "Reject once", "kind": "reject_once"},
                     ],
                 }})
+                if prompt == "withdraw":
+                    # Ending the turn withdraws the request without input from the user.
+                    wait_for_file("end-turn", timeout=20)
+                    send({"id": request["id"], "result": {"stopReason": "end_turn"}})
+                    answer = json.loads(sys.stdin.readline())
+                    assert answer["result"]["outcome"]["outcome"] == "cancelled", answer
+                    continue
                 answer = json.loads(sys.stdin.readline())
                 assert answer["id"] == "permission", answer
                 Path("answer").write_text(answer["result"]["outcome"]["optionId"], encoding="utf-8")
@@ -182,6 +190,21 @@ def check_pending_permission(tty, directory):
     view(tty, "Type a prompt", absent=("Reject once",))
     wait_for_file(answer)
     assert answer.read_text(encoding="utf-8") == "allow"
+
+    # The display commands leave the recovery palette when the request ends. The selected command stays selected
+    # rather than its index, which would be past the end of the shorter list.
+    tty.send(b"withdraw\r")
+    tty.wait_text("Reject once")
+    tty.send(b"\x1bx\x1b[B\x1b[B\x1b[B")
+    tty.wait_screen(lambda screen: screen.highlighted("debug-info") and screen.contains("collapse-all-details"),
+                    "debug-info selected among the display commands")
+    Path(directory, "end-turn").touch()
+    tty.wait_screen(lambda screen: screen.highlighted("debug-info") and not screen.contains("collapse-all-details")
+                    and not screen.contains("Reject once"), "debug-info selected without the display commands")
+    tty.send(b"\r")
+    tty.wait_text("Debug snapshot")
+    tty.send(b"\x07")
+    view(tty, "Type a prompt", absent=("Debug snapshot",))
 
 
 def idle(screen):

@@ -113,8 +113,10 @@ the prompt input. Short terminals can omit parts of the prompt area.
   permission review can remain visible while the recovery palette takes
   input. Transcript display commands stay available while a permission or
   elicitation below the transcript owns input. A form keeps Shift-Tab for
-  field navigation, and the recovery palette lists these commands while an
-  interaction is pending. A click above the interaction toggles a transcript
+  field navigation, also as the first stroke of a custom sequence. The
+  recovery palette lists these commands while an interaction is pending.
+  When the interaction ends, the palette keeps the selected command by name
+  and accepts no selection until the new list has been drawn. A click above the interaction toggles a transcript
   heading. None of these change the interaction state.
   Prefix hints use the same binding availability as key dispatch.
   Input and rendering derive the context again after replaying deferred

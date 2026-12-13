@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <span>
 #include <string_view>
 
 namespace mitten::tui {
@@ -187,5 +188,13 @@ struct LocalCommandQuery {
   std::string_view name;
   std::string_view argument;
 };
+
+// Keeps the selected candidate by name when the candidate list changes, or selects the first candidate.
+constexpr int reselect_by_name(std::span<const std::string_view> before, int selected,
+                               std::span<const std::string_view> after) {
+  if (selected < 0 || selected >= std::ssize(before)) return 0;
+  const auto found = std::ranges::find(after, before[selected]);
+  return found == after.end() ? 0 : static_cast<int>(found - after.begin());
+}
 
 }  // namespace mitten::tui

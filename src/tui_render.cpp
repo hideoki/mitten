@@ -376,6 +376,10 @@ Element Tui::render() {
   const bool mention = palette && layers.palette_mode == PaletteMode::FileMention;
   const bool suggest_prompt_commands =
       !interaction && !palette && !modal && !layers.history_searching && !layers.transcript_searching;
+  if (palette && !mention) {
+    sync_palette_candidates();
+    palette_selection_stale_ = false;
+  }
   const auto matches = palette && !mention    ? local_suggestions()
                        : suggest_prompt_commands ? agent_suggestions()
                                                  : std::vector<CommandSuggestion>{};

@@ -72,5 +72,19 @@ TEST(TuiLocalCommands, RecoveryPaletteAddsDisplayCommandsDuringInteractions) {
   EXPECT_EQ(matching_names("c", Commands, true), matching_names("c"));
 }
 
+TEST(TuiLocalCommands, ReselectsTheSameCandidateWhenTheListChanges) {
+  using enum LocalCommandScope;
+  const auto during = matching_names("", Recovery, true);
+  const auto after = matching_names("", Recovery);
+  // An index that remains in range must not select a different command.
+  EXPECT_EQ(during[4], "dump-event-trace");
+  EXPECT_EQ(after[reselect_by_name(during, 4, after)], "dump-event-trace");
+  EXPECT_EQ(after[reselect_by_name(during, 6, after)], "restart-agent");
+  EXPECT_EQ(reselect_by_name(during, 1, after), 0);
+  EXPECT_EQ(during[reselect_by_name(after, 2, during)], "restart-agent");
+  EXPECT_EQ(reselect_by_name(after, 3, during), 0);
+  EXPECT_EQ(reselect_by_name(after, 0, {}), 0);
+}
+
 }  // namespace
 }  // namespace mitten::tui

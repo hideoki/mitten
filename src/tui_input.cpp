@@ -605,7 +605,7 @@ bool Tui::keybinding_available(const NamedValues::value_type& binding, const Vie
       case BufferPicker:
         return layers.local_allowed() || layers.buffer_picker_open;
       case Display:
-        return layers.display_allowed(sequence == "Shift-Tab");
+        return layers.display_allowed(sequence);
       case Prompt:
         return layers.prompt() && !layers.history_searching;
       case TurnCancel:
