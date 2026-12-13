@@ -457,13 +457,16 @@ completed count. Selecting a session clears its completed count. The waiting
 count stays until the request is answered.
 
 `C-c i` or `M-x status` shows the active session's details in an
-information view: full title, session ID, session directory, Git branch,
-agent, ACP version, state, session settings, context usage, last update, and
-cumulative cost. Fields the agent has not reported are omitted. Context
-usage shows a percentage only when the agent has reported both the tokens
-in use and a nonzero window size. The session
-directory is the one Mitten configured, not a directory the agent may use
-internally.
+information view. The Session section lists the full title, session
+directory, Git branch, agent, session settings such as the model, state,
+context usage, cumulative cost, last update, and any scheduled prompt. The
+Conversation section previews the first and last prompts in the loaded
+transcript, up to three rows each. Copying the view with `w` includes the
+full prompts. The Identifiers section lists the session ID and ACP version.
+Fields the agent has not reported are omitted. Context usage shows a
+percentage only when the agent has reported both the tokens in use and a
+nonzero window size. The session directory is the one Mitten configured, not
+a directory the agent may use internally.
 
 `M-x quota` shows the usage limits of the agent's account, such as a
 5-hour or weekly window, a credit balance, or a spend cap. Each limit shows

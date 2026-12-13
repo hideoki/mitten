@@ -27,6 +27,8 @@ struct Row {
   std::size_t copy_prefix = 0;
   bool continuation = false;
   bool copy_text = true;
+  // Information copies trim layout padding from row ends. A row that holds user text verbatim keeps its whitespace.
+  bool verbatim = false;
 };
 
 struct RowMatch {

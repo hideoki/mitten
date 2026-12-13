@@ -28,15 +28,22 @@ std::string session_label(const SessionSnapshot& snapshot) {
 
 }  // namespace
 
+Tui::BufferView::UserPrompts Tui::BufferView::user_prompts() const {
+  constexpr auto prompt = [](const auto& entry) -> const Message* {
+    const auto* message = std::get_if<Message>(&entry);
+    return message && message->role == Message::Role::User && !message->text.empty() ? message : nullptr;
+  };
+  // Search from each end so that a long transcript is not walked in full on every redraw of the switcher.
+  const auto& entries = transcript.content().entries();
+  const auto first = std::ranges::find_if(entries, prompt);
+  if (first == entries.end()) return {};
+  return {prompt(*first), prompt(*std::ranges::find_if(entries | std::views::reverse, prompt))};
+}
+
 std::string Tui::BufferView::switcher_title() const {
   if (const auto& title = snapshot->session_metadata().title; title && !title->empty()) return *title;
   if (snapshot->awaiting_first_prompt()) return "(new session)";
-  for (const auto& entry : transcript.content().entries()) {
-    if (const auto* prompt = std::get_if<Message>(&entry);
-        prompt && prompt->role == Message::Role::User && !prompt->text.empty()) {
-      return fit_head(display_text(prompt->text, false), 120);
-    }
-  }
+  if (const auto* first = user_prompts().first) return fit_head(display_text(first->text, false), 120);
   return session_label(*snapshot);
 }
 
@@ -977,18 +984,12 @@ ftxui::Element Tui::render_buffers(int width) {
           field("Updated", time);
       }
       if (snap) {
-        const auto& entries = views_.at(choice.handle).transcript.content().entries();
-        const auto prompt = [](const auto& entry) {
-          const auto* m = std::get_if<Message>(&entry);
-          return m && m->role == Message::Role::User;
+        const auto preview = [&](const Message& prompt) {
+          return fit_head(display_text(prompt.text, false), detail_width * 2);
         };
-        if (const auto first = std::ranges::find_if(entries, prompt); first != entries.end()) {
-          field("First prompt", fit_head(display_text(std::get<Message>(*first).text, false), detail_width * 2));
-          field(
-              "Last prompt",
-              fit_head(display_text(
-                           std::get<Message>(*std::ranges::find_if(entries | std::views::reverse, prompt)).text, false),
-                       detail_width * 2));
+        if (const auto prompts = views_.at(choice.handle).user_prompts(); prompts.first) {
+          field("First prompt", preview(*prompts.first));
+          field("Last prompt", preview(*prompts.last));
         }
       }
     }
