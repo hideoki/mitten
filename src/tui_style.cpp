@@ -27,9 +27,9 @@ Appearance resolve(StyleRole role, bool extended_palette) {
       return {.dim = true};
     case StyleRole::Heading:
       return {.foreground = Color::CyanLight, .bold = true};
-    case StyleRole::PromptDirectory:
+    case StyleRole::WorkingDirectory:
       return {.foreground = Color::YellowLight, .bold = true};
-    case StyleRole::PromptBranch:
+    case StyleRole::GitBranch:
       return {.foreground = Color::GreenLight};
     case StyleRole::PromptMarker:
       return {.foreground = Color::GreenLight, .bold = true};

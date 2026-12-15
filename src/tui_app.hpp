@@ -37,6 +37,7 @@ struct CommandSuggestion {
   std::string_view name;
   std::string_view description;
   bool accepts_argument = false;
+  StyleRole description_role = StyleRole::HintDescription;
 };
 
 using acp::ElicitationForm;
@@ -417,6 +418,8 @@ private:
   std::vector<CommandSuggestion> agent_suggestions() const;
   std::vector<CommandSuggestion> local_suggestions() { return local_suggestions(palette_offers_display()); }
   std::vector<CommandSuggestion> local_suggestions(bool display);
+  int directory_choice_count() const;
+  CommandSuggestion directory_choice(int index) const;
   bool palette_offers_display() const;
   void sync_palette_candidates();
   void attach(std::string_view file);
@@ -613,6 +616,8 @@ private:
   bool mention_search_pending_ = false;
   bool mention_index_limited_ = false;
   bool mention_selection_moved_ = false;
+  std::optional<std::string> directory_query_;
+  std::optional<WorkspaceFileSearch::Result> directory_choices_;
   int palette_cursor_ = 0;
   int palette_selected_ = 0;
   // A pending interaction adds display commands to the recovery palette and can end without input. These record

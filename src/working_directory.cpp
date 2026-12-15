@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cstdlib>
 #include <fstream>
 #include <utility>
 
@@ -60,6 +61,44 @@ std::expected<std::vector<std::string>, std::string> resolve_workspace_roots(
     if (*directory != *cwd && !std::ranges::contains(roots, *directory)) roots.push_back(std::move(*directory));
   }
   return roots;
+}
+
+std::string expand_session_path(std::string_view path) {
+  if (path == "~" || path.starts_with("~/")) {
+    if (const auto* home = std::getenv("HOME"); home && fs::path(home).is_absolute())
+      return home + std::string(path.substr(1));
+  }
+  return std::string(path);
+}
+
+std::vector<std::string> complete_path(const fs::path& cwd, std::string_view query, PathKind kind,
+                                       std::stop_token stop) {
+  if (query.contains('\0')) return {};
+
+  const auto slash = query.rfind('/');
+  const auto name_start = slash == std::string_view::npos ? 0 : slash + 1;
+  const auto directory = query.substr(0, name_start);
+  const auto prefix = query.substr(name_start);
+  std::vector<std::string> matches;
+  std::error_code error;
+  const auto parent = kind == PathKind::Directories ? expand_session_path(directory) : std::string(directory);
+  auto entry = fs::directory_iterator(cwd / parent, error);
+  for (; !error && !stop.stop_requested() && entry != fs::directory_iterator{}; entry.increment(error)) {
+    const auto name = entry->path().filename().string();
+    if (!name.starts_with(prefix) || (name.starts_with('.') && !prefix.starts_with('.'))) continue;
+
+    std::error_code status_error;
+    const auto status = entry->status(status_error);
+    if (status_error) continue;
+    if (fs::is_directory(status)) {
+      const bool literal_tilde = kind == PathKind::Directories && directory.empty() && name == "~";
+      matches.push_back(literal_tilde ? "./~/" : std::string(directory) + name + '/');
+    } else if (kind == PathKind::FilesAndDirectories && fs::is_regular_file(status)) {
+      matches.push_back(std::string(directory) + name);
+    }
+  }
+  std::ranges::sort(matches);
+  return matches;
 }
 
 std::string abbreviate_home(std::string_view directory, std::string_view home) {

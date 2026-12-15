@@ -115,8 +115,22 @@ Use `M-x new-session` to start a conversation in the current session's
 directory or, from the switcher with no open session, in the startup directory. To work in a
 different directory, run a command such as `M-x new-session ../another project`.
 Mitten treats the entire argument as a path and resolves it from the session
-where you ran the command. Review the target directory and agent settings
-under **Session settings**, then press Enter on **Create session**.
+where you ran the command. Use an absolute path or start with `~/` for
+a path under your home directory. Leave spaces in names unquoted.
+
+After `new-session` or `new-session-with-options`, type a space to list
+Git worktrees and subdirectories. Worktrees show the branch or detached
+HEAD status when available. To see worktrees for another repository,
+type a directory in it followed by `/`.
+
+Type part of a directory name to narrow the list. Use ↑/↓ or `C-p`/`C-n`
+to highlight a candidate and Tab to fill the path. A directory ending in
+`/` lists its children. Enter uses the **typed path**, even while the list
+is loading. You can enter any accessible directory if Git is unavailable
+or worktree discovery fails.
+
+Review the target directory and agent settings under **Session settings**,
+then press Enter on **Create session**.
 
 Press `C-x b` or run `M-x switch-session` to see open sessions and saved
 sessions. The switcher lists open sessions under **Open sessions**.

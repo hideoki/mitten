@@ -71,34 +71,6 @@ std::string base64(std::string_view bytes) {
 
 }  // namespace
 
-std::vector<std::string> complete_attachment_path(const std::filesystem::path& cwd, std::string_view query,
-                                                  std::stop_token stop) {
-  if (query.contains('\0')) return {};
-
-  const auto slash = query.rfind('/');
-  const auto name_start = slash == std::string_view::npos ? 0 : slash + 1;
-  const auto directory = query.substr(0, name_start);
-  const auto prefix = query.substr(name_start);
-  std::vector<std::string> matches;
-  std::error_code error;
-  auto entry = std::filesystem::directory_iterator(cwd / std::filesystem::path(directory), error);
-  for (; !error && !stop.stop_requested() && entry != std::filesystem::directory_iterator{}; entry.increment(error)) {
-    const auto name = entry->path().filename().string();
-    if (!name.starts_with(prefix) || (name.starts_with('.') && !prefix.starts_with('.'))) continue;
-
-    std::error_code status_error;
-    const auto status = entry->status(status_error);
-    if (status_error) continue;
-    if (std::filesystem::is_directory(status)) {
-      matches.push_back(std::string(directory) + name + '/');
-    } else if (std::filesystem::is_regular_file(status)) {
-      matches.push_back(std::string(directory) + name);
-    }
-  }
-  std::ranges::sort(matches);
-  return matches;
-}
-
 std::expected<std::string, std::string> format_file_mention(const std::filesystem::path& cwd, std::string_view path) {
   if (!file_reference(cwd, path)) return std::unexpected("Could not find a file or directory at " + std::string(path));
   std::ostringstream mention;

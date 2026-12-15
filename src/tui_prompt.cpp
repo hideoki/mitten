@@ -226,8 +226,8 @@ Element Tui::render_prompt_header(int width, Clock::time_point now) {
 
   Elements row;
   const int directory_width = string_width(fitted.directory) + string_width(fitted.branch);
-  if (!fitted.directory.empty()) row.push_back(text(fitted.directory) | style(StyleRole::PromptDirectory));
-  if (!fitted.branch.empty()) row.push_back(text(fitted.branch) | style(StyleRole::PromptBranch));
+  if (!fitted.directory.empty()) row.push_back(text(fitted.directory) | style(StyleRole::WorkingDirectory));
+  if (!fitted.branch.empty()) row.push_back(text(fitted.branch) | style(StyleRole::GitBranch));
   if (show_rule) {
     if (directory_width > 0) row.push_back(text(" "));
     const int rule_width = available - directory_width - (directory_width > 0 ? 1 : 0);

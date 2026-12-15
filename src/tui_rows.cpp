@@ -87,7 +87,7 @@ void append_form_line(std::vector<Row>& rows, std::vector<RowSuffix>& suffixes, 
 
 void append_form_control(std::vector<Row>& rows, std::vector<RowSuffix>& suffixes, int width, std::string label,
                          bool focused, StyleRole role, std::string_view choice_mark) {
-  auto prefix = std::format("{} ", focused ? glyph::FORM_FOCUS_MARKER : " ");
+  auto prefix = std::format("{} ", focused ? glyph::FOCUS_MARKER : " ");
   if (!choice_mark.empty()) prefix = std::format("  {}{} ", prefix, choice_mark);
   label = fit_head(std::move(label), width - string_width(prefix));
   append_form_line(rows, suffixes, std::move(prefix), std::move(label), focused, role);
@@ -95,7 +95,7 @@ void append_form_control(std::vector<Row>& rows, std::vector<RowSuffix>& suffixe
 
 void append_form_field(std::vector<Row>& rows, std::vector<RowSuffix>& suffixes, int width, std::string label,
                        std::optional<std::string> value, bool focused, bool directory) {
-  const auto prefix = std::format("{} ", focused ? glyph::FORM_FOCUS_MARKER : " ");
+  const auto prefix = std::format("{} ", focused ? glyph::FOCUS_MARKER : " ");
   rows.push_back({prefix + fit_head(std::move(label), width - string_width(prefix))});
   auto preview = value ? display_text(*value, false) : std::string(glyph::UNANSWERED_FIELD);
   const auto fit = directory ? fit_tail : fit_head;

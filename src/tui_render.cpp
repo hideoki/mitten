@@ -398,11 +398,13 @@ Element Tui::render() {
       !interaction && !palette && !modal && !layers.history_searching && !layers.transcript_searching;
   if (palette && !mention) {
     sync_palette_candidates();
+    if (directory_query_ && !directory_choices_) directory_choices_ = workspace_file_search_.take_matches();
     palette_selection_stale_ = false;
   }
-  const auto matches = palette && !mention    ? local_suggestions()
-                       : suggest_prompt_commands ? agent_suggestions()
-                                                 : std::vector<CommandSuggestion>{};
+  const bool directories = palette && directory_query_;
+  const auto matches = palette && !mention && !directories ? local_suggestions()
+                       : suggest_prompt_commands           ? agent_suggestions()
+                                                           : std::vector<CommandSuggestion>{};
   const int draft_height =
       std::clamp(static_cast<int>(std::ranges::count(draft_, '\n')) + 1, 1, std::clamp(lines / 4, 1, 5));
   const int footer_height = lines >= 3 ? 2 : 1;
@@ -415,6 +417,7 @@ Element Tui::render() {
   const int input_height =
       lines < 3 || debug_view || (interaction && !palette) ? 0 : std::min(palette ? 1 : draft_height, input_limit);
   const int match_count = mention                      ? static_cast<int>(mention_matches_.size())
+                          : directories                ? std::max(1, directory_choice_count())
                           : palette && matches.empty() ? 1
                                                        : static_cast<int>(matches.size());
   const int matches_height =
@@ -484,13 +487,46 @@ Element Tui::render() {
         rows.push_back({fit_tail(display_text(match, false), width), StyleRole::Secondary});
       }
       layout.push_back(render_menu(rows, matches_height, palette_selected_));
+    } else if (directories) {
+      std::vector<Row> rows;
+      const int count = directory_choice_count();
+      if (count == 0) {
+        rows.push_back({directory_choices_ ? "No matching directories" : "Finding directories…", StyleRole::Secondary});
+      }
+      const int marker_width = string_width(glyph::FOCUS_MARKER);
+      const int prefix_width = marker_width + 1;
+      const int column = (width - prefix_width) / 3;
+      const int top = std::max(0, palette_selected_ - matches_height + 1);
+      for (int index = top; index < std::min(count, top + matches_height); ++index) {
+        const auto match = directory_choice(index);
+        const bool selected = index == palette_selected_;
+        Row row{.text = selected ? std::string(glyph::FOCUS_MARKER) : std::string(marker_width, ' ')};
+        row.text += ' ';
+        if (selected) row.spans.push_back({0, glyph::FOCUS_MARKER.size(), StyleRole::Selection});
+
+        int path_width = width - prefix_width;
+        if (!match.description.empty()) {
+          constexpr std::string_view LABEL = "worktree ";
+          const auto description = fit_tail(display_text(match.description, false), column - string_width(LABEL));
+          row.text += LABEL;
+          row.spans.push_back({row.text.size(), description.size(), match.description_role});
+          row.text += description;
+          row.text.append(std::max(1, column + 1 - string_width(LABEL) - string_width(description)), ' ');
+          path_width -= column + 1;
+        }
+        const auto path = fit_tail(display_text(match.name, false), path_width);
+        row.spans.push_back({row.text.size(), path.size(), StyleRole::WorkingDirectory});
+        row.text += path;
+        rows.push_back(std::move(row));
+      }
+      layout.push_back(render_rows(rows, 0, matches_height));
     } else if (palette) {
       std::vector<Row> rows;
       for (const auto& match : matches) {
         const auto name = display_text(match.name, false);
         auto line = name;
         if (!match.description.empty()) line += "  " + display_text(match.description, false);
-        Row row{.text = std::move(line), .role = StyleRole::HintDescription};
+        Row row{.text = std::move(line), .role = match.description_role};
         if (!name.empty()) row.spans.push_back({0, name.size(), StyleRole::HelpCommand});
         rows.push_back(std::move(row));
       }
@@ -572,6 +608,12 @@ std::string Tui::view_hint(const ViewContext& context) {
   }
   if (!binding_notice_.empty()) return display_text(binding_notice_, false);
   if (layers.restart_confirmation) return "y restart · n/Esc keep running · PgUp/PgDn scroll";
+  if (palette && directory_query_) {
+    if (directory_choice_count() == 0)
+      return "Enter use input · Esc close";
+    return directory_choices_->limited ? "↑/↓ select · Tab fill · Enter use input · Type to narrow · Esc close"
+                                       : "↑/↓ select · Tab fill · Enter use input · Esc close";
+  }
   if (palette && layers.palette_mode == PaletteMode::Recovery) return "restart-agent force · debug-info · Esc close";
   if (pane == Debug) return "Esc close · ↑/↓ scroll · w copy";
   if (!palette && session.cancel_timed_out() && !layers.sessions && !layers.buffer_picker_open &&

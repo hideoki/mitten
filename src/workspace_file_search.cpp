@@ -15,7 +15,7 @@
 
 #include "file_descriptor.hpp"
 #include "process_spawn.hpp"
-#include "prompt_attachment.hpp"
+#include "working_directory.hpp"
 
 namespace mitten {
 namespace {
@@ -34,8 +34,8 @@ struct GitListing {
   bool limited = false;
 };
 
-std::optional<GitListing> git_files(const fs::path& cwd, std::stop_token stop, Clock::time_point deadline,
-                                    std::size_t& byte_budget) {
+std::optional<GitListing> git_listing(AgentCommand command, const fs::path& cwd, std::stop_token stop,
+                                      Clock::time_point deadline, std::size_t& byte_budget) {
   int descriptors[2];
   if (pipe(descriptors) != 0) return std::nullopt;
   FileDescriptor input(descriptors[0]);
@@ -54,8 +54,6 @@ std::optional<GitListing> git_files(const fs::path& cwd, std::stop_token stop, C
                          "Redirect Git diagnostics");
     process::check_error(posix_spawnattr_setpgroup(&options.attributes, 0), "Set Git process group");
     options.set_flags(POSIX_SPAWN_SETPGROUP);
-    AgentCommand command{.argv = {"git", "ls-files", "--cached", "--others", "--exclude-standard", "-z", "--", "."},
-                         .env = {}};
     pid = options.spawn(command);
   } catch (const std::system_error&) {
     return std::nullopt;
@@ -107,6 +105,46 @@ bool valid_path(std::string_view path) {
   return !path.empty() && !std::ranges::any_of(path, [](unsigned char c) { return c < 32 || c == 127; });
 }
 
+WorkspaceFileSearch::Result directory_candidates(const fs::path& cwd, std::string_view query, std::stop_token stop) {
+  WorkspaceFileSearch::Result result;
+  if (query == "~") query = "~/";
+  result.matches = complete_path(cwd, query, PathKind::Directories, stop);
+  std::erase_if(result.matches, [](const auto& path) { return !valid_path(path) || path.starts_with(' '); });
+  if (result.matches.size() > MAX_MATCHES) {
+    result.matches.resize(MAX_MATCHES);
+    result.limited = true;
+  }
+  if (stop.stop_requested() || (!query.empty() && !query.ends_with('/')) || query.contains('\0')) return result;
+  auto budget = MAX_BYTES;
+  const auto listing = git_listing({.argv = {"git", "worktree", "list", "--porcelain", "-z"}, .env = {}},
+                                   cwd / expand_session_path(query), stop, Clock::now() + SCAN_TIME, budget);
+  if (!listing || listing->limited) return result;
+
+  constexpr std::string_view WORKTREE = "worktree ";
+  constexpr std::string_view BRANCH = "branch refs/heads/";
+  WorkspaceFileSearch::Worktree entry;
+  std::string_view fields(listing->output);
+  while (!fields.empty() && !stop.stop_requested()) {
+    const auto end = fields.find('\0');
+    if (end == fields.npos) break;
+    const auto field = fields.substr(0, end);
+    fields.remove_prefix(end + 1);
+    if (field.empty()) {
+      if (valid_path(entry.path) && fs::path(entry.path).is_absolute()) result.worktrees.push_back(std::move(entry));
+      entry = {};
+    } else if (field.starts_with(WORKTREE)) {
+      entry = {.path = std::string(field.substr(WORKTREE.size())), .branch = {}};
+    } else if (field.starts_with(BRANCH)) {
+      entry.branch = field.substr(BRANCH.size());
+    } else if (field == "detached") {
+      entry.detached = true;
+    } else if (field == "bare" || field.starts_with("prunable")) {
+      entry.path.clear();
+    }
+  }
+  return result;
+}
+
 struct WorkspaceIndex {
   struct PathOffsets { std::size_t match; std::size_t display; };
   std::unordered_map<std::string, PathOffsets> paths;
@@ -139,7 +177,9 @@ void scan_root(WorkspaceIndex& index, const fs::path& cwd, bool primary, std::st
   auto prefix = cwd.string();
   if (!valid_path(prefix)) return;
   if (!prefix.ends_with('/')) prefix += '/';
-  if (const auto listing = git_files(cwd, stop, deadline, index.git_bytes_left)) {
+  if (const auto listing = git_listing(
+          {.argv = {"git", "ls-files", "--cached", "--others", "--exclude-standard", "-z", "--", "."}, .env = {}}, cwd,
+          stop, deadline, index.git_bytes_left)) {
     for (const auto part : listing->output | std::views::split('\0')) {
       if (stop.stop_requested() || !index.within_budget(deadline)) break;
       const std::string_view path(part);
@@ -244,6 +284,17 @@ void WorkspaceFileSearch::request(fs::path cwd, std::vector<std::string> roots, 
   changed_.notify_one();
 }
 
+void WorkspaceFileSearch::request_directories(fs::path cwd, std::string query) {
+  {
+    std::lock_guard lock(mutex_);
+    scan_.request_stop();
+    scan_ = std::stop_source{};
+    pending_ = Request{std::move(cwd), {}, std::move(query), scan_.get_token(), ++revision_, true};
+    matches_.reset();
+  }
+  changed_.notify_one();
+}
+
 void WorkspaceFileSearch::cancel() {
   std::lock_guard lock(mutex_);
   scan_.request_stop();
@@ -265,8 +316,10 @@ void WorkspaceFileSearch::run(std::stop_token stop) {
     auto request = std::move(*std::exchange(pending_, std::nullopt));
     lock.unlock();
     Result result;
-    if (request.query.contains('/') || request.query.starts_with('.')) {
-      result.matches = complete_attachment_path(request.cwd, request.query, request.scan);
+    if (request.directories) {
+      result = directory_candidates(request.cwd, request.query, request.scan);
+    } else if (request.query.contains('/') || request.query.starts_with('.')) {
+      result.matches = complete_path(request.cwd, request.query, PathKind::FilesAndDirectories, request.scan);
     } else {
       if (indexed_scan != request.scan) {
         index = workspace_paths(request.cwd, request.roots, request.scan);

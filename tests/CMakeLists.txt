@@ -78,6 +78,7 @@ set(MITTEN_PYTE_TESTS
     Mitten.MultiSession.SetupReview.v1
     Mitten.MultiSession.SetupReview.v2
     Mitten.MultiSession.DedicatedLifecycle
+    Mitten.MultiSession.DirectorySelection
     Mitten.MultiSession.SwitcherRestart
     Mitten.MultiSession.BackgroundNotices
     Mitten.MultiSession.Matrix.v1.per-session
@@ -191,6 +192,13 @@ if(Python3_Interpreter_FOUND)
         add_test(NAME Mitten.TranscriptDetails
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_details_test.py" "$<TARGET_FILE:mitten>")
         set_tests_properties(Mitten.TranscriptDetails PROPERTIES TIMEOUT 20)
+    endif()
+
+    if(MITTEN_PYTE_FOUND AND GIT_FOUND)
+        add_test(NAME Mitten.MultiSession.DirectorySelection
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_multi_session_test.py"
+                "$<TARGET_FILE:mitten>" directory-selection)
+        set_tests_properties(Mitten.MultiSession.DirectorySelection PROPERTIES TIMEOUT 30)
     endif()
 
     add_test(NAME Mitten.MultiSession.SharedWorkflow

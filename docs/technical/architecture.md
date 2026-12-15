@@ -131,7 +131,13 @@ session during delayed setup, such as sign-in or option review. The
 these costs. Attachment reads and workspace path validation still
 run on the UI thread. A worker indexes workspace paths and completes
 explicit paths for the file picker. Changing the roots, closing the picker,
-or switching buffers cancels its index scan. Archive operations, clipboard
+or switching buffers cancels its index scan. The same worker handles
+[new session directory completion](../user/usage.md#open-and-switch-sessions).
+It lists up to 100 matching directories and uses
+`git worktree list --porcelain -z` for empty or slash-terminated paths.
+Each directory query supersedes the previous scan. The palette consumes
+only the current result and keeps manual submission independent of discovery.
+Archive operations, clipboard
 writes, and trace exports run on workers. Editor, pager, terminal sign-in,
 and foreground opener commands pause the UI event loop. The executor and
 stdio workers continue processing eligible work during those handoffs.

@@ -14,6 +14,10 @@
 
 namespace mitten {
 
+enum class PathKind { FilesAndDirectories, Directories };
+std::vector<std::string> complete_path(const std::filesystem::path& cwd, std::string_view query, PathKind kind,
+                                       std::stop_token stop = {});
+std::string expand_session_path(std::string_view path);
 std::string abbreviate_home(std::string_view directory, std::string_view home);
 std::string git_branch(const std::filesystem::path& directory);
 std::expected<std::string, std::string> resolve_directory(std::string_view base, std::string_view path);
