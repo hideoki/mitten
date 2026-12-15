@@ -66,6 +66,7 @@ struct AppSettings {
   TranscriptDetailLevel transcript_detail_level = TranscriptDetailLevel::Collapsed;
   int acp_version = 1;
   bool prompt_history = true;
+  bool always_confirm_quit = false;
   std::vector<std::string> editor{};
   std::vector<std::string> pager{};
   std::vector<std::string> open_url_command{};

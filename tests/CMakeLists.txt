@@ -80,6 +80,7 @@ set(MITTEN_PYTE_TESTS
     Mitten.MultiSession.DedicatedLifecycle
     Mitten.MultiSession.DirectorySelection
     Mitten.MultiSession.SwitcherRestart
+    Mitten.MultiSession.QuitIdleConfirmation
     Mitten.MultiSession.BackgroundNotices
     Mitten.MultiSession.Matrix.v1.per-session
     Mitten.MultiSession.Matrix.v2.shared
@@ -288,6 +289,13 @@ if(Python3_Interpreter_FOUND)
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_multi_session_test.py"
             "$<TARGET_FILE:mitten>" quit-confirmation)
     set_tests_properties(Mitten.MultiSession.QuitConfirmation PROPERTIES TIMEOUT 30)
+
+    if(MITTEN_PYTE_FOUND)
+        add_test(NAME Mitten.MultiSession.QuitIdleConfirmation
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_multi_session_test.py"
+                "$<TARGET_FILE:mitten>" quit-idle-confirmation)
+        set_tests_properties(Mitten.MultiSession.QuitIdleConfirmation PROPERTIES TIMEOUT 30)
+    endif()
 
     add_test(NAME Mitten.MultiSession.QuitWaitingConfirmation
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_multi_session_test.py"

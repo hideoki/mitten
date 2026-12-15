@@ -48,6 +48,7 @@ TEST_F(AgentConfig, CreatesAConfigWithOnlyTheDefaultSpinner) {
   ASSERT_TRUE(settings) << settings.error();
   EXPECT_EQ(settings->spinner_type, SpinnerType::Braille);
   EXPECT_EQ(settings->acp_version, 1);
+  EXPECT_FALSE(settings->always_confirm_quit);
 
   std::ifstream file(config_dir / "config.yml");
   ASSERT_TRUE(file);
@@ -395,6 +396,21 @@ TEST_F(AgentConfig, KeepsLegacyPresetsAfterCreatingTheConfigYml) {
   const auto yaml_preset = load_agent_preset(directory, "demo");
   ASSERT_TRUE(yaml_preset) << yaml_preset.error();
   EXPECT_EQ(yaml_preset->argv, (std::vector<std::string>{"yaml-agent"}));
+}
+
+TEST_F(AgentConfig, LoadsAlwaysConfirmQuitAndKeepsLegacyPresets) {
+  write(R"({"agents":{"demo":{"command":"json-agent"}}})");
+  for (const bool enabled : {true, false}) {
+    SCOPED_TRACE(enabled);
+    write(enabled ? "always-confirm-quit: true\n" : "always-confirm-quit: false\n", "config.yml");
+    const auto settings = load_app_settings(directory);
+    ASSERT_TRUE(settings) << settings.error();
+    EXPECT_EQ(settings->always_confirm_quit, enabled);
+
+    const auto preset = load_agent_preset(directory, "demo");
+    ASSERT_TRUE(preset) << preset.error();
+    EXPECT_EQ(preset->argv, (std::vector<std::string>{"json-agent"}));
+  }
 }
 
 TEST_F(AgentConfig, LoadsYamlWithCommentsArgumentsAndEnvironment) {

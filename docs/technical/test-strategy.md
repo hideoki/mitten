@@ -66,6 +66,7 @@ The tests that use [screen assertions](#screen-and-raw-byte-assertions) need
 `Mitten.MultiSession.DedicatedLifecycle`,
 `Mitten.MultiSession.DirectorySelection`,
 `Mitten.MultiSession.SwitcherRestart`,
+`Mitten.MultiSession.QuitIdleConfirmation`,
 `Mitten.MultiSession.BackgroundNotices`, the `Mitten.MultiSession.Matrix.*`
 runs, and `Mitten.TranscriptDetails`. CMake registers them only when the
 configured interpreter can import pyte. Otherwise it warns and names the

@@ -1787,6 +1787,31 @@ def quit_confirmation(executable):
             tty.cleanup()
 
 
+def quit_idle_confirmation(executable):
+    with TemporaryDirectory(prefix="mitten-quit-idle-") as temporary:
+        root = Path(temporary).resolve()
+        setup(root)
+        (root / "mitten" / "config.yml").write_text("always-confirm-quit: true\n", encoding="utf-8")
+        tty = Terminal(executable, root, screen=True)
+        try:
+            tty.wait_screen(conversation_ready, "idle conversation")
+            tty.send(b"Unsent draft")
+            tty.wait_text("Unsent draft")
+
+            tty.key("C-x", "C-c")
+            tty.wait_text("Quit Mitten?")
+            tty.key("n")
+            tty.wait_screen(lambda screen: conversation_ready(screen) and screen.contains("Unsent draft") and
+                            not screen.contains("Quit Mitten?"), "idle conversation with the draft restored")
+
+            tty.cmd("quit")
+            tty.wait_text("Quit Mitten?")
+            tty.key("y")
+            tty.check_exit()
+        finally:
+            tty.cleanup()
+
+
 def quit_waiting_confirmation(executable):
     with TemporaryDirectory(prefix="mitten-quit-waiting-") as temporary:
         root = Path(temporary).resolve()
@@ -1957,6 +1982,8 @@ if __name__ == "__main__":
         pending_close(sys.argv[1])
     elif len(sys.argv) > 2 and sys.argv[2] == "quit-confirmation":
         quit_confirmation(sys.argv[1])
+    elif len(sys.argv) > 2 and sys.argv[2] == "quit-idle-confirmation":
+        quit_idle_confirmation(sys.argv[1])
     elif len(sys.argv) > 2 and sys.argv[2] == "quit-waiting-confirmation":
         quit_waiting_confirmation(sys.argv[1])
     elif len(sys.argv) > 2 and sys.argv[2] == "attachment-queue":
