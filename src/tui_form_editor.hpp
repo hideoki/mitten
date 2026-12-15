@@ -17,6 +17,8 @@ namespace mitten::tui {
 
 // Moves a list selection for the arrow, Ctrl+P/N and page keys, clamped to [0, count).
 int move_selection(const ftxui::Event& event, int selected, int count, int page_size);
+// Each review field uses one row for its label and one for its value.
+int form_review_page_size(int available_rows);
 ftxui::InputOption text_input_options(int& cursor, bool multiline = false);
 
 // Editing state, input handling and rendering for one elicitation-style form.
@@ -77,7 +79,7 @@ public:
   std::optional<TextField> text_field();
 
   // Returns the action that the user chose to finish the form with.
-  std::optional<acp::FormAction> handle(const ftxui::Event& event, const acp::ElicitationForm& form, int page_size,
+  std::optional<acp::FormAction> handle(const ftxui::Event& event, const acp::ElicitationForm& form, int page_rows,
                                         const TextEditing& edit_text);
   std::optional<acp::FormAction> handle_inline(const ftxui::Event& event, const acp::ElicitationForm& form, int scroll,
                                                const TextEditing& edit_text);

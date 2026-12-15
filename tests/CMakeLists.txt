@@ -74,6 +74,9 @@ option(MITTEN_REQUIRE_PYTE "Fail to configure when the test Python interpreter c
 set(MITTEN_PYTE_TESTS
     TestSupport.PtyScreen
     Mitten.TuiCheck
+    Mitten.SessionKeybindings
+    Mitten.MultiSession.SetupReview.v1
+    Mitten.MultiSession.SetupReview.v2
     Mitten.MultiSession.DedicatedLifecycle
     Mitten.MultiSession.SwitcherRestart
     Mitten.MultiSession.BackgroundNotices

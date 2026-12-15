@@ -40,6 +40,8 @@ int move_selection(const Event& event, int selected, int count, int page_size) {
   return std::clamp(selected, 0, count - 1);
 }
 
+int form_review_page_size(int available_rows) { return std::max(1, available_rows / 2); }
+
 InputOption text_input_options(int& cursor, bool multiline) {
   auto options = InputOption::Default();
   options.cursor_position = &cursor;
@@ -138,7 +140,7 @@ void FormEditor::handle_edit(const Event& event, const FormField& field, int pag
   }
 }
 
-std::optional<FormAction> FormEditor::handle(const Event& event, const ElicitationForm& form, int page_size,
+std::optional<FormAction> FormEditor::handle(const Event& event, const ElicitationForm& form, int page_rows,
                                              const TextEditing& edit_text) {
   const auto& fields = form.fields;
   if (event == Event::CtrlC || (event == Event::Escape && mode_ == Mode::Review)) return FormAction::Cancel;
@@ -148,11 +150,12 @@ std::optional<FormAction> FormEditor::handle(const Event& event, const Elicitati
     return std::nullopt;
   }
   if (mode_ != Mode::Review) {
-    handle_edit(event, fields[selected_], page_size, edit_text);
+    handle_edit(event, fields[selected_], page_rows, edit_text);
     return std::nullopt;
   }
   const auto field_count = static_cast<int>(fields.size());
-  selected_ = move_selection(event, selected_, field_count + 2, page_size);
+  const int review_rows = error_.empty() ? page_rows : page_rows - 1;
+  selected_ = move_selection(event, selected_, field_count + 2, form_review_page_size(review_rows));
   if (selected_ >= field_count) {
     if (event != Event::Return) return std::nullopt;
     return selected_ == field_count ? FormAction::Accept : FormAction::Decline;

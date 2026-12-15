@@ -67,6 +67,34 @@ TEST(TuiFormEditor, ReviewScrollsLabelAndValueTogetherAndHighlightsValue) {
   EXPECT_EQ(screen.CellAt(79, 23).character, "…");
 }
 
+TEST(TuiFormEditor, ReviewPagesByFieldAndChoicesPageByRow) {
+  ElicitationForm form{"Configure", {}};
+  for (int i = 0; i < 14; ++i) {
+    form.fields.push_back({std::to_string(i), "Field", {}, FormField::Type::Text, false, {}});
+  }
+  auto& selector = form.fields[5];
+  selector.type = FormField::Type::Select;
+  for (int i = 0; i < 14; ++i) {
+    selector.choices.push_back({std::to_string(i), "Choice"});
+  }
+  FormEditor editor(form);
+  const auto press = [&](const Event& event) { return editor.handle(event, form, 11, no_text_editing); };
+
+  press(Event::PageDown);
+  press(Event::Return);
+  ASSERT_EQ(editor.mode(), FormEditor::Mode::Choices);
+  press(Event::PageDown);
+  press(Event::Return);
+  EXPECT_EQ(editor.values().at("5"), acp::FormValue{std::string("11")});
+
+  press(Event::PageUp);
+  press(Event::Return);
+  ASSERT_EQ(editor.mode(), FormEditor::Mode::Text);
+  type(editor, form, "first", false);
+  press(Event::Return);
+  EXPECT_EQ(editor.values().at("0"), acp::FormValue{std::string("first")});
+}
+
 TEST(TuiFormEditor, ChoiceFocusLeavesRecordedAnswerVisible) {
   ElicitationForm form{
       "work",

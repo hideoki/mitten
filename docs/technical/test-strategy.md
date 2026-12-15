@@ -60,7 +60,8 @@ CMake warns and registers no PTY tests.
 
 The tests that use [screen assertions](#screen-and-raw-byte-assertions) need
 `pyte`, a test and developer dependency that Mitten does not use at run time:
-`TestSupport.PtyScreen`, `Mitten.TuiCheck`,
+`TestSupport.PtyScreen`, `Mitten.TuiCheck`, `Mitten.SessionKeybindings`,
+`Mitten.MultiSession.SetupReview.v1`, `Mitten.MultiSession.SetupReview.v2`,
 `Mitten.MultiSession.DedicatedLifecycle`,
 `Mitten.MultiSession.SwitcherRestart`,
 `Mitten.MultiSession.BackgroundNotices`, the `Mitten.MultiSession.Matrix.*`
