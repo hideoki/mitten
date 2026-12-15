@@ -3,6 +3,8 @@
 #include <gtest/gtest.h>
 
 #include <ftxui/component/event.hpp>
+#include <ftxui/dom/node.hpp>
+#include <ftxui/screen/screen.hpp>
 
 namespace mitten::tui {
 namespace {
@@ -44,6 +46,71 @@ TEST(TuiFormEditor, SeparateFormEditsReviewedFieldAndSubmits) {
   for (int step = 0; step < 2; ++step) editor.handle(Event::ArrowDown, form, 10, no_text_editing);
   EXPECT_EQ(editor.handle(Event::Return, form, 10, no_text_editing), FormAction::Accept);
   EXPECT_EQ(editor.handle(Event::Escape, form, 10, no_text_editing), FormAction::Cancel);
+}
+
+TEST(TuiFormEditor, ReviewScrollsLabelAndValueTogetherAndHighlightsValue) {
+  ElicitationForm form{"review", {}};
+  for (int i = 0; i < 15; ++i) {
+    form.fields.push_back({std::to_string(i), "Topic", {}, FormField::Type::Text, false, {}});
+  }
+  FormEditor editor(form);
+  editor.values()["14"] = std::string(90, 'x');
+  for (int i = 0; i < 14; ++i) editor.handle(Event::ArrowDown, form, 20, no_text_editing);
+
+  ftxui::Screen screen(80, 24);
+  ftxui::Render(screen, editor.render(form, 80, 24, {"Prompt snippet", "Insert into prompt", "Cancel"}));
+  EXPECT_EQ(screen.CellAt(0, 22).character, ">");
+  EXPECT_FALSE(screen.CellAt(2, 22).inverted);
+  EXPECT_FALSE(screen.CellAt(3, 23).inverted);
+  EXPECT_EQ(screen.CellAt(4, 23).character, "x");
+  EXPECT_TRUE(screen.CellAt(4, 23).inverted);
+  EXPECT_EQ(screen.CellAt(79, 23).character, "…");
+}
+
+TEST(TuiFormEditor, ReviewPagesByFieldAndChoicesPageByRow) {
+  ElicitationForm form{"Configure", {}};
+  for (int i = 0; i < 14; ++i) {
+    form.fields.push_back({std::to_string(i), "Field", {}, FormField::Type::Text, false, {}});
+  }
+  auto& selector = form.fields[5];
+  selector.type = FormField::Type::Select;
+  for (int i = 0; i < 14; ++i) {
+    selector.choices.push_back({std::to_string(i), "Choice"});
+  }
+  FormEditor editor(form);
+  const auto press = [&](const Event& event) { return editor.handle(event, form, 11, no_text_editing); };
+
+  press(Event::PageDown);
+  press(Event::Return);
+  ASSERT_EQ(editor.mode(), FormEditor::Mode::Choices);
+  press(Event::PageDown);
+  press(Event::Return);
+  EXPECT_EQ(editor.values().at("5"), acp::FormValue{std::string("11")});
+
+  press(Event::PageUp);
+  press(Event::Return);
+  ASSERT_EQ(editor.mode(), FormEditor::Mode::Text);
+  type(editor, form, "first", false);
+  press(Event::Return);
+  EXPECT_EQ(editor.values().at("0"), acp::FormValue{std::string("first")});
+}
+
+TEST(TuiFormEditor, ChoiceFocusLeavesRecordedAnswerVisible) {
+  ElicitationForm form{
+      "work",
+      {FormField{
+          "prompt", "System prompt", {}, FormField::Type::Select, false, {{"preset", "Preset"}, {"omit", "Omit"}}}}};
+  FormEditor editor(form);
+  editor.values()["prompt"] = std::string("preset");
+  editor.handle(Event::Return, form, 20, no_text_editing);
+  editor.handle(Event::ArrowDown, form, 20, no_text_editing);
+
+  ftxui::Screen screen(80, 24);
+  ftxui::Render(screen, editor.render(form, 80, 24, {"Session options", "Submit", "Cancel"}));
+  EXPECT_EQ(screen.CellAt(5, 5).character, "*");
+  EXPECT_EQ(screen.CellAt(2, 6).character, ">");
+  EXPECT_FALSE(screen.CellAt(4, 6).inverted);
+  EXPECT_TRUE(screen.CellAt(8, 6).inverted);
 }
 
 TEST(TuiFormEditor, HooksReplaceStoringAndClearing) {

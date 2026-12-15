@@ -218,7 +218,15 @@ During a session interaction the transcript keeps its own viewport, and
 permission details can expand to use the body of the screen. Keyboard input
 goes to the active interaction. The mouse wheel scrolls the region under the
 pointer. In a form, Tab moves focus between fields and explicit actions.
-Session options and prompt snippets use the existing review and edit controls.
+Session settings, session options, and prompt snippets show each value below
+its label and keep both rows visible when the field has focus. A blank row
+separates the fields from the bracketed actions. On the review screen, the
+focus marker sits beside the label and reverse video covers the value. In
+the choice list, reverse video covers the focused choice text and the choice
+mark identifies the recorded value. In session settings, a choice description
+appears below the focused choice when provided.
+Long previews keep the beginning of the value or, for workspace directories,
+the end of the path. Text fields open the full value for editing.
 `FormEditor` implements both layouts. The TUI selects the active form,
 supplies headings, action labels, and shared line editing, and finishes the
 form with the action that the editor returns. Session options supply hooks

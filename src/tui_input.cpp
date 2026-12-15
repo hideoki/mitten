@@ -282,9 +282,9 @@ void Tui::handle_config(const Event& event) {
     return;
   }
   if (active_session().state() != State::Ready && active_session().state() != State::ReviewingOptions) return;
-  const int page = std::max(1, pane_height_ - 1);
   if (browser.choice) {
     const auto& option = browser.options[browser.selected];
+    const int page = std::max(1, pane_height_ - 1);
     browser.choice = move_selection(event, *browser.choice, static_cast<int>(option.choices.size()), page);
     if (event == Event::Return) {
       report_session_result(
@@ -294,6 +294,8 @@ void Tui::handle_config(const Event& event) {
     }
     return;
   }
+  const int heading_rows = browser.creation_origin ? 3 : 2;
+  const int page = form_review_page_size(pane_height_ - heading_rows);
   browser.selected = move_selection(event, browser.selected, static_cast<int>(browser.options.size()) + 1, page);
   if (event == Event::Return) {
     if (browser.selected == static_cast<int>(browser.options.size())) {

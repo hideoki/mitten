@@ -21,6 +21,13 @@ Use these rules when designing or reviewing a Mitten view. “Must” marks a re
 - Put routine active-session state in the prompt separator. Reserve the echo message for feedback the user can act on or needs to read after an operation.
 - A spinner must occupy the same cell on every frame. Reserve its width before fitting the neighboring text so animation cannot move the input or truncate a different label on each tick.
 
+## Form review screens
+
+- Put editable values on an indented row below their labels. Keep the focused field's label and value visible together.
+- Put the focus marker beside the label. Limit reverse video to the visible value, focused choice text, or action, including any brackets around the action.
+- Separate the field list from its actions with a blank row. Use brackets to identify each action.
+- Show an ellipsis when a value preview is shortened. Keep the end of directory paths visible.
+
 ## Fitting the screen
 
 - At 80 × 24, reserve space to identify the active field or selected item and its action. Truncate or omit optional metadata first, and scroll long review content within its own region.

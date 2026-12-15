@@ -16,7 +16,6 @@ namespace mitten::tui {
 namespace {
 
 constexpr std::string_view SNIPPET_FIELD_PREFIX = "snippet:";
-constexpr std::string_view DIRECTORY_FIELD_PREFIX = "directory:";
 
 const std::string NOTICE_SEPARATOR = std::format(" {} ", glyph::ECHO_SEPARATOR);
 
@@ -449,16 +448,7 @@ void Tui::close_buffer(SessionHandle handle, bool discard) {
 
 Tui::WorkspaceEditor::WorkspaceEditor(Mode mode, std::string cwd, std::span<const std::string> roots,
                                       std::optional<acp::SessionInfo> saved)
-    : mode(mode),
-      cwd(std::move(cwd)),
-      saved(std::move(saved)),
-      form{std::format("{} · {}",
-                       mode == Mode::New       ? "Session options for new session"
-                       : mode == Mode::Pending ? "Review additional workspace roots"
-                                               : "Session options for reopening",
-                       this->cwd),
-           {}},
-      editor(form) {
+    : mode(mode), cwd(std::move(cwd)), saved(std::move(saved)), form{this->cwd, {}}, editor(form) {
   // The system prompt selection replaces the snippet's fields, and answering the last directory adds another.
   editor.set_hooks({
       .store =
@@ -555,7 +545,7 @@ void Tui::finish_workspace(FormEditor& editor, FormAction action) {
   if (action == FormAction::Accept) {
     std::vector<std::string> paths;
     for (const auto& field : workspace.form.fields) {
-      if (!field.name.starts_with(DIRECTORY_FIELD_PREFIX)) continue;
+      if (!field.name.starts_with(WorkspaceEditor::DIRECTORY_FIELD_PREFIX)) continue;
       const auto found = editor.values().find(field.name);
       if (found == editor.values().end()) continue;
       const auto& path = std::get<std::string>(found->second);
