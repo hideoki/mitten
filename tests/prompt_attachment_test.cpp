@@ -47,6 +47,17 @@ TEST_F(PromptAttachment, CompletesPathsRelativeToTheSessionDirectory) {
   EXPECT_TRUE(complete_path(directory, "README.md/", PathKind::FilesAndDirectories).empty());
 }
 
+TEST_F(PromptAttachment, KeepsLiteralTildeDirectoryDistinctFromHome) {
+  const auto literal = directory / "~";
+  std::filesystem::create_directory(literal);
+  const auto paths = complete_path(directory, "", PathKind::Directories);
+  ASSERT_EQ(paths, (std::vector<std::string>{"./~/"}));
+  EXPECT_EQ(resolve_directory(directory.string(), expand_session_path(paths.front())),
+            std::filesystem::canonical(literal).string());
+  EXPECT_EQ(complete_path(directory, "~", PathKind::Directories), paths);
+  EXPECT_EQ(complete_path(directory, "", PathKind::FilesAndDirectories), (std::vector<std::string>{"~/"}));
+}
+
 TEST_F(PromptAttachment, EncodesResourceUrisAndPreservesTheUserVisibleName) {
   std::ofstream(directory / "a file#.txt") << "Contents";
   const auto resource = prepare_attachment(directory, "a file#.txt", true);

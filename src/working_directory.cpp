@@ -91,7 +91,8 @@ std::vector<std::string> complete_path(const fs::path& cwd, std::string_view que
     const auto status = entry->status(status_error);
     if (status_error) continue;
     if (fs::is_directory(status)) {
-      matches.push_back(std::string(directory) + name + '/');
+      const bool literal_tilde = kind == PathKind::Directories && directory.empty() && name == "~";
+      matches.push_back(literal_tilde ? "./~/" : std::string(directory) + name + '/');
     } else if (kind == PathKind::FilesAndDirectories && fs::is_regular_file(status)) {
       matches.push_back(std::string(directory) + name);
     }

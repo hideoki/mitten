@@ -418,6 +418,8 @@ private:
   std::vector<CommandSuggestion> agent_suggestions() const;
   std::vector<CommandSuggestion> local_suggestions() { return local_suggestions(palette_offers_display()); }
   std::vector<CommandSuggestion> local_suggestions(bool display);
+  int directory_choice_count() const;
+  CommandSuggestion directory_choice(int index) const;
   bool palette_offers_display() const;
   void sync_palette_candidates();
   void attach(std::string_view file);

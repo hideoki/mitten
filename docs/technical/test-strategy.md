@@ -48,8 +48,9 @@ Whenever a new build input or top-level directory is introduced, review and
 update the detection rules in the
 [Tests workflow](../../.github/workflows/tests.yml).
 
-Both jobs time out after 15 minutes. Python 3 enables the PTY registrations and Git
-enables `Mitten.WorkspaceFileSearch`. The macOS-specific protocol log ACL
+Both jobs time out after 15 minutes. Python 3 enables the PTY registrations.
+`Mitten.WorkspaceFileSearch` and `Mitten.MultiSession.DirectorySelection`
+also require Git. The macOS-specific protocol log ACL
 case runs only on macOS.
 
 Before accepting a full run, confirm that CMake found Python 3, Git, and
@@ -63,6 +64,7 @@ The tests that use [screen assertions](#screen-and-raw-byte-assertions) need
 `TestSupport.PtyScreen`, `Mitten.TuiCheck`, `Mitten.SessionKeybindings`,
 `Mitten.MultiSession.SetupReview.v1`, `Mitten.MultiSession.SetupReview.v2`,
 `Mitten.MultiSession.DedicatedLifecycle`,
+`Mitten.MultiSession.DirectorySelection`,
 `Mitten.MultiSession.SwitcherRestart`,
 `Mitten.MultiSession.BackgroundNotices`, the `Mitten.MultiSession.Matrix.*`
 runs, and `Mitten.TranscriptDetails`. CMake registers them only when the

@@ -401,24 +401,23 @@ void Tui::sync_palette_candidates() {
   palette_selection_stale_ = true;
 }
 
+int Tui::directory_choice_count() const {
+  if (!directory_choices_) return 0;
+  return static_cast<int>(directory_choices_->worktrees.size() + directory_choices_->matches.size());
+}
+
+CommandSuggestion Tui::directory_choice(int index) const {
+  const auto& trees = directory_choices_->worktrees;
+  if (index >= std::ssize(trees)) return {directory_choices_->matches[index - trees.size()], {}};
+  const auto& tree = trees[index];
+  if (!tree.branch.empty())
+    return {.name = tree.path, .description = tree.branch, .description_role = StyleRole::GitBranch};
+  return {.name = tree.path,
+          .description = tree.detached ? "detached HEAD" : "(unknown)",
+          .description_role = StyleRole::Plain};
+}
+
 std::vector<CommandSuggestion> Tui::local_suggestions(bool display) {
-  if (directory_query_) {
-    std::vector<CommandSuggestion> choices;
-    if (directory_choices_) {
-      for (const auto& tree : directory_choices_->worktrees) {
-        if (tree.branch.empty()) {
-          choices.push_back({.name = tree.path,
-                             .description = tree.detached ? "detached HEAD" : "(unknown)",
-                             .description_role = StyleRole::Plain});
-        } else {
-          choices.push_back(
-              {.name = tree.path, .description = tree.branch, .description_role = StyleRole::GitBranch});
-        }
-      }
-      for (const auto& path : directory_choices_->matches) choices.push_back({path, {}});
-    }
-    return choices;
-  }
   if (const auto prefix = snippet_prefix()) {
     if (!snippet_files_) {
       snippet_files_ = agent_config_directory().and_then(
@@ -504,12 +503,13 @@ void Tui::handle_palette(Event event) {
       return;
     }
     if (palette_selection_stale_) return;
-    const auto matches = local_suggestions();
-    if (matches.empty()) return;
+    const auto matches = directory_query_ ? std::vector<CommandSuggestion>{} : local_suggestions();
+    const int count = directory_query_ ? directory_choice_count() : static_cast<int>(matches.size());
+    if (count == 0) return;
     if (selecting) {
-      palette_selected_ = move_selection(event, palette_selected_, static_cast<int>(matches.size()), 1);
+      palette_selected_ = move_selection(event, palette_selected_, count, 1);
     } else {
-      const auto& match = matches[palette_selected_];
+      const auto match = directory_query_ ? directory_choice(palette_selected_) : matches[palette_selected_];
       if (directory_query_) {
         palette_query_ = std::string(LocalCommandQuery(palette_query_).name) + ' ' + std::string(match.name);
         palette_cursor_ = static_cast<int>(palette_query_.size());
