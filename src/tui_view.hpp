@@ -43,9 +43,15 @@ struct RowSuffix {
   bool prefix = false;
 };
 
+inline constexpr int FORM_BODY_INDENT = 4;
+
 std::string display_text(std::string_view input, bool multiline = true);
 std::string fit_head(std::string text, int width);
 std::string fit_tail(std::string text, int width);
+void append_form_control(std::vector<Row>& rows, std::vector<RowSuffix>& suffixes, int width, std::string label,
+                         bool focused, StyleRole role = StyleRole::Plain, std::string_view choice_mark = {});
+void append_form_field(std::vector<Row>& rows, std::vector<RowSuffix>& suffixes, int width, std::string label,
+                       std::optional<std::string> value, bool focused, bool directory = false);
 void wrap(std::vector<Row>& rows, std::string_view value, int width, StyleRole role = StyleRole::Plain,
           std::string_view prefix = {}, bool emphasized = false, std::span<const Row::StyledSpan> marks = {});
 // Styled ranges for the supported links within value[begin, end), relative to begin.

@@ -126,26 +126,20 @@ Element Tui::render_url(int width, const acp::UrlElicitation& request, int& heig
 }
 
 Element Tui::render_form(int width, const FormEditor& editor) {
-  const auto* interaction = interaction_view();
-  const bool agent_form = interaction && interaction->form_editor;
-  const bool workspace = !agent_form && active_view().workspace_editor.has_value() &&
-                         !active_view().directory_editor.has_value();
-  const bool schedule = !agent_form && !workspace && active_view().schedule_editor.has_value();
-  const bool snippet = !agent_form && !workspace && !schedule;
-  FormEditor::Labels labels{
-      .heading = std::nullopt,
-      .submit = workspace  ? "Submit"
-                : schedule ? "Schedule prompt"
-                : snippet  ? "Insert into prompt"
-                           : "Submit answer",
-      .cancel = agent_form ? "Decline" : "Cancel",
+  const auto labels = [&]() -> FormEditor::Labels {
+    if (const auto* interaction = interaction_view(); interaction && interaction->form_editor) {
+      return {"Question from " + agent_name(*interaction->snapshot), "Submit answer", "Decline"};
+    }
+    if (const auto& workspace = active_view().workspace_editor; workspace && !active_view().directory_editor) {
+      const auto heading = workspace->mode == WorkspaceEditor::Mode::New       ? "Session options for new session"
+                           : workspace->mode == WorkspaceEditor::Mode::Pending ? "Review additional workspace roots"
+                                                                               : "Session options for reopening";
+      return {heading, "Submit", "Cancel", WorkspaceEditor::DIRECTORY_FIELD_PREFIX};
+    }
+    if (active_view().schedule_editor) return {"Schedule prompt", "Schedule prompt", "Cancel"};
+    return {"Prompt snippet", "Insert into prompt", "Cancel"};
   };
-  if (schedule) {
-    labels.heading = "Schedule prompt";
-  } else if (!workspace) {
-    labels.heading = snippet ? "Prompt snippet" : "Question from " + agent_name(*interaction->snapshot);
-  }
-  return editor.render(active_form(), width, pane_height_, labels);
+  return editor.render(active_form(), width, pane_height_, labels());
 }
 
 Element Tui::render_inline_form(int width, FormEditor& editor, int& height, bool framed) {

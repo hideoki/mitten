@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <format>
 #include <ftxui/screen/string.hpp>
 #include <ranges>
 #include <utility>
@@ -66,6 +67,41 @@ std::string fit_tail(std::string text, int width) {
     shortened += glyph;
   }
   return shortened;
+}
+
+namespace {
+
+void append_form_line(std::vector<Row>& rows, std::vector<RowSuffix>& suffixes, std::string prefix, std::string content,
+                      bool focused, StyleRole role) {
+  if (focused) {
+    if (content.empty()) content = " ";
+    auto target = text(std::move(content)) | style(role) | style(StyleRole::Selection);
+    suffixes.push_back({static_cast<int>(rows.size()), hbox({std::move(target), filler()})});
+    rows.push_back({std::move(prefix)});
+  } else {
+    rows.push_back({prefix + content, role});
+  }
+}
+
+}  // namespace
+
+void append_form_control(std::vector<Row>& rows, std::vector<RowSuffix>& suffixes, int width, std::string label,
+                         bool focused, StyleRole role, std::string_view choice_mark) {
+  auto prefix = std::format("{} ", focused ? glyph::FORM_FOCUS_MARKER : " ");
+  if (!choice_mark.empty()) prefix = std::format("  {}{} ", prefix, choice_mark);
+  label = fit_head(std::move(label), width - string_width(prefix));
+  append_form_line(rows, suffixes, std::move(prefix), std::move(label), focused, role);
+}
+
+void append_form_field(std::vector<Row>& rows, std::vector<RowSuffix>& suffixes, int width, std::string label,
+                       std::optional<std::string> value, bool focused, bool directory) {
+  const auto prefix = std::format("{} ", focused ? glyph::FORM_FOCUS_MARKER : " ");
+  rows.push_back({prefix + fit_head(std::move(label), width - string_width(prefix))});
+  auto preview = value ? display_text(*value, false) : std::string(glyph::UNANSWERED_FIELD);
+  const auto fit = directory ? fit_tail : fit_head;
+  append_form_line(rows, suffixes, std::string(FORM_BODY_INDENT, ' '),
+                   fit(std::move(preview), width - FORM_BODY_INDENT), focused,
+                   value ? StyleRole::Plain : StyleRole::Secondary);
 }
 
 namespace {

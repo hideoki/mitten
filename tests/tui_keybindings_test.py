@@ -18,7 +18,7 @@ from acp_mock import send, send_update
 from pty_support import begin_session
 from pty_support import RUNNING
 from pty_support import begin_session
-from pty_support import (LEAVE_SCREEN, READY, SGR, SHOW_CURSOR, TerminalOutput, get_output, highlighted_text,
+from pty_support import (LEAVE_SCREEN, READY, SGR, SHOW_CURSOR, PtyTerminal, TerminalOutput, get_output, highlighted_text,
                          last_complete_frame, mitten_pty, read_output, set_size, spawn_mitten, wait_for_file)
 
 
@@ -1002,10 +1002,36 @@ def test_settings(executable):
         config_dir = Path(directory, "mitten")
         config_dir.mkdir()
         (config_dir / "keybindings.yml").write_text('bindings: {"Shift-Tab": cycle-mode}\n', encoding="utf-8")
-        with running_mitten(executable, directory, agent_args=("--settings-agent",)) as fd:
+        command = [executable, "--acp-version", "1", "--", sys.executable, __file__, "--settings-agent"]
+        tty = PtyTerminal(command, cwd=directory, size=(25, 108), screen=True,
+                          XDG_STATE_HOME=str(Path(directory, "state")))
+        try:
             def send(keys, marker):
-                os.write(fd, keys)
-                return get_output(fd, 4, marker)
+                tty.send(keys)
+                return tty.wait_bytes(marker)
+
+            def focused(keys, text):
+                tty.send(keys)
+                return tty.wait_screen(lambda screen: screen.highlighted(text), f"focused {text}")
+
+            def current_choice(keys, value):
+                tty.send(keys)
+                return tty.wait_screen(lambda screen: screen.contains(f"(*) {value}") and screen.highlighted(value),
+                                       f"focused current choice {value}")
+
+            def reviewed(keys, label, value):
+                tty.send(keys)
+                return tty.wait_screen(lambda screen: screen.contains(f"> {label}") and screen.highlighted(value),
+                                       f"{label} set to {value}")
+
+            def close_settings():
+                tty.send(b"\x07")
+                tty.wait_screen(lambda screen: screen.contains("saved draft") and not screen.contains("Session settings"),
+                                "return to the draft")
+
+            tty.wait_text("Tab scope")
+            focused(b"\r", "[ Create session ]")
+            send(b"\r", READY)
 
             send(b"hold request\r", RUNNING)
             busy = b"Wait until the agent is ready to change settings"
@@ -1017,43 +1043,47 @@ def test_settings(executable):
 
             send(b"hold permission\r", b"Permission request")
             send(b"\x1b[B\x07\r", b"Permission request")
-            output = send(b"\x03", b"C-c bindings")
-            hint = re.sub(SGR, b"", last_complete_frame(output))
-            assert b"C-c  cancel" in hint, hint
-            assert all(entry not in hint for entry in (b"session-settings", b"cycle-mode", b"select-model")), hint
+            tty.send(b"\x03")
+            hint = tty.wait_text("C-c bindings").text()
+            assert "C-c  cancel" in hint, hint
+            assert all(entry not in hint for entry in ("session-settings", "cycle-mode", "select-model")), hint
             send(b"\x1b", b"Permission request")
             send(b"\x03\x03", READY)
 
             send(b"saved draft", b"saved draft")
             send(b"\x03m", b"Assist")
             send(b"\x1b[9;2u", b"Observe")
-            send(b"\x03p", b"Quartz (current)")
-            send(b"\x1b[Z", b"Quartz (current)")
-            send(b"\x07", b"saved draft")
-            send(b"\x03c", b"Session settings")
-            send(b"\x1b[A\r", b"Quartz (current)")
-            send(b"\x1b[B\r", b"Reasoning effort  Standard")
-            send(b"\x1b[B\r", b"Standard (current)")
+            model = current_choice(b"\x03p", "Quartz")
+            tty.send(b"\x1b[Z")
+            tty.wait_screen(lambda screen: screen.highlighted("Quartz"), "model picker after Shift-Tab", after=model)
+            close_settings()
+            focused(b"\x03c", "[ Done ]")
+            current_choice(b"\x1b[A\r", "Quartz")
+            reviewed(b"\x1b[B\r", "Choose an engine", "Garnet")
+            current_choice(b"\x1b[B\r", "Standard")
             send(b"\x1b[B\x1b[B\r", b"setting failed")
-            send(b"\r", b"Standard (current)")
-            send(b"\x1b[B\r", b"Reasoning effort  Deep")
-            send(b"\x1b[B\r", b"Off (current)")
-            send(b"\x1b[A\r", b"Fast mode  On")
-            send(b"\r", b"On (current)")
-            send(b"\x1b", b"Session settings")
-            send(b"\x07", b"saved draft")
+            current_choice(b"\r", "Standard")
+            reviewed(b"\x1b[B\r", "Reasoning effort", "Deep")
+            current_choice(b"\x1b[B\r", "Off")
+            reviewed(b"\x1b[A\r", "Fast mode", "On")
+            current_choice(b"\r", "On")
+            reviewed(b"\x1b", "Fast mode", "On")
+            close_settings()
 
-            send(b"\x1bp", b"Garnet (current)")
-            output = send(b"\x1b[A\r", b"Choose an engine  Quartz")
-            frame = next(frame for frame in output.split(b"\0") if b"Choose an engine  Quartz" in frame)
-            assert b"Fast mode" not in frame and b"Reasoning effort" not in frame, frame
-            send(b"\r", b"Quartz (current)")
-            send(b"\r", b"Session settings")
-            send(b"\x07", b"saved draft")
+            current_choice(b"\x1bp", "Garnet")
+            frame = reviewed(b"\x1b[A\r", "Choose an engine", "Quartz")
+            assert not frame.contains("Fast mode") and not frame.contains("Reasoning effort"), frame.text()
+            current_choice(b"\r", "Quartz")
+            reviewed(b"\r", "Choose an engine", "Quartz")
+            close_settings()
             assert json.loads(Path(directory, "changes.json").read_text(encoding="utf-8")) == [
                 ["policy", "b"], ["policy", "a"], ["engine", "m2"], ["reasoning_effort", "max"],
                 ["reasoning_effort", "deep"], ["fixture-speed", True], ["engine", "m1"],
             ]
+            send(b"\x18\x03", LEAVE_SCREEN)
+            assert tty.wait_exit() == 0
+        finally:
+            tty.cleanup()
 
 
 PROMPT_FILE_TEXT = "Fix issue 91\n\n  - keep indentation\nnaïve 日本語\n"

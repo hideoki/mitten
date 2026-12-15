@@ -1435,7 +1435,7 @@ def setup_review(executable, version):
                 (root / "supports-options").touch()
             fixture = Fixture(root)
             initialize = fixture.hold("initialize", "initialize")
-            tty = Terminal(executable, root, version=version, create=False, size=(24, 80))
+            tty = Terminal(executable, root, version=version, create=False, size=(24, 80), screen=True)
             try:
                 # The startup screen is usable before the agent finishes initializing.
                 tty.wait("New session")
@@ -1455,12 +1455,15 @@ def setup_review(executable, version):
                     options.replied()
                     tty.wait("Dated workspace")
                 tty.send(b"\r")
-                frame = last_complete_frame(tty.wait("Create session"))
+                settings = tty.wait_screen(lambda screen: screen.highlighted("[ Create session ]"), "creation action")
+                engine = settings.row_of("Compute engine")
+                assert engine is not None and settings.lines[engine + 1] == "    Local model", settings.text()
+                action = settings.row_of("[ Create session ]")
+                assert settings.lines[action].startswith("> ") and not settings.cells[action][-1].reverse
                 creates = lambda: [e for e in records(root) if e.get("method") == "session/new"]
                 if precreation:
                     # The form lists options only after the next reply. That request uses the stale reply's
                     # connection, which delivers replies in order, so Mitten has handled the stale reply by now.
-                    assert b"Compute engine" in frame, frame[-2000:]
                     fixture.wait(stale["seq"] + 1, method="session/options", pid=stale["pid"])
                     fixture.expect_none(method="session/new")
                 else:
@@ -1471,15 +1474,32 @@ def setup_review(executable, version):
                     watch(root, "session/close")
                 tty.wait("Dated workspace")
                 tty.send(b"\r")
-                tty.wait("Create session")
-                tty.send(b"\x10\r")
-                tty.wait("Local model (current)")
-                tty.send(b"\x0e\r")
-                tty.wait("Remote model")
+                tty.wait_screen(lambda screen: screen.highlighted("[ Create session ]"), "creation action")
+                tty.send(b"\x10")
+                settings = tty.wait_screen(lambda screen: screen.highlighted("Local model"), "focused setting value")
+                assert settings.contains("> Compute engine") and not settings.highlighted("Compute engine"), settings.text()
+                assert not settings.cells[settings.row_of("Local model")][-1].reverse, settings.text()
+                tty.send(b"\r")
+                tty.wait_screen(lambda screen: screen.highlighted("Local model") and screen.contains("(*) Local model"),
+                                "focused current choice")
+                tty.send(b"\x0e")
+                choices = tty.wait_screen(lambda screen: screen.highlighted("Remote model"), "focused Remote model")
+                assert "    (*) Local model" in choices.lines and "  > ( ) Remote model" in choices.lines, choices.text()
+                tty.send(b"\r")
+                tty.wait_screen(lambda screen: screen.contains("> Compute engine") and screen.highlighted("Remote model"),
+                                "updated model in settings")
                 tty.send(b"\x0e\r")
                 eventually(lambda: len(creates()) == (1 if precreation else 2))
                 if precreation:
                     assert creates()[-1]["params"]["configOptions"][0]["value"] == "remote"
+                tty.wait_screen(lambda screen: conversation_ready(screen) and not screen.contains("Session settings"),
+                                "the first conversation")
+                tty.cmd(f"new-session ../{SECOND}", confirm=False)
+                settings = tty.wait_screen(lambda screen: screen.highlighted("[ Create session ]"), "new-session settings")
+                assert settings.lines[1].endswith(f"/{SECOND}"), settings.text()
+                tty.send(b"\x07")
+                tty.wait_screen(lambda screen: conversation_ready(screen) and not screen.contains("Session settings"),
+                                "return to the original conversation")
                 tty.send(b"hello\r")
                 watch(root, "session/prompt")
                 tty.close(confirm_running=True)

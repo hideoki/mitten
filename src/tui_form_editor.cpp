@@ -22,8 +22,6 @@ using acp::FormValue;
 
 namespace {
 
-constexpr int FORM_BODY_INDENT = 4;
-
 bool is_text_field(const FormField& field) {
   return field.type == FormField::Type::Text || field.type == FormField::Type::Number ||
          field.type == FormField::Type::Integer;
@@ -295,38 +293,52 @@ std::optional<FormAction> FormEditor::handle_inline(const Event& event, const El
 
 Element FormEditor::render(const ElicitationForm& form, int width, int height, const Labels& labels) const {
   std::vector<Row> rows;
-  if (labels.heading) {
-    wrap(rows, *labels.heading, width, StyleRole::Heading);
-    wrap(rows, form.message, width);
+  std::vector<RowSuffix> suffixes;
+  const std::string body_indent(FORM_BODY_INDENT, ' ');
+  wrap(rows, labels.heading, width, StyleRole::Heading);
+  if (labels.directory_prefix.empty()) {
+    wrap(rows, form.message, width, StyleRole::Secondary);
   } else {
-    wrap(rows, form.message, width, StyleRole::Heading);
+    rows.push_back({fit_tail(display_text(form.message, false), width), StyleRole::Secondary});
   }
-  int selection = static_cast<int>(rows.size());
+  rows.push_back({});
+  int bottom = 0;
+  const auto control = [&](std::string label, bool focused, StyleRole role, std::string_view mark = "") {
+    if (focused) bottom = static_cast<int>(rows.size());
+    append_form_control(rows, suffixes, width, std::move(label), focused, role, mark);
+  };
   const bool editing_text = mode_ == Mode::Text;
   if (mode_ == Mode::Review) {
-    selection += selected_;
-    for (const auto& field : form.fields) {
+    const auto count = static_cast<int>(form.fields.size());
+    for (int index = 0; index < count; ++index) {
+      const auto& field = form.fields[index];
+      const bool focused = index == selected_;
+      if (focused) bottom = static_cast<int>(rows.size()) + 1;
       const auto value = values_.find(field.name);
-      const auto label = display_text(field.title, false) + (field.required ? " (required)" : "");
-      const auto response =
-          value == values_.end() ? std::string(glyph::UNANSWERED_FIELD) : form_value_label(field, value->second);
-      rows.push_back({label + "  " + display_text(response, false)});
+      const bool directory = !labels.directory_prefix.empty() && field.name.starts_with(labels.directory_prefix);
+      append_form_field(rows, suffixes, width, display_text(field.title, false) + (field.required ? " (required)" : ""),
+                        value == values_.end() ? std::nullopt : std::optional{form_value_label(field, value->second)},
+                        focused, directory);
     }
-    rows.push_back({std::string(labels.submit), StyleRole::Action});
-    rows.push_back({std::string(labels.cancel), StyleRole::Warning});
+    if (count) rows.push_back({});
+    control(std::format("[ {} ]", labels.submit), selected_ == count, StyleRole::Action);
+    control(std::format("[ {} ]", labels.cancel), selected_ == count + 1, StyleRole::Action);
   } else {
     const auto& field = form.fields[selected_];
-    wrap(rows, field.title, width, StyleRole::Heading);
-    if (!field.description.empty()) wrap(rows, field.description, width, StyleRole::Secondary);
-    if (field.format) wrap(rows, "Format  " + *field.format, width, StyleRole::Secondary);
-    selection = static_cast<int>(rows.size()) + choice_;
-    for (const auto& choice : field.choices) {
-      const auto prefix =
+    wrap(rows, field.title + (field.required ? " (required)" : ""), width, StyleRole::Heading, "  ");
+    if (!field.description.empty()) wrap(rows, field.description, width, StyleRole::Secondary, body_indent);
+    if (field.format) wrap(rows, "Format  " + *field.format, width, StyleRole::Secondary, body_indent);
+    bottom = static_cast<int>(rows.size()) - 1;
+    if (!field.choices.empty()) rows.push_back({});
+    const auto current = values_.find(field.name);
+    const auto* single = current == values_.end() ? nullptr : std::get_if<std::string>(&current->second);
+    for (int index = 0; index < std::ssize(field.choices); ++index) {
+      const auto& choice = field.choices[index];
+      const auto mark =
           field.type == FormField::Type::MultiSelect
-              ? std::format("{} ", std::ranges::contains(checked_, choice.value) ? glyph::CHECKBOX_CHECKED
-                                                                                 : glyph::CHECKBOX_UNCHECKED)
-              : std::string{};
-      rows.push_back({prefix + display_text(choice.title, false)});
+              ? (std::ranges::contains(checked_, choice.value) ? glyph::CHECKBOX_CHECKED : glyph::CHECKBOX_UNCHECKED)
+              : (single && *single == choice.value ? glyph::RADIO_SELECTED : glyph::RADIO_UNSELECTED);
+      control(display_text(choice.title, false), index == choice_, StyleRole::Plain, mark);
     }
   }
   // A multiline input grows with its text up to half of the view, keeping at least one row for the field heading.
@@ -337,11 +349,14 @@ Element FormEditor::render(const ElicitationForm& form, int width, int height, c
   const bool error = !error_.empty() && height > input_rows;
   const auto menu_height = height - input_rows - error;
   Elements layout;
-  if (menu_height > 0) layout.push_back(render_menu(rows, menu_height, selection));
+  if (menu_height > 0) {
+    const int top = std::max(0, bottom + 1 - menu_height);
+    layout.push_back(render_rows(rows, top, menu_height, -1, -1, std::nullopt, suffixes));
+  }
   if (editing_text) {
-    layout.push_back(
-        hbox({text(std::format("{} ", glyph::FORM_INPUT_MARKER)) | style(StyleRole::Action), input_->Render() | flex}) |
-        size(HEIGHT, EQUAL, input_rows));
+    layout.push_back(hbox({text(std::format("{}{} ", body_indent, glyph::FORM_INPUT_MARKER)) | style(StyleRole::Action),
+                           input_->Render() | flex}) |
+                     size(HEIGHT, EQUAL, input_rows));
   }
   if (error) layout.push_back(text(display_text(error_, false)) | style(StyleRole::Warning));
   return vbox(std::move(layout));

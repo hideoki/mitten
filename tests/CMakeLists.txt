@@ -179,12 +179,12 @@ if(Python3_Interpreter_FOUND)
             "$<TARGET_FILE:mitten>" --attachment)
     set_tests_properties(Mitten.PromptAttachmentShortcut PROPERTIES TIMEOUT 20)
 
-    add_test(NAME Mitten.SessionKeybindings
-        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_keybindings_test.py"
-            "$<TARGET_FILE:mitten>" --settings)
-    set_tests_properties(Mitten.SessionKeybindings PROPERTIES TIMEOUT 30)
-
     if(MITTEN_PYTE_FOUND)
+        add_test(NAME Mitten.SessionKeybindings
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_keybindings_test.py"
+                "$<TARGET_FILE:mitten>" --settings)
+        set_tests_properties(Mitten.SessionKeybindings PROPERTIES TIMEOUT 30)
+
         add_test(NAME Mitten.TranscriptDetails
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_details_test.py" "$<TARGET_FILE:mitten>")
         set_tests_properties(Mitten.TranscriptDetails PROPERTIES TIMEOUT 20)
@@ -312,12 +312,14 @@ if(Python3_Interpreter_FOUND)
         endforeach()
     endif()
 
-    foreach(version IN ITEMS 1 2)
-        add_test(NAME Mitten.MultiSession.SetupReview.v${version}
-            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_multi_session_test.py"
-                "$<TARGET_FILE:mitten>" setup-review "${version}")
-        set_tests_properties(Mitten.MultiSession.SetupReview.v${version} PROPERTIES TIMEOUT 30)
-    endforeach()
+    if(MITTEN_PYTE_FOUND)
+        foreach(version IN ITEMS 1 2)
+            add_test(NAME Mitten.MultiSession.SetupReview.v${version}
+                COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_multi_session_test.py"
+                    "$<TARGET_FILE:mitten>" setup-review "${version}")
+            set_tests_properties(Mitten.MultiSession.SetupReview.v${version} PROPERTIES TIMEOUT 30)
+        endforeach()
+    endif()
 
     foreach(mode IN ITEMS restart background auth)
         add_test(NAME Mitten.AgentJobControl.${mode}

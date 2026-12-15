@@ -180,35 +180,55 @@ Element Tui::render_session_intro(int width) const {
                      pane_height_);
 }
 
-Element Tui::render_config() const {
+Element Tui::render_config(int width) const {
   const auto& browser = *active_view().config_browser;
-  std::vector<Row> rows;
-  if (browser.choice) {
-    const auto& option = browser.options[browser.selected];
-    rows.push_back({display_text(option.name, false), StyleRole::Heading});
-    for (const auto& choice : option.choices) {
-      auto name = display_text(choice.name, false);
-      if (choice.value == option.current) name += " (current)";
-      if (choice.description) name += "  " + display_text(*choice.description, false);
-      rows.push_back({std::move(name)});
-    }
-  } else {
-    rows.push_back({"Session settings", StyleRole::Heading});
-    if (browser.creation_origin && active_session().state() != State::Ready &&
-        active_session().state() != State::ReviewingOptions && active_session().state() != State::SettingConfig) {
-      rows.push_back({display_text(active_session().status(), false), StyleRole::Secondary});
+  std::vector<Row> rows{{"Session settings", StyleRole::Heading}};
+  std::vector<RowSuffix> suffixes;
+  if (browser.creation_origin) {
+    rows.push_back({fit_tail(display_text(active_session().cwd(), false), width), StyleRole::Secondary});
+    const auto state = active_session().state();
+    if (state != State::Ready && state != State::ReviewingOptions && state != State::SettingConfig) {
+      rows.push_back({});
+      wrap(rows, active_session().status(), width, StyleRole::Secondary);
       return render_rows(rows, 0, pane_height_);
     }
-
-    for (const auto& option : browser.options) {
-      auto line = display_text(option.name, false);
-      const auto selected = std::ranges::find(option.choices, option.current, &acp::ConfigChoice::value);
-      if (selected != option.choices.end()) line += "  " + display_text(selected->name, false);
-      rows.push_back({std::move(line)});
-    }
-    rows.push_back({browser.creation_origin ? "Create session" : "Done"});
   }
-  return render_menu(rows, pane_height_, browser.choice.value_or(browser.selected) + 1);
+  rows.push_back({});
+  int bottom = 0;
+  if (browser.choice) {
+    const auto& option = browser.options[browser.selected];
+    wrap(rows, option.name, width, StyleRole::Heading, "  ");
+    rows.push_back({});
+    const std::string indent(FORM_BODY_INDENT + string_width(glyph::RADIO_SELECTED) + 1, ' ');
+    for (int index = 0; index < std::ssize(option.choices); ++index) {
+      const auto& choice = option.choices[index];
+      const bool focused = index == *browser.choice;
+      const auto mark = choice.value == option.current ? glyph::RADIO_SELECTED : glyph::RADIO_UNSELECTED;
+      if (focused) bottom = static_cast<int>(rows.size());
+      append_form_control(rows, suffixes, width, display_text(choice.name, false), focused, StyleRole::Plain, mark);
+      if (focused && choice.description && !choice.description->empty()) {
+        rows.push_back({indent + fit_head(display_text(*choice.description, false), width - string_width(indent)),
+                        StyleRole::Secondary});
+        if (pane_height_ > 1) ++bottom;
+      }
+    }
+  } else {
+    const auto count = static_cast<int>(browser.options.size());
+    for (int index = 0; index < count; ++index) {
+      const auto& option = browser.options[index];
+      const bool focused = index == browser.selected;
+      if (focused) bottom = static_cast<int>(rows.size()) + 1;
+      const auto selected = std::ranges::find(option.choices, option.current, &acp::ConfigChoice::value);
+      append_form_field(rows, suffixes, width, display_text(option.name, false),
+                        selected == option.choices.end() ? std::nullopt : std::optional{selected->name}, focused);
+    }
+    if (count) rows.push_back({});
+    const bool focused = browser.selected == count;
+    if (focused) bottom = static_cast<int>(rows.size());
+    append_form_control(rows, suffixes, width, browser.creation_origin ? "[ Create session ]" : "[ Done ]", focused,
+                        StyleRole::Action);
+  }
+  return render_rows(rows, std::max(0, bottom + 1 - pane_height_), pane_height_, -1, -1, std::nullopt, suffixes);
 }
 
 std::vector<acp::ActivityId> Tui::tool_choices() const {
@@ -340,7 +360,7 @@ Element Tui::render_pane(int width, bool working, const ViewContext& context) {
     case Closing:
       return active_view().transcript.render(width, pane_height_, false);
     case Config:
-      return render_config();
+      return render_config(width);
     case Tools:
       return render_tools(width);
     case Links:

@@ -115,7 +115,8 @@ Use `M-x new-session` to start a conversation in the current session's
 directory or, from the switcher with no open session, in the startup directory. To work in a
 different directory, run a command such as `M-x new-session ../another project`.
 Mitten treats the entire argument as a path and resolves it from the session
-where you ran the command.
+where you ran the command. Review the target directory and agent settings
+under **Session settings**, then press Enter on **Create session**.
 
 Press `C-x b` or run `M-x switch-session` to see open sessions and saved
 sessions. The switcher lists open sessions under **Open sessions**.
@@ -271,7 +272,9 @@ whether automatically generated titles can replace it later.
 When the agent is ready, press `C-c c` or run `M-x session-settings` to view
 options such as model, reasoning effort, and mode. Press Enter to open a
 setting, then choose a value and press Enter to apply it. The list stays
-open with the agent's updated choices. **Done** has initial focus. Escape
+open with the agent's updated choices. Each current value appears below its
+setting name. In the choice list, `(*)` marks the current value and `>` marks
+keyboard focus. **Done** has initial focus. Escape
 goes back one level. Press `C-g` to leave settings.
 
 From the prompt, `C-c m` cycles modes and `C-c p` opens the model picker

@@ -138,6 +138,7 @@ private:
   };
 
   struct WorkspaceEditor {
+    static constexpr std::string_view DIRECTORY_FIELD_PREFIX = "directory:";
     static constexpr std::string_view SYSTEM_PROMPT_FIELD = "system_prompt";
     enum class Mode { New, Saved, Disconnected, Pending };
     WorkspaceEditor(Mode mode, std::string cwd, std::span<const std::string> roots,
@@ -533,7 +534,7 @@ private:
   ftxui::Element render_permission(const acp::PermissionRequest& request, int width, int& height, bool framed);
   void review_permission_frame(std::optional<RenderedPermission>& previous, int height);
   ftxui::Element render_sessions(int width) const;
-  ftxui::Element render_config() const;
+  ftxui::Element render_config(int width) const;
   ftxui::Element render_tools(int width);
   ftxui::Element render_links(int width) const;
   ftxui::Element render_attachments(int width) const;

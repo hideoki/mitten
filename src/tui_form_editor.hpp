@@ -55,10 +55,10 @@ public:
     StyleRole role = StyleRole::Heading;
   };
   struct Labels {
-    // Shown above the form message. Without it, the message itself is the heading.
-    std::optional<std::string> heading;
+    std::string heading;
     std::string_view submit;
     std::string_view cancel;
+    std::string_view directory_prefix{};
   };
 
   explicit FormEditor(const acp::ElicitationForm& form, bool inline_fields = false);
