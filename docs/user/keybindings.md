@@ -53,7 +53,7 @@ Down or C-p and C-n select suggestions.
 | Copy the selected transcript text | M-w after dragging in the transcript |
 | Clear the transcript selection | C-g or Escape |
 | Follow new output | M-> or scroll to the end |
-| Exit and stop the agent processes, with confirmation during unfinished session work | C-x C-c or `M-x quit` |
+| Exit and stop the agent processes. Confirms when there is unfinished session work or [`always-confirm-quit`](configuration.md#mitten-settings) is enabled. | C-x C-c or `M-x quit` |
 
 During an agent interaction, use M-v and C-v to scroll the transcript and
 Page Up and Page Down to scroll the request. Use Tab and Shift-Tab to move

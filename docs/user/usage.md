@@ -70,6 +70,8 @@ has a running turn, is still cancelling a turn, or is waiting for a
 permission or question answer, Mitten asks for confirmation even if you are
 viewing a different session. The confirmation lists those sessions and their
 status. Press `y` to quit or `n` or Escape to return to the current view.
+Set [`always-confirm-quit`](configuration.md#mitten-settings) to `true`
+to ask for confirmation every time.
 
 In shortcuts, `C-` means Control and `M-` means Meta, typically Alt or Option
 configured to send Escape.

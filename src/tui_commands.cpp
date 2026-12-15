@@ -76,9 +76,9 @@ void Tui::retry_prompt(std::string_view argument) {
 }
 
 void Tui::request_quit() {
-  quit_confirmation_ = std::ranges::any_of(views_, [](const auto& entry) {
-    return entry.first && entry.second.snapshot && entry.second.unfinished_work();
-  });
+  quit_confirmation_ = settings_.always_confirm_quit || std::ranges::any_of(views_, [](const auto& entry) {
+                         return entry.first && entry.second.snapshot && entry.second.unfinished_work();
+                       });
   if (!quit_confirmation_) screen_.Exit();
 }
 

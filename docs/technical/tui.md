@@ -125,11 +125,12 @@ the prompt input. Short terminals can omit parts of the prompt area.
   `C-x` prefix groups buffer, session lifecycle, and view shortcuts.
   `C-c` groups agent settings and turn cancellation. `C-g` or Escape clears
   a pending prefix.
-  The quit command checks all open buffer snapshots for `Running`,
-  `Cancelling`, or a pending permission request or elicitation. When it
-  opens a confirmation, that view takes input precedence while the TUI
-  continues to apply publications. The confirmation lists the affected
-  sessions from the current snapshots on each render.
+  With `always-confirm-quit` enabled, the quit command always opens a
+  confirmation. By default it checks all open buffer snapshots for `Running`,
+  `Cancelling`, or a pending permission request or elicitation. The
+  confirmation takes input precedence while the TUI continues to apply
+  publications. It lists the affected sessions from the current snapshots
+  on each render.
   The session title field is a buffer control. It keeps input precedence
   over the switcher, conversation, and pending interactions until Enter
   sends the title or Escape cancels. The switcher keeps its selection and

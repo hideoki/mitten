@@ -19,6 +19,7 @@ application settings before applying command-line overrides.
 | `acp-version` | `1` (default) or `2` (preview). `--acp-version 1`, `--acp-version 2`, or `--acp-v2` overrides the file for a single launch. |
 | `transcript-detail-level` | Initial display for each session. Use `collapsed` (default), `compact`, or `expanded`. See [Change transcript detail](usage.md#change-transcript-detail). |
 | `prompt-history` | `true` (default) saves sent prompt text across launches. `false` keeps prompt recall in memory. |
+| `always-confirm-quit` | `true` asks for confirmation every time you run `quit`. `false` (default) asks only when an open session has unfinished work. |
 | `editor`, `pager`, `open-url-cmnd`, `file-openers`, `directory-opener` | Executables for editing drafts and opening links. See [External commands](#external-commands). |
 | `clipboard-command` | Executable or argument list that reads transcript text on standard input. The default on macOS is `/usr/bin/pbcopy`. On Wayland, for example, set `clipboard-command: [wl-copy]`. |
 
