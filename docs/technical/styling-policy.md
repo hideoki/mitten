@@ -19,7 +19,7 @@ Use the [StyleRole enum](../../src/tui_style.hpp) as the vocabulary. Match what 
 ## Add or change a role
 
 - Introduce a role only if a concrete caller conveys a meaning the existing roles cannot express and that meaning needs independent styling. A different hue, stronger weight, or second caller alone is insufficient.
-- Name roles in PascalCase for the content or state. Use a domain qualifier when its meaning is local (PromptDirectory), and reuse the same role wherever that meaning appears. Keep roles with distinct responsibilities even when they share a mapping.
+- Name roles in PascalCase for the content or state. Use a domain qualifier when its meaning is local (PromptActivity), and reuse the same role wherever that meaning appears. Keep roles with distinct responsibilities even when they share a mapping.
 - Renderers must pass semantic roles to the [style mapper](../../src/tui_style.cpp). Keep palette decisions and terminal decorators there. Use row layout for indentation, padding, and borders.
 - When assigning a custom background, resolve its foreground and fallback together. With a nonempty NO_COLOR or monochrome output, preserve recognition through text, marks, underline, or reverse video. Check both color modes when changing a role's mapping.
 

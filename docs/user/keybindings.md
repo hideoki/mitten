@@ -90,7 +90,7 @@ bindings and the current view.
 | --- | --- |
 | Open the local command palette | M-x |
 | Open help | `?` from an empty prompt, or `M-x help` |
-| Complete a local command or the first matching agent slash command | Tab |
+| Complete a local command, a [new session directory](usage.md#open-and-switch-sessions), or the first matching agent slash command | Tab |
 | Inspect queued attachments in the current session | `M-x attachments` |
 | Remove the selected attachment | Delete or d in the attachment list |
 | Go back one level, close a view, or clear a pending shortcut | Escape or C-g |

@@ -57,7 +57,7 @@ enum class LocalCommandId {
   Count,
 };
 
-enum class LocalCommandArgument { None, Text, Snippet };
+enum class LocalCommandArgument { None, Text, Snippet, Directory };
 // Display commands change only how the transcript is shown, so they stay available during pending interactions.
 enum class LocalCommandBinding { Local, Always, BufferPicker, Display, Prompt, TurnCancel };
 enum class LocalCommandScope { Commands, Recovery };
@@ -113,11 +113,11 @@ inline constexpr std::array LOCAL_COMMANDS{
     LocalCommand{LocalCommandId::Links, "links", "Open links in the conversation"},
     LocalCommand{LocalCommandId::Logout, "logout", "Sign out of the agent"},
     LocalCommand{LocalCommandId::NewSession, "new-session", "Start a conversation in an optional directory",
-                 LocalCommandArgument::Text},
+                 LocalCommandArgument::Directory},
     LocalCommand{LocalCommandId::NewSessionWithOptions, "new-session-with-options",
-                 "Review options before starting a session", LocalCommandArgument::Text},
+                 "Review options before starting a session", LocalCommandArgument::Directory},
     LocalCommand{LocalCommandId::NewSessionWithRoots, "new-session-with-roots",
-                 "Review options before starting a session", LocalCommandArgument::Text},
+                 "Review options before starting a session", LocalCommandArgument::Directory},
     LocalCommand{LocalCommandId::Plan, "plan", "Show the agent's execution plan"},
     LocalCommand{LocalCommandId::Quit, "quit", "Exit mitten and stop the agent", LocalCommandArgument::None,
                  LocalCommandBinding::Always},

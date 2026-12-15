@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 import re
 import signal
+import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import time
@@ -173,6 +174,61 @@ def forced_restart(executable):
             assert sent["params"]["prompt"][1]["uri"] == (root / SECOND / "data with spaces.txt").as_uri(), sent
             (root / "complete-b").touch()
             tty.wait("Job B completed")
+            tty.close()
+        finally:
+            tty.cleanup()
+
+
+def directory_selection(executable):
+    with TemporaryDirectory(prefix="mitten-directories-") as temporary:
+        root = Path(temporary).resolve()
+        setup(root)
+        (root / "second draft").mkdir()
+
+        def git(*args):
+            subprocess.run(["git", *args], cwd=root / FIRST, check=True)
+
+        git("init", "-q", "-b", "main")
+        git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.org", "commit", "-q", "--allow-empty",
+            "--no-gpg-sign", "-m", "Fixture")
+        git("worktree", "add", "-q", "--detach", str(root / SAVED))
+        tty = Terminal(executable, root, home=root, screen=True, size=(24, 80))
+        try:
+            tty.wait(READY)
+            tty.send(b"\x1bxnew-session ")
+            tty.wait_text("worktree main")
+            screen = tty.wait_text("detached HEAD")
+            main = screen.row_of("worktree main")
+            detached = screen.row_of("detached HEAD")
+            assert screen.cells[main][0].reverse and not screen.cells[detached][0].reverse, screen.numbered()
+            main_cells = screen.cells[main]
+            branch = main_cells[screen.lines[main].index("main")]
+            path = main_cells[screen.lines[main].index(f"/{FIRST}")]
+            assert not branch.reverse and not path.reverse, screen.numbered()
+            expected_colors = ("default", "default") if os.environ.get("NO_COLOR") else ("brightgreen", "brightbrown")
+            assert (branch.fg, path.fg) == expected_colors, (branch, path, screen.numbered())
+            status = screen.cells[detached][screen.lines[detached].index("detached HEAD")]
+            assert status.fg == "default", (status, screen.numbered())
+            tty.send(b"~/sec")
+            tty.wait_text("~/second draft/")
+            tty.wait_text("~/second folder/")
+            tty.send(b"\x0e\t")
+            tty.wait_text("M-x new-session ~/second folder/")
+            tty.send(b"\r")
+            tty.wait_text("Create session")
+            tty.send(b"\r")
+            watch(root, "session/new", lambda e: e["params"]["cwd"] == str(root / SECOND))
+            tty.wait_text("/second folder")
+            tty.send(b"\x1bxnew-session ../first/")
+            tty.wait_text("worktree main")
+            tty.wait_text("detached HEAD")
+            tty.send(b"\x0e\t")
+            tty.wait_screen(lambda screen: any(SAVED in line and "M-x" in line for line in screen.lines),
+                            "linked worktree in the command input")
+            tty.send(b"\r")
+            tty.wait_text("Create session")
+            tty.send(b"\r")
+            watch(root, "session/new", lambda e: e["params"]["cwd"] == str(root / SAVED))
             tty.close()
         finally:
             tty.cleanup()
@@ -1858,6 +1914,8 @@ def matrix(executable, version, mode):
 if __name__ == "__main__":
     if len(sys.argv) > 2 and sys.argv[2] == "matrix":
         matrix(sys.argv[1], int(sys.argv[3]), sys.argv[4])
+    elif len(sys.argv) > 2 and sys.argv[2] == "directory-selection":
+        directory_selection(sys.argv[1])
     elif len(sys.argv) > 2 and sys.argv[2] == "dedicated":
         dedicated_tui(sys.argv[1])
         shared_rejection(sys.argv[1])

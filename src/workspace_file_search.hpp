@@ -13,7 +13,13 @@ namespace mitten {
 
 class WorkspaceFileSearch {
 public:
+  struct Worktree {
+    std::string path;
+    std::string branch;
+    bool detached = false;
+  };
   struct Result {
+    std::vector<Worktree> worktrees;
     std::vector<std::string> matches;
     bool limited = false;
   };
@@ -21,6 +27,7 @@ public:
   explicit WorkspaceFileSearch(std::function<void()> wake);
   ~WorkspaceFileSearch();
   void request(std::filesystem::path cwd, std::vector<std::string> roots, std::string query, bool new_palette);
+  void request_directories(std::filesystem::path cwd, std::string query);
   void cancel();
   std::optional<Result> take_matches();
 
@@ -31,6 +38,7 @@ private:
     std::string query;
     std::stop_token scan;
     std::uint64_t revision;
+    bool directories = false;
   };
 
   void run(std::stop_token stop);

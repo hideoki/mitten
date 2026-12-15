@@ -380,7 +380,7 @@ Element FormEditor::render_inline(const ElicitationForm& form, int width, int& h
     const auto& field = form.fields[index];
     const auto value = values_.find(field.name);
     const bool selected = index == selected_;
-    const auto marker = selected ? glyph::FORM_FOCUS_MARKER : " ";
+    const auto marker = selected ? glyph::FOCUS_MARKER : " ";
     const auto label_row = rows.size();
     if (selected) first = focus = static_cast<int>(label_row);
     wrap(rows, field.title + (field.required ? " (required)" : ""), width,
@@ -429,9 +429,9 @@ Element FormEditor::render_inline(const ElicitationForm& form, int width, int& h
     first = focus = static_cast<int>(rows.size()) + (selected_ > count);
   }
   rows.push_back(
-      {std::format("{} Submit answer", selected_ == count ? glyph::FORM_FOCUS_MARKER : " "), StyleRole::Action});
+      {std::format("{} Submit answer", selected_ == count ? glyph::FOCUS_MARKER : " "), StyleRole::Action});
   rows.push_back(
-      {std::format("{} Decline", selected_ == count + 1 ? glyph::FORM_FOCUS_MARKER : " "), StyleRole::Warning});
+      {std::format("{} Decline", selected_ == count + 1 ? glyph::FOCUS_MARKER : " "), StyleRole::Warning});
   const bool error = !error_.empty() && height > 1;
   height = std::min(height, static_cast<int>(rows.size()) + error);
   const int visible = height - error;

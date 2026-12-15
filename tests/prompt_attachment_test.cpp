@@ -5,6 +5,8 @@
 #include <cstdlib>
 #include <fstream>
 
+#include "working_directory.hpp"
+
 namespace mitten {
 namespace {
 
@@ -31,13 +33,18 @@ TEST_F(PromptAttachment, CompletesPathsRelativeToTheSessionDirectory) {
   std::ofstream(nested / ".hidden.md") << "Hidden notes";
   std::ofstream(directory / "README.md") << "Read me";
 
-  EXPECT_EQ(complete_attachment_path(directory, ""), (std::vector<std::string>{"README.md", "project notes/"}));
-  EXPECT_EQ(complete_attachment_path(directory, "project notes/me"),
+  EXPECT_EQ(complete_path(directory, "", PathKind::Directories), (std::vector<std::string>{"project notes/"}));
+  EXPECT_EQ(complete_path(nested, (directory / "pro").string(), PathKind::Directories),
+            (std::vector<std::string>{nested.string() + "/"}));
+  EXPECT_EQ(complete_path(directory, "", PathKind::FilesAndDirectories),
+            (std::vector<std::string>{"README.md", "project notes/"}));
+  EXPECT_EQ(complete_path(directory, "project notes/me", PathKind::FilesAndDirectories),
             (std::vector<std::string>{"project notes/meeting notes.md"}));
-  EXPECT_EQ(complete_attachment_path(directory, "./project notes/."),
+  EXPECT_EQ(complete_path(directory, "./project notes/.", PathKind::FilesAndDirectories),
             (std::vector<std::string>{"./project notes/.hidden.md"}));
-  EXPECT_EQ(complete_attachment_path(nested, "../READ"), (std::vector<std::string>{"../README.md"}));
-  EXPECT_TRUE(complete_attachment_path(directory, "README.md/").empty());
+  EXPECT_EQ(complete_path(nested, "../READ", PathKind::FilesAndDirectories),
+            (std::vector<std::string>{"../README.md"}));
+  EXPECT_TRUE(complete_path(directory, "README.md/", PathKind::FilesAndDirectories).empty());
 }
 
 TEST_F(PromptAttachment, EncodesResourceUrisAndPreservesTheUserVisibleName) {

@@ -142,11 +142,11 @@ void Tui::run_local_command(LocalCommandId command, std::string_view argument) {
       cancel_schedule();
       break;
     case NewSession:
-      open_buffer(argument);
+      open_buffer(expand_session_path(argument));
       break;
     case NewSessionWithOptions:
     case NewSessionWithRoots:
-      edit_new_workspace(argument);
+      edit_new_workspace(expand_session_path(argument));
       break;
     case CloseSession:
       close_buffer(highlighted_buffer());
@@ -338,7 +338,9 @@ void Tui::open_palette(std::string query, PaletteMode mode) {
 }
 
 void Tui::close_palette() {
-  if (palette_open_ && palette_mode_ == PaletteMode::FileMention) workspace_file_search_.cancel();
+  if (directory_query_ || (palette_open_ && palette_mode_ == PaletteMode::FileMention)) workspace_file_search_.cancel();
+  directory_query_.reset();
+  directory_choices_.reset();
   palette_open_ = false;
 }
 
@@ -367,6 +369,25 @@ bool Tui::replay_mention_keys() {
 bool Tui::palette_offers_display() const { return active_session().permission() || active_session().elicitation(); }
 
 void Tui::sync_palette_candidates() {
+  if (palette_open_ && palette_mode_ == PaletteMode::Commands) {
+    const LocalCommandQuery query(palette_query_);
+    const auto* command = find_local_command(query.name);
+    if (command && command->argument == LocalCommandArgument::Directory && query.separator != std::string_view::npos) {
+      if (directory_query_ != query.argument) {
+        directory_query_ = query.argument;
+        directory_choices_.reset();
+        palette_selected_ = 0;
+        workspace_file_search_.request_directories(active_session().cwd(), *directory_query_);
+      }
+      return;
+    }
+    if (directory_query_) {
+      workspace_file_search_.cancel();
+      directory_query_.reset();
+      directory_choices_.reset();
+      palette_selected_ = 0;
+    }
+  }
   const bool display = palette_offers_display();
   if (!palette_open_ || palette_mode_ == PaletteMode::FileMention || display == palette_display_) return;
   const auto names = [](const std::vector<CommandSuggestion>& suggestions) {
@@ -381,6 +402,23 @@ void Tui::sync_palette_candidates() {
 }
 
 std::vector<CommandSuggestion> Tui::local_suggestions(bool display) {
+  if (directory_query_) {
+    std::vector<CommandSuggestion> choices;
+    if (directory_choices_) {
+      for (const auto& tree : directory_choices_->worktrees) {
+        if (tree.branch.empty()) {
+          choices.push_back({.name = tree.path,
+                             .description = tree.detached ? "detached HEAD" : "(unknown)",
+                             .description_role = StyleRole::Plain});
+        } else {
+          choices.push_back(
+              {.name = tree.path, .description = tree.branch, .description_role = StyleRole::GitBranch});
+        }
+      }
+      for (const auto& path : directory_choices_->matches) choices.push_back({path, {}});
+    }
+    return choices;
+  }
   if (const auto prefix = snippet_prefix()) {
     if (!snippet_files_) {
       snippet_files_ = agent_config_directory().and_then(
@@ -459,6 +497,12 @@ void Tui::handle_palette(Event event) {
   } else if (selecting || event == Event::Tab || event == Event::Return) {
     // Act only on a selection that has been drawn with the current candidates.
     sync_palette_candidates();
+    if (directory_query_ && event == Event::Return) {
+      const LocalCommandQuery query(palette_query_);
+      close_palette();
+      run_local_command(find_local_command(query.name)->id, query.argument);
+      return;
+    }
     if (palette_selection_stale_) return;
     const auto matches = local_suggestions();
     if (matches.empty()) return;
@@ -466,7 +510,11 @@ void Tui::handle_palette(Event event) {
       palette_selected_ = move_selection(event, palette_selected_, static_cast<int>(matches.size()), 1);
     } else {
       const auto& match = matches[palette_selected_];
-      if (snippet_prefix()) {
+      if (directory_query_) {
+        palette_query_ = std::string(LocalCommandQuery(palette_query_).name) + ' ' + std::string(match.name);
+        palette_cursor_ = static_cast<int>(palette_query_.size());
+        palette_selected_ = 0;
+      } else if (snippet_prefix()) {
         if (event == Event::Tab) {
           palette_query_ = std::string(local_command(LocalCommandId::Snippet).name) + ' ' + std::string(match.name);
           palette_cursor_ = static_cast<int>(palette_query_.size());
