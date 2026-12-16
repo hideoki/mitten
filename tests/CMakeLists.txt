@@ -80,6 +80,7 @@ set(MITTEN_PYTE_TESTS
     Mitten.MultiSession.SessionSettings.v2
     Mitten.MultiSession.DedicatedLifecycle
     Mitten.MultiSession.DirectorySelection
+    Mitten.MultiSession.Launchers
     Mitten.MultiSession.SwitcherRestart
     Mitten.MultiSession.QuitIdleConfirmation
     Mitten.MultiSession.CatalogSearch
@@ -191,6 +192,11 @@ if(Python3_Interpreter_FOUND)
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_keybindings_test.py"
                 "$<TARGET_FILE:mitten>" --settings)
         set_tests_properties(Mitten.SessionKeybindings PROPERTIES TIMEOUT 30)
+
+        add_test(NAME Mitten.MultiSession.Launchers
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_multi_session_test.py"
+                "$<TARGET_FILE:mitten>" launchers)
+        set_tests_properties(Mitten.MultiSession.Launchers PROPERTIES TIMEOUT 25)
 
         add_test(NAME Mitten.TranscriptPaging
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_keybindings_test.py"

@@ -20,6 +20,7 @@ application settings before applying command-line overrides.
 | `transcript-detail-level` | Initial display for each session. Use `collapsed` (default), `compact`, or `expanded`. See [Change transcript detail](usage.md#change-transcript-detail). |
 | `prompt-history` | `true` (default) saves sent prompt text across launches. `false` keeps prompt recall in memory. |
 | `always-confirm-quit` | `true` asks for confirmation every time you run `quit`. `false` (default) asks only when an open session has unfinished work. |
+| `launchers` | Named local tools for [M-x launcher](#launchers). |
 | `editor`, `pager`, `open-url-cmnd`, `file-openers`, `directory-opener` | Executables for editing drafts and opening links. See [External commands](#external-commands). |
 | `clipboard-command` | Executable or argument list that reads transcript text on standard input. The default on macOS is `/usr/bin/pbcopy`. On Wayland, for example, set `clipboard-command: [wl-copy]`. |
 
@@ -70,6 +71,30 @@ and passes it as one absolute argument to the configured command.
 URL, file, and directory openers run in the background by default. Set `terminal: true`
 on a file rule or directory opener that needs the foreground terminal.
 The picker launches an opener when you press Enter.
+
+### Launchers
+
+Define local tools under `launchers` in `config.yml`. Each name must be nonempty
+and contain no spaces or ASCII control characters.
+
+```yaml
+launchers:
+  git:
+    command: [tmux, new-window, -c, "{{_cwd}}", lazygit]
+  files:
+    command: yazi
+    terminal: true
+```
+
+Use a literal executable name or a list starting with the executable.
+Arguments can include [built-in placeholders](usage.md#insert-prompt-snippets).
+Mitten expands each argument separately, without shell evaluation, word
+splitting, or an extra path argument. Unknown, editable, or unavailable
+placeholders prevent the command from starting.
+
+By default the command runs in the background with standard input, output,
+and error redirected to `/dev/null`. Set `terminal: true` to use Mitten's
+terminal until the tool exits. See [Run a launcher](usage.md#run-a-launcher).
 
 ## Agent presets
 

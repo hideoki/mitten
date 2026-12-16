@@ -66,6 +66,7 @@ The tests that use [screen assertions](#screen-and-raw-byte-assertions) need
 `Mitten.MultiSession.SessionSettings.v1`, `Mitten.MultiSession.SessionSettings.v2`,
 `Mitten.MultiSession.DedicatedLifecycle`,
 `Mitten.MultiSession.DirectorySelection`,
+`Mitten.MultiSession.Launchers`,
 `Mitten.MultiSession.SwitcherRestart`,
 `Mitten.MultiSession.QuitIdleConfirmation`,
 `Mitten.MultiSession.CatalogSearch`,

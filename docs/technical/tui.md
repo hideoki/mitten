@@ -201,6 +201,14 @@ the prompt input. Short terminals can omit parts of the prompt area.
   publications when the command returns. The editor and pager use the
   invoking buffer's directory. An editor result applies only to the
   originating buffer and edit operation if its draft still matches.
+  Named [launchers](../user/configuration.md#launchers) resolve built-ins
+  from the invoking snapshot before dispatch. They share the foreground
+  handoff and background process runner with link openers. Only link
+  resolution appends a target. Background children start in separate OS
+  sessions with null standard streams. The runner reaps them independently
+  of ACP buffer lifetime and routes launcher failures to local notices.
+  [External commands](../../src/tui_links.cpp),
+  [Background runner](../../src/link_openers.cpp),
   [Terminal handoff](../../src/tui.cpp),
   [Interactive process](../../src/interactive_command.cpp),
   [Editor](../../src/tui_commands.cpp) and [pager](../../src/tui_links.cpp),

@@ -528,7 +528,10 @@ Element Tui::render() {
         rows.push_back(std::move(row));
       }
       if (rows.empty()) {
-        if (snippet_prefix()) {
+        if (const auto completion = name_completion(); completion == LocalCommandId::Launcher) {
+          rows.push_back({settings_.launchers.empty() ? "No launchers configured" : "No matching launchers",
+                          StyleRole::Secondary});
+        } else if (completion == LocalCommandId::Snippet) {
           const auto message = *snippet_files_ ? "No matching prompt snippets" : snippet_files_->error();
           rows.push_back({display_text(message, false), StyleRole::Secondary});
         } else {

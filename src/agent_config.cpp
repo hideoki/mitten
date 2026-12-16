@@ -35,7 +35,7 @@ struct FileOpener {
   bool terminal = false;
 };
 
-struct DirectoryOpener {
+struct ExternalCommand {
   std::optional<Command> command;
   bool terminal = false;
 };
@@ -51,7 +51,8 @@ struct File {
   std::optional<Command> pager;
   std::optional<Command> open_url_command;
   std::optional<std::vector<FileOpener>> file_openers;
-  std::optional<DirectoryOpener> directory_opener;
+  std::optional<ExternalCommand> directory_opener;
+  std::optional<std::map<std::string, ExternalCommand>> launchers;
   std::optional<Command> clipboard_command;
 };
 
@@ -70,11 +71,12 @@ struct glz::meta<mitten::config::Preset> {
 template <>
 struct glz::meta<mitten::config::File> {
   using T = mitten::config::File;
-  static constexpr auto value = glz::object(
-      "agents", &T::agents, "spinner-type", &T::spinner_type, "acp-version", &T::acp_version, "editor", &T::editor,
-      "pager", &T::pager, "open-url-cmnd", &T::open_url_command, "prompt-history", &T::prompt_history,
-      "transcript-detail-level", &T::transcript_detail_level, "file-openers", &T::file_openers, "directory-opener",
-      &T::directory_opener, "clipboard-command", &T::clipboard_command, "always-confirm-quit", &T::always_confirm_quit);
+  static constexpr auto value =
+      glz::object("agents", &T::agents, "spinner-type", &T::spinner_type, "acp-version", &T::acp_version, "editor",
+                  &T::editor, "pager", &T::pager, "open-url-cmnd", &T::open_url_command, "prompt-history",
+                  &T::prompt_history, "transcript-detail-level", &T::transcript_detail_level, "file-openers",
+                  &T::file_openers, "directory-opener", &T::directory_opener, "launchers", &T::launchers,
+                  "clipboard-command", &T::clipboard_command, "always-confirm-quit", &T::always_confirm_quit);
 };
 
 namespace mitten {
@@ -328,6 +330,17 @@ std::expected<AppSettings, std::string> load_app_settings(const std::filesystem:
       }
     }
   }
+  if (config->launchers) {
+    for (auto& [name, rule] : *config->launchers) {
+      ExternalOpener launcher{.command = {}, .terminal = rule.terminal};
+      if (name.empty() || std::ranges::any_of(name, [](unsigned char c) { return c <= ' ' || c == 127; }) ||
+          !rule.command || !assign_command(launcher.command, std::move(rule.command)) ||
+          launcher.command.front().contains("{{")) {
+        return std::unexpected("Invalid launcher '" + name + "' in " + path.string());
+      }
+      settings.launchers.emplace(name, std::move(launcher));
+    }
+  }
   if (config->directory_opener) {
     auto& rule = *config->directory_opener;
     ExternalOpener opener{.command = {}, .terminal = rule.terminal};
@@ -359,7 +372,7 @@ std::expected<AgentCommand, std::string> load_agent_preset(const std::filesystem
     if (!config) return std::unexpected(config.error());
     if (filename == CONFIG_YML && !config->agents &&
         (config->spinner_type || config->acp_version || config->editor || config->pager || config->open_url_command ||
-         config->prompt_history || config->transcript_detail_level || config->file_openers ||
+         config->prompt_history || config->transcript_detail_level || config->file_openers || config->launchers ||
          config->directory_opener || config->clipboard_command || config->always_confirm_quit)) {
       continue;
     }

@@ -122,12 +122,35 @@ directory-opener:
   EXPECT_EQ(settings->directory_opener->command, (std::vector<std::string>{"file-manager"}));
 }
 
+TEST_F(AgentConfig, LoadsNamedLaunchersWithoutSplittingArguments) {
+  write(R"(
+launchers:
+  files:
+    command: [viewer, "--root={{_cwd}}", "two words"]
+  files-here:
+    command: browser
+    terminal: true
+)",
+        "config.yml");
+  const auto settings = load_app_settings(directory);
+  ASSERT_TRUE(settings) << settings.error();
+  const auto& files = settings->launchers.at("files");
+  EXPECT_FALSE(files.terminal);
+  EXPECT_EQ(files.command, (std::vector<std::string>{"viewer", "--root={{_cwd}}", "two words"}));
+  EXPECT_TRUE(settings->launchers.at("files-here").terminal);
+  EXPECT_EQ(settings->launchers.at("files-here").command, (std::vector<std::string>{"browser"}));
+}
+
 TEST_F(AgentConfig, RejectsMissingAndDuplicateOpenerRules) {
   for (const auto yaml : {
            "file-openers: [{extensions: [png]}]",
            "file-openers: [{extensions: [png, .PNG], command: viewer}]",
            "file-openers: [{extensions: [a/b], command: viewer}]",
            "directory-opener: {command: []}",
+           "launchers: {bad: {command: []}}",
+           "launchers: {bad: {terminal: true}}",
+           "launchers: {'two words': {command: viewer}}",
+           "launchers: {bad: {command: '{{_model_name}}'}}",
        }) {
     SCOPED_TRACE(yaml);
     write(yaml, "config.yml");

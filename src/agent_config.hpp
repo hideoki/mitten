@@ -71,6 +71,7 @@ struct AppSettings {
   std::vector<std::string> pager{};
   std::vector<std::string> open_url_command{};
   std::map<std::string, ExternalOpener, std::less<>> file_openers{};
+  std::map<std::string, ExternalOpener, std::less<>> launchers{};
   std::optional<ExternalOpener> directory_opener{};
   std::vector<std::string> clipboard_command{};
 
