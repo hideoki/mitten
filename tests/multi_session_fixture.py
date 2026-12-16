@@ -324,11 +324,15 @@ if __name__ == "__main__":
         agent()
     elif sys.argv[1] == "--launch":
         root = Path(os.environ["MITTEN_TEST_ROOT"])
+        if sys.argv[2] == "invalid":
+            (root / "invalid").touch()
+            raise SystemExit(1)
         assert Path.cwd() == root / SECOND
         assert sys.argv[3:] == ["dir=" + str(root / SECOND), "two words; $HOME"]
         assert all(os.isatty(fd) == (sys.argv[2] == "here") for fd in range(3))
         (root / sys.argv[2]).touch()
         if sys.argv[2] == "background":
-            eventually(lambda: (root / "here").exists())
+            eventually(lambda: (root / "release-background").exists())
+            raise SystemExit(7)
     else:
         edit(sys.argv[2])

@@ -231,6 +231,9 @@ def launchers(executable):
                                 ("missing", "External opener: Start")):
                 tty.cmd("launcher " + name)
                 assert tty.wait_text(error).contains("kept draft")
+            (root / "release-background").touch()
+            assert tty.wait_text("External opener failed (exit 7)").contains("kept draft")
+            assert not (root / "invalid").exists()
             assert not any(event.get("method") == "session/prompt" for event in records(root))
             tty.close()
         finally:

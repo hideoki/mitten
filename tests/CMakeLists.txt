@@ -80,6 +80,7 @@ set(MITTEN_PYTE_TESTS
     Mitten.MultiSession.SessionSettings.v2
     Mitten.MultiSession.DedicatedLifecycle
     Mitten.MultiSession.DirectorySelection
+    Mitten.MultiSession.Launchers
     Mitten.MultiSession.SwitcherRestart
     Mitten.MultiSession.QuitIdleConfirmation
     Mitten.MultiSession.CatalogSearch
