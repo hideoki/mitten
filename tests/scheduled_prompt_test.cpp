@@ -62,6 +62,9 @@ TEST_F(ScheduledPromptTime, TimeOfDayResolvesToItsNextOccurrence) {
   EXPECT_EQ(parse_schedule_time("20:15:45", now), local(2026, 12, 12, 20, 15) + std::chrono::seconds(45));
   EXPECT_EQ(parse_schedule_time("20:15:30", now), local(2026, 12, 13, 20, 15) + std::chrono::seconds(30));
   EXPECT_EQ(schedule_time_value(*parse_schedule_time("20:15:45", now)), "2026-12-12 20:15:45");
+  // Explicit zero seconds read as the minute form.
+  EXPECT_EQ(schedule_time_value(*parse_schedule_time("21:00:00", now)), "2026-12-12 21:00");
+  EXPECT_EQ(schedule_time_label(*parse_schedule_time("21:00:00", now)), "Sat 2026-12-12 21:00 JST");
 }
 
 TEST_F(ScheduledPromptTime, ExplicitDateMustBeValidAndInTheFuture) {

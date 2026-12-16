@@ -394,25 +394,32 @@ def attachment_queue(executable):
 
 
 def schedule_in(tty, seconds, text):
-    """Schedule `text` for the active buffer `seconds` from now through the schedule form."""
-    at = time.strftime("%H:%M:%S", time.localtime(time.time() + seconds))
+    """Schedule `text` for the active buffer `seconds` from now through the schedule form and return its label."""
     tty.cmd("schedule-prompt")
     tty.wait("Schedule prompt")
-    tty.send(b"\r" + at.encode() + b"\r", label="enter the scheduled time")
+    tty.send(b"\r", label="edit the scheduled time")
+    # The text editor shows only the focused field, so the prompt field disappears.
+    tty.wait_screen(lambda screen: screen.contains("Seconds are optional") and not screen.contains("Prompt (required)"),
+                    "the time editor")
+    # The lead starts once the editor is ready. One instant decides the entered date and time and the expected label,
+    # and the explicit date makes a late entry fail instead of rolling over to the next day.
+    target = time.localtime(time.time() + seconds)
+    # Like schedule_time_label(), the label omits zero seconds.
+    label = time.strftime("%a %Y-%m-%d %H:%M:%S %Z" if target.tm_sec else "%a %Y-%m-%d %H:%M %Z", target)
+    tty.send(time.strftime("%Y-%m-%d %H:%M:%S", target).encode() + b"\r", label="enter the scheduled time")
     # The form shows the resolved date and zone before confirmation.
-    tty.wait("Sends at " + time.strftime("%a %Y-%m-%d ", time.localtime(time.time() + seconds)) + at + " "
-             + time.strftime("%Z", time.localtime(time.time() + seconds)), strip_sgr=True)
+    tty.wait("Sends at " + label, strip_sgr=True)
     tty.send(b"\x1b[B\r\x15" + text.replace("\n", "\x0a").encode() + b"\r", label="enter the prompt")
     tty.send(b"\x1b[B\r", label="schedule the prompt")
-    tty.wait("Prompt scheduled for")
-    return at
+    tty.wait("Prompt scheduled for " + label, strip_sgr=True)
+    return label
 
 
 def scheduled_prompts(executable):
     with TemporaryDirectory(prefix="mitten-scheduled-prompts-") as temporary:
         root = Path(temporary).resolve()
         setup(root)
-        tty = Terminal(executable, root)
+        tty = Terminal(executable, root, screen=True)
         try:
             tty.wait(READY)
             tty.cmd("new-session ../second folder")
@@ -450,9 +457,9 @@ def scheduled_prompts(executable):
             tty.send(b"\x1b", label="leave the schedule form")
 
             # A pending schedule is shown in the status view and can be cancelled.
-            at = schedule_in(tty, 3600, "later")
+            label = schedule_in(tty, 3600, "later")
             tty.cmd("status")
-            tty.wait(at, strip_sgr=True)
+            tty.wait(label, strip_sgr=True)
             tty.send(b"\x07")
             tty.cmd("cancel-scheduled-prompt")
             tty.wait("Cancelled the prompt scheduled for", strip_sgr=True)
