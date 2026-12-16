@@ -354,6 +354,9 @@ TEST(Transcript, SearchesInBothDirectionsAndRestoresScrollWhenCancelled) {
   EXPECT_TRUE(first.CellAt(7, 0).inverted);
   EXPECT_FALSE(first.CellAt(8, 0).inverted);
 
+  transcript.scroll(2);
+  EXPECT_TRUE(draw(transcript, 32, 1).contains("two"));
+  EXPECT_EQ(transcript.search_query(), "needle");
   transcript.repeat_search(true);
   EXPECT_NE(draw(transcript, 32, 1).find("needle last"), std::string::npos);
   transcript.repeat_search(false);
@@ -363,8 +366,9 @@ TEST(Transcript, SearchesInBothDirectionsAndRestoresScrollWhenCancelled) {
   ASSERT_TRUE(transcript.start_search(false));
   transcript.edit_search("needle");
   EXPECT_NE(draw(transcript, 32, 1).find("needle last"), std::string::npos);
+  transcript.scroll(1);
   transcript.finish_search(true);
-  EXPECT_NE(draw(transcript, 32, 1).find("needle last"), std::string::npos);
+  EXPECT_TRUE(draw(transcript, 32, 1).contains("four"));
 }
 
 TEST(Transcript, SearchesExpandedDetailsAndUpdatesUnmatchedQueriesAsRepliesStream) {
@@ -957,6 +961,11 @@ TEST(Transcript, SelectsAndHighlightsHeadingsBeyondTheViewport) {
   EXPECT_NE(previous.ToString().find("+ Thinking(1)"), std::string::npos);
   EXPECT_TRUE(previous.CellAt(0, 0).inverted);
   EXPECT_FALSE(previous.CellAt(0, 2).inverted);
+  transcript.scroll(100);
+  EXPECT_TRUE(draw(transcript, 45, 5).contains("seven"));
+  EXPECT_TRUE(transcript.selecting_details());
+  transcript.toggle_selected_details();
+  EXPECT_TRUE(draw(transcript, 45, 5).contains("+ Thinking(1)"));
   transcript.toggle_selected_details();
   const auto expanded = draw(transcript, 45, 5);
   EXPECT_NE(expanded.find("- Thinking(1)"), std::string::npos);

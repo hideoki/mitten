@@ -211,12 +211,7 @@ void Tui::update() {
   }
   if (showing_buffer_picker()) {
     const auto choices = buffer_choices();
-    if (!choices.empty()) {
-      const auto& choice = choices[selected_buffer_choice(choices)];
-      buffer_picker_->selected_create = choice.create;
-      buffer_picker_->selected_handle = choice.handle;
-      buffer_picker_->selected_saved = choice.saved ? std::optional{*choice.saved} : std::nullopt;
-    }
+    if (!choices.empty()) select_buffer_choice(choices[selected_buffer_choice(choices)]);
   }
   const auto previous = active_view().snapshot;
   auto publications = manager_.read_all();
@@ -671,7 +666,7 @@ void Tui::show_buffers(bool edit_options) {
 std::vector<Tui::BufferChoice> Tui::buffer_choices() const {
   const auto& filter = *catalog_filter_;
   std::vector<BufferChoice> choices;
-  if (!filter.filtering()) choices.push_back({.create = true});
+  if (!filter.search) choices.push_back({.create = true});
   for (const auto& [handle, view] : views_) {
     if (!handle) continue;
     const auto& session = *view.snapshot;
@@ -714,6 +709,21 @@ int Tui::selected_buffer_choice(std::span<const BufferChoice> choices) const {
   return selected == choices.end() ? 0 : static_cast<int>(selected - choices.begin());
 }
 
+void Tui::select_buffer_choice(const BufferChoice& choice) {
+  buffer_picker_->selected_create = choice.create;
+  buffer_picker_->selected_handle = choice.handle;
+  buffer_picker_->selected_saved = choice.saved ? std::optional{*choice.saved} : std::nullopt;
+}
+
+bool Tui::can_create_from_switcher() const {
+  const auto* catalog = session_browser_ ? session_browser_->snapshot() : nullptr;
+  return !navigation_ && (active_handle_ || (catalog && catalog->state() == State::Closed));
+}
+
+bool Tui::can_delete_choice(const BufferChoice& choice) const {
+  return choice.saved && !choice.saved->session_id.empty() && session_browser_->can_delete();
+}
+
 SessionHandle Tui::highlighted_buffer() const {
   if (!buffer_picker_) return active_handle_;
   if (!showing_buffer_picker() || close_confirmation_ || title_editor_ ||
@@ -723,10 +733,11 @@ SessionHandle Tui::highlighted_buffer() const {
   return choices.empty() ? 0 : choices[selected_buffer_choice(choices)].handle;
 }
 
-bool Tui::handle_buffers(const ftxui::Event& event) {
+bool Tui::handle_buffers(const ftxui::Event& key) {
   using ftxui::Event;
+  const auto& event = key == Event::Special("\x1bp") ? Event::PageUp : key == Event::AltV ? Event::PageDown : key;
   if (title_editor_) {
-    handle_title_editor(event);
+    handle_title_editor(key);
     return true;
   }
   if (restart_confirmation_) {
@@ -770,24 +781,21 @@ bool Tui::handle_buffers(const ftxui::Event& event) {
     }
     return true;
   }
+  if (session_browser_ && session_browser_->deleting) return true;
   if (handle_catalog_filter(event)) return true;
   const auto choices = buffer_choices();
   if (choices.empty()) return true;
   const auto selected = selected_buffer_choice(choices);
   const auto page_size = std::max(1, (pane_height_ - 2 - filter.search.has_value()) / 2);
   const auto index = move_selection(event, selected, static_cast<int>(choices.size()), page_size);
-  const auto choice = choices[index];
-  if (index != selected) {
-    buffer_picker_->selected_create = choice.create;
-    buffer_picker_->selected_handle = choice.handle;
-    buffer_picker_->selected_saved = choice.saved ? std::optional{*choice.saved} : std::nullopt;
-  }
-  if (event == Event::CtrlK) {
+  const auto choice = !filter.search && event == Event::Character('n') ? choices.front() : choices[index];
+  if (index != selected) select_buffer_choice(choice);
+  if (!filter.search && event == Event::CtrlD) {
     if (choice.handle) close_buffer(choice.handle);
     return true;
   }
-  if (choice.saved && session_browser_->can_delete() && (event == Event::Delete || event == Event::Character('d'))) {
-    session_browser_->confirm_delete = *choice.saved;
+  if (!filter.search && event == Event::Character('D') && can_delete_choice(choice)) {
+    session_browser_->confirm_delete.emplace(*choice.saved);
     return true;
   }
   if (!filter.search && event == Event::Character('r')) {
@@ -796,12 +804,9 @@ bool Tui::handle_buffers(const ftxui::Event& event) {
   }
   const bool edit_requested = is_shift_enter(event) || (!filter.search && event == Event::Character('e'));
   const bool edit_options = edit_requested || buffer_picker_->edit_options;
-  if (event != Event::Return && !edit_requested) return true;
+  if (event != Event::Return && !(choice.create && event == Event::Character('n')) && !edit_requested) return true;
   if (choice.create) {
-    if (navigation_) return true;
-    if (!active_handle_ &&
-        (!session_browser_ || !session_browser_->snapshot() || session_browser_->snapshot()->state() != State::Closed))
-      return true;
+    if (!can_create_from_switcher()) return true;
     if (edit_options) {
       buffer_picker_.reset();
       dismiss_catalog();
@@ -857,7 +862,7 @@ void Tui::append_quit_confirmation_rows(std::vector<Row>& rows, int width) const
   }
 }
 
-ftxui::Element Tui::render_buffers(int width) {
+ftxui::Element Tui::render_buffers(int width, int terminal_height) {
   using namespace ftxui;
   if (title_editor_) return render_title_editor(width);
   if (restart_confirmation_) {
@@ -882,7 +887,7 @@ ftxui::Element Tui::render_buffers(int width) {
     wrap(rows, "Discard unsent draft and attachments and close this session?", width, StyleRole::Warning, {}, true);
     return render_rows(rows, 0, pane_height_);
   }
-  if (session_browser_ && session_browser_->confirm_delete) return render_sessions(width);
+  if (session_browser_ && session_browser_->confirm_delete) return render_sessions(width, terminal_height);
   int height = pane_height_;
   auto layout = render_catalog_filter("Switch session", width, height);
   if (height <= 0) return vbox(std::move(layout));

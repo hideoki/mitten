@@ -18,6 +18,7 @@ from acp_mock import send_update
 FIRST = "first"
 SECOND = "second folder"
 SAVED = "saved folder"
+LONG_CATALOG_ID = "catalog-kept-" + "0123456789" * 150 + "-unique-end"
 
 
 def agent():
@@ -201,7 +202,7 @@ def agent():
                         entries = [
                             {"sessionId": "catalog-alpha", "cwd": f"{root}/{FIRST}/.//", "title": "Local Alpha",
                              "updatedAt": "2025-01-01T00:00:00Z"},
-                            {"sessionId": "catalog-kept", "cwd": f"{root}/first alias/", "title": "Local Keeper"},
+                            {"sessionId": LONG_CATALOG_ID, "cwd": f"{root}/first alias/", "title": "Local Keeper"},
                             {"sessionId": "other-id", "cwd": str(root / SECOND), "title": "Other catalog entry"},
                             {"sessionId": "missing-id"},
                         ]

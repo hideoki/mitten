@@ -35,8 +35,8 @@ bool valid_stroke(std::string_view stroke, bool allow_printable) {
 
 bool valid_sequence(std::string_view sequence) {
   constexpr std::string_view RESERVED_KEYS[]{
-      "C-a", "C-b", "C-d", "C-e", "C-f", "C-g", "C-h", "C-i", "C-j", "C-k", "C-m",
-      "C-n", "C-o", "C-p", "C-v", "C-y", "C-z", "M-b", "M-f", "M-v", "M-x",
+      "C-a", "C-b", "C-d", "C-e", "C-f", "C-g", "C-h", "C-i", "C-j", "C-k",
+      "C-m", "C-n", "C-o", "C-p", "C-y", "C-z", "M-b", "M-f", "M-x",
   };
   const auto separator = sequence.find(' ');
   const auto first = sequence.substr(0, separator);
@@ -49,8 +49,15 @@ bool valid_sequence(std::string_view sequence) {
 NamedValues local_keybindings() {
   using enum LocalCommandId;
   return {{"C-g", std::string(ESCAPE_BINDING)},
-          {"C-x b", std::string(local_command(SwitchSession).name)},
-          {"C-x k", std::string(local_command(CloseSession).name)},
+          {"C-c n", std::string(local_command(NewSession).name)},
+          {"C-c o", std::string(local_command(NewSessionWithOptions).name)},
+          {std::string(SESSION_SWITCH_SEQUENCE), std::string(local_command(SwitchSession).name)},
+          {std::string(SESSION_CLOSE_SEQUENCE), std::string(local_command(CloseSession).name)},
+          {"C-c r", std::string(local_command(RenameSession).name)},
+          {"C-c u", std::string(local_command(ReopenSession).name)},
+          {"C-x w", std::string(local_command(CopyReply).name)},
+          {"C-x C-w", std::string(local_command(CopyCode).name)},
+          {"C-x u", std::string(local_command(Tools).name)},
           {"C-x l", std::string(local_command(Links).name)},
           {"C-x t", std::string(local_command(ToggleDetails).name)},
           {"C-x C-e", std::string(local_command(EditPrompt).name)},
@@ -58,7 +65,6 @@ NamedValues local_keybindings() {
           {"C-c c", std::string(local_command(SessionSettings).name)},
           {"C-c i", std::string(local_command(Status).name)},
           {"C-c m", std::string(local_command(CycleMode).name)},
-          {"C-c p", std::string(SELECT_MODEL_BINDING)},
           {std::string(TURN_CANCEL_SEQUENCE), std::string(local_command(Cancel).name)}};
 }
 
@@ -72,7 +78,7 @@ void add_context_defaults(NamedValues& bindings, const NamedValues& overrides) {
     }
   };
   for (const auto& binding : CONTEXT_BINDINGS) {
-    add(binding.key, binding.action);
+    if (!binding.key.empty()) add(binding.key, binding.action);
   }
   add("Shift-Tab", local_command(LocalCommandId::CycleAllDetails).name);
 }

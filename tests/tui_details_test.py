@@ -121,10 +121,10 @@ def check_clipboard(tty, directory):
     assert not target.exists()
     tty.send(b"\x1bw")
     copied("Select")
-    for command, expected in [("copy-reply", CLIPBOARD_REPLY), ("copy-code", "  // 世界\n  int n = 1;\n")]:
+    for keys, expected in [(b"\x18w", CLIPBOARD_REPLY), (b"\x18\x17", "  // 世界\n  int n = 1;\n")]:
         tty.send(b"\x07\x1bw")
         tty.wait_text("Select transcript text with the mouse first")
-        tty.send(f"\x1bx{command}\r".encode())
+        tty.send(keys)
         copied(expected)
     # The status preview shortens this prompt to three rows. The copy keeps its line breaks,
     # indentation, and the trailing spaces of a Markdown hard break.
@@ -296,7 +296,7 @@ def test(executable):
                             not screen.contains("Switch session"), "the new session")
             tty.send(b"Second question\r")
             view(tty, "A second buffer reply", "• A second buffer thought")
-            tty.send(b"\x18b")
+            tty.send(b"\x03b")
             tty.wait_text("Open sessions")
             tty.send(b"\x1b[A\r")
             view(tty, "next draft", "Succeeded - Run(1)", absent=("Switch session", "A second buffer reply"))

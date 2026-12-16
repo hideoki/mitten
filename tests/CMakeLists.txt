@@ -75,12 +75,14 @@ set(MITTEN_PYTE_TESTS
     TestSupport.PtyScreen
     Mitten.TuiCheck
     Mitten.SessionKeybindings
+    Mitten.TranscriptPaging
     Mitten.MultiSession.SessionSettings.v1
     Mitten.MultiSession.SessionSettings.v2
     Mitten.MultiSession.DedicatedLifecycle
     Mitten.MultiSession.DirectorySelection
     Mitten.MultiSession.SwitcherRestart
     Mitten.MultiSession.QuitIdleConfirmation
+    Mitten.MultiSession.CatalogSearch
     Mitten.MultiSession.BackgroundNotices
     Mitten.MultiSession.Matrix.v1.per-session
     Mitten.MultiSession.Matrix.v2.shared
@@ -189,6 +191,11 @@ if(Python3_Interpreter_FOUND)
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_keybindings_test.py"
                 "$<TARGET_FILE:mitten>" --settings)
         set_tests_properties(Mitten.SessionKeybindings PROPERTIES TIMEOUT 30)
+
+        add_test(NAME Mitten.TranscriptPaging
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_keybindings_test.py"
+                "$<TARGET_FILE:mitten>" --transcript-paging)
+        set_tests_properties(Mitten.TranscriptPaging PROPERTIES TIMEOUT 25)
 
         add_test(NAME Mitten.TranscriptDetails
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_details_test.py" "$<TARGET_FILE:mitten>")
@@ -302,12 +309,12 @@ if(Python3_Interpreter_FOUND)
             "$<TARGET_FILE:mitten>" quit-waiting-confirmation)
     set_tests_properties(Mitten.MultiSession.QuitWaitingConfirmation PROPERTIES TIMEOUT 30)
 
-    add_test(NAME Mitten.MultiSession.CatalogSearch
-        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_multi_session_test.py"
-            "$<TARGET_FILE:mitten>" catalog-search)
-    set_tests_properties(Mitten.MultiSession.CatalogSearch PROPERTIES TIMEOUT 30)
-
     if(MITTEN_PYTE_FOUND)
+        add_test(NAME Mitten.MultiSession.CatalogSearch
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_multi_session_test.py"
+                "$<TARGET_FILE:mitten>" catalog-search)
+        set_tests_properties(Mitten.MultiSession.CatalogSearch PROPERTIES TIMEOUT 30)
+
         add_test(NAME Mitten.MultiSession.BackgroundNotices
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_multi_session_test.py"
                 "$<TARGET_FILE:mitten>" background-notices)

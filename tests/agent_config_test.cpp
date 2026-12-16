@@ -203,22 +203,34 @@ TEST_F(AgentConfig, UsesDefaultKeybindingsWithoutAFile) {
   const auto bindings = tui::load_keybindings(directory);
   ASSERT_TRUE(bindings) << bindings.error();
   EXPECT_EQ(bindings->at("C-g"), tui::ESCAPE_BINDING);
-  EXPECT_EQ(bindings->at("C-x b"), "switch-session");
+  EXPECT_FALSE(bindings->contains("C-x b"));
   EXPECT_FALSE(bindings->contains("C-x C-f"));
   EXPECT_FALSE(bindings->contains("C-x C-b"));
-  EXPECT_EQ(bindings->at("C-x k"), "close-session");
+  EXPECT_FALSE(bindings->contains("C-x k"));
+  EXPECT_FALSE(bindings->contains("C-x d"));
+  EXPECT_EQ(bindings->at("C-x w"), "copy-reply");
+  EXPECT_EQ(bindings->at("C-x C-w"), "copy-code");
+  EXPECT_EQ(bindings->at("C-x u"), "tools");
   EXPECT_EQ(bindings->at("C-x l"), "links");
   EXPECT_EQ(bindings->at("C-x t"), "toggle-details");
   EXPECT_FALSE(bindings->contains("C-x c"));
   EXPECT_EQ(bindings->at("C-x C-e"), "edit-prompt");
   EXPECT_EQ(bindings->at("C-x C-c"), "quit");
   EXPECT_EQ(bindings->at("C-c C-c"), "cancel");
+  EXPECT_EQ(bindings->at("C-c b"), "switch-session");
+  EXPECT_EQ(bindings->at("C-c k"), "close-session");
+  EXPECT_EQ(bindings->at("C-c n"), "new-session");
+  EXPECT_EQ(bindings->at("C-c o"), "new-session-with-options");
+  EXPECT_EQ(bindings->at("C-c r"), "rename-session");
+  EXPECT_EQ(bindings->at("C-c u"), "reopen-session");
   EXPECT_EQ(bindings->at("C-c c"), "session-settings");
   EXPECT_EQ(bindings->at("C-c m"), "cycle-mode");
   EXPECT_EQ(bindings->at("C-c p"), tui::SELECT_MODEL_BINDING);
   EXPECT_EQ(bindings->at("C-r"), tui::HISTORY_SEARCH_BINDING);
   EXPECT_EQ(bindings->at("Shift-Tab"), "cycle-all-details");
-  EXPECT_EQ(bindings->at("M-p"), tui::SELECT_MODEL_BINDING);
+  EXPECT_EQ(bindings->at("M-p"), tui::TRANSCRIPT_PAGE_UP_BINDING);
+  EXPECT_EQ(bindings->at("M-v"), tui::TRANSCRIPT_PAGE_DOWN_BINDING);
+  EXPECT_EQ(bindings->at("C-v"), tui::TRANSCRIPT_PAGE_DOWN_BINDING);
 }
 
 TEST_F(AgentConfig, AddsReplacesAndRemovesKeybindings) {
@@ -226,17 +238,23 @@ TEST_F(AgentConfig, AddsReplacesAndRemovesKeybindings) {
 bindings:
   "F2": session-settings
   "M-s a": attach
-  "C-x b": status
+  "C-c b": status
   "C-c c": ""
+  "M-p": select-model
+  "M-v": transcript-page-up
+  "C-v": ""
 )",
         "keybindings.yml");
   const auto bindings = tui::load_keybindings(directory);
   ASSERT_TRUE(bindings) << bindings.error();
   EXPECT_EQ(bindings->at("F2"), "session-settings");
   EXPECT_EQ(bindings->at("M-s a"), "attach");
-  EXPECT_EQ(bindings->at("C-x b"), "status");
+  EXPECT_EQ(bindings->at("C-c b"), "status");
   EXPECT_FALSE(bindings->contains("C-x C-b"));
   EXPECT_FALSE(bindings->contains("C-c c"));
+  EXPECT_EQ(bindings->at("M-p"), tui::SELECT_MODEL_BINDING);
+  EXPECT_EQ(bindings->at("M-v"), tui::TRANSCRIPT_PAGE_UP_BINDING);
+  EXPECT_FALSE(bindings->contains("C-v"));
 }
 
 TEST_F(AgentConfig, AcceptsLegacySessionSettingsKeybindings) {
@@ -297,6 +315,7 @@ bindings:
   "C-x c": session-settings
   "F2 Shift-Tab": cycle-mode
   "M-p p": select-model
+  "M-v v": transcript-page-down
 )",
         "keybindings.yml");
   const auto bindings = tui::load_keybindings(directory);
@@ -306,6 +325,8 @@ bindings:
   EXPECT_EQ(bindings->at("C-x c"), "session-settings");
   EXPECT_EQ(bindings->at("F2 Shift-Tab"), "cycle-mode");
   EXPECT_EQ(bindings->at("M-p p"), tui::SELECT_MODEL_BINDING);
+  EXPECT_FALSE(bindings->contains("M-v"));
+  EXPECT_EQ(bindings->at("M-v v"), tui::TRANSCRIPT_PAGE_DOWN_BINDING);
 }
 
 TEST_F(AgentConfig, LoadsAndValidatesTheInitialTranscriptDetailLevel) {

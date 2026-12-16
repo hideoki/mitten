@@ -329,11 +329,11 @@ Element Tui::render_prefix_hints(int width, int height, const ViewContext& conte
   return clear_under(window(text(fit_head(" " + title + " ", inner_width)) | bold, vbox(std::move(rows))));
 }
 
-Element Tui::render_pane(int width, bool working, const ViewContext& context) {
+Element Tui::render_pane(int width, int terminal_height, bool working, const ViewContext& context) {
   using enum ViewSurface;
   switch (context.layers.pane()) {
     case BufferControls:
-      return render_buffers(width);
+      return render_buffers(width, terminal_height);
     case Url: {
       const int allocated = pane_height_;
       return render_url(width, *context.url, pane_height_, false) | size(HEIGHT, EQUAL, allocated);
@@ -346,7 +346,7 @@ Element Tui::render_pane(int width, bool working, const ViewContext& context) {
     case AuthReview:
       return render_auth_review(width);
     case Sessions:
-      return render_sessions(width);
+      return render_sessions(width, terminal_height);
     case Closing:
       return active_view().transcript.render(width, pane_height_, false);
     case Config:
@@ -451,6 +451,7 @@ Element Tui::render() {
   const int pane_rows = body_height - input_height - matches_height;
   pane_height_ = std::max(1, pane_rows);
   interaction_box_ = {.x_max = -1};
+  transcript_above_information_ = false;
   const bool working =
       !layers.agent_stopped && (session.state() == State::Running || session.state() == State::Cancelling);
   spinners_.clear();
@@ -499,11 +500,12 @@ Element Tui::render() {
     auto window = render_information(pane, width, window_height);
     // Short information leaves the most recent transcript rows visible above the window.
     if (pane_rows > window_height) {
+      transcript_above_information_ = pane == ViewSurface::Information;
       layout.push_back(active_view().transcript.render(width, pane_rows - window_height, false));
     }
     layout.push_back(std::move(window));
   } else if (pane_rows > 0) {
-    layout.push_back(render_pane(width, working, context));
+    layout.push_back(render_pane(width, lines, working, context));
   }
   if (layers.input_target() != ViewSurface::Permission) rendered_permission_.reset();
   if (matches_height > 0) {
@@ -567,7 +569,14 @@ Element Tui::render() {
   if (hint_at != std::chrono::steady_clock::time_point{} && now >= hint_at) {
     const int height = std::min(lines - bottom, std::max(2, lines / 2));
     prefix_hints = render_prefix_hints(width, height, context);
-    if (prefix_hints) rendered_permission_.reset();
+    if (prefix_hints) {
+      rendered_permission_.reset();
+      if (session_browser_ && session_browser_->confirm_delete) {
+        auto& coverage = session_browser_->confirm_delete->coverage;
+        coverage.reviewed = false;
+        coverage.reviewed_rows = 0;
+      }
+    }
   }
   if (!prefix_hints && pane_rows > 0 && pane == layers.input_target() &&
       (pane == ViewSurface::Url || (pane == ViewSurface::Form && context.editor->inline_fields()))) {
@@ -638,7 +647,9 @@ std::string Tui::view_hint(const ViewContext& context) {
       }
       if (browser->confirm_delete) {
         echo_hint_keyed_ = true;
-        return key_hints({"y remove", "n/Esc keep"});
+        const auto& coverage = browser->confirm_delete->coverage;
+        if (coverage.reviewed) return key_hints({"y remove", "n/Esc keep"});
+        return key_hints({coverage.bottom > 0 ? "PgUp/PgDn review session" : "", "n/Esc keep"});
       }
       if (browser->deleting) return "Removing session…";
       if (!picker && browser->snapshot() && browser->snapshot()->catalog_only()) {
@@ -654,29 +665,28 @@ std::string Tui::view_hint(const ViewContext& context) {
       }
     }
     echo_hint_keyed_ = true;
-    const auto shortcut = [&](std::string_view action) -> std::string {
-      const auto binding = std::ranges::find_if(keybindings_, [action](const auto& binding) {
-        return binding.second == action;
-      });
-      return binding == keybindings_.end() ? "" : binding->first;
-    };
-    const auto search_key = shortcut(CATALOG_SEARCH_BINDING);
-    const auto delete_key = shortcut(CATALOG_DELETE_BINDING);
-    const bool more = browser && browser->next_cursor;
-    const bool can_delete = browser && browser->can_delete() && !highlighted_buffer();
-    const bool edit_options = picker && buffer_picker_->edit_options;
+    if (!picker) return key_hints({"Esc close"});
+    const auto search_binding =
+        std::ranges::find(keybindings_, CATALOG_SEARCH_BINDING, &NamedValues::value_type::second);
+    const auto search_key = search_binding == keybindings_.end() ? "" : search_binding->first;
+    const bool more = browser && !browser->waiting && browser->next_cursor;
+    const bool edit_options = buffer_picker_->edit_options;
     const auto open = edit_options ? "Enter review options" : "Enter open";
-    const auto choices = picker ? buffer_choices() : std::vector<BufferChoice>{};
-    const bool can_rename_choice = !choices.empty() && can_rename(choices[selected_buffer_choice(choices)]);
+    const auto choices = buffer_choices();
+    const auto* choice = choices.empty() ? nullptr : &choices[selected_buffer_choice(choices)];
+    const bool can_review_options = choice && (choice->saved || (choice->create && can_create_from_switcher()));
+    const auto escape = keybindings_.contains("C-g") ? "Esc/C-g" : "Esc";
     if (catalog_filter_->search) {
-      return key_hints({"Tab scope", more && !search_key.empty() ? search_key + " more" : "",
-                        keybindings_.contains("C-g") ? "Esc/C-g clear" : "Esc clear", open,
-                        edit_options ? "" : "Shift-Enter options", "↑/↓ select",
-                        can_delete && !delete_key.empty() ? delete_key + " remove" : ""});
+      return key_hints({std::string(escape) + " exit search", choice ? open : "", "Tab scope",
+                        more && !search_key.empty() ? search_key + " more" : "", choice ? "↑/↓ select" : "",
+                        can_review_options && !edit_options ? "Shift-Enter options" : ""});
     }
-    return key_hints({"Tab scope", !search_key.empty() ? search_key + " search" : "", more ? "n more" : "", open,
-                      edit_options ? "" : "e options", can_rename_choice ? "r rename" : "",
-                      picker && highlighted_buffer() ? "C-k close" : "", can_delete ? "d remove" : "", "Esc close"});
+    return key_hints({choice && (!choice->create || can_create_from_switcher()) ? open : "",
+                      choice && choice->handle ? "C-d close" : "",
+                      choice && can_delete_choice(*choice) ? "D remove" : "",
+                      choice && can_rename(*choice) ? "r rename" : "", can_create_from_switcher() ? "n new" : "",
+                      !search_key.empty() ? search_key + " search" : "", "Esc close", "Tab scope",
+                      can_review_options && !edit_options ? "e options" : "", "↑/↓ select"});
   }
   if (pane == Permission) {
     const auto* frame = rendered_permission_ ? &*rendered_permission_ : nullptr;

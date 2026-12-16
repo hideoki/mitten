@@ -105,6 +105,11 @@ struct ViewLayers {
            (!sessions && (surface == ViewSurface::Url || (surface == ViewSurface::Form && elicitation)));
   }
 
+  constexpr bool transcript_pane() const {
+    const auto surface = pane();
+    return surface == ViewSurface::Transcript || surface == ViewSurface::Closing;
+  }
+
   // Transcript display commands also work while an interaction below the transcript owns input. Forms keep
   // Shift-Tab for field navigation, including as the first stroke of a custom sequence. Other interaction
   // inputs stay with the interaction.

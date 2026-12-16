@@ -26,7 +26,13 @@ bool search_equal(char a, char b) {
 
 void Transcript::scroll(int lines) {
   clear_text_selection();
-  leave_details();
+  if (search_) {
+    const int top = search_->follow_output ? rendered_bottom_ : search_->paged_top.value_or(rendered_top_);
+    search_->paged_top = std::clamp(top + lines, 0, rendered_bottom_);
+    search_->follow_output = false;
+    return;
+  }
+  reveal_selected_details_ = false;
   scroll_anchor_.reset();
   restore_viewport_ = false;
   const int next = std::clamp(top_.value_or(rendered_bottom_) + lines, 0, rendered_bottom_);
@@ -35,6 +41,10 @@ void Transcript::scroll(int lines) {
 
 void Transcript::follow() {
   clear_text_selection();
+  if (search_) {
+    search_->follow_output = true;
+    return;
+  }
   leave_details();
   top_.reset();
   scroll_anchor_.reset();
@@ -51,11 +61,15 @@ bool Transcript::start_search(bool forward) {
 void Transcript::repeat_search(bool forward) {
   search_->forward = forward;
   search_->repeat = true;
+  search_->paged_top.reset();
+  search_->follow_output = false;
 }
 
 void Transcript::edit_search(std::string query) {
   search_->query = std::move(query);
   search_->edited = true;
+  search_->paged_top.reset();
+  search_->follow_output = false;
 }
 
 std::string Transcript::search_hint() const {
@@ -66,8 +80,8 @@ std::string Transcript::search_hint() const {
 }
 
 void Transcript::finish_search(bool keep_position) {
-  if (keep_position && search_->match) {
-    top_ = rendered_top_;
+  if (keep_position && (search_->match || search_->paged_top || search_->follow_output)) {
+    top_ = search_->follow_output ? std::nullopt : std::optional{search_->paged_top.value_or(rendered_top_)};
     scroll_anchor_.reset();
     restore_viewport_ = false;
     leave_details();
@@ -132,6 +146,7 @@ bool Transcript::select_details() {
     selected_details_ = visible_details_.back().entry;
   }
   top_ = rendered_top_;
+  reveal_selected_details_ = true;
   return true;
 }
 
@@ -142,13 +157,17 @@ void Transcript::move_details(int direction) {
   const auto current = std::ranges::lower_bound(headings, *selected_details_);
   const auto offset = std::clamp(current - headings.begin() + direction, std::ptrdiff_t{0}, std::ssize(headings) - 1);
   const auto target = headings[offset];
+  reveal_selected_details_ = true;
   if (target == *selected_details_) return;
   selected_details_ = target;
   if (!std::ranges::contains(visible_details_, target, &DetailsHeading::entry)) scroll_anchor_.reset();
 }
 
 void Transcript::toggle_selected_details() {
-  if (selected_details_) toggle_details(*selected_details_);
+  if (!selected_details_) return;
+  if (std::exchange(reveal_selected_details_, true) ||
+      std::ranges::contains(visible_details_, *selected_details_, &DetailsHeading::entry))
+    toggle_details(*selected_details_);
 }
 
 bool Transcript::toggle_details_at(int x, int y) {
@@ -325,8 +344,11 @@ Element Transcript::render(int width, int height, bool working) {
       // Allow empty space below the end so collapsing a section can keep its heading in place.
       top = std::max(0, static_cast<int>(layout.heading) - anchor_row);
     }
+    if (search_ && search_->follow_output) return bottom;
+    if (search_ && search_->paged_top) return std::min(*search_->paged_top, bottom);
     if (match) top = std::clamp(top, std::max(0, match->row - body_height + 1), match->row);
-    if (highlighted >= 0) top = std::clamp(top, std::max(0, highlighted - body_height + 1), highlighted);
+    if (highlighted >= 0 && reveal_selected_details_)
+      top = std::clamp(top, std::max(0, highlighted - body_height + 1), highlighted);
     return top;
   };
 

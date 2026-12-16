@@ -136,13 +136,13 @@ shows it while the agent sets it up. To change the model, reasoning effort, or
 other agent settings, use [`M-x session-settings`](#session-settings)
 once the session is ready, before or after the first prompt.
 
-Press `C-x b` or run `M-x switch-session` to see open sessions and saved
+Press `C-c b` or run `M-x switch-session` to see open sessions and saved
 sessions. The switcher lists open sessions under **Open sessions**.
 The switcher starts with all directories. Press Tab to restrict saved sessions to
 the current directory. Press `C-s` and type to filter by title, working
-directory, or session ID. Press `C-s` again while searching, or `n` outside
-search, to fetch the next page of saved sessions. Escape or `C-g` clears the
-search. Use Up and Down to select an entry and Enter to switch or open it.
+directory, or session ID. Press `C-s` again while searching to fetch the next
+page of saved sessions. Escape or `C-g` leaves search and keeps the selected
+session. Use Up and Down to select an entry and Enter to switch or open it.
 Each open session keeps its draft, attachments, scroll position, and unfinished
 answers. The current draft stays visible below the switcher while the switcher
 handles input.
@@ -216,7 +216,7 @@ permission rules.
 
 ### Browse and reopen saved sessions
 
-Press `C-x b` to browse saved sessions grouped by directory. The current
+Press `C-c b` to browse saved sessions grouped by directory. The current
 directory comes first, followed by other directories in path order. Sessions
 within each group appear in descending update order. The Updated column shows
 relative age. On terminals at least 104 columns wide, the detail pane shows
@@ -231,10 +231,10 @@ Press `C-s` and type to filter by title, working directory, or session ID.
 The search ignores case for ASCII letters. Up and Down or `C-p` and `C-n`
 select a result. Enter opens the session or switches to it if it is already open.
 Tab keeps the query when you switch scopes. Escape or `C-g` clears the
-search and returns to the list.
+search and returns to the list with the same selected session.
 
 Search covers the pages already loaded. When more pages are available,
-press `C-s` again while searching, or `n` outside search, to fetch the next
+press `C-s` again while searching to fetch the next
 page. This also works when the loaded pages have no matches. Escape leaves
 the list when the search field is closed, including during a request.
 
@@ -245,8 +245,8 @@ available connection for the same agent, including from the switcher with no ope
 If it needs a temporary agent process, Mitten stops that process when you
 leave the switcher.
 
-Ordinary startup opens the switcher and initializes the agent. Select **New
-session** and press Enter to start a session with the preset's settings, or
+Ordinary startup opens the switcher and initializes the agent. Press `n` or
+select **New session** and press Enter to start a session with the preset's settings, or
 press `e` or Shift-Enter to choose its options first. Agents with
 pre-creation settings support receive the preset's
 [agent settings](configuration.md#initial-agent-settings) with the creation
@@ -266,8 +266,8 @@ mitten --acp-v2 --resume SESSION_ID -- codex-acp
 
 ### Close a session or remove saved history
 
-Press `C-x k` or run `M-x close-session` to close an idle session. To close
-another session, highlight it in the switcher and press `C-k` or `C-x k`. Confirm if
+Press `C-c k` or run `M-x close-session` to close an idle session. To close
+another session, highlight it in the switcher and press `C-d` outside search. Confirm if
 the session has an unsent draft or attachments. The switcher stays open for further closes. Mitten locks the draft while
 waiting for an agent that supports remote close. Otherwise Mitten detaches
 the session locally. Closing a session with a dedicated connection also
@@ -278,8 +278,9 @@ remaining session or returns to the switcher. You can reopen saved
 history if the agent supports it.
 
 To remove a saved entry, close the session if it is open. Highlight it in the
-saved session list, press `d` (or `C-x d` while searching), and confirm
-with `y`. The agent must support `session/delete` and decides what data to
+saved session list outside search and press `D`. Use Page Up and Page Down
+to review a long session ID, then press `y` when the confirmation becomes
+available. The agent must support `session/delete` and decides what data to
 retain.
 
 ### Rename a session
@@ -312,8 +313,8 @@ keyboard focus. **Done** has initial focus. Escape
 goes back one level. Press `C-g` to leave settings.
 
 From the prompt, `C-c m` cycles modes and `C-c p` opens the model picker
-when the agent provides the corresponding settings. `M-x cycle-mode` and
-`M-p` are also available. [Agent settings shortcuts](keybindings.md#agent-settings-and-execution)
+when the agent provides the corresponding settings. `M-x cycle-mode` also
+cycles modes. [Agent settings shortcuts](keybindings.md#agent-settings-and-execution)
 
 ## Write and send prompts
 
@@ -646,7 +647,7 @@ Session permission requests and questions appear below the transcript in place
 of the prompt, in a frame titled with the request type and
 `Waiting for your response`. The draft,
 cursor, and queued attachments return after the interaction. Switch sessions as usual to answer another session's request.
-Use `M-v` and `C-v` or the mouse wheel over the transcript to scroll it
+Use `M-p`, `M-v`, `C-v`, or the mouse wheel over the transcript to scroll it
 independently. Use Page Up and Page Down to scroll the interaction.
 
 You can change how the transcript shows details before you answer. Shift-Tab

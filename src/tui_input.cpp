@@ -471,7 +471,10 @@ void Tui::handle_attachments(const Event& event) {
 
 void Tui::run_prompt_binding(std::string_view action) {
   auto& transcript = active_view().transcript;
-  if (action == HISTORY_SEARCH_BINDING) {
+  if (action == TRANSCRIPT_PAGE_UP_BINDING || action == TRANSCRIPT_PAGE_DOWN_BINDING) {
+    const int page = std::max(1, transcript.viewport_height() - 1);
+    transcript.scroll(action == TRANSCRIPT_PAGE_UP_BINDING ? -page : page);
+  } else if (action == HISTORY_SEARCH_BINDING) {
     if (transcript.searching()) {
       transcript.repeat_search(false);
     } else {
@@ -569,6 +572,12 @@ Tui::ViewContext Tui::view_context() {
   return context;
 }
 
+bool Tui::transcript_paging_available(const ViewLayers& layers) const {
+  const auto pane = layers.pane();
+  return layers.transcript_pane() || (pane == ViewSurface::Information && transcript_above_information_) ||
+         (layers.below_transcript(pane) && (pane != ViewSurface::Permission || !active_view().permission_details));
+}
+
 bool Tui::keybinding_available(const NamedValues::value_type& binding, const ViewContext& context) const {
   const auto& [sequence, command] = binding;
   const auto& layers = context.layers;
@@ -579,9 +588,14 @@ bool Tui::keybinding_available(const NamedValues::value_type& binding, const Vie
       case Local:
         return layers.local_allowed();
       case Always:
+        if (local->id == LocalCommandId::SwitchSession && sequence == SESSION_SWITCH_SEQUENCE) {
+          const auto pane = layers.pane();
+          return layers.transcript_pane() || layers.below_transcript(pane) || pane == ViewSurface::SessionIntro;
+        }
         return true;
       case BufferPicker:
-        return layers.local_allowed() || layers.buffer_picker_open;
+        return layers.local_allowed() || (sequence != SESSION_CLOSE_SEQUENCE && context.catalog_search &&
+                                          !catalog_filter_->search && highlighted_buffer());
       case Display:
         return layers.display_allowed(sequence);
       case Prompt:
@@ -601,8 +615,13 @@ bool Tui::keybinding_available(const NamedValues::value_type& binding, const Vie
     return layers.local_allowed() || layers.transcript_search();
   }
   if (command == CATALOG_DELETE_BINDING) {
-    return layers.buffer_picker_visible && context.catalog_search && session_browser_ &&
-           session_browser_->can_delete() && !highlighted_buffer();
+    if (!context.catalog_search || catalog_filter_->search) return false;
+    const auto choices = buffer_choices();
+    return !choices.empty() && can_delete_choice(choices[selected_buffer_choice(choices)]);
+  }
+  if (command == TRANSCRIPT_PAGE_UP_BINDING || command == TRANSCRIPT_PAGE_DOWN_BINDING) {
+    return transcript_paging_available(layers) &&
+           !(layers.input_target() == ViewSurface::Form && sequence.starts_with("Shift-Tab"));
   }
   if (is_text_binding(command)) return context.text_input.has_value();
   if (command == HISTORY_SEARCH_BINDING) return layers.prompt() && (!prompt_locked() || layers.transcript_search());
@@ -729,6 +748,7 @@ bool Tui::handle(Event event) {
   auto& transcript = active_view().transcript;
   const auto target = layers.input_target();
   const bool modal = layers.input_modal();
+  const bool page_transcript = transcript_paging_available(layers);
   using enum ViewSurface;
   if (layers.local_allowed()) {
     if (keybinding_stroke(event) == "M-w" && pending_key_.empty()) {
@@ -751,21 +771,27 @@ bool Tui::handle(Event event) {
   }
   int scroll = 0;
   const int page = std::max(1, (modal ? pane_height_ : transcript.viewport_height()) - 1);
-  if (event == Event::PageUp || event == Event::AltV) scroll = -page;
-  if (event == Event::PageDown || event == Event::CtrlV) scroll = page;
+  if (event == Event::PageUp) scroll = -page;
+  if (event == Event::PageDown) scroll = page;
+  if (!page_transcript && (target == Information || target == Debug || target == Tools || target == Permission)) {
+    if (event == Event::Special("\x1bp")) scroll = -page;
+    if (event == Event::AltV || event == Event::CtrlV) scroll = page;
+  }
   if (event.is_mouse() && event.mouse().button == Mouse::WheelUp) scroll = -3;
   if (event.is_mouse() && event.mouse().button == Mouse::WheelDown) scroll = 3;
   const bool interaction = layers.below_transcript(target);
-  if (interaction && interaction_box_.x_max >= 0 && !(target == Permission && active_view().permission_details)) {
-    const int transcript_page = std::max(1, transcript.viewport_height() - 1);
-    if (event == Event::AltV || event == Event::CtrlV) {
-      transcript.scroll(event == Event::AltV ? -transcript_page : transcript_page);
-      return true;
-    }
+  if (page_transcript) {
     if (event == Event::Special("\x1b>")) {
       transcript.follow();
       return true;
     }
+    if (layers.transcript_pane() && !layers.palette_visible() && (event == Event::PageUp || event == Event::PageDown)) {
+      const int transcript_page = std::max(1, transcript.viewport_height() - 1);
+      transcript.scroll(event == Event::PageUp ? -transcript_page : transcript_page);
+      return true;
+    }
+  }
+  if (interaction && interaction_box_.x_max >= 0 && !(target == Permission && active_view().permission_details)) {
     if (event.is_mouse() && event.mouse().y < interaction_box_.y_min) {
       const auto& mouse = event.mouse();
       if (scroll) {
@@ -823,7 +849,7 @@ bool Tui::handle(Event event) {
     handle_palette(event);
     return true;
   }
-  if (newline && !(shift_enter && layers.sessions && !layers.url && !layers.form && !layers.auth_review)) {
+  if (newline) {
     if (layers.prompt() && !layers.searching() && !reject_locked_prompt()) {
       insert_draft("\n");
     } else if (const auto field = target == Form ? context.editor->text_field() : std::nullopt;
@@ -942,10 +968,6 @@ bool Tui::handle(Event event) {
     return true;
   }
 
-  if (event == Event::Special("\x1b>")) {
-    active_view().transcript.follow();
-    return true;
-  }
   if (layers.selecting_details) {
     if (event == Event::ArrowUp || event == Event::CtrlP) active_view().transcript.move_details(-1);
     if (event == Event::ArrowDown || event == Event::CtrlN) active_view().transcript.move_details(1);
