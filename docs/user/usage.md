@@ -278,8 +278,9 @@ remaining session or returns to the switcher. You can reopen saved
 history if the agent supports it.
 
 To remove a saved entry, close the session if it is open. Highlight it in the
-saved session list outside search, press `D`, review the displayed session, and confirm
-with `y`. The agent must support `session/delete` and decides what data to
+saved session list outside search and press `D`. Use Page Up and Page Down
+to review a long session ID, then press `y` when the confirmation becomes
+available. The agent must support `session/delete` and decides what data to
 retain.
 
 ### Rename a session

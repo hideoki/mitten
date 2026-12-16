@@ -3,6 +3,8 @@
 #include <cstdlib>
 #include <ftxui/component/component.hpp>
 #include <ftxui/screen/string.hpp>
+#include <ftxui/screen/terminal.hpp>
+#include <glaze/json.hpp>
 #include <utility>
 
 #include "session_time.hpp"
@@ -229,7 +231,12 @@ void Tui::handle_sessions(const Event& event) {
   auto& browser = *session_browser_;
   auto& filter = *catalog_filter_;
   if (browser.confirm_delete) {
-    if (event == Event::Character('y') && browser.confirm_delete->shown) {
+    auto& coverage = browser.confirm_delete->coverage;
+    const auto [width, height] = Terminal::Size();
+    const int page = std::max(1, pane_height_ - 1);
+    if (event == Event::PageUp) coverage.top = std::max(0, coverage.top - page);
+    if (event == Event::PageDown) coverage.top = std::min(coverage.bottom, coverage.top + page);
+    if (event == Event::Character('y') && coverage.reviewed && coverage.matches_terminal(width, height)) {
       auto target = std::move(std::exchange(browser.confirm_delete, {})->target);
       const auto choices = buffer_choices();
       if (!std::ranges::any_of(choices, [&](const auto& choice) {
@@ -387,17 +394,23 @@ Element Tui::render_title_editor(int width) const {
   return vbox(std::move(layout));
 }
 
-Element Tui::render_sessions(int width) {
+Element Tui::render_sessions(int width, int terminal_height) {
   auto& browser = *session_browser_;
   std::vector<Row> rows;
   if (browser.confirm_delete) {
-    const auto& target = browser.confirm_delete->target;
+    auto& review = *browser.confirm_delete;
+    const auto& target = review.target;
     wrap(rows, "Remove this session from the session list?", width, StyleRole::Warning, {}, true);
-    if (target.title) rows.push_back({fit_head(display_text(*target.title, false), width)});
-    rows.push_back({fit_head("Session  " + display_text(target.session_id, false), width)});
-    rows.push_back({fit_tail(display_text(target.cwd, false), width), StyleRole::Secondary});
-    browser.confirm_delete->shown = std::ssize(rows) <= pane_height_;
-    return render_menu(rows, pane_height_, -1);
+    if (target.title) wrap(rows, display_text(*target.title, false), width);
+    const auto id = glz::write_json(target.session_id);
+    if (!id) {
+      wrap(rows, "Could not display the session ID.", width, StyleRole::Warning);
+      return render_rows(rows, 0, pane_height_);
+    }
+    wrap(rows, *id, width, StyleRole::Plain, "Session  ");
+    wrap(rows, display_text(target.cwd, false), width, StyleRole::Secondary);
+    review.coverage.update(width, static_cast<int>(rows.size()), pane_height_, width, terminal_height);
+    return render_rows(rows, review.coverage.top, pane_height_);
   }
   if (browser.snapshot() && browser.snapshot()->catalog_only()) {
     if (browser.snapshot()->state() == State::AuthenticationRequired) {

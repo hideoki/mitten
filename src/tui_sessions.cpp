@@ -862,7 +862,7 @@ void Tui::append_quit_confirmation_rows(std::vector<Row>& rows, int width) const
   }
 }
 
-ftxui::Element Tui::render_buffers(int width) {
+ftxui::Element Tui::render_buffers(int width, int terminal_height) {
   using namespace ftxui;
   if (title_editor_) return render_title_editor(width);
   if (restart_confirmation_) {
@@ -887,7 +887,7 @@ ftxui::Element Tui::render_buffers(int width) {
     wrap(rows, "Discard unsent draft and attachments and close this session?", width, StyleRole::Warning, {}, true);
     return render_rows(rows, 0, pane_height_);
   }
-  if (session_browser_ && session_browser_->confirm_delete) return render_sessions(width);
+  if (session_browser_ && session_browser_->confirm_delete) return render_sessions(width, terminal_height);
   int height = pane_height_;
   auto layout = render_catalog_filter("Switch session", width, height);
   if (height <= 0) return vbox(std::move(layout));

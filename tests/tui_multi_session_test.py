@@ -10,7 +10,7 @@ import time
 
 sys.dont_write_bytecode = True
 from acp_fixture import Fixture, eventually
-from multi_session_fixture import FIRST, SAVED, SECOND
+from multi_session_fixture import FIRST, LONG_CATALOG_ID, SAVED, SECOND
 from pty_support import (ANSI_CSI, LEAVE_SCREEN, READY, RUNNING, SGR, SHOW_CURSOR, SYNC_END, PtyTerminal,
                          highlighted_text, last_complete_frame, set_size)
 
@@ -759,17 +759,28 @@ def catalog_search(executable):
             tty.send(b"d\x1b[3~\x18dy")
             tty.fixture.expect_none(method="session/delete")
             tty.send(b"Dy")
-            review = tty.wait_text("Remove this session from the session list?")
-            assert review.contains("Local Keeper") and review.contains("catalog-kept"), review.numbered()
+            review = tty.wait_text("y remove")
+            assert review.contains("Remove this session from the session list?"), review.numbered()
+            assert review.contains("Local Keeper") and review.contains("catalog-kept-"), review.numbered()
+            assert review.contains("-unique-end"), review.numbered()
             tty.fixture.expect_none(method="session/delete")
             tty.send(b"n")
             tty.wait_text("D remove")
             tty.send(b"D")
-            tty.wait_text("Remove this session from the session list?")
+            tty.wait_text("y remove")
+            tty.resize(24, 80)
+            review = tty.wait_text("PgUp/PgDn review session")
+            assert not review.contains("y remove") and not review.contains("-unique-end"), review.numbered()
+            # A y sent with the page key cannot confirm before the bottom of the long ID has been drawn.
+            tty.send(b"y\x1b[6~y")
+            review = tty.wait_text("y remove")
+            assert review.contains("-unique-end"), review.numbered()
+            tty.fixture.expect_none(method="session/delete")
             tty.send(b"y")
-            assert watch(root, "session/delete")["params"] == {"sessionId": "catalog-kept"}
+            assert watch(root, "session/delete")["params"] == {"sessionId": LONG_CATALOG_ID}
             tty.wait_screen(lambda screen: screen.contains("C-s search") and not screen.contains("Local Keeper"),
                             "saved session removed")
+            tty.resize(27, 108)
 
             tty.send(b"\x13PAGE-TWO-ID\r")
             reopen = "session/resume"

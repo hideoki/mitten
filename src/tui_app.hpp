@@ -292,7 +292,7 @@ private:
 
   struct DeleteSessionReview {
     acp::SessionInfo target;
-    bool shown = false;
+    ReviewCoverage coverage{};
   };
 
   static bool same_catalog_entry(const acp::SessionInfo& left, const acp::SessionInfo& right);
@@ -369,7 +369,7 @@ private:
   void edit_saved_workspace(acp::SessionInfo session);
   void show_buffers(bool edit_options = false);
   bool handle_buffers(const ftxui::Event& event);
-  ftxui::Element render_buffers(int width);
+  ftxui::Element render_buffers(int width, int terminal_height);
   void append_quit_confirmation_rows(std::vector<Row>& rows, int width) const;
   std::vector<BufferChoice> buffer_choices() const;
   struct BackgroundNotice {
@@ -531,7 +531,7 @@ private:
   void handle_url(const ftxui::Event& event, const acp::UrlElicitation& request, int scroll);
 
   ftxui::Element render();
-  ftxui::Element render_pane(int width, bool working, const ViewContext& context);
+  ftxui::Element render_pane(int width, int terminal_height, bool working, const ViewContext& context);
   ftxui::Element render_session_intro(int width) const;
   ftxui::Element render_prefix_hints(int width, int height, const ViewContext& context) const;
   ftxui::Element render_prompt_header(int width, std::chrono::steady_clock::time_point now);
@@ -559,7 +559,7 @@ private:
   InteractionHeading interaction_heading(ViewSurface surface);
   ftxui::Element render_permission(const acp::PermissionRequest& request, int width, int& height, bool framed);
   void review_permission_frame(std::optional<RenderedPermission>& previous, int height);
-  ftxui::Element render_sessions(int width);
+  ftxui::Element render_sessions(int width, int terminal_height);
   ftxui::Element render_config(int width) const;
   ftxui::Element render_tools(int width);
   ftxui::Element render_links(int width) const;

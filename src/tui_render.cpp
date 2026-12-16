@@ -329,11 +329,11 @@ Element Tui::render_prefix_hints(int width, int height, const ViewContext& conte
   return clear_under(window(text(fit_head(" " + title + " ", inner_width)) | bold, vbox(std::move(rows))));
 }
 
-Element Tui::render_pane(int width, bool working, const ViewContext& context) {
+Element Tui::render_pane(int width, int terminal_height, bool working, const ViewContext& context) {
   using enum ViewSurface;
   switch (context.layers.pane()) {
     case BufferControls:
-      return render_buffers(width);
+      return render_buffers(width, terminal_height);
     case Url: {
       const int allocated = pane_height_;
       return render_url(width, *context.url, pane_height_, false) | size(HEIGHT, EQUAL, allocated);
@@ -346,7 +346,7 @@ Element Tui::render_pane(int width, bool working, const ViewContext& context) {
     case AuthReview:
       return render_auth_review(width);
     case Sessions:
-      return render_sessions(width);
+      return render_sessions(width, terminal_height);
     case Closing:
       return active_view().transcript.render(width, pane_height_, false);
     case Config:
@@ -505,7 +505,7 @@ Element Tui::render() {
     }
     layout.push_back(std::move(window));
   } else if (pane_rows > 0) {
-    layout.push_back(render_pane(width, working, context));
+    layout.push_back(render_pane(width, lines, working, context));
   }
   if (layers.input_target() != ViewSurface::Permission) rendered_permission_.reset();
   if (matches_height > 0) {
@@ -569,7 +569,14 @@ Element Tui::render() {
   if (hint_at != std::chrono::steady_clock::time_point{} && now >= hint_at) {
     const int height = std::min(lines - bottom, std::max(2, lines / 2));
     prefix_hints = render_prefix_hints(width, height, context);
-    if (prefix_hints) rendered_permission_.reset();
+    if (prefix_hints) {
+      rendered_permission_.reset();
+      if (session_browser_ && session_browser_->confirm_delete) {
+        auto& coverage = session_browser_->confirm_delete->coverage;
+        coverage.reviewed = false;
+        coverage.reviewed_rows = 0;
+      }
+    }
   }
   if (!prefix_hints && pane_rows > 0 && pane == layers.input_target() &&
       (pane == ViewSurface::Url || (pane == ViewSurface::Form && context.editor->inline_fields()))) {
@@ -640,7 +647,9 @@ std::string Tui::view_hint(const ViewContext& context) {
       }
       if (browser->confirm_delete) {
         echo_hint_keyed_ = true;
-        return key_hints({"y remove", "n/Esc keep"});
+        const auto& coverage = browser->confirm_delete->coverage;
+        if (coverage.reviewed) return key_hints({"y remove", "n/Esc keep"});
+        return key_hints({coverage.bottom > 0 ? "PgUp/PgDn review session" : "", "n/Esc keep"});
       }
       if (browser->deleting) return "Removing session…";
       if (!picker && browser->snapshot() && browser->snapshot()->catalog_only()) {
