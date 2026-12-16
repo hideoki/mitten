@@ -159,12 +159,9 @@ def get_output(fd, duration, marker=None):
     return bytes(output)
 
 
-def begin_session(fd, *, confirm=True):
+def begin_session(fd):
     get_output(fd, 5, re.compile(rb"Tab(?:" + SGR + rb")* scope"))
     os.write(fd, b"\r")
-    if confirm:
-        get_output(fd, 5, b"Create session")
-        os.write(fd, b"\r")
 
 
 def last_complete_frame(output):

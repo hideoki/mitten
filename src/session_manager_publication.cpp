@@ -100,7 +100,6 @@ void SessionManager::Impl::publish_changed() {
 void SessionManager::Impl::publish(Buffer& buffer) {
   // A send failure can settle title requests outside response routing.
   share_title_changes(buffer);
-  if (buffer.abandoned_creation) return;
   if (buffer.session.state() != State::Cancelling) {
     buffer.cancel_deadline.reset();
     buffer.cancel_timed_out = false;

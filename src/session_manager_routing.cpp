@@ -95,18 +95,6 @@ void SessionManager::Impl::route_response(Connection& connection, const acp::Age
     remove_buffer(request.owner);
     return;
   }
-  if (buffer.abandoned_creation) {
-    update_routes(buffer);
-    if (request.method != "session/close" && session.state() == State::Ready && session.can_close_remotely() &&
-        session.close_session()) {
-      if (connection.opening == request.owner) connection.opening.reset();
-      start_next_open(connection);
-    } else if (session.state() != State::SettingConfig && session.state() != State::ClosingSession) {
-      if (connection.opening == request.owner) connection.opening.reset();
-      remove_buffer(request.owner);
-    }
-    return;
-  }
   if (buffer.close_requested && request.method == "session/close") {
     buffer.close_requested = false;
     if (session.state() == State::Closed) {

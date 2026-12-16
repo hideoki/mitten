@@ -66,8 +66,6 @@ private:
     int selected = 0;
     std::optional<int> choice = std::nullopt;
     bool direct = false;
-    std::optional<SessionHandle> creation_origin;
-    bool from_switcher = false;
   };
 
   struct ToolBrowser {
@@ -140,15 +138,22 @@ private:
 
   struct WorkspaceEditor {
     static constexpr std::string_view DIRECTORY_FIELD_PREFIX = "directory:";
+    // Shares the directory prefix for path display. Only new sessions have it, and it is never an additional root.
+    static constexpr std::string_view PRIMARY_DIRECTORY_FIELD = "directory:primary";
     static constexpr std::string_view SYSTEM_PROMPT_FIELD = "system_prompt";
     enum class Mode { New, Saved, Disconnected, Pending };
+    // `base` resolves a relative primary directory entered in a new-session form.
     WorkspaceEditor(Mode mode, std::string cwd, std::span<const std::string> roots,
-                    std::optional<acp::SessionInfo> saved = {});
+                    std::optional<acp::SessionInfo> saved = {}, std::string base = {});
     void add_directory_field();
     bool select_system_prompt(const std::string& choice);
+    bool select_primary_directory(const std::string& path);
+    // True while the user types the primary directory, which offers directory completion.
+    bool editing_primary_directory() const;
     Mode mode;
     bool from_switcher = false;
     std::string cwd;
+    std::string base;
     std::optional<acp::SessionInfo> saved;
     PromptSnippetFiles snippets;
     std::optional<PromptSnippet> snippet;
@@ -200,6 +205,10 @@ private:
     std::uint64_t link_operation = 0;
     std::uint64_t visited = 0;
     std::uint64_t seen_turns = 0;
+    // The buffer that started this new session. If setup fails while this buffer is shown, the view returns there.
+    std::optional<SessionHandle> creation_origin;
+    // Created while the startup root override was held. Its successful creation consumes the override.
+    bool startup_roots = false;
     // The first and last user prompts with text in the loaded transcript, or null when there are none.
     struct UserPrompts {
       const Message* first = nullptr;
@@ -420,6 +429,11 @@ private:
   std::vector<CommandSuggestion> local_suggestions(bool display);
   int directory_choice_count() const;
   CommandSuggestion directory_choice(int index) const;
+  std::vector<Row> directory_choice_rows(int width, int height, int selected) const;
+  // The new-session form's primary directory shares the palette's directory search while it is edited.
+  WorkspaceEditor* editing_primary_directory();
+  void sync_directory_field(bool adopt);
+  bool handle_directory_field(const ftxui::Event& event, FormEditor& editor);
   bool palette_offers_display() const;
   void sync_palette_candidates();
   void attach(std::string_view file);
@@ -618,6 +632,7 @@ private:
   bool mention_selection_moved_ = false;
   std::optional<std::string> directory_query_;
   std::optional<WorkspaceFileSearch::Result> directory_choices_;
+  int directory_field_selected_ = 0;
   int palette_cursor_ = 0;
   int palette_selected_ = 0;
   // A pending interaction adds display commands to the recovery palette and can end without input. These record

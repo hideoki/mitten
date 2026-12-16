@@ -33,9 +33,6 @@ public:
 
   Session(AgentConnection& connection, std::string cwd, std::string resume_id = {}, SessionOptions options = {},
           std::vector<UnansweredPrompt> unanswered = {}, SessionHandle handle = 0);
-  void review_new_session() { review_options_ = true; }
-  bool reviewing_creation() const { return review_options_; }
-  bool confirm_options(bool defer = false);
   void use_initialized_catalog() {
     session_closed_ = true;
     restore_idle_state();
@@ -346,7 +343,6 @@ private:
   std::optional<SessionInfo> load_target_;
   int workspace_lookup_pages_ = 0;
   EarlyUpdates early_updates_;
-  bool review_options_ = false;
   bool options_unavailable_ = false;
   std::optional<std::vector<wire::InitialConfig>> initial_config_;
 

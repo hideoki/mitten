@@ -60,7 +60,7 @@ bool Session::set_config(std::string_view id, const ConfigValue& value) {
 }
 
 bool Session::set_config(std::string_view id, const ConfigValue& value, bool initial) {
-  if (state_ != State::Ready && state_ != State::ReviewingOptions) {
+  if (state_ != State::Ready) {
     report("Wait until the agent is ready to change settings.");
     return false;
   }
@@ -69,18 +69,9 @@ bool Session::set_config(std::string_view id, const ConfigValue& value, bool ini
     report("The setting '" + std::string(id) + "' or its requested value is unavailable in this session.");
     return false;
   }
-  if (option->current == value && state_ != State::ReviewingOptions) {
-    return true;
-  }
+  if (option->current == value) return true;
   auto type = use_v2() ? std::optional<std::string_view>{"id"} : std::nullopt;
   if (std::holds_alternative<bool>(value)) type = "boolean";
-  if (state_ == State::ReviewingOptions) {
-    auto& entries = *initial_config_;
-    std::erase_if(entries, [&](const auto& entry) { return entry.config_id == id; });
-    entries.push_back({std::string(id), type ? std::optional<std::string>(*type) : std::nullopt, value});
-    option->current = value;
-    return true;
-  }
   const bool sent = std::visit(
       [&](const auto& choice) {
         return request("session/set_config_option", SetConfigParams{session_id_, id, choice, type});

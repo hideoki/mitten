@@ -225,10 +225,8 @@ void Tui::move_choice(int step) {
 
 void Tui::update_config_browser() {
   if (!active_view().config_browser) return;
-  if (active_session().state() != State::Ready && active_session().state() != State::ReviewingOptions &&
-      active_session().state() != State::SettingConfig) {
-    if (!active_view().config_browser->creation_origin || active_session().state() == State::Failed)
-      active_view().config_browser.reset();
+  if (active_session().state() != State::Ready && active_session().state() != State::SettingConfig) {
+    active_view().config_browser.reset();
     return;
   }
   auto& browser = *active_view().config_browser;
@@ -261,27 +259,14 @@ void Tui::update_config_browser() {
 void Tui::handle_config(const Event& event) {
   auto& browser = *active_view().config_browser;
   if (event == Event::CtrlC || (event == Event::Escape && (browser.direct || !browser.choice))) {
-    const auto origin = browser.creation_origin;
-    const bool switcher = browser.from_switcher;
-    const auto target = active_session().target();
-    if (origin) {
-      if (auto result = manager_.cancel_creation(target); !result) {
-        say(result.error());
-        return;
-      }
-      active_view().config_browser.reset();
-      select_buffer(views_.contains(*origin) ? *origin : 0);
-      if (switcher || !active_handle_) show_buffers(false);
-    } else {
-      active_view().config_browser.reset();
-    }
+    active_view().config_browser.reset();
     return;
   }
   if (event == Event::Escape) {
     browser.choice.reset();
     return;
   }
-  if (active_session().state() != State::Ready && active_session().state() != State::ReviewingOptions) return;
+  if (active_session().state() != State::Ready) return;
   if (browser.choice) {
     const auto& option = browser.options[browser.selected];
     const int page = std::max(1, pane_height_ - 1);
@@ -294,19 +279,10 @@ void Tui::handle_config(const Event& event) {
     }
     return;
   }
-  const int heading_rows = browser.creation_origin ? 3 : 2;
-  const int page = form_review_page_size(pane_height_ - heading_rows);
+  const int page = form_review_page_size(pane_height_ - 2);
   browser.selected = move_selection(event, browser.selected, static_cast<int>(browser.options.size()) + 1, page);
   if (event == Event::Return) {
     if (browser.selected == static_cast<int>(browser.options.size())) {
-      if (browser.creation_origin) {
-        auto result = manager_.confirm_options(active_session().target());
-        if (!result || !*result) {
-          report_session_result(std::move(result));
-          return;
-        }
-        startup_roots_.reset();
-      }
       active_view().config_browser.reset();
     } else
       select_config_option(browser.selected);

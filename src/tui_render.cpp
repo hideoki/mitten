@@ -184,15 +184,6 @@ Element Tui::render_config(int width) const {
   const auto& browser = *active_view().config_browser;
   std::vector<Row> rows{{"Session settings", StyleRole::Heading}};
   std::vector<RowSuffix> suffixes;
-  if (browser.creation_origin) {
-    rows.push_back({fit_tail(display_text(active_session().cwd(), false), width), StyleRole::Secondary});
-    const auto state = active_session().state();
-    if (state != State::Ready && state != State::ReviewingOptions && state != State::SettingConfig) {
-      rows.push_back({});
-      wrap(rows, active_session().status(), width, StyleRole::Secondary);
-      return render_rows(rows, 0, pane_height_);
-    }
-  }
   rows.push_back({});
   int bottom = 0;
   if (browser.choice) {
@@ -225,8 +216,7 @@ Element Tui::render_config(int width) const {
     if (count) rows.push_back({});
     const bool focused = browser.selected == count;
     if (focused) bottom = static_cast<int>(rows.size());
-    append_form_control(rows, suffixes, width, browser.creation_origin ? "[ Create session ]" : "[ Done ]", focused,
-                        StyleRole::Action);
+    append_form_control(rows, suffixes, width, "[ Done ]", focused, StyleRole::Action);
   }
   return render_rows(rows, std::max(0, bottom + 1 - pane_height_), pane_height_, -1, -1, std::nullopt, suffixes);
 }
@@ -376,6 +366,41 @@ Element Tui::render_pane(int width, bool working, const ViewContext& context) {
   }
 }
 
+std::vector<Row> Tui::directory_choice_rows(int width, int height, int selected_index) const {
+  std::vector<Row> rows;
+  const int count = directory_choice_count();
+  if (count == 0) {
+    rows.push_back({directory_choices_ ? "No matching directories" : "Finding directories…", StyleRole::Secondary});
+  }
+  const int marker_width = string_width(glyph::FOCUS_MARKER);
+  const int prefix_width = marker_width + 1;
+  const int column = (width - prefix_width) / 3;
+  const int top = std::max(0, selected_index - height + 1);
+  for (int index = top; index < std::min(count, top + height); ++index) {
+    const auto match = directory_choice(index);
+    const bool selected = index == selected_index;
+    Row row{.text = selected ? std::string(glyph::FOCUS_MARKER) : std::string(marker_width, ' ')};
+    row.text += ' ';
+    if (selected) row.spans.push_back({0, glyph::FOCUS_MARKER.size(), StyleRole::Selection});
+
+    int path_width = width - prefix_width;
+    if (!match.description.empty()) {
+      constexpr std::string_view LABEL = "worktree ";
+      const auto description = fit_tail(display_text(match.description, false), column - string_width(LABEL));
+      row.text += LABEL;
+      row.spans.push_back({row.text.size(), description.size(), match.description_role});
+      row.text += description;
+      row.text.append(std::max(1, column + 1 - string_width(LABEL) - string_width(description)), ' ');
+      path_width -= column + 1;
+    }
+    const auto path = fit_tail(display_text(match.name, false), path_width);
+    row.spans.push_back({row.text.size(), path.size(), StyleRole::WorkingDirectory});
+    row.text += path;
+    rows.push_back(std::move(row));
+  }
+  return rows;
+}
+
 Element Tui::render() {
   update();
   auto previous_permission = std::exchange(rendered_permission_, std::nullopt);
@@ -401,6 +426,7 @@ Element Tui::render() {
     if (directory_query_ && !directory_choices_) directory_choices_ = workspace_file_search_.take_matches();
     palette_selection_stale_ = false;
   }
+  sync_directory_field(true);
   const bool directories = palette && directory_query_;
   const auto matches = palette && !mention && !directories ? local_suggestions()
                        : suggest_prompt_commands           ? agent_suggestions()
@@ -488,38 +514,7 @@ Element Tui::render() {
       }
       layout.push_back(render_menu(rows, matches_height, palette_selected_));
     } else if (directories) {
-      std::vector<Row> rows;
-      const int count = directory_choice_count();
-      if (count == 0) {
-        rows.push_back({directory_choices_ ? "No matching directories" : "Finding directories…", StyleRole::Secondary});
-      }
-      const int marker_width = string_width(glyph::FOCUS_MARKER);
-      const int prefix_width = marker_width + 1;
-      const int column = (width - prefix_width) / 3;
-      const int top = std::max(0, palette_selected_ - matches_height + 1);
-      for (int index = top; index < std::min(count, top + matches_height); ++index) {
-        const auto match = directory_choice(index);
-        const bool selected = index == palette_selected_;
-        Row row{.text = selected ? std::string(glyph::FOCUS_MARKER) : std::string(marker_width, ' ')};
-        row.text += ' ';
-        if (selected) row.spans.push_back({0, glyph::FOCUS_MARKER.size(), StyleRole::Selection});
-
-        int path_width = width - prefix_width;
-        if (!match.description.empty()) {
-          constexpr std::string_view LABEL = "worktree ";
-          const auto description = fit_tail(display_text(match.description, false), column - string_width(LABEL));
-          row.text += LABEL;
-          row.spans.push_back({row.text.size(), description.size(), match.description_role});
-          row.text += description;
-          row.text.append(std::max(1, column + 1 - string_width(LABEL) - string_width(description)), ' ');
-          path_width -= column + 1;
-        }
-        const auto path = fit_tail(display_text(match.name, false), path_width);
-        row.spans.push_back({row.text.size(), path.size(), StyleRole::WorkingDirectory});
-        row.text += path;
-        rows.push_back(std::move(row));
-      }
-      layout.push_back(render_rows(rows, 0, matches_height));
+      layout.push_back(render_rows(directory_choice_rows(width, matches_height, palette_selected_), 0, matches_height));
     } else if (palette) {
       std::vector<Row> rows;
       for (const auto& match : matches) {
@@ -717,6 +712,8 @@ std::string Tui::view_hint(const ViewContext& context) {
                    ? "↑/↓ select · Enter edit or submit · Del clear · Esc cancel"
                    : "↑/↓ select · Enter edit or insert · Del clear · Esc cancel";
       case FormEditor::Mode::Text:
+        if (editing_primary_directory() && directory_choice_count())
+          return std::format("↑/↓ select · Tab fill · Enter keep value · {} back · C-c cancel", escape);
         if (const auto field = context.editor->text_field(); field && field->multiline)
           return std::format("Enter keep value · C-j newline · {} back · C-c cancel", escape);
         return std::format("Enter keep value · {} back · C-c cancel", escape);

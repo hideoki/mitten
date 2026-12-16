@@ -32,7 +32,6 @@ enum class SessionState {
   Starting,
   ReviewingRoots,
   LoadingOptions,
-  ReviewingOptions,
   CreatingSession,
   LoadingSession,
   ClosingSession,

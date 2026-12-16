@@ -227,8 +227,6 @@ def check_session_timing(fd, terminal, directory, prompt_style, cancelled_status
     other_header = b"other\x1b[22m" + branch_color + b" [layout-probe]"
     Path(directory, "other").mkdir()
     os.write(fd, b"\x1bxnew-session other\r")
-    check_frame(terminal, b"Create session", cursor=False)
-    os.write(fd, b"\r")
     rows = check_prompt_frame(terminal, other_header, prompt_style)
     assert rows[-2:] == ["Fixture", ""], rows[-4:]
     switch(b"\x1b[A")

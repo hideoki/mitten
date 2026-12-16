@@ -96,8 +96,6 @@ def click_heading(tty, screen, heading):
 def begin_session(tty):
     tty.wait_text("Tab scope")
     tty.send(b"\r")
-    tty.wait_text("Create session")
-    tty.send(b"\r")
 
 
 LONG_PROMPT_LINE = " ".join(f"word{index}" for index in range(60))
@@ -292,8 +290,6 @@ def test(executable):
             view(tty, "next draft", absent=("Enter/Space toggle",))
 
             tty.send(b"\x1bxnew-session\r")
-            tty.wait_text("Create session")
-            tty.send(b"\r")
             tty.wait_text("Type a prompt")
             tty.send(b"Second question\r")
             view(tty, "A second buffer reply", "• A second buffer thought")

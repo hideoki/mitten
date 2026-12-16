@@ -75,8 +75,8 @@ set(MITTEN_PYTE_TESTS
     TestSupport.PtyScreen
     Mitten.TuiCheck
     Mitten.SessionKeybindings
-    Mitten.MultiSession.SetupReview.v1
-    Mitten.MultiSession.SetupReview.v2
+    Mitten.MultiSession.SessionSettings.v1
+    Mitten.MultiSession.SessionSettings.v2
     Mitten.MultiSession.DedicatedLifecycle
     Mitten.MultiSession.DirectorySelection
     Mitten.MultiSession.SwitcherRestart
@@ -333,10 +333,10 @@ if(Python3_Interpreter_FOUND)
 
     if(MITTEN_PYTE_FOUND)
         foreach(version IN ITEMS 1 2)
-            add_test(NAME Mitten.MultiSession.SetupReview.v${version}
+            add_test(NAME Mitten.MultiSession.SessionSettings.v${version}
                 COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_multi_session_test.py"
-                    "$<TARGET_FILE:mitten>" setup-review "${version}")
-            set_tests_properties(Mitten.MultiSession.SetupReview.v${version} PROPERTIES TIMEOUT 30)
+                    "$<TARGET_FILE:mitten>" session-settings "${version}")
+            set_tests_properties(Mitten.MultiSession.SessionSettings.v${version} PROPERTIES TIMEOUT 30)
         endforeach()
     endif()
 

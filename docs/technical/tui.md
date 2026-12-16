@@ -231,7 +231,9 @@ the end of the path. Text fields open the full value for editing.
 `FormEditor` implements both layouts. The TUI selects the active form,
 supplies headings, action labels, and shared line editing, and finishes the
 form with the action that the editor returns. Session options supply hooks
-that replace system prompt fields and add directory fields.
+that replace system prompt fields, add directory fields, and resolve the
+new-session working directory. While that field is edited, the TUI shows the
+palette's directory and worktree candidates below the input.
 [Form editor](../../src/tui_form_editor.cpp), [Form flow](../../src/tui_form.cpp),
 [Form editor tests](../../tests/tui_form_editor_test.cpp).
 
@@ -260,7 +262,8 @@ foreground. Settings and echo lines use the default background; the agent
 name and certain setting values use semantic foreground colors. User messages
 and pinned prompt previews use paired foreground and background colors on
 terminals with 256 colors or more. They use terminal defaults with a smaller
-palette. The prompt header and new-session directory picker use the same
+palette. The prompt header and new-session directory picker, in the palette
+and the options form, use the same
 colors for working directories and Git branches. The picker shows
 `detached HEAD` in the default foreground and marks the focused row at its
 left edge. Hint descriptions use a secondary foreground where styled

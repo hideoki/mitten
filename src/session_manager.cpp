@@ -145,16 +145,6 @@ std::expected<bool, std::string> SessionManager::Impl::cancel_activity(SessionTa
   });
 }
 
-std::expected<bool, std::string> SessionManager::Impl::confirm_options(SessionTarget target) {
-  return execute(target, [](Buffer& buffer) -> std::expected<bool, std::string> {
-    auto& connection = *buffer.connection;
-    const bool defer = buffer.session.state() == State::ReviewingOptions && connection.opening.has_value();
-    if (!buffer.session.confirm_options(defer)) return false;
-    if (defer) connection.pending_opens.push_back({buffer.target.handle, {}});
-    return true;
-  });
-}
-
 std::expected<bool, std::string> SessionManager::Impl::set_config(SessionTarget target, std::string_view id,
                                                                   const acp::ConfigValue& value) {
   return execute(target, [id, &value](Buffer& buffer) -> std::expected<bool, std::string> {
@@ -237,10 +227,6 @@ std::expected<bool, std::string> SessionManager::cancel_activity(SessionTarget t
   return impl_->cancel_activity(target, activity);
 }
 
-std::expected<bool, std::string> SessionManager::confirm_options(SessionTarget target) {
-  return impl_->confirm_options(target);
-}
-
 std::expected<bool, std::string> SessionManager::set_config(SessionTarget target, std::string_view id,
                                                             const acp::ConfigValue& value) {
   return impl_->set_config(target, id, value);
@@ -258,10 +244,6 @@ std::expected<void, std::string> SessionManager::authenticate(SessionTarget targ
 
 std::expected<void, std::string> SessionManager::refresh_quota(SessionTarget target) {
   return impl_->refresh_quota(target);
-}
-
-std::expected<void, std::string> SessionManager::cancel_creation(SessionTarget target) {
-  return impl_->cancel_creation(target);
 }
 
 std::expected<SessionHandle, std::string> SessionManager::restart(SessionTarget target, AgentCommand command,

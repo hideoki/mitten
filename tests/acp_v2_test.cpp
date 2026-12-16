@@ -686,8 +686,9 @@ TEST_F(AcpV2, PreservesTerminalReferencesAcrossToolCompletionAndContentUpdates) 
 
 class AcpV2SessionOptions : public AcpV2 {
 protected:
+  AcpV2SessionOptions() : AcpV2({}, {.agent_settings = {{"model", std::string("deep")}}}) {}
+
   std::string options_params(std::string_view session_capabilities) {
-    client.review_new_session();
     initialize(R"({"protocolVersion":2,"info":{"name":"fixture","version":"2"},"capabilities":{"session":)" +
                std::string(session_capabilities) + "}}");
     EXPECT_EQ(client.state(), State::LoadingOptions);

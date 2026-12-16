@@ -363,17 +363,22 @@ reopen check for a competing reservation before they change connections.
 Saved identity checks use the agent identity, remote ID, and directory where
 needed.
 
-Interactive creation uses the unstable ACP session setup schema. It checks the negotiated `sessionCapabilities.options` (v1)
-or `capabilities.session.options` (v2). The client requests `session/options`
-with the working directory and applicable additional directories. It keeps
-edits local until confirmation sends `configOptions` on `session/new`.
-At confirmation, model settings are sent first. Within each group, preset entries
-precede user edits, which retain their selection order.
+Creating a session never waits for a settings review. When the preset has
+[agent settings](../user/configuration.md#initial-agent-settings), creation
+uses the unstable ACP session setup schema. It checks the negotiated
+`sessionCapabilities.options` (v1) or `capabilities.session.options` (v2).
+The client requests `session/options` with the working directory and
+applicable additional directories, then sends the preset values as
+`configOptions` on `session/new`, model settings first. Both requests belong
+to one open handshake, so the shared open reservation covers them and other
+opens on the connection queue behind it.
 The new session's reported configuration is authoritative. Mitten reports missing
-or mismatched values without sending them again. The review releases the shared
-open reservation. Confirmation queues behind an open already in progress.
-Without the capability, or after a method-not-found reply, configuration uses
-the new session's live settings. Other errors remain visible for recovery.
+or mismatched values without sending them again.
+Without preset settings or the capability, or after a method-not-found reply,
+`session/new` carries no settings and the session applies the preset values to
+its live settings. Other errors remain visible for recovery. Once the session
+is ready, `session-settings` changes it through `session/set_config_option`,
+before or after the first prompt.
 Failed buffers retain their diagnostics and restart target.
 
 Each connection has one active open handshake. Sessions already attached

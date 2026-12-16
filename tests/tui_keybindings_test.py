@@ -127,6 +127,11 @@ def workspace_roots_agent(version=1):
             else:
                 result.update(info=info, capabilities={"session": capabilities})
         elif method == "session/new":
+            refusal = Path("refuse-first-new")
+            if refusal.exists():
+                refusal.unlink()
+                send({"id": request["id"], "error": {"code": -32603, "message": "Refused first session"}})
+                continue
             session_count += 1
             ident = f"roots-{session_count}"
             record_json(f"{ident}.json", request["params"])
@@ -344,7 +349,7 @@ def running_mitten(executable, directory, version=1, agent_args=("--agent",), op
         env["PATH"] = path
     with mitten_pty(command, cwd=directory, size=(25, 108), **env) as fd:
         if "--resume" not in options:
-            begin_session(fd, confirm=first_screen == READY)
+            begin_session(fd)
         get_output(fd, 4, first_screen)
         yield fd
         os.write(fd, b"\x18\x03")
@@ -811,8 +816,15 @@ def test_workspace_roots(executable):
             assert title in frame, frame
 
         options = ("--add-dir", "../first", "--add-dir", "../second root", "--add-dir", "../alias", "--add-dir", ".")
-        with running_mitten(executable, workspace, agent_args=("--workspace-roots-agent",), options=options) as fd:
+        # A failed first creation keeps the startup roots for the retry. The later new-session call checks that
+        # the first successful creation consumes them.
+        (workspace / "refuse-first-new").touch()
+        with running_mitten(executable, workspace, agent_args=("--workspace-roots-agent",), options=options,
+                            first_screen=b"Could not open the session") as fd:
             terminal = TerminalOutput(fd)
+            # The switcher returns with New session selected and accepts it once the saved sessions load.
+            get_output(fd, 4, b"External workspace")
+            os.write(fd, b"\r")
             assert read("roots-1.json") == {
                 "cwd": str(workspace), "mcpServers": [], "additionalDirectories": [str(first), str(second)]}
             os.write(fd, b"@duplicate")
@@ -824,16 +836,13 @@ def test_workspace_roots(executable):
                 {"type": "text", "text": f'@"{second_file}"'},
                 {"type": "resource_link", "uri": second_file.as_uri(), "name": second_file.name}]
 
-            os.write(fd, b"\x1bxnew-session-with-roots\r")
+            os.write(fd, b"\x1bxnew-session-with-options\r")
             wait_for_frame(b"Session options for new session")
-            os.write(fd, b"\x0e\r../first\r\x0e\r../second root\r\x0e\x0e\r")
+            # The working directory comes first, then the system prompt and the additional directories.
+            os.write(fd, b"\x0e\x0e\r../first\r\x0e\r../second root\r\x0e\x0e\r")
             assert read("roots-2.json")["additionalDirectories"] == [str(first), str(second)]
-            wait_for_frame(b"Create session")
-            os.write(fd, b"\r")
             os.write(fd, b"\x1bxnew-session\r")
             assert read("roots-3.json")["additionalDirectories"] == []
-            wait_for_frame(b"Create session")
-            os.write(fd, b"\r")
             wait_for_frame(b"Type a prompt")
             os.write(fd, b"@only-in-first\r")
             wait_for_frame(b"Could not find a file or directory at only-in-first")
@@ -933,15 +942,13 @@ def test_system_prompts(executable, version):
             automatic = f"Use workspace-fixture via demo in {root}."
             expect_prompt("roots-1.json", automatic)
             send(b"\x1bxsnippet settings\r", b"Settings Quartz at Standard")
-            send(b"\x07\x1bxnew-session\r", b"Create session")
-            os.write(fd, b"\r")
+            send(b"\x07\x1bxnew-session\r", READY)
             expect_prompt("roots-2.json", automatic)
 
             send(b"\x1bxnew-session-with-options\r", b"Session options for new session")
             assert not (root / "roots-3.json").exists()
-            send(b"\r\x0e\r", b"Send no system prompt")
-            send(b"\x0e\x0e\r", b"Create session")
-            os.write(fd, b"\r")
+            send(b"\x0e\r\x0e\r", b"Send no system prompt")
+            send(b"\x0e\x0e\r", READY)
             expect_prompt("roots-3.json", None)
             send(b"\x1bxrestart-agent\r", READY)
             expect_prompt("load-roots-3.json", None)
@@ -1030,7 +1037,6 @@ def test_settings(executable):
                                 "return to the draft")
 
             tty.wait_text("Tab scope")
-            focused(b"\r", "[ Create session ]")
             send(b"\r", READY)
 
             send(b"hold request\r", RUNNING)

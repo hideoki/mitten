@@ -110,7 +110,9 @@ capability, Mitten sends no quota request and ignores the notification. A
   Directory scope applies only to saved rows. Search matches open sessions
   and loaded saved pages by title, directory, or session ID.
   Opening an attached session selects its buffer. A failed reopen preserves
-  its transcript and saved target.
+  its transcript and saved target. Creating a session selects its buffer
+  during setup. If setup fails while it is shown, the view returns to the
+  invoking buffer or the switcher with the error.
 - Session creation and explicit reopening use the preset's literal or
   snippet-based system prompt unless the user selects another snippet or
   omits the prompt for that open. Mitten sends instructions in append mode.

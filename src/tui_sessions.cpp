@@ -93,6 +93,8 @@ int Tui::BackgroundNotice::width() const {
 
 void Tui::select_buffer(SessionHandle handle) {
   if (active_handle_ == handle) return;
+  // Leaving a session during setup keeps it open where it is, even if setup fails later.
+  active_view().creation_origin.reset();
   auto& next = views_.at(handle);
   active_view().draft = std::exchange(draft_, std::move(next.draft));
   active_view().cursor = std::exchange(cursor_, next.cursor);
@@ -272,17 +274,28 @@ void Tui::update() {
     }
   }
 
-  if (auto& config = active_view().config_browser;
-      config && config->creation_origin && active_session().state() == State::Failed) {
-    const auto origin = *config->creation_origin;
-    std::string error = "Could not open the session.";
-    for (const auto& entry : active_view().transcript.content().entries()) {
-      if (const auto* message = std::get_if<Message>(&entry); message && message->role == Message::Role::System)
-        error += "\n" + message->text;
+  const auto created = [](const SessionSnapshot& session) {
+    return !session.session_id().empty() && session.state() != State::CreatingSession;
+  };
+  // The startup root override applies to every new session until one is created, so a failed setup can be retried
+  // with it. Sessions created while another is pending use it too.
+  if (startup_roots_ && std::ranges::any_of(views_, [&](const auto& entry) {
+        return entry.second.startup_roots && created(*entry.second.snapshot);
+      })) {
+    startup_roots_.reset();
+  }
+  if (const auto origin = active_view().creation_origin) {
+    if (active_session().state() == State::Failed) {
+      std::string error = "Could not open the session.";
+      for (const auto& entry : active_view().transcript.content().entries()) {
+        if (const auto* message = std::get_if<Message>(&entry); message && message->role == Message::Role::System)
+          error += "\n" + message->text;
+      }
+      select_buffer(views_.contains(*origin) ? *origin : 0);
+      say(std::move(error));
+    } else if (created(active_session())) {
+      active_view().creation_origin.reset();
     }
-    config.reset();
-    select_buffer(views_.contains(origin) ? origin : 0);
-    say(std::move(error));
   }
   if (previous->target().handle == active_handle_ && previous->revision() != active_view().snapshot->revision()) update_config_browser();
   git_branch_status_.set_directory(active_session().cwd(), active_handle_);
@@ -326,27 +339,22 @@ std::expected<void, std::string> Tui::request_open(std::string_view path, std::o
   if (!directory) return std::unexpected(std::move(directory.error()));
   if (saved) saved->cwd = *directory;
   const bool creating = !saved;
-  options.review_settings = creating;
   if (creating && !options.roots && startup_roots_) options.roots = startup_roots_;
   auto opened = manager_.open(active_session().target(), std::move(*directory), std::move(saved), std::move(options));
   if (!opened) return std::unexpected(std::move(opened.error()));
-  if (creating) {
-    const auto origin = active_handle_;
-    const auto& editor = active_view().workspace_editor;
-    const bool switcher = buffer_picker_.has_value() || !origin || (editor && editor->from_switcher);
-    buffer_picker_.reset();
-    dismiss_catalog();
-    auto& view = views_.try_emplace(*opened, settings_.transcript_detail_level).first->second;
-    view.snapshot = manager_.snapshot(*opened);
-    select_buffer(*opened);
-    auto& config = view.config_browser.emplace();
-    config.options = view.snapshot->config_options();
-    config.selected = static_cast<int>(config.options.size());
-    config.creation_origin = origin;
-    config.from_switcher = switcher;
-  } else {
+  if (!creating) {
     navigation_ = Navigation{*opened, ++navigation_sequence_};
+    return {};
   }
+  // A new session is shown while it starts, so input goes to it rather than to the switcher or the previous session.
+  const auto origin = active_handle_;
+  buffer_picker_.reset();
+  dismiss_catalog();
+  auto& view = views_.try_emplace(*opened, settings_.transcript_detail_level).first->second;
+  view.snapshot = manager_.snapshot(*opened);
+  select_buffer(*opened);
+  view.creation_origin = origin;
+  view.startup_roots = startup_roots_.has_value();
   return {};
 }
 
@@ -447,12 +455,18 @@ void Tui::close_buffer(SessionHandle handle, bool discard) {
 }
 
 Tui::WorkspaceEditor::WorkspaceEditor(Mode mode, std::string cwd, std::span<const std::string> roots,
-                                      std::optional<acp::SessionInfo> saved)
-    : mode(mode), cwd(std::move(cwd)), saved(std::move(saved)), form{this->cwd, {}}, editor(form) {
+                                      std::optional<acp::SessionInfo> saved, std::string base)
+    : mode(mode),
+      cwd(std::move(cwd)),
+      base(std::move(base)),
+      saved(std::move(saved)),
+      form{mode == Mode::New ? "Additional directories are relative to the working directory." : this->cwd, {}},
+      editor(form) {
   // The system prompt selection replaces the snippet's fields, and answering the last directory adds another.
   editor.set_hooks({
       .store =
           [this](const FormField& field, FormValue value) {
+            if (field.name == PRIMARY_DIRECTORY_FIELD) return select_primary_directory(std::get<std::string>(value));
             if (field.name == SYSTEM_PROMPT_FIELD) return select_system_prompt(std::get<std::string>(value));
             // Only the last field is a directory, so only its value is known to be text.
             const bool add = &field == &form.fields.back() && !std::get<std::string>(value).empty();
@@ -469,6 +483,12 @@ Tui::WorkspaceEditor::WorkspaceEditor(Mode mode, std::string cwd, std::span<cons
             }
           },
   });
+  if (mode == Mode::New) {
+    const auto* home = std::getenv("HOME");
+    form.fields.push_back(
+        {std::string(PRIMARY_DIRECTORY_FIELD), "Working directory", {}, FormField::Type::Text, true, {}});
+    editor.values().emplace(PRIMARY_DIRECTORY_FIELD, abbreviate_home(this->cwd, home ? home : ""));
+  }
   if (mode != Mode::Pending) {
     auto files = agent_config_directory().and_then(
         [](const auto& directory) { return list_prompt_snippets(directory / "prompts"); });
@@ -495,6 +515,23 @@ void Tui::WorkspaceEditor::add_directory_field() {
       {std::string(DIRECTORY_FIELD_PREFIX) + number, "Directory " + number, {}, FormField::Type::Text, false, {}});
 }
 
+bool Tui::WorkspaceEditor::select_primary_directory(const std::string& path) {
+  auto directory = resolve_directory(base, expand_session_path(path));
+  if (!directory) {
+    editor.set_error(std::move(directory.error()));
+    return false;
+  }
+  cwd = std::move(*directory);
+  editor.values().insert_or_assign(std::string(PRIMARY_DIRECTORY_FIELD), path);
+  return true;
+}
+
+bool Tui::WorkspaceEditor::editing_primary_directory() const {
+  const auto selected = editor.selected();
+  return editor.mode() == FormEditor::Mode::Text && selected < std::ssize(form.fields) &&
+         form.fields[selected].name == PRIMARY_DIRECTORY_FIELD;
+}
+
 bool Tui::WorkspaceEditor::select_system_prompt(const std::string& choice) {
   const auto current = editor.values().find(SYSTEM_PROMPT_FIELD);
   if (current != editor.values().end() && std::get<std::string>(current->second) == choice) return true;
@@ -508,7 +545,7 @@ bool Tui::WorkspaceEditor::select_system_prompt(const std::string& choice) {
     }
     next = std::move(*loaded);
   }
-  auto begin = form.fields.begin() + 1;
+  auto begin = std::ranges::find(form.fields, SYSTEM_PROMPT_FIELD, &FormField::name) + 1;
   const auto end = begin + (snippet ? snippet->form.fields.size() : 0);
   for (auto field = begin; field != end; ++field) editor.values().erase(field->name);
   begin = form.fields.erase(begin, end);
@@ -529,7 +566,8 @@ void Tui::edit_new_workspace(std::string_view path) {
     return;
   }
   active_view().workspace_editor.emplace(WorkspaceEditor::Mode::New, std::move(*cwd),
-                                         startup_roots_.value_or(command_.session.additional_directories));
+                                         startup_roots_.value_or(command_.session.additional_directories), std::nullopt,
+                                         std::string(active_session().cwd()));
 }
 
 void Tui::edit_saved_workspace(acp::SessionInfo saved) {
@@ -543,9 +581,16 @@ void Tui::finish_workspace(FormEditor& editor, FormAction action) {
   auto& workspace = *invoking.workspace_editor;
   std::expected<void, std::string> result;
   if (action == FormAction::Accept) {
+    if (workspace.mode == WorkspaceEditor::Mode::New &&
+        !editor.values().contains(std::string(WorkspaceEditor::PRIMARY_DIRECTORY_FIELD))) {
+      editor.set_error("Enter a working directory.");
+      return;
+    }
     std::vector<std::string> paths;
     for (const auto& field : workspace.form.fields) {
-      if (!field.name.starts_with(WorkspaceEditor::DIRECTORY_FIELD_PREFIX)) continue;
+      if (!field.name.starts_with(WorkspaceEditor::DIRECTORY_FIELD_PREFIX) ||
+          field.name == WorkspaceEditor::PRIMARY_DIRECTORY_FIELD)
+        continue;
       const auto found = editor.values().find(field.name);
       if (found == editor.values().end()) continue;
       const auto& path = std::get<std::string>(found->second);

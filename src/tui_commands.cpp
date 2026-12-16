@@ -145,7 +145,6 @@ void Tui::run_local_command(LocalCommandId command, std::string_view argument) {
       open_buffer(expand_session_path(argument));
       break;
     case NewSessionWithOptions:
-    case NewSessionWithRoots:
       edit_new_workspace(expand_session_path(argument));
       break;
     case CloseSession:
@@ -157,7 +156,6 @@ void Tui::run_local_command(LocalCommandId command, std::string_view argument) {
       break;
     case ReopenSession:
     case ReopenSessionWithOptions:
-    case ReopenSessionWithRoots:
       reopen_buffer(command != ReopenSession);
       break;
     case RenameSession:

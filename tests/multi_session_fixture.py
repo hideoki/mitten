@@ -26,7 +26,7 @@ def agent():
     mode = os.environ.get("MITTEN_TEST_MODE", "shared")
     ids = {FIRST: "A", SECOND: "B", SAVED: "C"}
     titles = {"A": "First workspace", "B": "Second workspace", "C": "Saved workspace"}
-    setup_fixture = (root / "setup-review").exists()
+    setup_fixture = (root / "session-settings").exists()
     permission_fixture = (root / "v2-permissions").exists()
     fixture = AgentFixture(root)
     send = fixture.send
@@ -84,6 +84,7 @@ def agent():
         }})
 
     def open_session(request, session):
+        nonlocal engine
         sessions.add(session)
         if request["method"] in {"session/load", "session/resume"}:
             if not setup_fixture:
@@ -93,6 +94,9 @@ def agent():
                 send_update(session, "state_update", state="idle")
         result = {"sessionId": session}
         if setup_fixture and request["method"] == "session/new":
+            for entry in request["params"].get("configOptions") or []:
+                if entry["configId"] == "engine":
+                    engine = entry["value"]
             result["configOptions"] = setup_options()
         reply(request, result)
         send_update(session, "session_info_update", title=titles.get(session, session))

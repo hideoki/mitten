@@ -46,8 +46,6 @@ public:
   std::expected<bool, std::string> retry_prompt(SessionTarget target, std::uint64_t number);
   std::expected<void, std::string> cancel_turn(SessionTarget target);
   std::expected<bool, std::string> cancel_activity(SessionTarget target, const acp::ActivityId& activity);
-  std::expected<void, std::string> cancel_creation(SessionTarget target);
-  std::expected<bool, std::string> confirm_options(SessionTarget target);
   std::expected<bool, std::string> set_config(SessionTarget target, std::string_view id,
                                               const acp::ConfigValue& value);
   std::expected<rpc::Id, std::string> list_sessions(SessionTarget target, bool all,
@@ -126,7 +124,6 @@ private:
     std::uint64_t transcript_epoch = 0;
     AgentIdentity identity;
     bool close_requested = false;
-    bool abandoned_creation = false;
     std::optional<Clock::time_point> cancel_deadline;
     bool cancel_timed_out = false;
     std::optional<std::string> reopening_detached_id;
