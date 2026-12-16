@@ -290,7 +290,10 @@ def test(executable):
             view(tty, "next draft", absent=("Enter/Space toggle",))
 
             tty.send(b"\x1bxnew-session\r")
-            tty.wait_text("Type a prompt")
+            # The new buffer shows its empty draft during setup, and the first buffer keeps its draft. An idle header
+            # above the empty draft identifies the new session once it accepts prompts.
+            tty.wait_screen(lambda screen: screen.ready() and screen.lines[-3].endswith("Type a prompt") and
+                            not screen.contains("Switch session"), "the new session")
             tty.send(b"Second question\r")
             view(tty, "A second buffer reply", "• A second buffer thought")
             tty.send(b"\x18b")

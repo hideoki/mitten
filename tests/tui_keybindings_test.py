@@ -22,6 +22,25 @@ from pty_support import (LEAVE_SCREEN, READY, SGR, SHOW_CURSOR, PtyTerminal, Ter
                          last_complete_frame, mitten_pty, read_output, set_size, spawn_mitten, wait_for_file)
 
 
+# An idle prompt header directly above an empty draft. A new buffer shows the empty draft during setup too, under a
+# dashed header.
+IDLE_EMPTY_DRAFT = re.compile(rb"\r\n(?![^\r\n]*" + re.escape(RUNNING) + rb")[^\r\n]*\x1b\[2m" + "─".encode() +
+                              rb"[^\r\n]*\r+\n[^\r\n]*Type a prompt")
+
+
+def wait_idle_empty_draft(terminal, timeout=4):
+    """Return the first complete frame of a conversation with an idle header above an empty draft.
+
+    The switcher draws the same rows below its list, so its frames do not count. Give the buffers that must not
+    match a draft first: a new session shows its empty draft during setup under a dashed header.
+    """
+    deadline = time.monotonic() + timeout
+    while True:
+        frame = terminal.read_through(b"\0", deadline)
+        if IDLE_EMPTY_DRAFT.search(frame) and b"Switch session" not in re.sub(SGR, b"", frame):
+            return frame
+
+
 def record_json(filename, value):
     pending = Path(filename + ".tmp")
     pending.write_text(json.dumps(value), encoding="utf-8")
@@ -827,6 +846,8 @@ def test_workspace_roots(executable):
             os.write(fd, b"\r")
             assert read("roots-1.json") == {
                 "cwd": str(workspace), "mcpServers": [], "additionalDirectories": [str(first), str(second)]}
+            # The request alone does not prove that the session accepts @ mentions.
+            wait_idle_empty_draft(terminal)
             os.write(fd, b"@duplicate")
             first_file, second_file = (root / "duplicate-marker.txt" for root in (first, second))
             output = wait_for_frame(str(second_file).encode())
@@ -841,16 +862,20 @@ def test_workspace_roots(executable):
             # The working directory comes first, then the system prompt and the additional directories.
             os.write(fd, b"\x0e\x0e\r../first\r\x0e\r../second root\r\x0e\x0e\r")
             assert read("roots-2.json")["additionalDirectories"] == [str(first), str(second)]
+            # Every buffer here has the same directory. A draft marks the current one, so an idle header above an
+            # empty draft identifies the next session once it accepts prompts, rather than its setup screen.
+            os.write(fd, b"roots-2 draft")
+            wait_for_frame(b"roots-2 draft")
             os.write(fd, b"\x1bxnew-session\r")
             assert read("roots-3.json")["additionalDirectories"] == []
-            wait_for_frame(b"Type a prompt")
+            wait_idle_empty_draft(terminal)
             os.write(fd, b"@only-in-first\r")
             wait_for_frame(b"Could not find a file or directory at only-in-first")
             os.write(fd, b"\x07\x18b")
             wait_for_frame(b"Open sessions")
             os.write(fd, b"\x1b[A\r")
-            wait_for_frame(b"Type a prompt")
-            os.write(fd, b"@only-in-first")
+            wait_for_frame(b"roots-2 draft")
+            os.write(fd, b"\x15@only-in-first")
             wait_for_frame(b"only-in-first.txt")
             os.write(fd, b"\x07\x1bxrestart-agent\r")
             assert read("load-roots-2.json")["additionalDirectories"] == [str(first), str(second)]
@@ -942,14 +967,20 @@ def test_system_prompts(executable, version):
             automatic = f"Use workspace-fixture via demo in {root}."
             expect_prompt("roots-1.json", automatic)
             send(b"\x1bxsnippet settings\r", b"Settings Quartz at Standard")
-            send(b"\x07\x1bxnew-session\r", READY)
+            # Every session here shares one directory. A draft marks each invoking buffer, so an idle header above an
+            # empty draft identifies the new session once setup completes, as the restart below requires.
+            send(b"\x07roots-1 draft", b"roots-1 draft")
+            os.write(terminal.fd, b"\x1bxnew-session\r")
             expect_prompt("roots-2.json", automatic)
+            wait_idle_empty_draft(terminal)
 
+            send(b"roots-2 draft", b"roots-2 draft")
             send(b"\x1bxnew-session-with-options\r", b"Session options for new session")
             assert not (root / "roots-3.json").exists()
             send(b"\x0e\r\x0e\r", b"Send no system prompt")
-            send(b"\x0e\x0e\r", READY)
+            os.write(terminal.fd, b"\x0e\x0e\r")
             expect_prompt("roots-3.json", None)
+            wait_idle_empty_draft(terminal)
             send(b"\x1bxrestart-agent\r", READY)
             expect_prompt("load-roots-3.json", None)
             send(b"return-to-roots-3", b"return-to-roots-3")
