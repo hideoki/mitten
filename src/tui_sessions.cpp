@@ -274,6 +274,16 @@ void Tui::update() {
     }
   }
 
+  const auto created = [](const SessionSnapshot& session) {
+    return !session.session_id().empty() && session.state() != State::CreatingSession;
+  };
+  // The startup root override applies to every new session until one is created, so a failed setup can be retried
+  // with it. Sessions created while another is pending use it too.
+  if (startup_roots_ && std::ranges::any_of(views_, [&](const auto& entry) {
+        return entry.second.startup_roots && created(*entry.second.snapshot);
+      })) {
+    startup_roots_.reset();
+  }
   if (const auto origin = active_view().creation_origin) {
     if (active_session().state() == State::Failed) {
       std::string error = "Could not open the session.";
@@ -283,7 +293,7 @@ void Tui::update() {
       }
       select_buffer(views_.contains(*origin) ? *origin : 0);
       say(std::move(error));
-    } else if (!active_session().session_id().empty() && active_session().state() != State::CreatingSession) {
+    } else if (created(active_session())) {
       active_view().creation_origin.reset();
     }
   }
@@ -336,8 +346,6 @@ std::expected<void, std::string> Tui::request_open(std::string_view path, std::o
     navigation_ = Navigation{*opened, ++navigation_sequence_};
     return {};
   }
-  // Startup roots apply to the first session created from the switcher.
-  startup_roots_.reset();
   // A new session is shown while it starts, so input goes to it rather than to the switcher or the previous session.
   const auto origin = active_handle_;
   buffer_picker_.reset();
@@ -346,6 +354,7 @@ std::expected<void, std::string> Tui::request_open(std::string_view path, std::o
   view.snapshot = manager_.snapshot(*opened);
   select_buffer(*opened);
   view.creation_origin = origin;
+  view.startup_roots = startup_roots_.has_value();
   return {};
 }
 

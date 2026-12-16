@@ -127,6 +127,11 @@ def workspace_roots_agent(version=1):
             else:
                 result.update(info=info, capabilities={"session": capabilities})
         elif method == "session/new":
+            refusal = Path("refuse-first-new")
+            if refusal.exists():
+                refusal.unlink()
+                send({"id": request["id"], "error": {"code": -32603, "message": "Refused first session"}})
+                continue
             session_count += 1
             ident = f"roots-{session_count}"
             record_json(f"{ident}.json", request["params"])
@@ -811,8 +816,15 @@ def test_workspace_roots(executable):
             assert title in frame, frame
 
         options = ("--add-dir", "../first", "--add-dir", "../second root", "--add-dir", "../alias", "--add-dir", ".")
-        with running_mitten(executable, workspace, agent_args=("--workspace-roots-agent",), options=options) as fd:
+        # A failed first creation keeps the startup roots for the retry. The later new-session call checks that
+        # the first successful creation consumes them.
+        (workspace / "refuse-first-new").touch()
+        with running_mitten(executable, workspace, agent_args=("--workspace-roots-agent",), options=options,
+                            first_screen=b"Could not open the session") as fd:
             terminal = TerminalOutput(fd)
+            # The switcher returns with New session selected and accepts it once the saved sessions load.
+            get_output(fd, 4, b"External workspace")
+            os.write(fd, b"\r")
             assert read("roots-1.json") == {
                 "cwd": str(workspace), "mcpServers": [], "additionalDirectories": [str(first), str(second)]}
             os.write(fd, b"@duplicate")

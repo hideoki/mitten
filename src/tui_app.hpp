@@ -207,6 +207,8 @@ private:
     std::uint64_t seen_turns = 0;
     // The buffer that started this new session. If setup fails while this buffer is shown, the view returns there.
     std::optional<SessionHandle> creation_origin;
+    // Created while the startup root override was held. Its successful creation consumes the override.
+    bool startup_roots = false;
     // The first and last user prompts with text in the loaded transcript, or null when there are none.
     struct UserPrompts {
       const Message* first = nullptr;
@@ -430,7 +432,7 @@ private:
   std::vector<Row> directory_choice_rows(int width, int height, int selected) const;
   // The new-session form's primary directory shares the palette's directory search while it is edited.
   WorkspaceEditor* editing_primary_directory();
-  void sync_directory_field();
+  void sync_directory_field(bool adopt);
   bool handle_directory_field(const ftxui::Event& event, FormEditor& editor);
   bool palette_offers_display() const;
   void sync_palette_candidates();

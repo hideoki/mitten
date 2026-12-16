@@ -74,7 +74,7 @@ Tui::WorkspaceEditor* Tui::editing_primary_directory() {
   return form_editor(interaction_view()) == &workspace->editor ? &*workspace : nullptr;
 }
 
-void Tui::sync_directory_field() {
+void Tui::sync_directory_field(bool adopt) {
   // The palette owns the directory search while it is open.
   if (palette_open_) return;
   auto* workspace = editing_primary_directory();
@@ -93,13 +93,14 @@ void Tui::sync_directory_field() {
     directory_field_selected_ = 0;
     workspace_file_search_.request_directories(workspace->base, text);
   }
-  if (!directory_choices_) directory_choices_ = workspace_file_search_.take_matches();
+  // Results are adopted only while rendering, so selection and Tab act on candidates the user has seen.
+  if (adopt && !directory_choices_) directory_choices_ = workspace_file_search_.take_matches();
 }
 
 bool Tui::handle_directory_field(const Event& event, FormEditor& editor) {
   auto* workspace = editing_primary_directory();
   if (!workspace || &workspace->editor != &editor) return false;
-  sync_directory_field();
+  sync_directory_field(false);
   const int count = directory_choice_count();
   if (event == Event::ArrowUp || event == Event::ArrowDown || event == Event::CtrlP || event == Event::CtrlN) {
     if (count) directory_field_selected_ = move_selection(event, directory_field_selected_, count, 1);

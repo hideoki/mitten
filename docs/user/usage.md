@@ -196,8 +196,11 @@ New sessions use the preset's [default roots](configuration.md#session-setup-opt
 when you omit an explicit list.
 
 In the session options form, select a directory row and press Enter to edit
-it. Filling the last directory row adds another. Delete clears a row. Paths
-in the form are relative to the session's primary working directory.
+it. Filling the last directory row adds another. Delete clears a row. A
+relative **Working directory** starts in the invoking session's working
+directory, or the startup directory when no session is open. Relative
+additional roots start in the selected working directory and are resolved
+when you select **Submit**.
 
 The `new-session-with-roots` and `reopen-session-with-roots` aliases were
 removed. Replace custom bindings to them with `new-session-with-options` and

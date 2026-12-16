@@ -426,7 +426,7 @@ Element Tui::render() {
     if (directory_query_ && !directory_choices_) directory_choices_ = workspace_file_search_.take_matches();
     palette_selection_stale_ = false;
   }
-  sync_directory_field();
+  sync_directory_field(true);
   const bool directories = palette && directory_query_;
   const auto matches = palette && !mention && !directories ? local_suggestions()
                        : suggest_prompt_commands           ? agent_suggestions()
