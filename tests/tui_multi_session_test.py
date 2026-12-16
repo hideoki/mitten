@@ -395,14 +395,18 @@ def attachment_queue(executable):
 
 def schedule_in(tty, seconds, text):
     """Schedule `text` for the active buffer `seconds` from now through the schedule form and return its label."""
-    # One instant decides the entered time and the expected date and zone, so they cannot straddle a second, date or
-    # offset change.
+    tty.cmd("schedule-prompt")
+    tty.wait("Schedule prompt")
+    tty.send(b"\r", label="edit the scheduled time")
+    # The text editor shows only the focused field, so the prompt field disappears.
+    tty.wait_screen(lambda screen: screen.contains("Seconds are optional") and not screen.contains("Prompt (required)"),
+                    "the time editor")
+    # The lead starts once the editor is ready. One instant decides the entered date and time and the expected label,
+    # and the explicit date makes a late entry fail instead of rolling over to the next day.
     target = time.localtime(time.time() + seconds)
     # Like schedule_time_label(), the label omits zero seconds.
     label = time.strftime("%a %Y-%m-%d %H:%M:%S %Z" if target.tm_sec else "%a %Y-%m-%d %H:%M %Z", target)
-    tty.cmd("schedule-prompt")
-    tty.wait("Schedule prompt")
-    tty.send(b"\r" + time.strftime("%H:%M:%S", target).encode() + b"\r", label="enter the scheduled time")
+    tty.send(time.strftime("%Y-%m-%d %H:%M:%S", target).encode() + b"\r", label="enter the scheduled time")
     # The form shows the resolved date and zone before confirmation.
     tty.wait("Sends at " + label, strip_sgr=True)
     tty.send(b"\x1b[B\r\x15" + text.replace("\n", "\x0a").encode() + b"\r", label="enter the prompt")
@@ -415,7 +419,7 @@ def scheduled_prompts(executable):
     with TemporaryDirectory(prefix="mitten-scheduled-prompts-") as temporary:
         root = Path(temporary).resolve()
         setup(root)
-        tty = Terminal(executable, root)
+        tty = Terminal(executable, root, screen=True)
         try:
             tty.wait(READY)
             tty.cmd("new-session ../second folder")
