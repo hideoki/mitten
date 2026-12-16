@@ -79,6 +79,8 @@ private:
     int last_visible;
     std::string query;
     std::optional<RowMatch> match;
+    std::optional<int> paged_top;
+    bool follow_output = false;
     bool edited = false;
     bool repeat = false;
   };
@@ -131,6 +133,7 @@ private:
   bool compact_thought_expanded_ = false;
   std::vector<DetailsHeading> visible_details_;
   std::optional<std::size_t> selected_details_;
+  bool reveal_selected_details_ = true;
   std::optional<DetailsHeading> scroll_anchor_;
   std::optional<Search> search_;
   ftxui::Box box_{};

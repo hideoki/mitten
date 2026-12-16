@@ -290,6 +290,11 @@ private:
     std::string directory;
   };
 
+  struct DeleteSessionReview {
+    acp::SessionInfo target;
+    bool shown = false;
+  };
+
   static bool same_catalog_entry(const acp::SessionInfo& left, const acp::SessionInfo& right);
 
   struct SessionBrowser {
@@ -300,7 +305,7 @@ private:
     std::optional<std::string> request_cursor{};
     std::string error{};
     bool waiting = true;
-    std::optional<acp::SessionInfo> confirm_delete{};
+    std::optional<DeleteSessionReview> confirm_delete{};
     bool deleting = false;
     std::vector<CatalogEntry> entries{};
     std::optional<std::string> next_cursor{};
@@ -312,7 +317,7 @@ private:
 
     const SessionSnapshot* snapshot() const { return interaction.snapshot.get(); }
     bool can_delete() const {
-      return !waiting && snapshot() && snapshot()->can_delete_sessions() &&
+      return !waiting && !deleting && snapshot() && snapshot()->can_delete_sessions() &&
              (snapshot()->state() == State::Ready || snapshot()->state() == State::Closed);
     }
   };
@@ -375,6 +380,9 @@ private:
   // Summarizes inactive buffers, preferring waiting requests when `width` is too narrow for both counts.
   BackgroundNotice background_notice(int width) const;
   int selected_buffer_choice(std::span<const BufferChoice> choices) const;
+  void select_buffer_choice(const BufferChoice& choice);
+  bool can_create_from_switcher() const;
+  bool can_delete_choice(const BufferChoice& choice) const;
   SessionHandle highlighted_buffer() const;
   const SessionSnapshot* title_sender(const SessionSnapshot* open) const;
   bool can_rename(const BufferChoice& choice) const;
@@ -497,6 +505,7 @@ private:
   ViewContext view_context();
   bool keybinding_available(const NamedValues::value_type& binding, const ViewContext& context) const;
   bool handle_keybinding(ftxui::Event& event, const ViewContext& context);
+  bool transcript_paging_available(const ViewLayers& layers) const;
   void clear_pending_key();
   void run_prompt_binding(std::string_view action);
   void handle_history_search(const ftxui::Event& event);
@@ -550,7 +559,7 @@ private:
   InteractionHeading interaction_heading(ViewSurface surface);
   ftxui::Element render_permission(const acp::PermissionRequest& request, int width, int& height, bool framed);
   void review_permission_frame(std::optional<RenderedPermission>& previous, int height);
-  ftxui::Element render_sessions(int width) const;
+  ftxui::Element render_sessions(int width);
   ftxui::Element render_config(int width) const;
   ftxui::Element render_tools(int width);
   ftxui::Element render_links(int width) const;
@@ -611,6 +620,7 @@ private:
   std::optional<RenderedPermission> rendered_permission_;
   std::optional<RenderedQuestion> rendered_question_;
   ftxui::Box interaction_box_{.x_max = -1};
+  bool transcript_above_information_ = false;
   bool quit_confirmation_ = false;
   std::optional<SessionTarget> close_confirmation_;
   std::optional<TitleEditor> title_editor_;

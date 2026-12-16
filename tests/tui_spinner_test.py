@@ -171,7 +171,7 @@ def test(executable, spinner, palette="color"):
                 assert rows[-4].endswith("Ctx 18%"), rows[-4]
                 check_animation(terminal, 21)
 
-            os.write(fd, b"\x18b")
+            os.write(fd, b"\x03b")
             picker = check_prompt_frame(terminal, b"Open sessions", prompt_style, working=True, cursor=False,
                                         keyed_hint=True)
             assert any(row.startswith(glyph + " ") and "Running" in row for row in picker for glyph in glyphs), picker
@@ -219,7 +219,7 @@ def test(executable, spinner, palette="color"):
 
 def check_session_timing(fd, terminal, directory, prompt_style, cancelled_status):
     def switch(key):
-        os.write(fd, b"\x18b")
+        os.write(fd, b"\x03b")
         check_frame(terminal, b"Open sessions", cursor=False)
         os.write(fd, key + b"\r")
 

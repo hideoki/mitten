@@ -29,11 +29,23 @@ constexpr std::array KEY_HELP{
     CommandSuggestion{"C-p / C-n", "Recall older or newer prompts from the first line"},
     CommandSuggestion{"C-h / C-d", "Delete before or after the cursor"},
     CommandSuggestion{"C-k / C-y", "Cut to the end of the line or paste the last cut"},
-    CommandSuggestion{"M-v / C-v", "Scroll a page"},
+    CommandSuggestion{"Page Up / Page Down", "Scroll the focused view"},
     CommandSuggestion{"M->", "Follow new output"},
-    CommandSuggestion{"C-x t", "Select a heading with Up or Down, then press Enter to toggle it"},
     CommandSuggestion{"M-x", "Open local commands"},
     CommandSuggestion{"Tab", "Complete a command or attachment path"},
+};
+
+constexpr std::array SWITCHER_KEY_HELP{
+    CommandSuggestion{"C-p / C-n", "Select a row (also Up / Down)"},
+    CommandSuggestion{"M-p / M-v", "Page up or down (also Page Up / Page Down)"},
+    CommandSuggestion{"Enter", "Open the selected row"},
+    CommandSuggestion{"n", "Start a new session"},
+    CommandSuggestion{"C-d", "Close the selected open session and keep its history"},
+    CommandSuggestion{"D", "Review deletion of the selected saved session, then press y to confirm"},
+    CommandSuggestion{"r", "Rename the selected session"},
+    CommandSuggestion{"e / Shift-Enter", "Review session options before opening"},
+    CommandSuggestion{"Tab", "Toggle current or all directories"},
+    CommandSuggestion{"Escape", "Leave search or close the switcher"},
 };
 
 // Copy renders rows at this width so that values such as paths and session IDs are not split across lines.
@@ -166,6 +178,11 @@ void Tui::append_help_rows(std::vector<Row>& rows, int width, bool agent_command
     }
   }
   for (const auto& entry : KEY_HELP) {
+    help_row(rows, std::string(entry.name), entry.description, width, indent);
+  }
+  rows.push_back({});
+  rows.push_back({"Session switcher", StyleRole::Heading});
+  for (const auto& entry : SWITCHER_KEY_HELP) {
     help_row(rows, std::string(entry.name), entry.description, width, indent);
   }
 }

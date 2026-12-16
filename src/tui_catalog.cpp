@@ -82,8 +82,8 @@ bool Tui::catalog_needs_attention() const {
 }
 
 bool Tui::catalog_search_available() const {
-  return showing_buffer_picker() && catalog_filter_ && !close_confirmation_ && !title_editor_ &&
-         (!session_browser_ || !(session_browser_->confirm_delete || session_browser_->deleting));
+  return showing_buffer_picker() && catalog_filter_ && !close_confirmation_ && !restart_confirmation_ &&
+         !title_editor_ && (!session_browser_ || !(session_browser_->confirm_delete || session_browser_->deleting));
 }
 
 void Tui::dismiss_catalog() {
@@ -127,7 +127,8 @@ void Tui::run_catalog_binding(std::string_view action) {
     auto& browser = *session_browser_;
     const auto choices = buffer_choices();
     if (!choices.empty()) {
-      if (auto* saved = choices[selected_buffer_choice(choices)].saved) browser.confirm_delete = *saved;
+      const auto& choice = choices[selected_buffer_choice(choices)];
+      if (can_delete_choice(choice)) browser.confirm_delete.emplace(*choice.saved);
     }
   }
 }
@@ -216,10 +217,6 @@ bool Tui::handle_catalog_filter(const Event& event) {
     filter.all = !filter.all;
     return true;
   }
-  if (!filter.search && event == Event::Character('n')) {
-    load_more_sessions();
-    return true;
-  }
   const bool navigation = event == Event::ArrowUp || event == Event::ArrowDown || event == Event::CtrlP ||
                           event == Event::CtrlN || event == Event::PageUp || event == Event::PageDown;
   if (!filter.search || navigation || event == Event::Return || is_shift_enter(event)) return false;
@@ -232,8 +229,15 @@ void Tui::handle_sessions(const Event& event) {
   auto& browser = *session_browser_;
   auto& filter = *catalog_filter_;
   if (browser.confirm_delete) {
-    if (event == Event::Character('y')) {
-      auto target = *std::exchange(browser.confirm_delete, {});
+    if (event == Event::Character('y') && browser.confirm_delete->shown) {
+      auto target = std::move(std::exchange(browser.confirm_delete, {})->target);
+      const auto choices = buffer_choices();
+      if (!std::ranges::any_of(choices, [&](const auto& choice) {
+            return can_delete_choice(choice) && same_catalog_entry(*choice.saved, target);
+          })) {
+        browser.error = "The saved session changed before deletion was confirmed.";
+        return;
+      }
       auto result = manager_.delete_history(browser.target, std::move(target.session_id));
       browser.deleting = result.value_or(false);
       if (!result) browser.error = std::move(result.error());
@@ -383,15 +387,16 @@ Element Tui::render_title_editor(int width) const {
   return vbox(std::move(layout));
 }
 
-Element Tui::render_sessions(int width) const {
-  const auto& browser = *session_browser_;
+Element Tui::render_sessions(int width) {
+  auto& browser = *session_browser_;
   std::vector<Row> rows;
   if (browser.confirm_delete) {
-    const auto& target = *browser.confirm_delete;
+    const auto& target = browser.confirm_delete->target;
     wrap(rows, "Remove this session from the session list?", width, StyleRole::Warning, {}, true);
-    if (target.title) wrap(rows, *target.title, width);
-    wrap(rows, "Session  " + target.session_id, width);
-    wrap(rows, target.cwd, width, StyleRole::Secondary);
+    if (target.title) rows.push_back({fit_head(display_text(*target.title, false), width)});
+    rows.push_back({fit_head("Session  " + display_text(target.session_id, false), width)});
+    rows.push_back({fit_tail(display_text(target.cwd, false), width), StyleRole::Secondary});
+    browser.confirm_delete->shown = std::ssize(rows) <= pane_height_;
     return render_menu(rows, pane_height_, -1);
   }
   if (browser.snapshot() && browser.snapshot()->catalog_only()) {

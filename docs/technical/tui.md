@@ -122,9 +122,12 @@ the prompt input. Short terminals can omit parts of the prompt area.
   Input and rendering derive the context again after replaying deferred
   file-picker input.
   Configurable bindings map keys and chords to actions. The default
-  `C-x` prefix groups buffer, session lifecycle, and view shortcuts.
-  `C-c` groups agent settings and turn cancellation. `C-g` or Escape clears
-  a pending prefix.
+  `C-c` prefix groups session and agent operations. `C-x` groups view
+  changes, copying, external editing, and exit. `C-g` or Escape clears a
+  pending prefix. Configured transcript paging changes the viewport while
+  the prompt, search, or inline interaction keeps input focus. Physical
+  Page Up and Page Down page the request when an interaction is visible.
+  The switcher's direct paging keys apply to its own rows.
   With `always-confirm-quit` enabled, the quit command always opens a
   confirmation. By default it checks all open buffer snapshots for `Running`,
   `Cancelling`, or a pending permission request or elicitation. The
@@ -138,6 +141,10 @@ the prompt input. Short terminals can omit parts of the prompt area.
   is sent and shows a pending notice. The manager publishes title outcomes
   apart from buffer publications, so the saved title or the agent error
   reaches the echo line even after the sending catalog is gone.
+  Row mutations are available outside the switcher's search and title
+  fields. Saved-session deletion requires a displayed review and a
+  matching saved row on the current catalog before confirmation. The
+  manager also checks for open buffers and pending opens for that session.
   [Title editor](../../src/tui_catalog.cpp).
   Activity and timer ticks redraw only the changed rows or cells outside
   the overlay, with the input cursor preserved.

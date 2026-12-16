@@ -260,7 +260,10 @@ def test_text_inputs(executable):
 
             (root / "answer.json").unlink()
             send(b"open another form\r", b"Edit existing value")
-            os.write(fd, b"\x03")
+            send(b"\x03", b"C-c bindings")
+            send(b"\x07", b"Edit existing value")
+            assert not (root / "answer.json").exists()
+            os.write(fd, b"\x07")
             wait_for_file(root / "answer.json")
             get_output(fd, 4, READY)
             assert json.loads((root / "answer.json").read_text()) == {"action": "cancel"}
@@ -270,7 +273,7 @@ def test_text_inputs(executable):
             send(b"prefix\x15\x19\x01\x1bdfinal\r", b"Insert into prompt")
             send(b"\x1b[B\r", b"Snippet result final")
 
-            send(b"\x18b", b"Saved without directory")
+            send(b"\x03b", b"Saved without directory")
             send(b"\x1b[B\r", b"Enter the directory")
             send(b"\r", b"Enter keep value")
             send(b"X" + os.fsencode(root) + b"\x01\x04\r", b"Insert into prompt")
@@ -473,14 +476,14 @@ def test_prefix_hints(executable):
             shown = wait(b"C-x bindings")
             assert time.monotonic() - started >= 0.5
             plain = re.sub(SGR, b"", frame(shown))
-            assert b"z  status" in plain and b"b  switch-session" in plain, plain
+            assert all(entry in plain for entry in (b"z  status", b"w  copy-reply", b"C-w  copy-code", b"u  tools")), plain
             border = [row for row in frame(shown).split(b"\r\n")
                       if re.search(rb"C-x bindings|z  status|" + "╰".encode(), re.sub(SGR, b"", row))]
             assert len(border) == 3 and all(b"\x1b[7m" not in row for row in border), border
             assert "╭ C-x bindings".encode() in re.sub(SGR, b"", border[0]), border
             assert "│".encode() in border[1] and "╯".encode() in border[2], border
             assert b"l  links" not in plain and b"d  delete-saved-session" not in plain, plain
-            assert b"c  session-settings" not in plain, plain
+            assert b"c  session-settings" not in plain and b"b  switch-session" not in plain, plain
             covered = transcript_rows(shown)
             assert covered and covered.items() <= visible.items(), shown
             assert caret_column(shown, 108) == caret_column(before, 108)
@@ -499,6 +502,9 @@ def test_prefix_hints(executable):
             plain = re.sub(SGR, b"", frame(shown))
             assert b"h  help" in plain and b"C-c  cancel" not in plain, plain
             assert all(entry in plain for entry in (b"c  session-settings", b"m  cycle-mode", b"p  select-model")), plain
+            assert all(entry in plain for entry in (b"b  switch-session", b"k  close-session", b"n  new-session",
+                                                       b"o  new-session-with-options", b"r  rename-session",
+                                                       b"u  reopen-session")), plain
             assert "╭ C-c bindings".encode() in plain and "╯".encode() in plain, plain
             dismissed = send(b"\x07m", b"kept draftm")
             assert b"C-c bindings" not in frame(dismissed), dismissed
@@ -511,7 +517,7 @@ def test_prefix_hints(executable):
 
             set_size(fd, 24, 80)
             wait(b"kept draft")
-            picker = re.sub(SGR, b"", frame(send(b"\x18b", b"Switch session")))
+            picker = re.sub(SGR, b"", frame(send(b"\x03b", b"Switch session")))
             assert b"Open sessions" in picker and b"Title  " not in picker and "› kept draft".encode() in picker, picker
             restored = send(b"\x07", SHOW_CURSOR)
             assert b"kept draft" in frame(restored) and caret_column(restored, 80) == 12, restored
@@ -530,7 +536,7 @@ def test(executable):
         with running_mitten(executable, directory) as fd:
             send(b"\x1b[Z", b"Transcript details \xc2\xb7 compact")
             send(b"\x1bxcycle-mode\r", b"The agent did not provide a mode selector")
-            send(b"\x1bp", b"The agent did not provide a model selector")
+            send(b"\x03p", b"The agent did not provide a model selector")
             send(b"?", b"Local commands (M-x)")
             send(b"\x07", b"Type a prompt")
             send(b"alpha?\nbravo\x1b[13;2ucharlie\x1b[27;2;13~delta\x0fecho", b"echo")
@@ -582,6 +588,70 @@ def test(executable):
                 return re.findall(rb"scroll-marker-\d{3}", frame)
 
             assert markers(before) and markers(before) == markers(after), (before, after)
+
+
+def test_transcript_paging(executable):
+    for overrides in (None, 'bindings: {"M-p u": transcript-page-up, "M-v": transcript-page-up, "C-v": ""}\n'):
+        with TemporaryDirectory(prefix="mitten-transcript-paging-") as directory:
+            config = Path(directory, "mitten")
+            config.mkdir()
+            if overrides:
+                (config / "keybindings.yml").write_text(overrides, encoding="utf-8")
+            command = [executable, "--", sys.executable, __file__, "--agent"]
+            tty = PtyTerminal(command, cwd=directory, size=(24, 80), screen=True,
+                              XDG_STATE_HOME=str(Path(directory, "state")))
+            try:
+                tty.wait_text("Tab scope")
+                tty.send(b"\r")
+                tty.wait_screen(lambda screen: screen.ready() and screen.contains("Type a prompt") and
+                                not screen.contains("Switch session"), "ready prompt")
+                tty.send(b"scroll fixture\r")
+                tty.wait_text("scroll-marker-059")
+                tty.send(b"kept draft\x01\x06")
+                bottom = tty.wait_text("kept draft")
+
+                def page(keys, at_bottom):
+                    tty.send(keys)
+                    return tty.wait_screen(lambda screen: screen.contains("kept draft") and
+                                           screen.contains("scroll-marker-059") == at_bottom and
+                                           (at_bottom or screen.contains("M-> follow new output")),
+                                           "transcript page with the draft intact")
+
+                up = b"\x1bpu" if overrides else b"\x1bp"
+                assert page(up, False).cursor == bottom.cursor
+                if overrides:
+                    tty.send(b"\x16X")
+                    tty.wait_screen(lambda screen: screen.contains("kXept draft") and
+                                    not screen.contains("scroll-marker-059"), "unbound C-v keeps the viewport")
+                    tty.send(b"\x7f")
+                    page(b"\x1b>", True)
+                    page(b"\x1bv", False)
+                else:
+                    page(b"\x1bv", True)
+                    page(up, False)
+                    page(b"\x16", True)
+                page(b"\x1b>", True)
+                tty.send(b"\x13scroll-marker-05")
+                search = tty.wait_text("Forward transcript search · scroll-marker-05")
+                tty.send(up)
+                tty.wait_screen(lambda screen: not screen.contains("scroll-marker-059") and
+                                screen.contains("Forward transcript search · scroll-marker-05"),
+                                "paging while keeping the transcript search", after=search)
+                tty.send(b"\x07")
+                tty.wait_screen(lambda screen: screen.contains("scroll-marker-059") and screen.contains("kept draft")
+                                and not screen.contains("transcript search"), "cancelled search restores viewport")
+                tty.send(b"\x1bxbuild-info\r")
+                info = tty.wait_screen(lambda screen: screen.contains("Build info") and
+                                       screen.contains("scroll-marker-059"), "build information under the transcript")
+                tty.send(up)
+                tty.wait_screen(lambda screen: screen.contains("Build info") and
+                                not screen.contains("scroll-marker-059"), "transcript pages above build information",
+                                after=info)
+                tty.send(b"\x07")
+                tty.send(b"\x18\x03")
+                assert tty.wait_exit() == 0
+            finally:
+                tty.cleanup()
 
 
 def test_persistent_prompt_history(executable):
@@ -827,7 +897,7 @@ def test_workspace_roots(executable):
             return terminal.read_through(b"\0", time.monotonic() + 4, after=marker)
 
         def show_external(picker):
-            title = b"Saved sessions" if picker == b"\x18b" else b"Sessions"
+            title = b"Saved sessions" if picker == b"\x03b" else b"Sessions"
             os.write(fd, picker)
             frame = last_complete_frame(wait_for_frame(b"External workspace"))
             if title not in frame:
@@ -871,7 +941,7 @@ def test_workspace_roots(executable):
             wait_idle_empty_draft(terminal)
             os.write(fd, b"@only-in-first\r")
             wait_for_frame(b"Could not find a file or directory at only-in-first")
-            os.write(fd, b"\x07\x18b")
+            os.write(fd, b"\x07\x03b")
             wait_for_frame(b"Open sessions")
             os.write(fd, b"\x1b[A\r")
             wait_for_frame(b"roots-2 draft")
@@ -892,7 +962,7 @@ def test_workspace_roots(executable):
         with running_mitten(executable, workspace, agent_args=("--workspace-roots-agent",),
                             options=("--clear-add-dirs",)) as fd:
             terminal = TerminalOutput(fd)
-            show_external(b"\x18b")
+            show_external(b"\x03b")
             os.write(fd, b"\x13external\r")
             assert read("load-external.json")["additionalDirectories"] == []
             output = wait_for_frame(READY)
@@ -903,13 +973,13 @@ def test_workspace_roots(executable):
         with running_mitten(executable, workspace, agent_args=("--workspace-roots-agent",),
                             options=("--clear-add-dirs",)) as fd:
             terminal = TerminalOutput(fd)
-            show_external(b"\x18b")
+            show_external(b"\x03b")
             os.write(fd, b"\x13external\r")
             assert read("load-external.json")["additionalDirectories"] == [str(first)]
 
-        for picker, select, edit in ((b"\x18b", b"\x1b[B", b"\x1b[13;2u"),
-                                     (b"\x18b", b"\x13external", b"\x1b[27;2;13~"),
-                                     (b"\x18b", b"\x1b[B", b"e")):
+        for picker, select, edit in ((b"\x03b", b"\x1b[B", b"\x1b[13;2u"),
+                                     (b"\x03b", b"\x13external", b"\x1b[27;2;13~"),
+                                     (b"\x03b", b"\x1b[B", b"e")):
             (workspace / "load-external.json").unlink()
             with running_mitten(executable, workspace, agent_args=("--workspace-roots-agent",),
                                 options=("--clear-add-dirs",)) as fd:
@@ -970,12 +1040,12 @@ def test_system_prompts(executable, version):
             # Every session here shares one directory. A draft marks each invoking buffer, so an idle header above an
             # empty draft identifies the new session once setup completes, as the restart below requires.
             send(b"\x07roots-1 draft", b"roots-1 draft")
-            os.write(terminal.fd, b"\x1bxnew-session\r")
+            os.write(terminal.fd, b"\x03n\r")
             expect_prompt("roots-2.json", automatic)
             wait_idle_empty_draft(terminal)
 
             send(b"roots-2 draft", b"roots-2 draft")
-            send(b"\x1bxnew-session-with-options\r", b"Session options for new session")
+            send(b"\x03o\r", b"Session options for new session")
             assert not (root / "roots-3.json").exists()
             send(b"\x0e\r\x0e\r", b"Send no system prompt")
             os.write(terminal.fd, b"\x0e\x0e\r")
@@ -985,14 +1055,14 @@ def test_system_prompts(executable, version):
             expect_prompt("load-roots-3.json", None)
             send(b"return-to-roots-3", b"return-to-roots-3")
 
-            send(b"\x18b", b"External workspace")
+            send(b"\x03b", b"External workspace")
             frame = send(b"\x13external\r", READY)
             assert b"Session options for reopening" not in frame, frame
             expect_prompt("load-external.json", automatic)
             send(b"\x1bxclose-session\r", b"return-to-roots-3")
             (root / "load-external.json").unlink()
 
-            send(b"\x18b", b"External workspace")
+            send(b"\x03b", b"External workspace")
             send(b"\x13external\x1b[13;2u", b"Session options for reopening")
             assert not (root / "load-external.json").exists()
             send(b"\r\x0e\x0e\r", b"topic (required)")
@@ -1107,7 +1177,7 @@ def test_settings(executable):
             reviewed(b"\x1b", "Fast mode", "On")
             close_settings()
 
-            current_choice(b"\x1bp", "Garnet")
+            current_choice(b"\x03p", "Garnet")
             frame = reviewed(b"\x1b[A\r", "Choose an engine", "Quartz")
             assert not frame.contains("Fast mode") and not frame.contains("Reasoning effort"), frame.text()
             current_choice(b"\r", "Quartz")
@@ -1161,7 +1231,7 @@ def test_prompt_file(executable):
             os.write(fd, b"typed\n\x15\x0b\x12\x18\x05\r")
             get_output(fd, 4, b"The initial prompt is sent when the session is ready")
             # Readiness during the discard confirmation waits for the decision. Keeping the buffer resumes it.
-            os.write(fd, b"\x18k")
+            os.write(fd, b"\x03k")
             get_output(fd, 4, b"Discard unsent draft and attachments and close this session?")
             Path(directory, "release-session").touch()
             get_output(fd, 1)
@@ -1185,7 +1255,7 @@ def test_prompt_file(executable):
         with mitten_pty(command, cwd=directory, size=(25, 108)) as fd:
             wait_for_file(Path(directory, "agent-started"))
             get_output(fd, 4, b"keep indentation")
-            os.write(fd, b"\x18k")
+            os.write(fd, b"\x03k")
             get_output(fd, 4, b"Discard unsent draft and attachments and close this session?")
             Path(directory, "release-session").touch()
             get_output(fd, 1)
@@ -1218,7 +1288,7 @@ def test_prompt_file(executable):
             output = get_output(fd, 4, b"The initial prompt was not sent")
             assert b"Fix issue 91" in output, output[-3000:]
             assert prompts(directory) == []
-            os.write(fd, b"\x1bxreopen-session\r")
+            os.write(fd, b"\x03u")
             send_when_ready(fd, b"Received prompt 1")
             assert prompts(directory) == [["missing", PROMPT_FILE_TEXT]]
             quit_mitten(fd)
@@ -1274,6 +1344,8 @@ if __name__ == "__main__":
         test_event_trace(sys.argv[1])
     elif len(sys.argv) > 2 and sys.argv[2] == "--prefix-hints":
         test_prefix_hints(sys.argv[1])
+    elif len(sys.argv) > 2 and sys.argv[2] == "--transcript-paging":
+        test_transcript_paging(sys.argv[1])
     elif sys.argv[1] == "--settings-agent":
         settings_agent()
     elif len(sys.argv) > 2 and sys.argv[2] == "--attachment":

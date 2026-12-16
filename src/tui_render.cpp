@@ -451,6 +451,7 @@ Element Tui::render() {
   const int pane_rows = body_height - input_height - matches_height;
   pane_height_ = std::max(1, pane_rows);
   interaction_box_ = {.x_max = -1};
+  transcript_above_information_ = false;
   const bool working =
       !layers.agent_stopped && (session.state() == State::Running || session.state() == State::Cancelling);
   spinners_.clear();
@@ -499,6 +500,7 @@ Element Tui::render() {
     auto window = render_information(pane, width, window_height);
     // Short information leaves the most recent transcript rows visible above the window.
     if (pane_rows > window_height) {
+      transcript_above_information_ = pane == ViewSurface::Information;
       layout.push_back(active_view().transcript.render(width, pane_rows - window_height, false));
     }
     layout.push_back(std::move(window));
@@ -654,29 +656,28 @@ std::string Tui::view_hint(const ViewContext& context) {
       }
     }
     echo_hint_keyed_ = true;
-    const auto shortcut = [&](std::string_view action) -> std::string {
-      const auto binding = std::ranges::find_if(keybindings_, [action](const auto& binding) {
-        return binding.second == action;
-      });
-      return binding == keybindings_.end() ? "" : binding->first;
-    };
-    const auto search_key = shortcut(CATALOG_SEARCH_BINDING);
-    const auto delete_key = shortcut(CATALOG_DELETE_BINDING);
-    const bool more = browser && browser->next_cursor;
-    const bool can_delete = browser && browser->can_delete() && !highlighted_buffer();
-    const bool edit_options = picker && buffer_picker_->edit_options;
+    if (!picker) return key_hints({"Esc close"});
+    const auto search_binding =
+        std::ranges::find(keybindings_, CATALOG_SEARCH_BINDING, &NamedValues::value_type::second);
+    const auto search_key = search_binding == keybindings_.end() ? "" : search_binding->first;
+    const bool more = browser && !browser->waiting && browser->next_cursor;
+    const bool edit_options = buffer_picker_->edit_options;
     const auto open = edit_options ? "Enter review options" : "Enter open";
-    const auto choices = picker ? buffer_choices() : std::vector<BufferChoice>{};
-    const bool can_rename_choice = !choices.empty() && can_rename(choices[selected_buffer_choice(choices)]);
+    const auto choices = buffer_choices();
+    const auto* choice = choices.empty() ? nullptr : &choices[selected_buffer_choice(choices)];
+    const bool can_review_options = choice && (choice->saved || (choice->create && can_create_from_switcher()));
+    const auto escape = keybindings_.contains("C-g") ? "Esc/C-g" : "Esc";
     if (catalog_filter_->search) {
-      return key_hints({"Tab scope", more && !search_key.empty() ? search_key + " more" : "",
-                        keybindings_.contains("C-g") ? "Esc/C-g clear" : "Esc clear", open,
-                        edit_options ? "" : "Shift-Enter options", "↑/↓ select",
-                        can_delete && !delete_key.empty() ? delete_key + " remove" : ""});
+      return key_hints({std::string(escape) + " exit search", choice ? open : "", "Tab scope",
+                        more && !search_key.empty() ? search_key + " more" : "", choice ? "↑/↓ select" : "",
+                        can_review_options && !edit_options ? "Shift-Enter options" : ""});
     }
-    return key_hints({"Tab scope", !search_key.empty() ? search_key + " search" : "", more ? "n more" : "", open,
-                      edit_options ? "" : "e options", can_rename_choice ? "r rename" : "",
-                      picker && highlighted_buffer() ? "C-k close" : "", can_delete ? "d remove" : "", "Esc close"});
+    return key_hints({choice && (!choice->create || can_create_from_switcher()) ? open : "",
+                      choice && choice->handle ? "C-d close" : "",
+                      choice && can_delete_choice(*choice) ? "D remove" : "", can_create_from_switcher() ? "n new" : "",
+                      !search_key.empty() ? search_key + " search" : "", "Esc close", "Tab scope",
+                      choice && can_rename(*choice) ? "r rename" : "",
+                      can_review_options && !edit_options ? "e options" : "", "↑/↓ select"});
   }
   if (pane == Permission) {
     const auto* frame = rendered_permission_ ? &*rendered_permission_ : nullptr;
