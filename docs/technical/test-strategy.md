@@ -187,6 +187,12 @@ close, restart, and connection-mode changes.
   Keep draining the PTY while waiting for agent side effects.
   [Screen and raw-byte assertions](#screen-and-raw-byte-assertions)
   describes the shared screen waits that return the matching snapshot.
+- A new session's buffer is selected when setup starts, so its directory
+  and empty draft appear before it accepts prompts, attachments, or
+  mentions. Before such an action, wait for the idle prompt header of that
+  buffer: the header shows a dashed rule until setup, including preset
+  settings, completes. In the multi-session scenarios, `Terminal.wait_created`
+  matches the idle header that names the session's directory.
 - Prefer controlled fixture responses over fixed sleeps. On failure, report
   the wait condition, last observed state, relevant request history, and
   available process/log diagnostics.

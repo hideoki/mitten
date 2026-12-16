@@ -22,6 +22,12 @@ from pty_support import (LEAVE_SCREEN, READY, SGR, SHOW_CURSOR, PtyTerminal, Ter
                          last_complete_frame, mitten_pty, read_output, set_size, spawn_mitten, wait_for_file)
 
 
+# An idle prompt header directly above an empty draft. A new buffer shows the empty draft during setup too, under a
+# dashed header.
+IDLE_EMPTY_DRAFT = re.compile(rb"\r\n(?![^\r\n]*" + re.escape(RUNNING) + rb")[^\r\n]*\x1b\[2m" + "─".encode() +
+                              rb"[^\r\n]*\r+\n[^\r\n]*Type a prompt")
+
+
 def record_json(filename, value):
     pending = Path(filename + ".tmp")
     pending.write_text(json.dumps(value), encoding="utf-8")
@@ -841,16 +847,20 @@ def test_workspace_roots(executable):
             # The working directory comes first, then the system prompt and the additional directories.
             os.write(fd, b"\x0e\x0e\r../first\r\x0e\r../second root\r\x0e\x0e\r")
             assert read("roots-2.json")["additionalDirectories"] == [str(first), str(second)]
+            # Every buffer here has the same directory. A draft marks the current one, so an idle header above an
+            # empty draft identifies the next session once it accepts prompts, rather than its setup screen.
+            os.write(fd, b"roots-2 draft")
+            wait_for_frame(b"roots-2 draft")
             os.write(fd, b"\x1bxnew-session\r")
             assert read("roots-3.json")["additionalDirectories"] == []
-            wait_for_frame(b"Type a prompt")
+            wait_for_frame(IDLE_EMPTY_DRAFT)
             os.write(fd, b"@only-in-first\r")
             wait_for_frame(b"Could not find a file or directory at only-in-first")
             os.write(fd, b"\x07\x18b")
             wait_for_frame(b"Open sessions")
             os.write(fd, b"\x1b[A\r")
-            wait_for_frame(b"Type a prompt")
-            os.write(fd, b"@only-in-first")
+            wait_for_frame(b"roots-2 draft")
+            os.write(fd, b"\x15@only-in-first")
             wait_for_frame(b"only-in-first.txt")
             os.write(fd, b"\x07\x1bxrestart-agent\r")
             assert read("load-roots-2.json")["additionalDirectories"] == [str(first), str(second)]

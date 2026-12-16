@@ -11,8 +11,8 @@ import time
 sys.dont_write_bytecode = True
 from acp_fixture import Fixture, eventually
 from multi_session_fixture import FIRST, SAVED, SECOND
-from pty_support import (ANSI_CSI, LEAVE_SCREEN, READY, SGR, SHOW_CURSOR, SYNC_END, PtyTerminal, highlighted_text,
-                         last_complete_frame, set_size)
+from pty_support import (ANSI_CSI, LEAVE_SCREEN, READY, RUNNING, SGR, SHOW_CURSOR, SYNC_END, PtyTerminal,
+                         highlighted_text, last_complete_frame, set_size)
 
 
 FIXTURE_PATH = str(Path(__file__).resolve().with_name("multi_session_fixture.py"))
@@ -83,10 +83,30 @@ class Terminal(PtyTerminal):
         self.send(b"\x1bx" + command.encode() + b"\r", label=f"command {command!r}")
 
     def wait_created(self, directory):
-        """Wait until a new session shown during setup accepts prompts. Its header is idle while setup runs."""
-        setup = ("Initializing ACP", "Loading session settings", "Creating session")
-        return self.wait_screen(lambda screen: conversation_ready(screen) and screen.contains(directory) and
-                                not any(screen.contains(status) for status in setup), f"new session in {directory}")
+        """Wait until the session opened in directory accepts prompts, and return its screen or raw frame.
+
+        Mitten selects a new buffer when setup starts, so its directory and empty draft show before the session is
+        ready, and the command input that opened it still shows the previous buffer's idle header. The prompt header
+        draws a dashed rule until setup completes, including while preset settings are applied, so only an idle
+        header that names the directory identifies the new session after setup.
+        """
+        description = f"the idle header of the session in {directory}"
+        if self.screen is not None:
+            return self.wait_screen(lambda screen: conversation_ready(screen) and directory in screen.lines[-4],
+                                    description)
+        header = re.compile(rb"\r\n(?![^\r\n]*" + re.escape(RUNNING) + rb")[^\r\n]*" +
+                            re.escape(directory.encode()) + rb"[^\r\n]*\x1b\[2m" + "─".encode())
+
+        def created():
+            # Consume whole frames: a later frame of the switcher or another buffer must not complete a match.
+            while (end := self.output.find(b"\0")) >= 0:
+                frame = bytes(self.output[:end + 1])
+                del self.output[:end + 1]
+                if header.search(frame) and b"Switch session" not in re.sub(SGR, b"", frame):
+                    return frame
+            return None
+
+        return self.wait_for(created, description)
 
     def switch(self, key):
         self.send(b"\x18b", label="open the session switcher")
@@ -134,7 +154,7 @@ def forced_restart(executable):
             tty.wait("Job A started")
             original = watch(root, "session/prompt", lambda event: event["params"]["sessionId"] == "A")
             tty.cmd("new-session ../second folder")
-            tty.wait("second folder")
+            tty.wait_created("second folder")
             tty.cmd("attach data with spaces.txt")
             tty.wait("Queued data with spaces.txt")
             tty.send(b"B draft kept")
@@ -259,7 +279,7 @@ def shared_tui(executable):
             tty.send(b"Start A\r")
             tty.wait("Job A started")
             tty.cmd("new-session ../second folder")
-            tty.wait("second folder")
+            tty.wait_created("second folder")
             watch(root, "session/new", lambda e: e["params"]["cwd"] == str(root / SECOND))
             tty.send(b"@")
             tty.wait("data with spaces.txt")
@@ -357,7 +377,7 @@ def attachment_queue(executable):
             tty.wait("A unsent draft")
             tty.cmd("new-session ../second folder")
             watch(root, "session/new", lambda e: e["params"]["cwd"] == str(root / SECOND))
-            tty.wait(READY)
+            tty.wait_created("second folder")
             tty.cmd("attach data with spaces.txt")
             tty.wait("Queued data with spaces.txt")
 
@@ -424,7 +444,7 @@ def scheduled_prompts(executable):
             tty.wait(READY)
             tty.cmd("new-session ../second folder")
             watch(root, "session/new", lambda e: e["params"]["cwd"] == str(root / SECOND))
-            tty.wait(READY)
+            tty.wait_created("second folder")
             tty.send(b"B draft")
             tty.wait("B draft")
             schedule_in(tty, 4, "resume\nnow")
@@ -873,7 +893,7 @@ def combined_switcher(executable):
         try:
             tty.wait(READY)
             tty.cmd("new-session ../second folder")
-            tty.wait("/second folder")
+            tty.wait_created("/second folder")
             tty.send(b"\x18b")
             frame = last_complete_frame(tty.wait("Saved sessions"))
             plain = re.sub(SGR, b"", frame)
@@ -988,8 +1008,16 @@ def background_notices(executable):
 
         try:
             tty.wait(READY)
+            creation = tty.fixture.hold("create-b", "session/new")
             tty.cmd("new-session ../second folder")
-            tty.wait("/second folder")
+            creation.received()
+            # The new buffer shows its directory and an empty draft while setup is still waiting for the agent, so
+            # neither proves that the session accepts a prompt.
+            pending = tty.wait_screen(lambda screen: conversation(screen) and "/second folder" in screen.lines[-4],
+                                      "the new buffer during setup")
+            assert not pending.ready() and pending.contains("Type a prompt"), pending.text()
+            creation.release()
+            tty.wait_created("/second folder")
             tty.send(b"Hold B\r")
             tty.wait("Job B started")
             tty.switch(b"\x1b[A")
@@ -1025,7 +1053,7 @@ def echo_line_priority(executable, columns, shows_notice):
             tty.send(b"Priority draft")
             tty.wait("Priority draft")
             tty.cmd("new-session ../second folder")
-            tty.wait("/second folder")
+            tty.wait_created("/second folder")
             tty.send(b"Hold B\r")
             tty.wait("Job B started")
             tty.switch(b"\x1b[A")
@@ -1053,7 +1081,7 @@ def v2_permissions(executable):
         try:
             tty.wait(READY)
             tty.cmd("new-session ../second folder")
-            tty.wait("/second folder")
+            tty.wait_created("/second folder")
             tty.send(b"Trigger approvals\r")
             tty.wait("Job B started")
             (root / "request-permissions").touch()
@@ -1867,7 +1895,7 @@ def matrix(executable, version, mode):
             tty.wait("Job A started")
             first = watch(root, "session/prompt", lambda e: e["params"]["sessionId"] == "A")
             tty.cmd("new-session ../second folder")
-            tty.wait("second folder")
+            tty.wait_created("second folder")
             second_open = watch(root, "session/new", lambda e: e["params"]["cwd"] == str(root / SECOND))
             tty.cmd("attach data with spaces.txt")
             tty.wait("Queued data with spaces.txt")
