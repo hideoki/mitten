@@ -30,6 +30,7 @@ enum class LocalCommandId {
   DumpEventTrace,
   EditPrompt,
   ExpandAllDetails,
+  Launcher,
   Links,
   Logout,
   NewSession,
@@ -55,7 +56,7 @@ enum class LocalCommandId {
   Count,
 };
 
-enum class LocalCommandArgument { None, Text, Snippet, Directory };
+enum class LocalCommandArgument { None, Text, Name, Directory };
 // Display commands change only how the transcript is shown, so they stay available during pending interactions.
 enum class LocalCommandBinding { Local, Always, BufferPicker, Display, Prompt, TurnCancel };
 enum class LocalCommandScope { Commands, Recovery };
@@ -108,6 +109,8 @@ inline constexpr std::array LOCAL_COMMANDS{
     LocalCommand{LocalCommandId::EditPrompt, "edit-prompt", "Edit the draft in an external editor"},
     LocalCommand{LocalCommandId::ExpandAllDetails, "expand-all-details", "Expand transcript details in this buffer",
                  LocalCommandArgument::None, LocalCommandBinding::Display},
+    LocalCommand{LocalCommandId::Launcher, "launcher", "Run a configured tool in the session directory",
+                 LocalCommandArgument::Name},
     LocalCommand{LocalCommandId::Links, "links", "Open links in the conversation"},
     LocalCommand{LocalCommandId::Logout, "logout", "Sign out of the agent"},
     LocalCommand{LocalCommandId::NewSession, "new-session", "Start a conversation in an optional directory",
@@ -129,7 +132,7 @@ inline constexpr std::array LOCAL_COMMANDS{
     LocalCommand{LocalCommandId::SchedulePrompt, "schedule-prompt",
                  "Schedule, review or edit a prompt to send to this session at a set time"},
     LocalCommand{LocalCommandId::SessionSettings, "session-settings", "Change settings for the current agent session"},
-    LocalCommand{LocalCommandId::Snippet, "snippet", "Insert a saved prompt snippet", LocalCommandArgument::Snippet},
+    LocalCommand{LocalCommandId::Snippet, "snippet", "Insert a saved prompt snippet", LocalCommandArgument::Name},
     LocalCommand{LocalCommandId::StartEventTrace, "start-event-trace", "Record recent internal events in memory"},
     LocalCommand{LocalCommandId::Status, "status", "Show connection and session details"},
     LocalCommand{LocalCommandId::StopEventTrace, "stop-event-trace", "Stop recording internal events"},

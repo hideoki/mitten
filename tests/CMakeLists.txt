@@ -192,6 +192,11 @@ if(Python3_Interpreter_FOUND)
                 "$<TARGET_FILE:mitten>" --settings)
         set_tests_properties(Mitten.SessionKeybindings PROPERTIES TIMEOUT 30)
 
+        add_test(NAME Mitten.MultiSession.Launchers
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_multi_session_test.py"
+                "$<TARGET_FILE:mitten>" launchers)
+        set_tests_properties(Mitten.MultiSession.Launchers PROPERTIES TIMEOUT 25)
+
         add_test(NAME Mitten.TranscriptPaging
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_keybindings_test.py"
                 "$<TARGET_FILE:mitten>" --transcript-paging)

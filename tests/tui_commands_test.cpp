@@ -32,7 +32,7 @@ TEST(TuiLocalCommands, ResolvesOnlyExactLocalNames) {
 
   const auto* snippet = find_local_command("snippet");
   ASSERT_NE(snippet, nullptr);
-  EXPECT_EQ(snippet->argument, LocalCommandArgument::Snippet);
+  EXPECT_EQ(snippet->argument, LocalCommandArgument::Name);
   const auto* cancel = find_local_command("cancel");
   ASSERT_NE(cancel, nullptr);
   EXPECT_EQ(cancel->binding, LocalCommandBinding::TurnCancel);

@@ -624,6 +624,17 @@ work. Run `M-x background` to inspect it. Press `x` on an item if the agent
 allows you to stop it. Mitten updates its state from the agent's reports.
 V2 terminal output is plain text, with up to 256 KiB retained per terminal.
 
+### Run a launcher
+
+Use `M-x launcher` to list [configured tools](configuration.md#launchers).
+Type a prefix and press Tab to complete a name, or select a tool and press
+Enter. You can also run a tool directly with `M-x launcher git`.
+
+The tool starts in the current session's primary working directory, including
+when the session uses a Git worktree. Launchers leave your draft intact.
+They run locally without requesting agent permission or sending commands,
+output, or errors to the agent. Failures appear in the local status line.
+
 ### Open links
 
 Press `C-x l` or run `M-x links` to browse Markdown links and images from the reply

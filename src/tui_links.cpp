@@ -50,6 +50,34 @@ void Tui::update_link_openers() {
   }
 }
 
+std::expected<void, std::string> Tui::run_external(std::vector<std::string> argv, bool terminal, std::string cwd,
+                                                   std::uint64_t operation) {
+  AgentCommand command{.argv = std::move(argv), .env = {}};
+  if (!terminal) return link_openers_.open(std::move(command), cwd, operation);
+  std::expected<void, std::string> result;
+  with_external_terminal([&] { result = run_interactive_command(std::move(command), "External opener", {}, cwd); });
+  return result;
+}
+
+void Tui::launch(const ExternalOpener& launcher) {
+  if (!active_handle_ || active_session().cwd().empty()) {
+    binding_notice_ = "Launcher requires a session working directory";
+    return;
+  }
+  const auto context = snippet_context();
+  auto argv = launcher.command;
+  for (auto& arg : std::span(argv).subspan(1)) {
+    auto expanded = expand_prompt_snippet({.text = std::move(arg), .form = {}}, context);
+    if (!expanded || expanded->contains('\0')) {
+      binding_notice_ = expanded ? "Invalid launcher argument" : std::move(expanded.error());
+      return;
+    }
+    arg = std::move(*expanded);
+  }
+  if (auto result = run_external(std::move(argv), launcher.terminal, std::string(context.cwd), 0); !result)
+    binding_notice_ = std::move(result.error());
+}
+
 void Tui::handle_links(const ftxui::Event& event) {
   using namespace ftxui;
   auto& browser = *active_view().link_browser;
@@ -80,12 +108,8 @@ void Tui::handle_links(const ftxui::Event& event) {
     const auto operation = ++link_operation_;
     active_view().link_operation = operation;
     const auto cwd = std::string(active_session().cwd());
-    const auto open_external = [&](std::vector<std::string> argv, bool terminal) -> std::expected<void, std::string> {
-      AgentCommand command{.argv = std::move(argv), .env = {}};
-      if (!terminal) return link_openers_.open(std::move(command), cwd, operation);
-      std::expected<void, std::string> result;
-      with_external_terminal([&] { result = run_interactive_command(std::move(command), "External opener", {}, cwd); });
-      return result;
+    const auto open_external = [&](std::vector<std::string> argv, bool terminal) {
+      return run_external(std::move(argv), terminal, cwd, operation);
     };
     const auto open_target = [&]() -> std::expected<void, std::string> {
       if (const auto* url = std::get_if<std::string>(&link.target)) {

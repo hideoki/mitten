@@ -454,7 +454,7 @@ private:
   void close_palette();
   void update_mention_matches(bool new_palette = false);
   bool replay_mention_keys();
-  std::optional<std::string_view> snippet_prefix() const;
+  std::optional<LocalCommandId> name_completion() const;
   void handle_palette(ftxui::Event event);
   static bool terminal_auth_available(const AgentCommand& command);
   void authenticate(std::string_view method);
@@ -518,6 +518,9 @@ private:
   void handle_agent_setting_shortcut(bool cycle_mode);
   void handle_tools(const ftxui::Event& event, int scroll);
   std::vector<acp::ActivityId> tool_choices() const;
+  void launch(const ExternalOpener& launcher);
+  std::expected<void, std::string> run_external(std::vector<std::string> argv, bool terminal, std::string cwd,
+                                                std::uint64_t operation);
   void handle_links(const ftxui::Event& event);
   void update_link_openers();
   void handle_attachments(const ftxui::Event& event);

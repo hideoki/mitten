@@ -255,8 +255,9 @@ void Tui::run_local_command(LocalCommandId command, std::string_view argument) {
     case Auth:
       authenticate(argument.substr(0, argument.find_last_not_of(" \t") + 1));
       break;
+    case Launcher:
     case Snippet:
-      palette_query_ = std::string(local_command(Snippet).name) + ' ';
+      palette_query_ = std::string(local_command(command).name) + ' ';
       palette_cursor_ = static_cast<int>(palette_query_.size());
       palette_selected_ = 0;
       break;
@@ -311,13 +312,13 @@ void Tui::edit_prompt() {
   }
 }
 
-std::optional<std::string_view> Tui::snippet_prefix() const {
-  if (palette_mode_ == PaletteMode::Recovery) return std::nullopt;
-  const auto separator = palette_query_.find_first_of(" \t");
-  const std::string_view query(palette_query_);
-  if (separator == std::string::npos || query.substr(0, separator) != local_command(LocalCommandId::Snippet).name)
-    return std::nullopt;
-  return query.substr(separator + 1);
+std::optional<LocalCommandId> Tui::name_completion() const {
+  if (palette_mode_ != PaletteMode::Commands) return std::nullopt;
+  const LocalCommandQuery query(palette_query_);
+  if (query.separator == std::string_view::npos) return std::nullopt;
+  const auto* command = find_local_command(query.name);
+  if (!command || command->argument != LocalCommandArgument::Name) return std::nullopt;
+  return command->id;
 }
 
 void Tui::open_palette(std::string query, PaletteMode mode) {
@@ -416,22 +417,25 @@ CommandSuggestion Tui::directory_choice(int index) const {
 }
 
 std::vector<CommandSuggestion> Tui::local_suggestions(bool display) {
-  if (const auto prefix = snippet_prefix()) {
+  const LocalCommandQuery query(palette_query_);
+  const auto matching_names = [&](const auto& entries) {
+    const auto prefix = std::string_view(palette_query_).substr(query.separator + 1);
+    std::vector<CommandSuggestion> matches;
+    for (auto it = entries.lower_bound(prefix); it != entries.end() && it->first.starts_with(prefix); ++it)
+      matches.push_back({it->first, {}});
+    return matches;
+  };
+  const auto completion = name_completion();
+  if (completion == LocalCommandId::Launcher) return matching_names(settings_.launchers);
+  if (completion == LocalCommandId::Snippet) {
     if (!snippet_files_) {
       snippet_files_ = agent_config_directory().and_then(
           [](const auto& directory) { return list_prompt_snippets(directory / "prompts"); });
     }
-    std::vector<CommandSuggestion> matches;
-    if (*snippet_files_) {
-      const auto& files = snippet_files_->value();
-      for (auto it = files.lower_bound(*prefix); it != files.end() && it->first.starts_with(*prefix); ++it) {
-        matches.push_back({it->first, {}});
-      }
-    }
-    return matches;
+    if (*snippet_files_) return matching_names(snippet_files_->value());
+    return {};
   }
 
-  const LocalCommandQuery query(palette_query_);
   const auto scope = palette_mode_ == PaletteMode::Recovery ? LocalCommandScope::Recovery : LocalCommandScope::Commands;
   std::vector<CommandSuggestion> matches;
   for (const auto& command : LOCAL_COMMANDS) {
@@ -512,14 +516,17 @@ void Tui::handle_palette(Event event) {
         palette_query_ = std::string(LocalCommandQuery(palette_query_).name) + ' ' + std::string(match.name);
         palette_cursor_ = static_cast<int>(palette_query_.size());
         palette_selected_ = 0;
-      } else if (snippet_prefix()) {
+      } else if (const auto completion = name_completion()) {
         if (event == Event::Tab) {
-          palette_query_ = std::string(local_command(LocalCommandId::Snippet).name) + ' ' + std::string(match.name);
+          palette_query_ = std::string(local_command(*completion).name) + ' ' + std::string(match.name);
           palette_cursor_ = static_cast<int>(palette_query_.size());
           palette_selected_ = 0;
         } else {
           close_palette();
-          open_snippet(snippet_files_->value().find(match.name)->second);
+          if (*completion == LocalCommandId::Launcher)
+            launch(settings_.launchers.find(match.name)->second);
+          else
+            open_snippet(snippet_files_->value().find(match.name)->second);
         }
       } else if (const auto* command = find_local_command(match.name)) {
         const LocalCommandQuery query(palette_query_);
@@ -529,7 +536,7 @@ void Tui::handle_palette(Event event) {
           palette_cursor_ = static_cast<int>(palette_query_.size());
           palette_selected_ = 0;
         } else if (event == Event::Return) {
-          if (command->argument != LocalCommandArgument::Snippet) close_palette();
+          if (command->argument != LocalCommandArgument::Name) close_palette();
           run_local_command(command->id, query.argument);
         }
       }

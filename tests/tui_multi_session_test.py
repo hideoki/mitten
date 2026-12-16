@@ -197,6 +197,46 @@ def forced_restart(executable):
             tty.cleanup()
 
 
+def launchers(executable):
+    with TemporaryDirectory(prefix="mitten-launchers-") as temporary:
+        root = Path(temporary).resolve()
+        setup(root)
+        helper = [sys.executable, FIXTURE_PATH, "--launch"]
+        args = ["dir={{_cwd}}", "two words; $HOME"]
+        commands = {
+            "background": {"command": helper + ["background"] + args},
+            "here": {"command": helper + ["here"] + args, "terminal": True},
+            "invalid": {"command": helper + ["invalid", "{{field}}"]},
+            "unavailable": {"command": helper + ["invalid", "{{_preset_name}}"]},
+            "missing": {"command": [str(root / "absent")]},
+        }
+        (root / "mitten" / "config.yml").write_text(json.dumps({"launchers": commands}))
+        tty = Terminal(executable, root, screen=True)
+        try:
+            tty.wait_created(FIRST)
+            tty.cmd("new-session ../second folder")
+            tty.wait_created(SECOND)
+            tty.send(b"kept draft")
+            tty.cmd("launcher")
+            tty.wait_text("background")
+            tty.send(b"ba\t")
+            tty.wait_text("M-x launcher background")
+            tty.send(b"\r")
+            eventually((root / "background").exists)
+            tty.cmd("launcher here")
+            eventually((root / "here").exists)
+            tty.wait_text("kept draft")
+            for name, error in (("invalid", "Unresolved placeholder field"),
+                                ("unavailable", "_preset_name is unavailable"),
+                                ("missing", "External opener: Start")):
+                tty.cmd("launcher " + name)
+                assert tty.wait_text(error).contains("kept draft")
+            assert not any(event.get("method") == "session/prompt" for event in records(root))
+            tty.close()
+        finally:
+            tty.cleanup()
+
+
 def directory_selection(executable):
     with TemporaryDirectory(prefix="mitten-directories-") as temporary:
         root = Path(temporary).resolve()
@@ -1994,6 +2034,8 @@ def matrix(executable, version, mode):
 if __name__ == "__main__":
     if len(sys.argv) > 2 and sys.argv[2] == "matrix":
         matrix(sys.argv[1], int(sys.argv[3]), sys.argv[4])
+    elif len(sys.argv) > 2 and sys.argv[2] == "launchers":
+        launchers(sys.argv[1])
     elif len(sys.argv) > 2 and sys.argv[2] == "directory-selection":
         directory_selection(sys.argv[1])
     elif len(sys.argv) > 2 and sys.argv[2] == "dedicated":

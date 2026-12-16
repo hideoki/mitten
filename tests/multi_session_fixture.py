@@ -322,5 +322,13 @@ def edit(file):
 if __name__ == "__main__":
     if sys.argv[1] == "--agent":
         agent()
+    elif sys.argv[1] == "--launch":
+        root = Path(os.environ["MITTEN_TEST_ROOT"])
+        assert Path.cwd() == root / SECOND
+        assert sys.argv[3:] == ["dir=" + str(root / SECOND), "two words; $HOME"]
+        assert all(os.isatty(fd) == (sys.argv[2] == "here") for fd in range(3))
+        (root / sys.argv[2]).touch()
+        if sys.argv[2] == "background":
+            eventually(lambda: (root / "here").exists())
     else:
         edit(sys.argv[2])
