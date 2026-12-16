@@ -674,9 +674,9 @@ std::string Tui::view_hint(const ViewContext& context) {
     }
     return key_hints({choice && (!choice->create || can_create_from_switcher()) ? open : "",
                       choice && choice->handle ? "C-d close" : "",
-                      choice && can_delete_choice(*choice) ? "D remove" : "", can_create_from_switcher() ? "n new" : "",
+                      choice && can_delete_choice(*choice) ? "D remove" : "",
+                      choice && can_rename(*choice) ? "r rename" : "", can_create_from_switcher() ? "n new" : "",
                       !search_key.empty() ? search_key + " search" : "", "Esc close", "Tab scope",
-                      choice && can_rename(*choice) ? "r rename" : "",
                       can_review_options && !edit_options ? "e options" : "", "↑/↓ select"});
   }
   if (pane == Permission) {
