@@ -57,7 +57,7 @@ def test(executable):
         (config / "config.yml").write_text(f"open-url-cmnd: {argv}\n", encoding="utf-8")
         command = [executable, "--acp-version", "2", "--no-prompt-history", "--", sys.executable, os.path.abspath(__file__), "--agent"]
         with mitten_pty(command, cwd=directory, size=(24, 80), XDG_STATE_HOME=str(root / "state")) as fd:
-            begin_session(fd, confirm=False)
+            begin_session(fd)
             terminal = TerminalOutput(fd)
             terminal.read_through(b"\0", time.monotonic() + 4, after=b"PgDn review URL")
 

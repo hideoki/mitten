@@ -49,11 +49,7 @@ class Terminal(PtyTerminal):
 
     def create_session(self):
         self.wait("Tab scope", strip_sgr=True)
-        auth_required = (self.root / "auth-first-open").exists()
         self.send(b"\r")
-        if not auth_required:
-            self.wait("Create session")
-            self.send(b"\r")
 
     def wait(self, marker, *, strip_sgr=False):
         if strip_sgr:
@@ -83,12 +79,14 @@ class Terminal(PtyTerminal):
 
         self.wait_for(two_glyphs, f"two spinner glyphs at {cells}", timeout=4)
 
-    def cmd(self, command, *, confirm=True):
+    def cmd(self, command):
         self.send(b"\x1bx" + command.encode() + b"\r", label=f"command {command!r}")
 
-        if confirm and command.split(" ", 1)[0] == "new-session":
-            self.wait("Create session")
-            self.send(b"\r")
+    def wait_created(self, directory):
+        """Wait until a new session shown during setup accepts prompts. Its header is idle while setup runs."""
+        setup = ("Initializing ACP", "Loading session settings", "Creating session")
+        return self.wait_screen(lambda screen: conversation_ready(screen) and screen.contains(directory) and
+                                not any(screen.contains(status) for status in setup), f"new session in {directory}")
 
     def switch(self, key):
         self.send(b"\x18b", label="open the session switcher")
@@ -215,8 +213,6 @@ def directory_selection(executable):
             tty.send(b"\x0e\t")
             tty.wait_text("M-x new-session ~/second folder/")
             tty.send(b"\r")
-            tty.wait_text("Create session")
-            tty.send(b"\r")
             watch(root, "session/new", lambda e: e["params"]["cwd"] == str(root / SECOND))
             tty.wait_text("/second folder")
             tty.send(b"\x1bxnew-session ../first/")
@@ -226,9 +222,28 @@ def directory_selection(executable):
             tty.wait_screen(lambda screen: any(SAVED in line and "M-x" in line for line in screen.lines),
                             "linked worktree in the command input")
             tty.send(b"\r")
-            tty.wait_text("Create session")
-            tty.send(b"\r")
             watch(root, "session/new", lambda e: e["params"]["cwd"] == str(root / SAVED))
+            tty.wait_text(f"/{SAVED}")
+
+            # The options form edits the primary directory with the same candidates before it creates a session.
+            before = tty.fixture.mark()
+            tty.send(b"\x1bxnew-session-with-options ../first\r")
+            form = tty.wait_text("Session options for new session")
+            assert form.contains(f"~/{FIRST}") and form.contains("Working directory"), form.text()
+            tty.send(b"\r\x15")
+            tty.wait_text("worktree main")
+            tty.wait_text("detached HEAD")
+            tty.send(b"~/sec")
+            tty.wait_text("~/second draft/")
+            tty.send(b"\x0e\t")
+            tty.wait_screen(lambda screen: screen.contains("~/second folder/") and not screen.contains("~/second draft/"),
+                            "the filled working directory")
+            tty.send(b"\r")
+            tty.wait_screen(lambda screen: screen.highlighted("~/second folder/"), "the stored working directory")
+            tty.fixture.expect_none(before, method="session/new")
+            tty.send(b"\x0e\x0e\x0e\r")
+            created = tty.fixture.wait(before, method="session/new")
+            assert created["params"]["cwd"] == str(root / SECOND), created
             tty.close()
         finally:
             tty.cleanup()
@@ -484,17 +499,18 @@ def overrides_and_empty(executable):
             tty.cleanup()
 
 
-def write_preset(root, mode):
+def write_preset(root, mode, settings=None):
     config = root / "mitten" / "config.yml"
     editor = json.dumps([sys.executable, FIXTURE_PATH, "--edit"])
     args = json.dumps([FIXTURE_PATH, "--agent"])
+    agent_settings = "".join(f"      {key}: {json.dumps(value)}\n" for key, value in (settings or {}).items())
     config.write_text(f"""editor: {editor}
 agents:
   fixture:
     command: {json.dumps(sys.executable)}
     args: {args}
     connection-mode: {mode}
-""", encoding="utf-8")
+""" + ("    agent-settings:\n" + agent_settings if agent_settings else ""), encoding="utf-8")
 
 
 def exited(pid):
@@ -523,7 +539,7 @@ def dedicated_tui(executable):
             tty.wait("Job A started")
             first = watch(root, "session/prompt", lambda e: e["params"]["sessionId"] == "A")
             tty.cmd("new-session ../second folder")
-            tty.wait("second folder")
+            tty.wait_created("second folder")
             tty.send(b"Start B\r")
             tty.wait("Job B started")
             second = watch(root, "session/prompt", lambda e: e["params"]["sessionId"] == "B")
@@ -560,7 +576,7 @@ def dedicated_tui(executable):
             assert len([e for e in records(root) if e.get("method") == "session/load"]) == 1
 
             (root / "fail-open").touch()
-            tty.cmd("new-session ../saved folder", confirm=False)
+            tty.cmd("new-session ../saved folder")
             failed = watch(root, "session/new", lambda e: e["params"]["cwd"] == str(root / SAVED))
             eventually(lambda: exited(failed["pid"]))
             tty.wait("Could not open the session")
@@ -615,7 +631,7 @@ def shared_rejection(executable):
         tty = Terminal(executable, root, preset=True, mode="per-session")
         try:
             tty.wait(READY)
-            tty.cmd("new-session ../second folder", confirm=False)
+            tty.cmd("new-session ../second folder")
             tty.wait("Could not open the session")
             opens = [e for e in records(root) if e.get("method") == "session/new"]
             assert len(opens) == 2 and opens[0]["pid"] == opens[1]["pid"], opens
@@ -1481,83 +1497,52 @@ def catalog_during_turn_form(executable):
             tty.cleanup()
 
 
-def setup_review(executable, version):
+def session_settings(executable, version):
+    """New sessions open without a settings form, apply preset settings, and accept changes before the first prompt."""
     for precreation in (True, False):
-        with TemporaryDirectory(prefix="mitten-setup-review-") as temporary:
+        with TemporaryDirectory(prefix="mitten-session-settings-") as temporary:
             root = Path(temporary).resolve()
             setup(root)
-            (root / "setup-review").touch()
+            (root / "session-settings").touch()
             if precreation:
                 (root / "supports-options").touch()
-            fixture = Fixture(root)
-            initialize = fixture.hold("initialize", "initialize")
-            tty = Terminal(executable, root, version=version, create=False, size=(24, 80), screen=True)
+            write_preset(root, "shared", {"engine": "remote"})
+            tty = Terminal(executable, root, preset=True, version=version, create=False, size=(24, 80), screen=True)
+            fixture = tty.fixture
             try:
-                # The startup screen is usable before the agent finishes initializing.
-                tty.wait("New session")
-                initialize.received()
-                fixture.expect_none(method="session/new")
-                initialize.release()
                 tty.wait("Dated workspace")
-                if precreation:
-                    options = fixture.hold("options", "session/options")
-                    tty.send(b"\r")
-                    options.received()
-                    tty.send(b"\x07")
-                    tty.wait("No open sessions")
-                    # A late options reply after the form was dismissed creates no session.
-                    stale = options.received()
-                    options.release()
-                    options.replied()
-                    tty.wait("Dated workspace")
                 tty.send(b"\r")
-                settings = tty.wait_screen(lambda screen: screen.highlighted("[ Create session ]"), "creation action")
-                engine = settings.row_of("Compute engine")
-                assert engine is not None and settings.lines[engine + 1] == "    Local model", settings.text()
-                action = settings.row_of("[ Create session ]")
-                assert settings.lines[action].startswith("> ") and not settings.cells[action][-1].reverse
-                creates = lambda: [e for e in records(root) if e.get("method") == "session/new"]
+                tty.wait_screen(conversation_ready, "the new conversation")
+                created = watch(root, "session/new")
                 if precreation:
-                    # The form lists options only after the next reply. That request uses the stale reply's
-                    # connection, which delivers replies in order, so Mitten has handled the stale reply by now.
-                    fixture.wait(stale["seq"] + 1, method="session/options", pid=stale["pid"])
-                    fixture.expect_none(method="session/new")
+                    # The preset value travels with the creation request after session/options.
+                    fixture.expect_count(1, method="session/options")
+                    assert [(entry["configId"], entry["value"]) for entry in created["params"]["configOptions"]] == \
+                        [("engine", "remote")], created
+                    fixture.expect_none(method="session/set_config_option")
                 else:
-                    assert len(creates()) == 1
-                tty.send(b"\x07")
-                tty.wait("No open sessions")
-                if not precreation:
-                    watch(root, "session/close")
-                tty.wait("Dated workspace")
-                tty.send(b"\r")
-                tty.wait_screen(lambda screen: screen.highlighted("[ Create session ]"), "creation action")
-                tty.send(b"\x10")
-                settings = tty.wait_screen(lambda screen: screen.highlighted("Local model"), "focused setting value")
-                assert settings.contains("> Compute engine") and not settings.highlighted("Compute engine"), settings.text()
-                assert not settings.cells[settings.row_of("Local model")][-1].reverse, settings.text()
-                tty.send(b"\r")
-                tty.wait_screen(lambda screen: screen.highlighted("Local model") and screen.contains("(*) Local model"),
-                                "focused current choice")
-                tty.send(b"\x0e")
-                choices = tty.wait_screen(lambda screen: screen.highlighted("Remote model"), "focused Remote model")
-                assert "    (*) Local model" in choices.lines and "  > ( ) Remote model" in choices.lines, choices.text()
-                tty.send(b"\r")
-                tty.wait_screen(lambda screen: screen.contains("> Compute engine") and screen.highlighted("Remote model"),
-                                "updated model in settings")
-                tty.send(b"\x0e\r")
-                eventually(lambda: len(creates()) == (1 if precreation else 2))
-                if precreation:
-                    assert creates()[-1]["params"]["configOptions"][0]["value"] == "remote"
-                tty.wait_screen(lambda screen: conversation_ready(screen) and not screen.contains("Session settings"),
-                                "the first conversation")
-                tty.cmd(f"new-session ../{SECOND}", confirm=False)
-                settings = tty.wait_screen(lambda screen: screen.highlighted("[ Create session ]"), "new-session settings")
-                assert settings.lines[1].endswith(f"/{SECOND}"), settings.text()
+                    fixture.expect_none(method="session/options")
+                    assert "configOptions" not in created["params"], created
+                    applied = watch(root, "session/set_config_option")
+                    assert applied["params"]["value"] == "remote", applied
+                fixture.expect_none(method="session/prompt")
+
+                tty.cmd("session-settings")
+                settings = tty.wait_screen(lambda screen: screen.highlighted("[ Done ]"), "session settings")
+                assert settings.contains("Remote model"), settings.text()
+                tty.send(b"\x10\r")
+                tty.wait_screen(lambda screen: screen.contains("(*) Remote model"), "engine choices")
+                tty.send(b"\x10\r")
+                changed = watch(root, "session/set_config_option", lambda e: e["params"]["value"] == "local")
+                tty.wait_screen(lambda screen: screen.contains("> Compute engine") and screen.contains("Local model"),
+                                "updated engine")
+                fixture.expect_none(method="session/prompt")
                 tty.send(b"\x07")
                 tty.wait_screen(lambda screen: conversation_ready(screen) and not screen.contains("Session settings"),
-                                "return to the original conversation")
+                                "the conversation")
                 tty.send(b"hello\r")
-                watch(root, "session/prompt")
+                prompt = watch(root, "session/prompt")
+                assert prompt["seq"] > changed["seq"], (prompt, changed)
                 tty.close(confirm_running=True)
             finally:
                 tty.cleanup()
@@ -1636,7 +1621,7 @@ def restart_owns_saved_target(executable):
             tty.wait("Startup A refused")
             initial = watch(root, "session/load")
             assert initial["params"]["sessionId"] == "A" and initial["params"]["cwd"] == str(root / FIRST), initial
-            tty.cmd("new-session ../second folder", confirm=False)
+            tty.cmd("new-session ../second folder")
             tty.wait("Could not open the session")
             failed = watch(root, "session/new")
             assert failed["params"]["cwd"] == str(root / SECOND), failed
@@ -1741,12 +1726,12 @@ def quit_confirmation(executable):
         setup(root)
         write_preset(root, "per-session")
         (root / "mitten" / "keybindings.yml").write_text('bindings: {"F2": quit}\n', encoding="utf-8")
-        tty = Terminal(executable, root, preset=True, mode="per-session")
+        tty = Terminal(executable, root, preset=True, mode="per-session", screen=True)
         try:
             tty.wait(READY)
             first = watch(root, "session/new")
             tty.cmd("new-session ../second folder")
-            tty.wait("/second folder")
+            tty.wait_created("/second folder")
             tty.send(b"Start job B\r")
             tty.wait("Job B started")
             tty.switch(b"\x1b[A")
@@ -1970,8 +1955,8 @@ if __name__ == "__main__":
         catalog_during_turn_form(sys.argv[1])
     elif len(sys.argv) > 2 and sys.argv[2] == "switcher-restart":
         switcher_restart(sys.argv[1])
-    elif len(sys.argv) > 2 and sys.argv[2] == "setup-review":
-        setup_review(sys.argv[1], int(sys.argv[3]))
+    elif len(sys.argv) > 2 and sys.argv[2] == "session-settings":
+        session_settings(sys.argv[1], int(sys.argv[3]))
     elif len(sys.argv) > 2 and sys.argv[2] == "restart-saved-target":
         restart_owns_saved_target(sys.argv[1])
     elif len(sys.argv) > 2 and sys.argv[2] == "close-rejected-startup-load":

@@ -62,7 +62,7 @@ CMake warns and registers no PTY tests.
 The tests that use [screen assertions](#screen-and-raw-byte-assertions) need
 `pyte`, a test and developer dependency that Mitten does not use at run time:
 `TestSupport.PtyScreen`, `Mitten.TuiCheck`, `Mitten.SessionKeybindings`,
-`Mitten.MultiSession.SetupReview.v1`, `Mitten.MultiSession.SetupReview.v2`,
+`Mitten.MultiSession.SessionSettings.v1`, `Mitten.MultiSession.SessionSettings.v2`,
 `Mitten.MultiSession.DedicatedLifecycle`,
 `Mitten.MultiSession.DirectorySelection`,
 `Mitten.MultiSession.SwitcherRestart`,
@@ -170,7 +170,7 @@ in a comment where the choice is not obvious.
 | `Mitten.SessionKeybindings` | v1, which adds the busy and permission states. | Typed v2 option values in `AcpV2.ReadsInitialSettingsAndSendsTypedConfigValues` and `AcpV2PresetSettings.WaitsForIdleAndContinuesAfterAnAgentRejectsASetting`. |
 | `Mitten.MultiSession.BackgroundNotices` | v1. | A v2 idle state completing a turn in `AcpV2.PublishesInterleavedMessageEventsAndSettlesTurn`, and a pending v2 form in `AcpV2.CancelsOnlyTheWithdrawnInteractionAndIgnoresRepeatedNotifications`. |
 
-PermissionReview, SetupReview, and SessionSystemPrompts exercise both ACP
+PermissionReview, SessionSettings, and SessionSystemPrompts exercise both ACP
 versions because their requests and option identifiers differ on the wire.
 DedicatedLifecycle and SwitcherRestart cover child process lifetime across
 close, restart, and connection-mode changes.
@@ -334,7 +334,7 @@ stays in `events.jsonl` in the scenario's temporary root while the
 scenario runs.
 
 The [multi-session agent](../../tests/multi_session_fixture.py) uses these
-mechanics, and CatalogIsolation, SwitcherRestart, SetupReview,
+mechanics, and CatalogIsolation, SwitcherRestart,
 PendingClose, RenameSessions, and the delayed load in SharedWorkflow show
 holds and checkpoints in use. Self-contained agents that answer each
 request in order, such as the [screen tool agent](../../tools/tui_check_agent.py)

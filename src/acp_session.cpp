@@ -250,25 +250,10 @@ std::optional<std::string> Session::reconnect_after_terminal_authentication(Agen
   return load_target_ ? load_target_->session_id : std::string{};
 }
 
-bool Session::confirm_options(bool defer) {
-  if (!review_options_ || (state_ != State::ReviewingOptions && state_ != State::Ready)) return false;
-  review_options_ = false;
-  if (state_ == State::Ready) return true;
-  std::stable_partition(initial_config_->begin(), initial_config_->end(), [&](const auto& entry) {
-    const auto option = std::ranges::find(config_options_, entry.config_id, &ConfigOption::id);
-    return entry.config_id == "model" || (option != config_options_.end() && option->category == "model");
-  });
-  if (defer) {
-    state_ = State::Starting;
-    status_ = "Waiting to create session";
-    return true;
-  }
-  open_session();
-  return state_ == State::CreatingSession;
-}
-
 void Session::open_session() {
-  if (!load_target_ && review_options_ && !options_unavailable_ && connection_->capabilities().session_options) {
+  // Agents with pre-creation options receive the preset's settings on session/new. Others apply them after creation.
+  if (!load_target_ && !initial_config_ && !options_unavailable_ && !options_.agent_settings.empty() &&
+      connection_->capabilities().session_options) {
     state_ = State::LoadingOptions;
     status_ = "Loading session settings";
     if (!request("session/options", wire::OptionsRequest{cwd_, wire_workspace_roots()})) transport_error();
@@ -541,7 +526,7 @@ void Session::on_options_response(const rpc::Incoming& message) {
   if (!cancel_elicitations(message.id, false)) return;
   if (message.error) {
     if (message.error->code == -32601) {
-      report("The agent does not implement session/options. Reviewing settings after session creation.");
+      report("The agent does not implement session/options. Applying settings after session creation.");
       options_unavailable_ = true;
       open_session();
     } else {
@@ -555,17 +540,18 @@ void Session::on_options_response(const rpc::Incoming& message) {
     return;
   }
   if (result->config_options) replace_config(*result->config_options);
-  state_ = State::ReviewingOptions;
-  status_ = "Review session settings";
   initial_config_.emplace();
   for (const auto& [id, value] : options_.agent_settings) {
-    const auto option = std::ranges::find(config_options_, id, &ConfigOption::id);
     auto type = use_v2() ? std::optional<std::string>{"id"} : std::nullopt;
     if (std::holds_alternative<bool>(value)) type = "boolean";
     initial_config_->push_back({id, std::move(type), value});
-    if (option != config_options_.end() && std::ranges::contains(option->choices, value, &ConfigChoice::value))
-      option->current = value;
   }
+  // A model choice can change the other options, so the agent applies it first.
+  std::ranges::stable_partition(*initial_config_, [&](const auto& entry) {
+    const auto option = std::ranges::find(config_options_, entry.config_id, &ConfigOption::id);
+    return entry.config_id == "model" || (option != config_options_.end() && option->category == "model");
+  });
+  open_session();
 }
 
 void Session::apply(const rpc::Incoming& message) {

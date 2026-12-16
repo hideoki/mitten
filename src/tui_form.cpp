@@ -68,7 +68,54 @@ FormEditor::TextEditing Tui::form_text_editing() {
   };
 }
 
+Tui::WorkspaceEditor* Tui::editing_primary_directory() {
+  auto& workspace = active_view().workspace_editor;
+  if (palette_open_ || !workspace || !workspace->editing_primary_directory()) return nullptr;
+  return form_editor(interaction_view()) == &workspace->editor ? &*workspace : nullptr;
+}
+
+void Tui::sync_directory_field() {
+  // The palette owns the directory search while it is open.
+  if (palette_open_) return;
+  auto* workspace = editing_primary_directory();
+  if (!workspace) {
+    if (directory_query_) {
+      workspace_file_search_.cancel();
+      directory_query_.reset();
+      directory_choices_.reset();
+    }
+    return;
+  }
+  const auto& text = workspace->editor.text_field()->text;
+  if (directory_query_ != text) {
+    directory_query_ = text;
+    directory_choices_.reset();
+    directory_field_selected_ = 0;
+    workspace_file_search_.request_directories(workspace->base, text);
+  }
+  if (!directory_choices_) directory_choices_ = workspace_file_search_.take_matches();
+}
+
+bool Tui::handle_directory_field(const Event& event, FormEditor& editor) {
+  auto* workspace = editing_primary_directory();
+  if (!workspace || &workspace->editor != &editor) return false;
+  sync_directory_field();
+  const int count = directory_choice_count();
+  if (event == Event::ArrowUp || event == Event::ArrowDown || event == Event::CtrlP || event == Event::CtrlN) {
+    if (count) directory_field_selected_ = move_selection(event, directory_field_selected_, count, 1);
+    return true;
+  }
+  if (event != Event::Tab) return false;
+  if (directory_field_selected_ < count) {
+    const auto field = editor.text_field();
+    field->text = directory_choice(directory_field_selected_).name;
+    field->cursor = static_cast<int>(field->text.size());
+  }
+  return true;
+}
+
 void Tui::handle_form(const Event& event, FormEditor& editor, int scroll) {
+  if (handle_directory_field(event, editor)) return;
   const auto& form = active_form();
   const auto edit_text = form_text_editing();
   const auto action = editor.inline_fields() ? editor.handle_inline(event, form, scroll, edit_text)
@@ -139,6 +186,11 @@ Element Tui::render_form(int width, const FormEditor& editor) {
     if (active_view().schedule_editor) return {"Schedule prompt", "Schedule prompt", "Cancel"};
     return {"Prompt snippet", "Insert into prompt", "Cancel"};
   };
+  if (editing_primary_directory()) {
+    const int choices = std::clamp(directory_choice_count(), 1, std::max(1, pane_height_ / 2));
+    return vbox({editor.render(active_form(), width, pane_height_ - choices, labels()),
+                 render_rows(directory_choice_rows(width, choices, directory_field_selected_), 0, choices)});
+  }
   return editor.render(active_form(), width, pane_height_, labels());
 }
 

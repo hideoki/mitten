@@ -131,8 +131,10 @@ to highlight a candidate and Tab to fill the path. A directory ending in
 is loading. You can enter any accessible directory if Git is unavailable
 or worktree discovery fails.
 
-Review the target directory and agent settings under **Session settings**,
-then press Enter on **Create session**.
+`new-session` starts the session right away with the preset's settings and
+shows it while the agent sets it up. To change the model, reasoning effort, or
+other agent settings, use [`M-x session-settings`](#session-settings)
+once the session is ready, before or after the first prompt.
 
 Press `C-x b` or run `M-x switch-session` to see open sessions and saved
 sessions. The switcher lists open sessions under **Open sessions**.
@@ -154,12 +156,20 @@ Visiting the session clears the marker.
 ### Set session options
 
 Run `M-x new-session-with-options`, optionally followed by the primary
-directory, to review the system prompt and additional workspace roots before
-starting a session. In the session switcher, press
+directory, to choose the working directory, system prompt, and additional
+workspace roots before starting a session. The **Working directory** field
+starts with the current session's directory, the startup directory, or the
+command's argument. Press Enter on it to edit the path with the same
+directory and Git worktree candidates as `new-session`: ↑/↓ highlights a
+candidate, Tab fills it, and Enter keeps the typed path. Mitten checks the
+directory when you leave the field and creates no session until you select
+**Submit**. In the session switcher, press
 Shift-Enter on a saved session to review its options before opening it. Use
 `e` outside the search field, or run `M-x switch-session-with-options` and
 select the saved session with Enter. For the current disconnected session,
-use `M-x reopen-session-with-options`.
+use `M-x reopen-session-with-options`. Reopening keeps the session's
+working directory. These forms do not include agent settings such as the
+model. Use `M-x session-settings` after the session opens.
 
 Select **System prompt** to use the preset default, send no system prompt,
 or choose a named snippet. Choosing a snippet adds fields for its editable
@@ -187,9 +197,11 @@ when you omit an explicit list.
 
 In the session options form, select a directory row and press Enter to edit
 it. Filling the last directory row adds another. Delete clears a row. Paths
-in the form are relative to the session's primary working directory. The
-previous `new-session-with-roots` and `reopen-session-with-roots` commands
-also open this form.
+in the form are relative to the session's primary working directory.
+
+The `new-session-with-roots` and `reopen-session-with-roots` aliases were
+removed. Replace custom bindings to them with `new-session-with-options` and
+`reopen-session-with-options`.
 
 An open session remembers its roots for reconnects. After restarting Mitten,
 saved sessions use roots reported by the agent. If the list is unavailable,
@@ -231,12 +243,14 @@ If it needs a temporary agent process, Mitten stops that process when you
 leave the switcher.
 
 Ordinary startup opens the switcher and initializes the agent. Select **New
-session** to review the agent's settings. **Create session** has initial focus.
-Press Enter to accept the values, or move up to change a setting. Agents with
-pre-creation settings support receive the selected values when you confirm.
-Mitten reports any requested value that the new session omits or changes.
-Other agents create a provisional session when you start setup. Cancelling
-detaches it and can leave an unused entry in the agent's saved history.
+session** and press Enter to start a session with the preset's settings, or
+press `e` or Shift-Enter to choose its options first. Agents with
+pre-creation settings support receive the preset's
+[agent settings](configuration.md#initial-agent-settings) with the creation
+request. Other agents receive them once the session exists. Mitten reports
+any requested value that the new session omits or changes.
+If setup fails while you view the new session, Mitten returns to the previous
+view and shows the error.
 
 To find a session's ID, run `M-x status` while viewing that session. Start
 Mitten from that session's working directory with the same agent and the ID.
@@ -286,7 +300,8 @@ whether automatically generated titles can replace it later.
 ### Session settings
 
 When the agent is ready, press `C-c c` or run `M-x session-settings` to view
-options such as model, reasoning effort, and mode. Press Enter to open a
+options such as model, reasoning effort, and mode. A new session accepts
+changes before its first prompt, and the first prompt uses them. Press Enter to open a
 setting, then choose a value and press Enter to apply it. The list stays
 open with the agent's updated choices. Each current value appears below its
 setting name. In the choice list, `(*)` marks the current value and `>` marks

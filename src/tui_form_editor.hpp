@@ -70,6 +70,8 @@ public:
   void set_hooks(Hooks hooks) { hooks_ = std::move(hooks); }
 
   Mode mode() const { return mode_; }
+  // The focused field index, or the field count and beyond for the form actions.
+  int selected() const { return selected_; }
   bool inline_fields() const { return inline_fields_; }
   const acp::FormValues& values() const { return values_; }
   // For owners that derive values, such as the workspace system prompt selection.

@@ -108,7 +108,7 @@ def run_mitten(executable, directory, agent_command, exercise, *, resume=False, 
                   dict(os.environ, TERM="xterm-256color", XDG_CONFIG_HOME=directory))
     try:
         if not resume:
-            begin_session(fd, confirm=not sign_in)
+            begin_session(fd)
         exercise(fd)
         os.write(fd, b"\x18\x03")
         get_output(fd, 4, LEAVE_SCREEN)

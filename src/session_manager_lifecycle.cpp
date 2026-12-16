@@ -70,8 +70,7 @@ void SessionManager::Impl::disconnect(Connection& connection, std::string reason
     if (buffer.close_after_titles) publication_store_.remove(handle);
   }
   std::erase_if(buffers_, [&](const auto& item) {
-    return item.second.connection.get() == &connection &&
-           (item.second.abandoned_creation || item.second.close_after_titles);
+    return item.second.connection.get() == &connection && item.second.close_after_titles;
   });
   connection.protocol.clear_pending();
 }
@@ -124,7 +123,6 @@ std::expected<SessionHandle, std::string> SessionManager::Impl::reserve_open(con
   if (!connection) return open_on_new_connection(command, std::move(cwd), saved, std::move(options));
   auto& buffer = buffers_.try_emplace(handle, handle, connection, std::move(cwd), std::string{}).first->second;
   buffer.session.adopt_pending_titles(std::move(promoted_titles));
-  if (options.review_settings && !saved) buffer.session.review_new_session();
   if (saved)
     buffer.session.prepare_reopen(connection->protocol, *saved, command, std::move(options.system_prompt));
   else
@@ -150,7 +148,6 @@ SessionHandle SessionManager::Impl::open_on_new_connection(const AgentCommand& c
   auto connection = make_connection(command);
   const auto handle = next_handle();
   auto& buffer = buffers_.try_emplace(handle, handle, connection, std::move(cwd), std::string{}).first->second;
-  if (options.review_settings && !saved) buffer.session.review_new_session();
   if (saved)
     buffer.session.prepare_reopen(connection->protocol, *saved, command, std::move(options.system_prompt));
   else
@@ -260,8 +257,7 @@ void SessionManager::Impl::remove_buffer(SessionHandle handle, bool retain_conne
   for (const auto& request : buffer.inbound_requests) connection->inbound_routes.erase(request);
   // AuthenticationRequired follows a completed handshake response. Other abandoned handshakes
   // keep their reservation until the outstanding response arrives.
-  if (connection->opening == handle &&
-      (buffer.session.state() == State::AuthenticationRequired || buffer.session.state() == State::ReviewingOptions)) {
+  if (connection->opening == handle && buffer.session.state() == State::AuthenticationRequired) {
     connection->opening.reset();
   }
   if (buffer.reopening_detached_id && connection->active) {
@@ -276,22 +272,6 @@ void SessionManager::Impl::remove_buffer(SessionHandle handle, bool retain_conne
     start_next_open(*connection);
   }
   publication_store_.remove(handle);
-}
-
-std::expected<void, std::string> SessionManager::Impl::cancel_creation(SessionTarget target) {
-  return execute(target, [this](Buffer& buffer) -> std::expected<void, std::string> {
-    const auto handle = buffer.target.handle;
-    auto& session = buffer.session;
-    if (!session.reviewing_creation()) return std::unexpected("The session setup has changed.");
-    if (session.state() == State::CreatingSession || session.state() == State::SettingConfig ||
-        (session.state() == State::Ready && session.can_close_remotely() && session.close_session())) {
-      buffer.abandoned_creation = true;
-      publication_store_.remove(handle);
-    } else {
-      remove_buffer(handle);
-    }
-    return {};
-  });
 }
 
 std::expected<void, std::string> SessionManager::Impl::close(SessionTarget target) {
@@ -490,8 +470,8 @@ std::expected<SessionTarget, std::string> SessionManager::Impl::open_catalog(Ses
                               ? origin->second.connection->command
                               : command_;
     const auto usable = [&](const Buffer& buffer) {
-      return !buffer.abandoned_creation && !buffer.close_requested && buffer.connection->active &&
-             !buffer.remote_id.empty() && buffer.identity == command.identity();
+      return !buffer.close_requested && buffer.connection->active && !buffer.remote_id.empty() &&
+             buffer.identity == command.identity();
     };
     if (origin != buffers_.end() && usable(origin->second)) return invoking;
     for (auto& [handle, buffer] : buffers_) {

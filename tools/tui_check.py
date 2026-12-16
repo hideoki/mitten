@@ -127,9 +127,9 @@ def main():
             try:
                 session.wait_text("Tab scope")
                 session.send(b"\r")
-                session.wait_screen(lambda screen: screen.highlighted("Create session"), "session settings")
-                session.send(b"\r")
-                session.wait_screen(lambda screen: screen.ready() and not screen.contains("Session settings"),
+                # The switcher and a new session during setup also draw an idle header.
+                busy = ("Switch session", "Initializing ACP", "Loading session settings", "Creating session")
+                session.wait_screen(lambda screen: screen.ready() and not any(map(screen.contains, busy)),
                                     "Mitten to be ready")
                 interact(session)
             finally:
