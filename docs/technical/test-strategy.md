@@ -35,8 +35,8 @@ Both jobs create a virtual environment, install the pinned
 ### Path selection
 
 A `changes` job decides whether a pull request runs the build jobs. It runs
-them when the pull request changes `src/`, `tests/`, `cmake/`, `tools/`,
-`benchmarks/`, `.github/`, or the root `CMakeLists.txt`. Changes outside those
+them when the pull request changes `src/`, `libs/`, `tests/`, `cmake/`,
+`tools/`, `benchmarks/`, `.github/`, or the root `CMakeLists.txt`. Changes outside those
 paths, such as documentation, skip the Debian 13 and macOS 26 jobs. The jobs
 report as skipped instead of being filtered at the workflow level, so required
 checks do not stay pending. Pushes to `main` and manual dispatches always run
@@ -102,7 +102,7 @@ exclude one with `-LE LABEL`.
 | --- | --- |
 | `unit` | GoogleTest cases outside the protocol and integration suites, including the TUI component tests, `AcpFixture.Controls`, the Python checks for the [scripted-agent fixture](#deterministic-agent-fixtures), and `TestSupport.PtyScreen`, which checks the shared screen layer against a scripted PTY child. |
 | `protocol` | `JsonRpc.*` and suites beginning with `AcpV1` or `AcpV2`. |
-| `integration` | `SessionManager.*`, `StdioTransport.*`, `ProtocolLog.*`, `PromptArchiveTest.*`, `PromptEditor.*`, `TuiApp.*`, and `Mitten.BuildInfo`. |
+| `integration` | `SessionManager.*`, `StdioTransport.*`, `ProtocolLog.*`, `PromptArchiveTest.*`, `PromptEditor.*`, `TuiApp.*`, `Mitten.BuildInfo`, and `Queues.ExternalConsumer`, which builds and runs a [separate CMake project](../../tests/queues_consumer/CMakeLists.txt) against `libs/queues`. |
 | `pty` | The Python PTY registrations that run the built executable, including `Mitten.TuiCheck`. |
 | `core` | Every `unit`, `protocol`, and `integration` test. |
 | `smoke` | `Mitten.PromptKeybindings`, `Mitten.MultiSession.DedicatedLifecycle`, `Mitten.MultiSession.Matrix.v2.shared`, `Mitten.AgentJobControl.restart`, and `Mitten.ExternalTerminal.editor-screen`. |

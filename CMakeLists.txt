@@ -69,6 +69,8 @@ include(cmake/FtxuiDistinctReturn.cmake)
 # Application
 # ------------------------------------------------------------------------------
 
+add_subdirectory(libs/queues)
+
 add_library(mitten_core STATIC
     src/acp_session.cpp
     src/acp_session_config.cpp
@@ -111,7 +113,7 @@ add_library(mitten_core STATIC
 )
 
 target_include_directories(mitten_core PUBLIC ${PROJECT_SOURCE_DIR}/src)
-target_link_libraries(mitten_core PUBLIC Threads::Threads PRIVATE glaze::glaze)
+target_link_libraries(mitten_core PUBLIC mitten::queues Threads::Threads PRIVATE glaze::glaze)
 target_compile_definitions(mitten_core PRIVATE MITTEN_VERSION="${PROJECT_VERSION}")
 
 # TUI rendering support shared by the application, the TUI tests and the opt-in transcript benchmark, so that each
