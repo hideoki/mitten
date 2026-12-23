@@ -172,7 +172,7 @@ void Tui::apply_publication(BufferView& view, SessionManager::Publication& publi
   view.apply_snapshot(next);
   const bool reviewing = view.workspace_editor && view.workspace_editor->mode == WorkspaceEditor::Mode::Pending;
   if (next->needs_root_review() && (!reviewing || generation_changed)) {
-    view.workspace_editor.emplace(WorkspaceEditor::Mode::Pending, std::string(next->cwd()),
+    view.workspace_editor.emplace(config_directory_, WorkspaceEditor::Mode::Pending, std::string(next->cwd()),
                                   std::span<const std::string>{});
   } else if (!next->needs_root_review() && reviewing) {
     view.workspace_editor.reset();
@@ -449,8 +449,9 @@ void Tui::close_buffer(SessionHandle handle, bool discard) {
   if (startup_submission_ && startup_submission_->handle == handle) startup_submission_.reset();
 }
 
-Tui::WorkspaceEditor::WorkspaceEditor(Mode mode, std::string cwd, std::span<const std::string> roots,
-                                      std::optional<acp::SessionInfo> saved, std::string base)
+Tui::WorkspaceEditor::WorkspaceEditor(const TuiEnvironment::Directory& config_directory, Mode mode, std::string cwd,
+                                      std::span<const std::string> roots, std::optional<acp::SessionInfo> saved,
+                                      std::string base)
     : mode(mode),
       cwd(std::move(cwd)),
       base(std::move(base)),
@@ -485,8 +486,8 @@ Tui::WorkspaceEditor::WorkspaceEditor(Mode mode, std::string cwd, std::span<cons
     editor.values().emplace(PRIMARY_DIRECTORY_FIELD, abbreviate_home(this->cwd, home ? home : ""));
   }
   if (mode != Mode::Pending) {
-    auto files = agent_config_directory().and_then(
-        [](const auto& directory) { return list_prompt_snippets(directory / "prompts"); });
+    auto files =
+        config_directory.and_then([](const auto& directory) { return list_prompt_snippets(directory / "prompts"); });
     if (files)
       snippets = std::move(*files);
     else
@@ -560,7 +561,7 @@ void Tui::edit_new_workspace(std::string_view path) {
     say(std::move(cwd.error()));
     return;
   }
-  active_view().workspace_editor.emplace(WorkspaceEditor::Mode::New, std::move(*cwd),
+  active_view().workspace_editor.emplace(config_directory_, WorkspaceEditor::Mode::New, std::move(*cwd),
                                          startup_roots_.value_or(command_.session.additional_directories), std::nullopt,
                                          std::string(active_session().cwd()));
 }
@@ -568,7 +569,7 @@ void Tui::edit_new_workspace(std::string_view path) {
 void Tui::edit_saved_workspace(acp::SessionInfo saved) {
   const auto roots = saved.additional_directories.value_or(std::vector<std::string>{});
   const auto cwd = saved.cwd;
-  active_view().workspace_editor.emplace(WorkspaceEditor::Mode::Saved, cwd, roots, std::move(saved));
+  active_view().workspace_editor.emplace(config_directory_, WorkspaceEditor::Mode::Saved, cwd, roots, std::move(saved));
 }
 
 void Tui::finish_workspace(FormEditor& editor, FormAction action) {
@@ -638,7 +639,8 @@ void Tui::finish_workspace(FormEditor& editor, FormAction action) {
 
 void Tui::reopen_buffer(bool edit_options) {
   if (edit_options && active_session().state() == State::Failed && active_session().has_saved_session()) {
-    active_view().workspace_editor.emplace(WorkspaceEditor::Mode::Disconnected, std::string(active_session().cwd()),
+    active_view().workspace_editor.emplace(config_directory_, WorkspaceEditor::Mode::Disconnected,
+                                           std::string(active_session().cwd()),
                                            active_session().additional_directories());
     return;
   }

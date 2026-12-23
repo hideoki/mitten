@@ -860,7 +860,7 @@ bool Tui::handle(Event event) {
     return true;
   }
   if (target == Url || (target == Form && context.editor->inline_fields())) {
-    const auto [width, height] = Terminal::Size();
+    const auto [width, height] = terminal_size_();
     const auto& question = rendered_question_;
     if (!question || question->target != context.interaction->snapshot->target() ||
         context.interaction->question_sequence() != question->sequence || question->width != width ||
@@ -921,7 +921,7 @@ bool Tui::handle(Event event) {
   if (target == Permission) {
     const auto& session = *context.session;
     auto& view = active_view();
-    const auto [width, height] = Terminal::Size();
+    const auto [width, height] = terminal_size_();
     const bool request_rendered = rendered_permission_ && rendered_permission_->target == session.target() &&
                                   rendered_permission_->sequence == session.permission_sequence() &&
                                   rendered_permission_->width == width && rendered_permission_->height == height;

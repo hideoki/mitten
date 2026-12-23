@@ -176,7 +176,7 @@ Element Tui::render_spinner(Spinner spinner) {
 
 void Tui::draw_prompt_updates() {
   if (!tick_display_) return;
-  const auto [columns, lines] = Terminal::Size();
+  const auto [columns, lines] = terminal_size_();
   if (columns != screen_.dimx() || lines != screen_.dimy() || !screen_.GetSelection().empty()) return;
 
   // Batch the visible cell updates without moving the input cursor or invalidating the transcript.

@@ -94,7 +94,7 @@ void Tui::handle_auth_review(const ftxui::Event& event) {
     interaction.auth_review.reset();
     return;
   }
-  const auto [width, height] = ftxui::Terminal::Size();
+  const auto [width, height] = terminal_size_();
   if (event != Event::Character('y') || !coverage.reviewed || !coverage.matches_terminal(width, height)) return;
 
   AgentCommand command{review.command.argv, review.command.env};
@@ -145,7 +145,7 @@ ftxui::Element Tui::render_auth_review(int width) {
       wrap(rows, json_string(name) + " = " + (sensitive ? "<hidden>" : json_string(value)), width);
     }
   }
-  const auto terminal = ftxui::Terminal::Size();
+  const auto terminal = terminal_size_();
   review.coverage.update(width, static_cast<int>(rows.size()), pane_height_, terminal.dimx, terminal.dimy);
   return render_rows(rows, review.coverage.top, pane_height_);
 }

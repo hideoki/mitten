@@ -232,7 +232,7 @@ void Tui::handle_sessions(const Event& event) {
   auto& filter = *catalog_filter_;
   if (browser.confirm_delete) {
     auto& coverage = browser.confirm_delete->coverage;
-    const auto [width, height] = Terminal::Size();
+    const auto [width, height] = terminal_size_();
     const int page = std::max(1, pane_height_ - 1);
     if (event == Event::PageUp) coverage.top = std::max(0, coverage.top - page);
     if (event == Event::PageDown) coverage.top = std::min(coverage.bottom, coverage.top + page);

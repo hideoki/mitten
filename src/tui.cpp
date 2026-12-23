@@ -86,10 +86,12 @@ private:
 
 }  // namespace
 
-Tui::Tui(AgentCommand command, LoadAgentCommand load_command, std::string cwd, std::string resume_id,
-         std::string protocol_log_path, AppSettings settings, std::optional<std::vector<std::string>> startup_roots,
-         std::string startup_prompt)
-    : load_command_(std::move(load_command)),
+Tui::Tui(TuiEnvironment environment, AgentCommand command, LoadAgentCommand load_command, std::string cwd,
+         std::string resume_id, std::string protocol_log_path, AppSettings settings,
+         std::optional<std::vector<std::string>> startup_roots, std::string startup_prompt)
+    : config_directory_(std::move(environment.config_directory)),
+      terminal_size_(std::move(environment.terminal_size)),
+      load_command_(std::move(load_command)),
       command_(std::move(command)),
       settings_(std::move(settings)),
       startup_cwd_(cwd),
@@ -110,13 +112,13 @@ Tui::Tui(AgentCommand command, LoadAgentCommand load_command, std::string cwd, s
   if (active_handle_)
     views_.try_emplace(active_handle_, settings_.transcript_detail_level).first->second.snapshot = std::move(initial);
   active_view().visited = ++visit_sequence_;
-  if (const auto directory = prompt_state_directory()) {
+  if (const auto& directory = environment.state_directory) {
     prompt_archive_.emplace(*directory, [this] { wake_ui(); });
   } else if (settings_.prompt_history) {
     binding_notice_ = directory.error();
   }
-  if (const auto directory = agent_config_directory()) {
-    auto bindings = load_keybindings(*directory);
+  if (config_directory_) {
+    auto bindings = load_keybindings(*config_directory_);
     if (bindings) {
       keybindings_ = std::move(*bindings);
     } else {
@@ -128,13 +130,22 @@ Tui::Tui(AgentCommand command, LoadAgentCommand load_command, std::string cwd, s
   palette_input_ = Input(&palette_query_, &palette_placeholder_, text_input_options(palette_cursor_));
 }
 
-int Tui::run() {
+Component Tui::component() {
+  return CatchEvent(Renderer(input_, [this] { return render(); }),
+                    [this](Event event) { return handle(std::move(event)); });
+}
+
+void Tui::start(std::function<void()> wake) {
+  wake_ = std::move(wake);
   manager_.subscribe([this] { wake_ui(); });
-  auto component = Renderer(input_, [this] { return render(); });
+  manager_.start(terminal_auth_available(command_), start_in_switcher_);
+  if (start_in_switcher_) show_buffers(false);
+}
+
+int Tui::run() {
   {
-    Loop loop(&screen_, CatchEvent(component, [this](Event event) { return handle(std::move(event)); }));
-    manager_.start(terminal_auth_available(command_), start_in_switcher_);
-    if (start_in_switcher_) show_buffers(false);
+    Loop loop(&screen_, component());
+    start([this] { screen_.PostEvent(Event::Custom); });
     std::atomic_bool display_tick_pending = false;
     std::jthread timer([this, &display_tick_pending](std::stop_token stop) {
       using Clock = std::chrono::steady_clock;
@@ -177,6 +188,10 @@ int Tui::run() {
       if (display_tick_pending.exchange(false)) draw_prompt_updates();
     }
   }
+  return stop();
+}
+
+int Tui::stop() {
   close_palette();
   manager_.subscribe({});
   for (const auto& [handle, publication] : manager_.read_all()) {
@@ -190,13 +205,13 @@ int Tui::run() {
 }
 
 void Tui::wake_ui() {
-  if (!external_terminal_) screen_.PostEvent(Event::Custom);
+  if (!external_terminal_) wake_();
 }
 
 void Tui::with_external_terminal(const Closure& command, ExternalScreen mode) {
   std::string frame;
   if (mode == ExternalScreen::KeepVisible) {
-    const auto [columns, lines] = Terminal::Size();
+    const auto [columns, lines] = terminal_size_();
     Screen preview(columns, lines);
     Render(preview, render());
     frame = preview.ToString();
@@ -297,7 +312,8 @@ namespace mitten {
 int run_tui(AgentCommand command, LoadAgentCommand load_command, std::string cwd, std::string resume_id,
             std::string protocol_log_path, AppSettings settings,
             std::optional<std::vector<std::string>> startup_roots, std::string startup_prompt) {
-  return tui::Tui(std::move(command), std::move(load_command), std::move(cwd), std::move(resume_id),
+  return tui::Tui({.config_directory = agent_config_directory(), .state_directory = prompt_state_directory()},
+                  std::move(command), std::move(load_command), std::move(cwd), std::move(resume_id),
                   std::move(protocol_log_path), std::move(settings), std::move(startup_roots),
                   std::move(startup_prompt))
       .run();

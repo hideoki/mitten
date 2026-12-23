@@ -378,22 +378,6 @@ def running_mitten(executable, directory, version=1, agent_args=("--agent",), op
         get_output(fd, 4, LEAVE_SCREEN)
 
 
-def test_debug_snapshot(executable):
-    with TemporaryDirectory(prefix="mitten-private-cwd-") as directory:
-        with running_mitten(executable, directory, options=("--no-prompt-history",)) as fd:
-            os.write(fd, b"private prompt text\r")
-            get_output(fd, 4, b"Received prompt 1")
-            os.write(fd, b"unsent secret\x1bxdebug-info\r")
-            output = get_output(fd, 4, b"outgoing RPCs")
-            snapshot_frame = next(frame for frame in output.split(b"\0") if b"outgoing RPCs" in frame)
-            for text in (b"Debug snapshot", b"Peak RSS", b"Active buffer", b"Active connection", b"ACP v1"):
-                assert text in snapshot_frame, snapshot_frame
-            for secret in (b"private prompt text", b"unsent secret", b"mitten-private-cwd-"):
-                assert secret not in snapshot_frame, snapshot_frame
-            os.write(fd, b"\x07")
-            get_output(fd, 4, b"unsent secret")
-
-
 def test_event_trace(executable):
     with TemporaryDirectory(prefix="mitten-trace-private-path-") as directory:
         target = Path(directory, "recent trace.tsv")
@@ -588,70 +572,8 @@ def test(executable):
                 return re.findall(rb"scroll-marker-\d{3}", frame)
 
             assert markers(before) and markers(before) == markers(after), (before, after)
-
-
-def test_transcript_paging(executable):
-    for overrides in (None, 'bindings: {"M-p u": transcript-page-up, "M-v": transcript-page-up, "C-v": ""}\n'):
-        with TemporaryDirectory(prefix="mitten-transcript-paging-") as directory:
-            config = Path(directory, "mitten")
-            config.mkdir()
-            if overrides:
-                (config / "keybindings.yml").write_text(overrides, encoding="utf-8")
-            command = [executable, "--", sys.executable, __file__, "--agent"]
-            tty = PtyTerminal(command, cwd=directory, size=(24, 80), screen=True,
-                              XDG_STATE_HOME=str(Path(directory, "state")))
-            try:
-                tty.wait_text("Tab scope")
-                tty.send(b"\r")
-                tty.wait_screen(lambda screen: screen.ready() and screen.contains("Type a prompt") and
-                                not screen.contains("Switch session"), "ready prompt")
-                tty.send(b"scroll fixture\r")
-                tty.wait_text("scroll-marker-059")
-                tty.send(b"kept draft\x01\x06")
-                bottom = tty.wait_text("kept draft")
-
-                def page(keys, at_bottom):
-                    tty.send(keys)
-                    return tty.wait_screen(lambda screen: screen.contains("kept draft") and
-                                           screen.contains("scroll-marker-059") == at_bottom and
-                                           (at_bottom or screen.contains("M-> follow new output")),
-                                           "transcript page with the draft intact")
-
-                up = b"\x1bpu" if overrides else b"\x1bp"
-                assert page(up, False).cursor == bottom.cursor
-                if overrides:
-                    tty.send(b"\x16X")
-                    tty.wait_screen(lambda screen: screen.contains("kXept draft") and
-                                    not screen.contains("scroll-marker-059"), "unbound C-v keeps the viewport")
-                    tty.send(b"\x7f")
-                    page(b"\x1b>", True)
-                    page(b"\x1bv", False)
-                else:
-                    page(b"\x1bv", True)
-                    page(up, False)
-                    page(b"\x16", True)
-                page(b"\x1b>", True)
-                tty.send(b"\x13scroll-marker-05")
-                search = tty.wait_text("Forward transcript search · scroll-marker-05")
-                tty.send(up)
-                tty.wait_screen(lambda screen: not screen.contains("scroll-marker-059") and
-                                screen.contains("Forward transcript search · scroll-marker-05"),
-                                "paging while keeping the transcript search", after=search)
-                tty.send(b"\x07")
-                tty.wait_screen(lambda screen: screen.contains("scroll-marker-059") and screen.contains("kept draft")
-                                and not screen.contains("transcript search"), "cancelled search restores viewport")
-                tty.send(b"\x1bxbuild-info\r")
-                info = tty.wait_screen(lambda screen: screen.contains("Build info") and
-                                       screen.contains("scroll-marker-059"), "build information under the transcript")
-                tty.send(up)
-                tty.wait_screen(lambda screen: screen.contains("Build info") and
-                                not screen.contains("scroll-marker-059"), "transcript pages above build information",
-                                after=info)
-                tty.send(b"\x07")
-                tty.send(b"\x18\x03")
-                assert tty.wait_exit() == 0
-            finally:
-                tty.cleanup()
+            # The terminal must deliver C-v as input instead of treating it as its literal-next character.
+            send(b"\x16", b"scroll-marker-059")
 
 
 def test_persistent_prompt_history(executable):
@@ -1338,14 +1260,10 @@ if __name__ == "__main__":
         workspace_roots_agent(int(sys.argv[2]) if len(sys.argv) > 2 else 1)
     elif len(sys.argv) > 2 and sys.argv[2] == "--text-inputs":
         test_text_inputs(sys.argv[1])
-    elif len(sys.argv) > 2 and sys.argv[2] == "--debug-snapshot":
-        test_debug_snapshot(sys.argv[1])
     elif len(sys.argv) > 2 and sys.argv[2] == "--event-trace":
         test_event_trace(sys.argv[1])
     elif len(sys.argv) > 2 and sys.argv[2] == "--prefix-hints":
         test_prefix_hints(sys.argv[1])
-    elif len(sys.argv) > 2 and sys.argv[2] == "--transcript-paging":
-        test_transcript_paging(sys.argv[1])
     elif sys.argv[1] == "--settings-agent":
         settings_agent()
     elif len(sys.argv) > 2 and sys.argv[2] == "--attachment":

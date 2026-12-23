@@ -75,7 +75,6 @@ set(MITTEN_PYTE_TESTS
     TestSupport.PtyScreen
     Mitten.TuiCheck
     Mitten.SessionKeybindings
-    Mitten.TranscriptPaging
     Mitten.MultiSession.SessionSettings.v1
     Mitten.MultiSession.SessionSettings.v2
     Mitten.MultiSession.DedicatedLifecycle
@@ -94,6 +93,14 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME AcpFixture.Controls
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/acp_fixture_test.py")
     set_tests_properties(AcpFixture.Controls PROPERTIES LABELS "unit;core" TIMEOUT 20)
+
+    # These tests run Tui in-process against a scripted agent, without a terminal.
+    add_executable(mitten_tui_app_tests tui_app_test.cpp tui_harness.cpp)
+    target_link_libraries(mitten_tui_app_tests PRIVATE mitten_tui_app GTest::gtest_main)
+    target_compile_definitions(mitten_tui_app_tests PRIVATE
+        MITTEN_TEST_PYTHON="${Python3_EXECUTABLE}"
+        MITTEN_TEST_AGENT="${PROJECT_SOURCE_DIR}/tools/tui_check_agent.py")
+    gtest_discover_tests(mitten_tui_app_tests PROPERTIES LABELS "integration;core" TIMEOUT 30)
 
     execute_process(
         COMMAND "${Python3_EXECUTABLE}" -c "import importlib.metadata, pyte; print(importlib.metadata.version('pyte'))"
@@ -148,10 +155,6 @@ if(Python3_Interpreter_FOUND)
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_keybindings_test.py"
             "$<TARGET_FILE:mitten>" --text-inputs)
     set_tests_properties(Mitten.TextInputKeybindings PROPERTIES TIMEOUT 25)
-    add_test(NAME Mitten.DebugSnapshot
-        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_keybindings_test.py"
-            "$<TARGET_FILE:mitten>" --debug-snapshot)
-    set_tests_properties(Mitten.DebugSnapshot PROPERTIES TIMEOUT 20)
     add_test(NAME Mitten.EventTrace
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_keybindings_test.py"
             "$<TARGET_FILE:mitten>" --event-trace)
@@ -197,11 +200,6 @@ if(Python3_Interpreter_FOUND)
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_multi_session_test.py"
                 "$<TARGET_FILE:mitten>" launchers)
         set_tests_properties(Mitten.MultiSession.Launchers PROPERTIES TIMEOUT 25)
-
-        add_test(NAME Mitten.TranscriptPaging
-            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_keybindings_test.py"
-                "$<TARGET_FILE:mitten>" --transcript-paging)
-        set_tests_properties(Mitten.TranscriptPaging PROPERTIES TIMEOUT 25)
 
         add_test(NAME Mitten.TranscriptDetails
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tui_details_test.py" "$<TARGET_FILE:mitten>")

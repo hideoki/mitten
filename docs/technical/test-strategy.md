@@ -62,7 +62,6 @@ CMake warns and registers no PTY tests.
 The tests that use [screen assertions](#screen-and-raw-byte-assertions) need
 `pyte`, a test and developer dependency that Mitten does not use at run time:
 `TestSupport.PtyScreen`, `Mitten.TuiCheck`, `Mitten.SessionKeybindings`,
-`Mitten.TranscriptPaging`,
 `Mitten.MultiSession.SessionSettings.v1`, `Mitten.MultiSession.SessionSettings.v2`,
 `Mitten.MultiSession.DedicatedLifecycle`,
 `Mitten.MultiSession.DirectorySelection`,
@@ -103,7 +102,7 @@ exclude one with `-LE LABEL`.
 | --- | --- |
 | `unit` | GoogleTest cases outside the protocol and integration suites, including the TUI component tests, `AcpFixture.Controls`, the Python checks for the [scripted-agent fixture](#deterministic-agent-fixtures), and `TestSupport.PtyScreen`, which checks the shared screen layer against a scripted PTY child. |
 | `protocol` | `JsonRpc.*` and suites beginning with `AcpV1` or `AcpV2`. |
-| `integration` | `SessionManager.*`, `StdioTransport.*`, `ProtocolLog.*`, `PromptArchiveTest.*`, `PromptEditor.*`, and `Mitten.BuildInfo`. |
+| `integration` | `SessionManager.*`, `StdioTransport.*`, `ProtocolLog.*`, `PromptArchiveTest.*`, `PromptEditor.*`, `TuiApp.*`, and `Mitten.BuildInfo`. |
 | `pty` | The Python PTY registrations that run the built executable, including `Mitten.TuiCheck`. |
 | `core` | Every `unit`, `protocol`, and `integration` test. |
 | `smoke` | `Mitten.PromptKeybindings`, `Mitten.MultiSession.DedicatedLifecycle`, `Mitten.MultiSession.Matrix.v2.shared`, `Mitten.AgentJobControl.restart`, and `Mitten.ExternalTerminal.editor-screen`. |
@@ -121,7 +120,8 @@ before and after a change to registration.
 | Unit and component | Exercise a focused interface with controlled inputs. Use temporary files or an in-memory render when the behavior calls for them. | Configuration and prompt helpers, transcript layout and search, and terminal style mapping. [Test registration](../../tests/CMakeLists.txt) |
 | Protocol | Exchange in-memory JSON-RPC messages with the session and assert outbound messages, accepted updates, state changes, and response ordering. | Negotiation and fallback, replay commit and rollback, v1 prompt completion, v2 insertion and foreground state, cancellation, permissions, and elicitation. [Fixture](../../tests/acp_v1_fixture.hpp) · [ACP v1 turn tests](../../tests/acp_v1_turn_test.cpp) · [ACP v2 tests](../../tests/acp_v2_test.cpp) |
 | Integration | Exercise the boundary between components, threads, child processes, or operating-system services. Use scripted children and inspect their results through the public interfaces. | Stdio framing and backpressure, final output before disconnect, protocol log permissions, shared routing and dedicated connection lifetime, prompt editor file handling, and executable build metadata. [Transport tests](../../tests/stdio_transport_test.cpp) · [Manager tests](../../tests/session_manager_test.cpp) · [Prompt editor tests](../../tests/prompt_editor_test.cpp) |
-| PTY and end to end | Verify the built executable when behavior depends on terminal input bytes, rendered output, focus and input ownership, or foreground process and terminal state. | Running turn and overlay interaction, session switching, and external editor, pager, and authentication handoff. [Multi-session tests](../../tests/tui_multi_session_test.py) · [Job-control tests](../../tests/tui_job_control_test.py) · [External-terminal tests](../../tests/tui_external_terminal_test.py) · [URL review test](../../tests/tui_url_review_test.py) |
+| In-process TUI | Send key events to the whole `Tui` and assert on an 80 × 24 render, with a scripted agent as a child process. Use it for key handling, focus, overlays, and view state that do not depend on the terminal. See [in-process TUI tests](#in-process-tui-tests). | Transcript paging with default and configured bindings, and the debug view. [Application tests](../../tests/tui_app_test.cpp) |
+| PTY and end to end | Verify the built executable when behavior depends on terminal input bytes, the terminal event loop, or foreground process and terminal state. | Running turn and overlay interaction, session switching, and external editor, pager, and authentication handoff. [Multi-session tests](../../tests/tui_multi_session_test.py) · [Job-control tests](../../tests/tui_job_control_test.py) · [External-terminal tests](../../tests/tui_external_terminal_test.py) · [URL review test](../../tests/tui_url_review_test.py) |
 
 ### Test authoring rules
 
@@ -130,9 +130,10 @@ before and after a change to registration.
   could otherwise miss. Update or parameterize an existing case when the
   contract and setup are shared; use a separate case for a distinct failure
   or transition when that makes diagnosis easier.
-- Verify the contract at the lowest layer that can observe it. Use PTY
-  coverage for actual input dispatch, visible interaction, view ownership,
-  terminal I/O, and cross-layer behavior that lower layers cannot verify.
+- Verify the contract at the lowest layer that can observe it. Write new
+  coverage of input dispatch, visible interaction, and view ownership as an
+  [in-process TUI test](#in-process-tui-tests). Use PTY coverage for terminal
+  I/O and cross-layer behavior that lower layers cannot verify.
   Do not repeat protocol or manager assertions in a PTY scenario unless
   they establish a necessary end-to-end invariant.
 - Assert observable outcomes and necessary ordering, identity, and isolation,
@@ -157,6 +158,47 @@ before and after a change to registration.
   a resource, serialize them with the CTest
   [`RESOURCE_LOCK`](https://cmake.org/cmake/help/latest/prop_test/RESOURCE_LOCK.html)
   property rather than relying on serial execution.
+
+### In-process TUI tests
+
+`TuiHarness` constructs the production `Tui` with private configuration and
+state directories and a fixed 80 × 24 size. It sends `ftxui::Event`s to the
+component that the terminal loop runs, and renders that component into an
+`ftxui::Screen`. The agent is a child process running a scenario of the
+[screen tool agent](../../tools/tui_check_agent.py). No terminal, event loop,
+or timer thread is involved.
+[Harness](../../tests/tui_harness.hpp) · [Tests](../../tests/tui_app_test.cpp).
+
+| Call | Behavior |
+| --- | --- |
+| `send(event)`, `type(text)` | Handle the input and return the frame drawn after it. Local effects are already visible, so assert on that frame without a wait. Send `ENTER` for the Enter key: `Event::Return` is a line feed, which inserts a new line. |
+| `wait_screen(predicate, description)`, `wait_text(text)` | Apply updates and draw each time the manager or a worker wakes the UI, until the frame matches. Use them for effects of the agent or a worker. A timeout reports the description and the last screen. |
+| `begin_session()` | Start a session from the startup switcher and wait for its idle prompt. |
+
+`ScreenSnapshot` follows the names and matching rules of `Snapshot` in
+[`pty_screen.py`](#screen-and-raw-byte-assertions): `lines`, `contains()` for
+text on one row, and `ready()` for the idle prompt header. There are no frame
+counters and no `after` argument, because a frame is drawn only when the test
+asks for one and cannot be stale. A wait observes every frame it draws,
+whereas a PTY wait observes the screen after each read.
+
+[#159](https://github.com/hideoki/mitten/issues/159) tried this approach on
+two PTY scenarios, and the result is to use it. It needed no fake
+`SessionManager`, only explicit directories, a terminal size, and a wake
+callback. The transcript paging and debug view scenarios took about 2.9 s
+as PTY tests and take about 0.3 s in-process. Move other PTY scenarios when
+a change touches them, not all at once.
+
+Keep these responsibilities in PTY tests:
+
+- decoding of terminal input bytes and other raw-byte contracts, such as
+  synchronized updates, cursor shape, and the redraw sequence;
+- the FTXUI loop and the timer thread: spinner and elapsed-time updates,
+  delayed prefix hints, and due scheduled prompts;
+- mouse text selection, which the FTXUI loop tracks;
+- job control, external editors, pagers and sign-in, and other terminal handoff;
+- resizing, startup checks, command-line options, and exit from the built
+  executable.
 
 ### Version and mode coverage in PTY scenarios
 
@@ -365,6 +407,7 @@ target and select the smallest test set that observes the changed behavior.
 | Change | Build target | Focused check (example CTest filter) |
 | --- | --- | --- |
 | Terminal layout, colors, focus, or modal navigation | `mitten` | Use the [screen tool](tui-check.md) for visual checks. For end-to-end behavior, select the PTY scenario, e.g. `-R '^Mitten\.MultiSession\.PermissionReview\.v2$'`. |
+| Key handling, focus, overlays, or view state | `mitten_tui_app_tests` | Select the case, e.g. `-R '^TuiApp\.PagesTranscript'`. |
 | Transcript rendering, style, or form editing | `mitten_tui_tests` | Select the component suite, e.g. `-R '^TuiStyle\.'`. |
 | ACP messages, session state, or routing | `mitten_tests` | Select the affected protocol or manager cases, e.g. `-R '^SessionManager\.OptionsTimeoutLeavesTheSharedSessionUsable$'`. |
 

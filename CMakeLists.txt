@@ -136,8 +136,8 @@ add_library(mitten_tui_form STATIC
 )
 target_link_libraries(mitten_tui_form PUBLIC mitten_tui_support ftxui::component)
 
-add_executable(${PROJECT_NAME}
-    src/main.cpp
+# The interactive application without command-line parsing, shared by the executable and the in-process TUI tests.
+add_library(mitten_tui_app STATIC
     src/tui.cpp
     src/tui_catalog.cpp
     src/tui_auth.cpp
@@ -175,19 +175,20 @@ add_custom_target(mitten_build_info
     COMMENT "Generate mitten build information"
     VERBATIM
 )
-target_sources(${PROJECT_NAME} PRIVATE "${MITTEN_BUILD_INFO_SOURCE}")
-target_include_directories(${PROJECT_NAME} SYSTEM PRIVATE "${ftxui_SOURCE_DIR}/src")
-add_dependencies(${PROJECT_NAME} mitten_build_info)
+target_sources(mitten_tui_app PRIVATE "${MITTEN_BUILD_INFO_SOURCE}")
+target_include_directories(mitten_tui_app SYSTEM PRIVATE "${ftxui_SOURCE_DIR}/src")
+add_dependencies(mitten_tui_app mitten_build_info)
+target_link_libraries(mitten_tui_app PUBLIC mitten_tui_form PRIVATE glaze::glaze)
+
+add_executable(${PROJECT_NAME} src/main.cpp)
 
 target_link_libraries(${PROJECT_NAME}
     PRIVATE
-        mitten_core
-        mitten_tui_form
+        mitten_tui_app
         cli20::cli20
-        glaze::glaze
 )
 
-foreach(target IN ITEMS mitten_core mitten_tui_support mitten_tui_form ${PROJECT_NAME})
+foreach(target IN ITEMS mitten_core mitten_tui_support mitten_tui_form mitten_tui_app ${PROJECT_NAME})
     target_compile_options(${target} PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-Wall;-Wextra;-Wpedantic>)
 endforeach()
 

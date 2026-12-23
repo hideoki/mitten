@@ -117,7 +117,7 @@ Element Tui::render_permission(const acp::PermissionRequest& request, int width,
     rendered_permission_ = RenderedPermission{
         .target = active_session().target(),
         .sequence = *sequence,
-        .width = Terminal::Size().dimx,
+        .width = terminal_size_().dimx,
         .pane_height = height,
         .top = top,
         .choice = view.permission_choice,
@@ -405,7 +405,7 @@ Element Tui::render() {
   update();
   auto previous_permission = std::exchange(rendered_permission_, std::nullopt);
   rendered_question_.reset();
-  const auto [columns, lines] = Terminal::Size();
+  const auto [columns, lines] = terminal_size_();
   const int width = std::max(1, columns);
   const auto before_replay = view_context();
   const bool replayed =
@@ -694,7 +694,7 @@ std::string Tui::view_hint(const ViewContext& context) {
   if (pane == Permission) {
     const auto* frame = rendered_permission_ ? &*rendered_permission_ : nullptr;
     if (!frame)
-      return pane_height_ < 2 || Terminal::Size().dimx < string_width("Permission request") ? "Enlarge terminal" : "";
+      return pane_height_ < 2 || terminal_size_().dimx < string_width("Permission request") ? "Enlarge terminal" : "";
     const auto& view = active_view();
     auto hint = std::string(view.permission_details ? "d summary" : "d details");
     if (frame->reviewed_subject < frame->subject_end) {

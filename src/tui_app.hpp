@@ -3,6 +3,7 @@
 #include <atomic>
 #include <chrono>
 #include <deque>
+#include <expected>
 #include <filesystem>
 #include <ftxui/component/app.hpp>
 #include <ftxui/component/component_base.hpp>
@@ -10,6 +11,8 @@
 #include <ftxui/component/event.hpp>
 #include <ftxui/dom/elements.hpp>
 #include <ftxui/screen/box.hpp>
+#include <ftxui/screen/terminal.hpp>
+#include <functional>
 #include <span>
 #include <string_view>
 #include <utility>
@@ -53,12 +56,29 @@ inline constexpr auto SEPARATOR_INTERVAL = std::chrono::milliseconds(80);
 inline constexpr auto CLOCK_REFRESH_INTERVAL = std::chrono::seconds(30);
 inline constexpr auto PREFIX_HINT_DELAY = std::chrono::milliseconds(500);
 
+// Everything Tui takes from the process environment. run_tui() supplies the user's directories and the real terminal.
+struct TuiEnvironment {
+  using Directory = std::expected<std::filesystem::path, std::string>;
+  Directory config_directory;
+  Directory state_directory;
+  std::function<ftxui::Dimensions()> terminal_size = ftxui::Terminal::Size;
+};
+
 class Tui {
 public:
-  Tui(AgentCommand command, LoadAgentCommand load_command, std::string cwd, std::string resume_id,
-      std::string protocol_log_path, AppSettings settings, std::optional<std::vector<std::string>> startup_roots,
-      std::string startup_prompt = {});
+  Tui(TuiEnvironment environment, AgentCommand command, LoadAgentCommand load_command, std::string cwd,
+      std::string resume_id, std::string protocol_log_path, AppSettings settings,
+      std::optional<std::vector<std::string>> startup_roots, std::string startup_prompt = {});
+  // Runs the terminal event loop between start() and stop().
   int run();
+
+  // Handles input and draws the view for an event loop.
+  ftxui::Component component();
+  // Connects the agent and shows the startup view. `wake` can be called from any thread when there is something to
+  // apply. The loop then sends Event::Custom to the component and draws it.
+  void start(std::function<void()> wake);
+  // Cancels running turns, stops the agents and returns the exit status.
+  int stop();
 
 private:
   struct ConfigBrowser {
@@ -143,8 +163,9 @@ private:
     static constexpr std::string_view SYSTEM_PROMPT_FIELD = "system_prompt";
     enum class Mode { New, Saved, Disconnected, Pending };
     // `base` resolves a relative primary directory entered in a new-session form.
-    WorkspaceEditor(Mode mode, std::string cwd, std::span<const std::string> roots,
-                    std::optional<acp::SessionInfo> saved = {}, std::string base = {});
+    WorkspaceEditor(const TuiEnvironment::Directory& config_directory, Mode mode, std::string cwd,
+                    std::span<const std::string> roots, std::optional<acp::SessionInfo> saved = {},
+                    std::string base = {});
     void add_directory_field();
     bool select_system_prompt(const std::string& choice);
     bool select_primary_directory(const std::string& path);
@@ -587,6 +608,10 @@ private:
   ftxui::Element render_url(int width, const acp::UrlElicitation& request, int& height, bool framed);
 
   ftxui::App screen_ = ftxui::App::Fullscreen();
+  const TuiEnvironment::Directory config_directory_;
+  const std::function<ftxui::Dimensions()> terminal_size_;
+  // Set by start(). Worker threads of the members below call it, so it must outlive them.
+  std::function<void()> wake_;
   LoadAgentCommand load_command_;
   AgentCommand command_;
   const AppSettings settings_;
