@@ -3,6 +3,7 @@
 #include <condition_variable>
 #include <deque>
 #include <future>
+#include <mitten/unique_queue.hpp>
 #include <mutex>
 #include <set>
 #include <thread>
@@ -17,7 +18,6 @@
 #include "session_manager.hpp"
 #include "session_publication_store.hpp"
 #include "stdio_transport.hpp"
-#include "unique_queue.hpp"
 
 namespace mitten {
 

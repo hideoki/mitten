@@ -57,6 +57,19 @@ add_test(NAME Mitten.BuildInfo
 )
 set_tests_properties(Mitten.BuildInfo PROPERTIES LABELS "integration;core")
 
+# Configures, builds, and runs a separate project that sees only libs/queues.
+add_test(NAME Queues.ExternalConsumer
+    COMMAND "${CMAKE_CTEST_COMMAND}"
+        --build-and-test "${CMAKE_CURRENT_SOURCE_DIR}/queues_consumer" "${CMAKE_CURRENT_BINARY_DIR}/queues_consumer"
+        --build-generator "${CMAKE_GENERATOR}"
+        --build-makeprogram "${CMAKE_MAKE_PROGRAM}"
+        --build-options
+            "-DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER}"
+            "-DMITTEN_QUEUES_DIR=${PROJECT_SOURCE_DIR}/libs/queues"
+        --test-command queues_consumer
+)
+set_tests_properties(Queues.ExternalConsumer PROPERTIES LABELS "integration;core" TIMEOUT 60)
+
 if(GIT_FOUND)
     add_test(NAME BuildVersion.DisplayVersion
         COMMAND "${CMAKE_COMMAND}"

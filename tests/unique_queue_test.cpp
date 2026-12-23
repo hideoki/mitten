@@ -1,7 +1,6 @@
-#include "unique_queue.hpp"
-
 #include <gtest/gtest.h>
 
+#include <mitten/unique_queue.hpp>
 #include <optional>
 #include <stdexcept>
 

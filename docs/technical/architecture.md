@@ -82,12 +82,33 @@ Process and terminal management use POSIX APIs.
 Tests use GoogleTest and Python PTY fixtures. [Build targets](../../CMakeLists.txt),
 [Test registration](../../tests/CMakeLists.txt).
 
+### Queue library
+
+`UniqueQueue` and `ByteFrameQueue` form the header-only `mitten::queues`
+target in [`libs/queues`](../../libs/queues/CMakeLists.txt), which
+`mitten_core` links publicly. The library depends only on the C++23 standard
+library. Neither queue is thread-safe: the owner provides synchronization, as
+well as any limits, wakeups, and backpressure.
+
+Another CMake project that includes Mitten as a Git submodule can add this
+directory alone, without configuring Mitten or fetching its dependencies:
+
+```cmake
+add_subdirectory(third_party/mitten/libs/queues)
+target_link_libraries(example PRIVATE mitten::queues)
+```
+
+Include the headers as `<mitten/unique_queue.hpp>` and
+`<mitten/byte_frame_queue.hpp>`. The `Queues.ExternalConsumer` test builds and
+runs a [minimal external project](../../tests/queues_consumer/CMakeLists.txt)
+this way.
+
 ## Threads and synchronization
 
 | Execution context | Mutable state and work |
 | --- | --- |
 | Main thread | Runs the FTXUI event loop. Owns terminal input, event dispatch, all buffer views, layout, and rendering. |
-| Manager executor | Owns sessions, connection records, routing tables, open reservations, and protocol deadlines. A condition variable wakes it for a queued command, transport wake, deadline, or shutdown. Transport wakes are deduplicated per connection generation in a [unique FIFO](../../src/unique_queue.hpp) until the executor takes the generation, so a repeated wake keeps its place and a drained generation can be queued again. |
+| Manager executor | Owns sessions, connection records, routing tables, open reservations, and protocol deadlines. A condition variable wakes it for a queued command, transport wake, deadline, or shutdown. Transport wakes are deduplicated per connection generation in a [unique FIFO](../../libs/queues/include/mitten/unique_queue.hpp) until the executor takes the generation, so a repeated wake keeps its place and a drained generation can be queued again. |
 | One stdio worker per live connection | Owns the child and its pipe descriptors. It polls stdin, stdout, and stderr, assembles frames, and offers completed frames to the executor. |
 | Manager transport reaper | Owns transports of retired generations until their workers end the child and exit. It joins each worker in retirement order. |
 | UI timer | Posts ticks for visible activity and elapsed time, and wakes the UI when a prefix hint or a scheduled prompt becomes due. The UI decides what to draw and submits due prompts. |
@@ -173,7 +194,7 @@ newline delimiters and counts frames until the worker takes them for
 writing. The receive total counts complete inbound message bodies. A
 bounded drain delivers pending disconnect and job-control reports once
 the receive queue is empty.
-[Frame queue](../../src/byte_frame_queue.hpp) ·
+[Frame queue](../../libs/queues/include/mitten/byte_frame_queue.hpp) ·
 [Queue tests](../../tests/byte_frame_queue_test.cpp).
 
 The worker spawns the agent with its argument vector and environment

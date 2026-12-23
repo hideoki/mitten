@@ -6,6 +6,7 @@
 #include <expected>
 #include <functional>
 #include <limits>
+#include <mitten/byte_frame_queue.hpp>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -13,7 +14,6 @@
 #include <thread>
 
 #include "agent_config.hpp"
-#include "byte_frame_queue.hpp"
 #include "connection_stats.hpp"
 
 namespace mitten {
