@@ -30,6 +30,10 @@ struct ConfigEntry {
   std::vector<SelectEntry> options;
 };
 
+struct ConfigType {
+  std::string type;
+};
+
 template <class T>
 struct SetConfigParams {
   std::string_view session_id;
@@ -92,18 +96,26 @@ bool Session::set_config(std::string_view id, const ConfigValue& value, bool ini
   return true;
 }
 
-void Session::replace_config(const std::vector<rpc::Raw>& options) {
-  config_options_.clear();
-  config_unconfirmed_ = false;
+bool Session::replace_config(const std::vector<rpc::Raw>& options, bool reject_malformed) {
+  std::vector<ConfigOption> decoded;
+  bool malformed = false;
   for (const auto& raw : options) {
+    const auto type = rpc::read<ConfigType>(raw.str);
+    // Skip unsupported types before decoding, because their values can have any shape.
+    if (type && !type->type.empty() && type->type != "boolean" && type->type != "select") continue;
     auto entry = rpc::read<ConfigEntry>(raw.str);
-    if (!entry || entry->name.empty() || !entry->current_value) continue;
-    auto id = use_v2() ? rpc::read<std::string>(entry->config_id.str).value_or(std::string{}) : std::move(entry->id);
-    if (id.empty()) continue;
+    auto id = !entry     ? std::string{}
+              : use_v2() ? rpc::read<std::string>(entry->config_id.str).value_or(std::string{})
+                         : std::move(entry->id);
+    if (id.empty() || entry->type.empty() || entry->name.empty() || !entry->current_value ||
+        std::holds_alternative<bool>(*entry->current_value) != (entry->type == "boolean")) {
+      malformed = true;
+      continue;
+    }
     std::vector<ConfigChoice> choices;
-    if (entry->type == "boolean" && std::holds_alternative<bool>(*entry->current_value)) {
+    if (entry->type == "boolean") {
       choices = {{true, "On", {}}, {false, "Off", {}}};
-    } else if (entry->type == "select" && std::holds_alternative<std::string>(*entry->current_value)) {
+    } else {
       for (auto& option : entry->options) {
         if (!option.value.empty()) {
           choices.push_back({std::move(option.value), std::move(option.name), std::move(option.description)});
@@ -116,10 +128,14 @@ void Session::replace_config(const std::vector<rpc::Raw>& options) {
       }
     }
     if (!choices.empty()) {
-      config_options_.push_back({std::move(id), std::move(entry->name), std::move(entry->description),
-                                 std::move(entry->category), std::move(*entry->current_value), std::move(choices)});
+      decoded.push_back({std::move(id), std::move(entry->name), std::move(entry->description),
+                         std::move(entry->category), std::move(*entry->current_value), std::move(choices)});
     }
   }
+  if (malformed && reject_malformed) return false;
+  config_options_ = std::move(decoded);
+  config_unconfirmed_ = false;
+  return true;
 }
 
 void Session::start_initial_settings() {
@@ -223,9 +239,8 @@ bool Session::on_config_response(const rpc::Incoming& message) {
     config_unconfirmed_ = true;
     if (state_ == State::Ready) status_ = "Ready · setting failed";
     report("Agent error " + std::to_string(message.error->code) + ": " + message.error->message);
-  } else if (const auto result = rpc::read<SessionConfig>(message.result.str); result && result->config_options) {
-    replace_config(*result->config_options);
-  } else {
+  } else if (const auto result = rpc::read<SessionConfig>(message.result.str);
+             !result || !result->config_options || !replace_config(*result->config_options, true)) {
     config_unconfirmed_ = true;
     report("Invalid session/set_config_option response");
   }

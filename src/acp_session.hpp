@@ -213,7 +213,8 @@ private:
   bool set_config(std::string_view id, const ConfigValue& value, bool initial);
   void report_authentication_required(std::string reason);
   void authentication_failed(std::string reason);
-  void replace_config(const std::vector<rpc::Raw>& options);
+  // Skips malformed options, or keeps the current options and returns false when reject_malformed is set.
+  bool replace_config(const std::vector<rpc::Raw>& options, bool reject_malformed = false);
   void start_initial_settings();
   void apply_initial_settings();
   void replace_v2_commands(const std::vector<rpc::Raw>& commands);

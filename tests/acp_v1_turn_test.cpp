@@ -122,8 +122,19 @@ TEST_F(AcpV1TurnConfig, KeepsTheTurnAndConfirmedValueAfterARejection) {
     ASSERT_EQ(events.size(), 1u);
     EXPECT_TRUE(std::get<Message>(events.front()).text.contains("Rejected"));
   }
+  const auto other = R"({"id":"other","name":"Other","type":"boolean","currentValue":true})";
+  for (const std::string invalid : {R"({})", R"({"id":"verbose","name":"Verbose","type":"boolean","currentValue":"on"})"}) {
+    client.take_events();
+    reply_to(change(true), R"({"configOptions":[)" + std::string(other) + "," + invalid + "]}");
+    EXPECT_EQ(client.state(), State::Running);
+    ASSERT_EQ(client.config_options().size(), 1u);
+    EXPECT_EQ(client.config_options()[0].id, "verbose");
+    EXPECT_FALSE(verbose());
+    EXPECT_EQ(client.take_events().size(), 1u);
+  }
   // The agent may have applied a failed change, so the displayed value can be requested again.
-  reply_to(change(false), options(false));
+  reply_to(change(false), R"({"configOptions":[{"id":"future","name":"Future","type":"future","currentValue":{}},)"
+                          R"({"id":"verbose","name":"Verbose","type":"boolean","currentValue":false}]})");
   const auto requests = sent.size();
   EXPECT_TRUE(client.set_config("verbose", false));
   EXPECT_EQ(sent.size(), requests);
