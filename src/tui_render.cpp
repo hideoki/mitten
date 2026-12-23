@@ -319,7 +319,7 @@ Element Tui::render_prefix_hints(int width, int height, const ViewContext& conte
       const auto& [key, action] = hints[index];
       auto label = fit_head(std::string(key), cell_width);
       const auto remaining = cell_width - string_width(label);
-      auto name = remaining > 2 ? "  " + fit_head(std::string(action), remaining - 2) : std::string{};
+      auto name = remaining > 2 ? "  " + fit_head(display_text(action, false), remaining - 2) : std::string{};
       row.push_back(
           hbox({text(std::move(label)) | bold, text(std::move(name)) | style(StyleRole::HintDescription)}) |
           size(WIDTH, EQUAL, cell_width));

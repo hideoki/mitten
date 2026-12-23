@@ -628,7 +628,8 @@ V2 terminal output is plain text, with up to 256 KiB retained per terminal.
 
 Use `M-x launcher` to list [configured tools](configuration.md#launchers).
 Type a prefix and press Tab to complete a name, or select a tool and press
-Enter. You can also run a tool directly with `M-x launcher git`.
+Enter. You can also run a tool directly with `M-x launcher git`,
+or [bind it to a shortcut](keybindings.md#custom-keybindings).
 
 The tool starts in the current session's primary working directory, including
 when the session uses a Git worktree. Launchers leave your draft intact.

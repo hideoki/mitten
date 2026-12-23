@@ -469,7 +469,7 @@ private:
   void retry_prompt(std::string_view argument);
   void request_quit();
   void run_local_command(LocalCommandId command, std::string_view argument);
-  void open_snippet(const std::filesystem::path& path);
+  void open_snippet(std::string_view name);
   PromptSnippetContext snippet_context() const;
   void open_palette(std::string query = {}, PaletteMode mode = PaletteMode::Commands);
   void close_palette();

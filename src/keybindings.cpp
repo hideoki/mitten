@@ -113,9 +113,15 @@ std::expected<NamedValues, std::string> load_keybindings(const std::filesystem::
     if (!valid) return std::unexpected("Invalid key sequence in keybindings.yml: " + sequence);
     if (command.empty()) {
       bindings.erase(sequence);
-    } else if (command == ESCAPE_BINDING || find_local_command(command) ||
-               std::ranges::contains(CONTEXT_BINDINGS, command, &ContextBinding::action)) {
+    } else if (command == ESCAPE_BINDING || std::ranges::contains(CONTEXT_BINDINGS, command, &ContextBinding::action)) {
       bindings.insert_or_assign(sequence, std::string(command));
+    } else if (const LocalCommandQuery query(command); const auto* local = find_local_command(query.name)) {
+      if (!query.matches(*local, LocalCommandScope::Commands)) {
+        return std::unexpected("Unexpected argument in keybindings.yml for " + sequence);
+      }
+      auto action = std::string(local->name);
+      if (!query.argument.empty()) action.append(" ").append(query.argument);
+      bindings.insert_or_assign(sequence, std::move(action));
     } else {
       return std::unexpected("Unknown command in keybindings.yml for " + sequence);
     }

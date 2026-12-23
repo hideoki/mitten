@@ -582,7 +582,7 @@ bool Tui::keybinding_available(const NamedValues::value_type& binding, const Vie
   const auto& [sequence, command] = binding;
   const auto& layers = context.layers;
   if (layers.quit_confirmation) return command == ESCAPE_BINDING || command == REDRAW_BINDING;
-  if (const auto* local = find_local_command(command)) {
+  if (const auto* local = find_local_command(LocalCommandQuery(command).name)) {
     using enum LocalCommandBinding;
     switch (local->binding) {
       case Local:
@@ -651,7 +651,8 @@ bool Tui::handle_keybinding(Event& event, const ViewContext& context) {
       event = Event::Escape;
       return false;
     }
-    const auto* command = find_local_command(binding->second);
+    const LocalCommandQuery query(binding->second);
+    const auto* command = find_local_command(query.name);
     if (is_text_binding(binding->second)) {
       run_text_binding(binding->second, *context.text_input);
     } else if ((binding->second == CATALOG_SEARCH_BINDING && context.catalog_search) ||
@@ -659,10 +660,10 @@ bool Tui::handle_keybinding(Event& event, const ViewContext& context) {
       run_catalog_binding(binding->second);
     } else if (!command) {
       run_prompt_binding(binding->second);
-    } else if (command->accepts_argument()) {
+    } else if (command->accepts_argument() && query.argument.empty()) {
       open_palette(binding->second + " ");
     } else {
-      run_local_command(command->id, {});
+      run_local_command(command->id, query.argument);
     }
     return true;
   }
