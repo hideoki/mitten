@@ -914,10 +914,20 @@ TEST_F(AcpV2, ChangesSettingsDuringATurnWithoutBlockingFollowUps) {
   state_update("running");
 
   ASSERT_TRUE(client.set_config("verbose", true));
-  const auto change = rpc::parse(sent.back());
+  auto change = rpc::parse(sent.back());
   ASSERT_TRUE(change && change->id);
   EXPECT_EQ(client.state(), State::Running);
   EXPECT_EQ(client.config_options()[0].current, acp::ConfigValue{false});
+  // The current value must be one of the choices in v2.
+  reply(R"({"configOptions":[{"type":"select","configId":"mode","name":"Mode","currentValue":"ask",
+    "options":[{"value":"auto","name":"Auto"}]}]})");
+  EXPECT_EQ(client.state(), State::Running);
+  ASSERT_EQ(client.config_options().size(), 1u);
+  EXPECT_EQ(client.config_options()[0].id, "verbose");
+
+  ASSERT_TRUE(client.set_config("verbose", true));
+  change = rpc::parse(sent.back());
+  ASSERT_TRUE(change && change->id);
   ASSERT_TRUE(client.submit("Follow-up"));
   reply(R"({"messageId":"second"})");
 

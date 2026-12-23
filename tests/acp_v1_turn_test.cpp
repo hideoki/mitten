@@ -123,7 +123,8 @@ TEST_F(AcpV1TurnConfig, KeepsTheTurnAndConfirmedValueAfterARejection) {
     EXPECT_TRUE(std::get<Message>(events.front()).text.contains("Rejected"));
   }
   const auto other = R"({"id":"other","name":"Other","type":"boolean","currentValue":true})";
-  for (const std::string invalid : {R"({})", R"({"id":"verbose","name":"Verbose","type":"boolean","currentValue":"on"})"}) {
+  for (const std::string invalid : {R"({})", R"({"id":"verbose","name":"Verbose","type":"boolean","currentValue":"on"})",
+                                    R"({"id":"mode","name":"Mode","type":"select","currentValue":"ask"})"}) {
     client.take_events();
     reply_to(change(true), R"({"configOptions":[)" + std::string(other) + "," + invalid + "]}");
     EXPECT_EQ(client.state(), State::Running);

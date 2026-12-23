@@ -127,6 +127,11 @@ bool Session::replace_config(const std::vector<rpc::Raw>& options, bool reject_m
         }
       }
     }
+    // ACP v2 also requires the current value to be one of the choices.
+    if (choices.empty() ||
+        (use_v2() && !std::ranges::contains(choices, *entry->current_value, &ConfigChoice::value))) {
+      malformed = true;
+    }
     if (!choices.empty()) {
       decoded.push_back({std::move(id), std::move(entry->name), std::move(entry->description),
                          std::move(entry->category), std::move(*entry->current_value), std::move(choices)});
