@@ -1,8 +1,9 @@
 #include "tui_harness.hpp"
 
-#include <stdlib.h>
+#include <unistd.h>
 
 #include <algorithm>
+#include <cerrno>
 #include <format>
 #include <fstream>
 #include <ftxui/dom/node.hpp>
