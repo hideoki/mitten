@@ -429,7 +429,7 @@ std::vector<CommandSuggestion> Tui::local_suggestions(bool display) {
   if (completion == LocalCommandId::Launcher) return matching_names(settings_.launchers);
   if (completion == LocalCommandId::Snippet) {
     if (!snippet_files_) {
-      snippet_files_ = agent_config_directory().and_then(
+      snippet_files_ = config_directory_.and_then(
           [](const auto& directory) { return list_prompt_snippets(directory / "prompts"); });
     }
     if (*snippet_files_) return matching_names(snippet_files_->value());

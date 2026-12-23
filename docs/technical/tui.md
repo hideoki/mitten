@@ -79,6 +79,13 @@ the prompt input. Short terminals can omit parts of the prompt area.
 
 ## Components and data flow
 
+- **Startup and event loop.** `run_tui` passes `Tui` a `TuiEnvironment` with
+  the user's configuration and state directories and the terminal size.
+  `Tui::run()` connects the FTXUI component from `Tui::component()` to the
+  terminal loop and the timer thread between `start()` and `stop()`. The
+  [in-process tests](test-strategy.md#in-process-tui-tests) drive the same
+  component with their own environment and wake callback.
+  [Application interface](../../src/tui_app.hpp), [Event loop](../../src/tui.cpp).
 - **Commands.** The TUI calls named `SessionManager` operations with a
   buffer target. The executor checks the target and any in-progress
   connection transition before invoking the session. It then updates

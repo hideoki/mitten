@@ -127,7 +127,7 @@ void Tui::handle_form(const Event& event, FormEditor& editor, int scroll) {
 void Tui::handle_url(const Event& event, const acp::UrlElicitation& request, int scroll) {
   auto& review = interaction_view()->url_review;
   if (scroll) review.top = std::clamp(review.top + scroll, 0, review.bottom);
-  const auto [width, height] = Terminal::Size();
+  const auto [width, height] = terminal_size_();
   std::optional<FormAction> action;
   if (event == Event::Escape || event == Event::CtrlC) {
     action = FormAction::Cancel;
@@ -166,7 +166,7 @@ Element Tui::render_url(int width, const acp::UrlElicitation& request, int& heig
   const bool error = !review.error.empty() && height > 1;
   height = std::min(height, static_cast<int>(rows.size()) + error);
   const int visible = height - error;
-  const auto terminal = Terminal::Size();
+  const auto terminal = terminal_size_();
   review.update(width, static_cast<int>(rows.size()), visible, terminal.dimx, terminal.dimy);
   Elements layout{render_rows(rows, review.top, visible)};
   if (error) layout.push_back(text(fit_head(display_text(review.error, false), width)) | style(StyleRole::Warning));
