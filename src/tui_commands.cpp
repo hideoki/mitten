@@ -257,6 +257,16 @@ void Tui::run_local_command(LocalCommandId command, std::string_view argument) {
       break;
     case Launcher:
     case Snippet:
+      if (!argument.empty()) {
+        if (command == Snippet) {
+          open_snippet(argument);
+        } else if (const auto found = settings_.launchers.find(argument); found != settings_.launchers.end()) {
+          launch(found->second);
+        } else {
+          binding_notice_ = "Launcher '" + display_text(argument, false) + "' was not found";
+        }
+        break;
+      }
       palette_query_ = std::string(local_command(command).name) + ' ';
       palette_cursor_ = static_cast<int>(palette_query_.size());
       palette_selected_ = 0;
@@ -266,9 +276,10 @@ void Tui::run_local_command(LocalCommandId command, std::string_view argument) {
   }
 }
 
-void Tui::open_snippet(const std::filesystem::path& path) {
+void Tui::open_snippet(std::string_view name) {
   if (reject_locked_prompt()) return;
-  auto snippet = load_prompt_snippet(path);
+  auto snippet = config_directory_.and_then(
+      [&](const auto& directory) { return load_named_prompt_snippet(directory / "prompts", name); });
   if (!snippet) {
     say(snippet.error());
   } else if (snippet->form.fields.empty()) {
@@ -523,10 +534,7 @@ void Tui::handle_palette(Event event) {
           palette_selected_ = 0;
         } else {
           close_palette();
-          if (*completion == LocalCommandId::Launcher)
-            launch(settings_.launchers.find(match.name)->second);
-          else
-            open_snippet(snippet_files_->value().find(match.name)->second);
+          run_local_command(*completion, match.name);
         }
       } else if (const auto* command = find_local_command(match.name)) {
         const LocalCommandQuery query(palette_query_);

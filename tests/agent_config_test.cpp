@@ -280,6 +280,21 @@ bindings:
   EXPECT_FALSE(bindings->contains("C-v"));
 }
 
+TEST_F(AgentConfig, LoadsKeybindingArguments) {
+  write(R"(
+bindings:
+  "C-x g": launcher git
+  "F2": "attach \t notes for review.md"
+  "F3": "launcher "
+)",
+        "keybindings.yml");
+  const auto bindings = tui::load_keybindings(directory);
+  ASSERT_TRUE(bindings) << bindings.error();
+  EXPECT_EQ(bindings->at("C-x g"), "launcher git");
+  EXPECT_EQ(bindings->at("F2"), "attach notes for review.md");
+  EXPECT_EQ(bindings->at("F3"), "launcher");
+}
+
 TEST_F(AgentConfig, AcceptsLegacySessionSettingsKeybindings) {
   write("bindings: {F2: config}", "keybindings.yml");
   const auto bindings = tui::load_keybindings(directory);
@@ -394,6 +409,10 @@ TEST_F(AgentConfig, RejectsInvalidKeybindingFiles) {
   for (const auto yaml : {
            "bindings: [",
            "bindings: {F2: made-up-command}",
+           "bindings: {F2: made-up-command git}",
+           "bindings: {F2: status now}",
+           "bindings: {F2: escape now}",
+           "bindings: {F2: redraw now}",
            "bindings: {C-x: session-settings}",
            "bindings: {C-a: session-settings}",
            "bindings: {C-c: session-settings}",

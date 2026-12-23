@@ -173,8 +173,10 @@ void Tui::append_help_rows(std::vector<Row>& rows, int width, bool agent_command
                context != CONTEXT_BINDINGS.end()) {
       help_row(rows, sequence, context->description, width, indent);
     } else {
-      const auto* entry = find_local_command(command);
-      help_row(rows, sequence, entry->description, width, indent);
+      const LocalCommandQuery query(command);
+      const auto description = query.argument.empty() ? std::string(find_local_command(query.name)->description)
+                                                      : "Run " + display_text(command, false);
+      help_row(rows, sequence, description, width, indent);
     }
   }
   for (const auto& entry : KEY_HELP) {

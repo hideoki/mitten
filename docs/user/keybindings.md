@@ -152,6 +152,7 @@ bindings:
   "F2": session-settings
   "F3": escape
   "C-x s": switch-session
+  "C-x g": launcher git
   "C-c b": ""
 ```
 
@@ -170,8 +171,25 @@ bound to C-g by default. Set `"C-g": ""` to remove that alias.
 
 Local commands run from the conversation. Switching sessions, browsing saved
 sessions, quitting, and the transcript detail-level commands also work during
-agent questions. Commands that take
-an argument open the palette with the command name filled in.
+agent questions.
+
+Commands that take an argument open the palette with the command name filled
+in. To run the command directly, add the argument after its name, as you would
+type it after `M-x`. Everything after the command name is the argument, so
+spaces need no extra quoting.
+
+```yaml
+bindings:
+  "C-x g": launcher git
+  "C-x f": launcher files
+  "F2": snippet code review
+  "F3": launcher
+```
+
+Here `F3` opens the palette to choose a [launcher](configuration.md#launchers).
+Launcher and snippet names must match exactly. Mitten looks them up when you
+press the shortcut and reports a missing name. An argument for a command that
+takes none makes the file invalid.
 
 `search-history`, `cycle-mode`, and `select-model` apply at the prompt.
 Bind `"Shift-Tab": cycle-mode` to restore the previous mode shortcut.

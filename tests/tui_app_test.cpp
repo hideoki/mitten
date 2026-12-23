@@ -1,6 +1,8 @@
 #include <gtest/gtest.h>
 
+#include <filesystem>
 #include <format>
+#include <fstream>
 #include <ftxui/component/event.hpp>
 #include <functional>
 #include <string>
@@ -97,6 +99,65 @@ TEST(TuiApp, PagesTranscriptWithBindingsFromTheConfigurationDirectory) {
   EXPECT_TRUE(shows_page(tui.send(META_V), false));
   EXPECT_TRUE(shows_page(tui.send(META_GREATER), true));
   expect_paging_in_search_and_information_view(tui, page_up);
+}
+
+TEST(TuiApp, RunsBindingArgumentsWithoutOpeningThePalette) {
+  AppSettings settings;
+  settings.launchers.emplace("git", ExternalOpener{.command = {"sh", "-c", "exit 7"}, .terminal = false});
+  TuiHarness tui({.keybindings = R"(
+bindings:
+  "C-x g": launcher git
+  "F2": launcher gi
+  "F3": launcher
+  "F4": attach release notes.md
+  "F5": snippet code review
+)",
+                  .settings = std::move(settings)});
+  std::ofstream(tui.directory() / "private-workspace" / "release notes.md") << "notes";
+  std::filesystem::create_directories(tui.directory() / "config" / "prompts");
+  tui.begin_session();
+  tui.type("kept draft");
+
+  tui.send(Event::CtrlX);
+  const auto launched = tui.type("g");
+  EXPECT_FALSE(launched.contains("M-x launcher")) << launched.numbered();
+  EXPECT_TRUE(tui.wait_text("External opener failed (exit 7)").contains("kept draft"));
+  // A direct name must match exactly, even when the palette would offer a completion.
+  const auto missing = tui.send(Event::F2);
+  EXPECT_TRUE(missing.contains("Launcher 'gi' was not found")) << missing.numbered();
+  const auto palette = tui.send(Event::F3);
+  EXPECT_TRUE(palette.contains("M-x launcher")) << palette.numbered();
+  // Bindings stay inactive while the palette owns input.
+  tui.send(Event::F4);
+  const auto closed = tui.send(Event::Escape);
+  EXPECT_FALSE(closed.contains("Queued")) << closed.numbered();
+  const auto attached = tui.send(Event::F4);
+  EXPECT_TRUE(attached.contains("Queued release notes.md")) << attached.numbered();
+
+  const auto unknown = tui.send(Event::F5);
+  EXPECT_TRUE(unknown.contains("Prompt snippet 'code review' was not found")) << unknown.numbered();
+  std::ofstream(tui.directory() / "config" / "prompts" / "code review.md") << " with snippet";
+  const auto inserted = tui.send(Event::F5);
+  EXPECT_TRUE(inserted.contains("kept draft with snippet")) << inserted.numbered();
+
+  tui.send(META_X);
+  tui.type("help");
+  tui.send(ENTER);
+  tui.send(Event::End);
+  bool listed = false;
+  for (int page = 0; page < 10 && !listed; ++page) listed = tui.send(Event::PageUp).contains("Run launcher git");
+  EXPECT_TRUE(listed);
+}
+
+TEST(TuiApp, BindingArgumentsWaitForPendingInteractions) {
+  TuiHarness tui({.scenario = "permission", .keybindings = R"(bindings: {"F4": attach missing.md})"});
+  tui.begin_session();
+  tui.type("request");
+  tui.send(ENTER);
+  tui.wait_text("Review fixture operation");
+  // Running the command would report either the missing file or that the agent is not ready.
+  const auto ignored = tui.send(Event::F4);
+  EXPECT_FALSE(ignored.contains("missing.md") || ignored.contains("attach a file")) << ignored.numbered();
 }
 
 TEST(TuiApp, DebugSnapshotOmitsPromptsAndPathsAndKeepsTheDraft) {

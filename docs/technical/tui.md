@@ -104,8 +104,10 @@ the prompt input. Short terminals can omit parts of the prompt area.
 - **Local commands.** Each descriptor gives one typed command ID its
   external name, help text, argument type, and binding policy. The
   same table drives help, completion order, recovery palette filtering,
-  and binding validation. Dispatch resolves the external name before
-  executing by ID. The agent's advertised slash commands and local
+  and binding validation. The palette and keybindings parse a command and
+  its argument with the same query type. Dispatch resolves the external name
+  before executing by ID. A binding without an argument opens the palette
+  for a command that accepts one. The agent's advertised slash commands and local
   editing actions have their own dispatch paths.
   [Local command descriptors](../../src/tui_commands.hpp),
   [Command execution](../../src/tui_commands.cpp),

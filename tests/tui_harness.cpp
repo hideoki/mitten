@@ -58,7 +58,7 @@ TuiHarness::TuiHarness(const Options& options) {
       TuiEnvironment{.config_directory = config,
                      .state_directory = directory() / "state",
                      .terminal_size = [] { return ftxui::Dimensions{COLUMNS, ROWS}; }},
-      command, [command] { return command; }, workspace.string(), std::string{}, std::string{}, AppSettings{},
+      command, [command] { return command; }, workspace.string(), std::string{}, std::string{}, options.settings,
       std::nullopt);
   component_ = tui_->component();
   tui_->start([this] {
