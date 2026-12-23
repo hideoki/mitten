@@ -46,6 +46,126 @@ TEST_F(AcpV1, TimesDispatchedTurnsUntilTheySettle) {
   EXPECT_TRUE(client.turn_timing()->finished_at);
 }
 
+class AcpV1TurnConfig : public AcpV1 {
+protected:
+  void SetUp() override {
+    initialize();
+    reply(options(false));
+    ASSERT_TRUE(client.submit("Work"));
+    prompt = last_id();
+  }
+
+  static std::string options(bool verbose) {
+    return std::string(R"({"sessionId":"session","configOptions":[)") +
+           R"({"id":"verbose","name":"Verbose","type":"boolean","currentValue":)" + (verbose ? "true" : "false") + "}]}";
+  }
+
+  rpc::Id last_id() const { return *rpc::parse(sent.back())->id; }
+
+  rpc::Id change(bool verbose) {
+    EXPECT_TRUE(client.set_config("verbose", verbose));
+    return last_id();
+  }
+
+  void fail(const rpc::Id& id, int code, std::string text) {
+    client.receive(*glz::write_json(rpc::ErrorResponse{.id = id, .error = {code, std::move(text)}}));
+  }
+
+  bool verbose() const { return client.config_options().at(0).current == acp::ConfigValue{true}; }
+
+  rpc::Id prompt;
+};
+
+TEST_F(AcpV1TurnConfig, AppliesAConfirmedChangeBeforeThePromptSettles) {
+  const auto id = change(true);
+  EXPECT_FALSE(verbose());
+  const auto requests = sent.size();
+  EXPECT_FALSE(client.set_config("verbose", true));
+  EXPECT_EQ(sent.size(), requests);
+
+  update(R"({"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Still working"}})");
+  permission(R"("review")");
+  reply_to(id, options(true));
+  EXPECT_TRUE(verbose());
+  EXPECT_EQ(client.state(), State::Running);
+  EXPECT_TRUE(client.permission());
+  EXPECT_FALSE(client.turn_timing()->finished_at);
+  ASSERT_TRUE(client.choose_permission(0));
+  reply_to(prompt, R"({"stopReason":"end_turn"})");
+  EXPECT_EQ(client.state(), State::Ready);
+  EXPECT_EQ(client.completed_turns(), 1);
+}
+
+TEST_F(AcpV1TurnConfig, HoldsTheIdleSessionUntilAnOutlivingChangeSettles) {
+  const auto id = change(true);
+  ASSERT_TRUE(client.cancel());
+  EXPECT_EQ(client.state(), State::Cancelling);
+  reply_to(prompt, R"({"stopReason":"cancelled"})");
+  EXPECT_EQ(client.state(), State::SettingConfig);
+  EXPECT_FALSE(client.can_submit());
+  EXPECT_TRUE(client.has_pending_work());
+  reply_to(id, options(true));
+  EXPECT_TRUE(verbose());
+  EXPECT_EQ(client.state(), State::Ready);
+  EXPECT_EQ(client.status(), "Ready · cancelled");
+  EXPECT_TRUE(client.can_submit());
+}
+
+TEST_F(AcpV1TurnConfig, KeepsTheTurnAndConfirmedValueAfterARejection) {
+  // An authentication error for a side request must not end the turn either.
+  for (const int code : {-32602, -32000}) {
+    client.take_events();
+    fail(change(true), code, "Rejected");
+    EXPECT_EQ(client.state(), State::Running);
+    EXPECT_FALSE(verbose());
+    const auto events = client.take_events();
+    ASSERT_EQ(events.size(), 1u);
+    EXPECT_TRUE(std::get<Message>(events.front()).text.contains("Rejected"));
+  }
+  const auto other = R"({"id":"other","name":"Other","type":"boolean","currentValue":true})";
+  for (const std::string invalid : {R"({})", R"({"id":"verbose","name":"Verbose","type":"boolean","currentValue":"on"})",
+                                    R"({"id":"mode","name":"Mode","type":"select","currentValue":"ask"})"}) {
+    client.take_events();
+    reply_to(change(true), R"({"configOptions":[)" + std::string(other) + "," + invalid + "]}");
+    EXPECT_EQ(client.state(), State::Running);
+    ASSERT_EQ(client.config_options().size(), 1u);
+    EXPECT_EQ(client.config_options()[0].id, "verbose");
+    EXPECT_FALSE(verbose());
+    EXPECT_EQ(client.take_events().size(), 1u);
+  }
+  // The agent may have applied a failed change, so the displayed value can be requested again.
+  reply_to(change(false), R"({"configOptions":[{"id":"future","name":"Future","type":"future","currentValue":{}},)"
+                          R"({"id":"verbose","name":"Verbose","type":"boolean","currentValue":false}]})");
+  const auto requests = sent.size();
+  EXPECT_TRUE(client.set_config("verbose", false));
+  EXPECT_EQ(sent.size(), requests);
+  reply_to(prompt, R"({"stopReason":"end_turn"})");
+  EXPECT_EQ(client.state(), State::Ready);
+}
+
+TEST_F(AcpV1TurnConfig, KeepsAChangeQuestionWhileTheTurnIsCancelled) {
+  const auto id = change(true);
+  ASSERT_TRUE(client.cancel());
+  client.receive(R"({"jsonrpc":"2.0","id":"q","method":"elicitation/create","params":{"requestId":)" +
+                 std::to_string(std::get<std::int64_t>(id)) +
+                 R"(,"mode":"form","message":"Confirm?","requestedSchema":{"type":"object"}}})");
+  EXPECT_TRUE(client.form());
+  reply_to(prompt, R"({"stopReason":"cancelled"})");
+  EXPECT_TRUE(client.form());
+  reply_to(id, options(true));
+  EXPECT_FALSE(client.form());
+  EXPECT_EQ(client.state(), State::Ready);
+}
+
+TEST_F(AcpV1TurnConfig, DropsAPendingChangeOnDisconnect) {
+  change(true);
+  client.disconnected("Agent quit");
+  EXPECT_EQ(client.state(), State::Failed);
+  EXPECT_FALSE(client.has_pending_config());
+  EXPECT_FALSE(client.can_set_config());
+  EXPECT_FALSE(verbose());
+}
+
 TEST_F(AcpV1, RejectsOversizedEncodedPromptsBeforeSending) {
   ready();
   client.take_events();

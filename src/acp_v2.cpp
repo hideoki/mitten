@@ -183,7 +183,8 @@ void Session::on_v2_notification(std::string_view method, std::string_view param
 void Session::on_v2_response(const rpc::Incoming& message) {
   if (on_set_title_response(message)) return;
   if (!cancel_elicitations(message.id, false)) return;
-  if (on_session_list_response(message) || on_v2_prompt_response(message) || on_v2_activity_response(message)) {
+  if (on_session_list_response(message) || on_v2_prompt_response(message) || on_v2_activity_response(message) ||
+      on_config_response(message)) {
     return;
   }
   if (!pending_ || message.id != pending_) return;
@@ -205,10 +206,6 @@ void Session::on_v2_response(const rpc::Incoming& message) {
   }
   if (state_ == State::ClosingSession || state_ == State::DeletingSession) {
     on_session_end_response(message);
-    return;
-  }
-  if (state_ == State::SettingConfig) {
-    on_config_response(message);
   }
 }
 
@@ -409,8 +406,7 @@ void Session::refresh_v2_turn_state() {
         break;
     }
   } else {
-    set_turn_ready();
-    status_ = v2_stop_reason_.empty() || v2_stop_reason_ == "end_turn" ? "Ready" : "Ready · " + v2_stop_reason_;
+    set_turn_ready(v2_stop_reason_.empty() || v2_stop_reason_ == "end_turn" ? "Ready" : "Ready · " + v2_stop_reason_);
   }
 }
 
@@ -470,7 +466,8 @@ void Session::on_v2_update(const SessionUpdate& update, bool replaying) {
       v2_waiting_for_work_ = false;
       for (auto& [id, prompt] : v2_prompts_) prompt.awaiting_activity = false;
     }
-    if (state_ == State::Ready || state_ == State::Running || state_ == State::Cancelling) {
+    if (state_ == State::Ready || state_ == State::SettingConfig || state_ == State::Running ||
+        state_ == State::Cancelling) {
       refresh_v2_turn_state();
       apply_initial_settings();
     }

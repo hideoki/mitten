@@ -895,12 +895,52 @@ TEST_F(AcpV2, ReadsInitialSettingsAndSendsTypedConfigValues) {
   request = rpc::parse(sent.back());
   ASSERT_TRUE(request);
   EXPECT_EQ(request->params.str, R"({"sessionId":"session","configId":"verbose","value":false,"type":"boolean"})");
-  state_update("running");
   EXPECT_EQ(client.state(), State::SettingConfig);
+  state_update("running");
+  EXPECT_EQ(client.state(), State::Running);
+  EXPECT_FALSE(client.can_set_config());
   reply(R"({"configOptions":[{"type":"boolean","configId":"verbose","name":"Verbose","currentValue":false}]})");
   EXPECT_EQ(client.state(), State::Running);
   ASSERT_EQ(client.config_options().size(), 1);
   EXPECT_EQ(client.config_options()[0].current, acp::ConfigValue{false});
+}
+
+TEST_F(AcpV2, ChangesSettingsDuringATurnWithoutBlockingFollowUps) {
+  initialize(V2_INITIALIZE);
+  reply(R"({"sessionId":"session","configOptions":[
+    {"type":"boolean","configId":"verbose","name":"Verbose","currentValue":false}]})");
+  ASSERT_TRUE(client.submit("First"));
+  reply(R"({"messageId":"first"})");
+  state_update("running");
+
+  ASSERT_TRUE(client.set_config("verbose", true));
+  auto change = rpc::parse(sent.back());
+  ASSERT_TRUE(change && change->id);
+  EXPECT_EQ(client.state(), State::Running);
+  EXPECT_EQ(client.config_options()[0].current, acp::ConfigValue{false});
+  // The current value must be one of the choices in v2.
+  reply(R"({"configOptions":[{"type":"select","configId":"mode","name":"Mode","currentValue":"ask",
+    "options":[{"value":"auto","name":"Auto"}]}]})");
+  EXPECT_EQ(client.state(), State::Running);
+  ASSERT_EQ(client.config_options().size(), 1u);
+  EXPECT_EQ(client.config_options()[0].id, "verbose");
+
+  ASSERT_TRUE(client.set_config("verbose", true));
+  change = rpc::parse(sent.back());
+  ASSERT_TRUE(change && change->id);
+  ASSERT_TRUE(client.submit("Follow-up"));
+  reply(R"({"messageId":"second"})");
+
+  // The turn ends first. The outstanding change then holds the idle state.
+  state_update("idle");
+  EXPECT_EQ(client.completed_turns(), 1);
+  EXPECT_EQ(client.state(), State::SettingConfig);
+  EXPECT_FALSE(client.can_submit());
+  error_reply_to(*change->id, {-32602, "Rejected"});
+  EXPECT_EQ(client.state(), State::Ready);
+  EXPECT_EQ(client.completed_turns(), 1);
+  EXPECT_EQ(client.config_options()[0].current, acp::ConfigValue{false});
+  EXPECT_TRUE(client.can_submit());
 }
 
 TEST_F(AcpV2, SendsASpeedCategoryToggleAsABooleanSetting) {

@@ -1063,10 +1063,12 @@ def test_settings(executable):
             send(b"\r", READY)
 
             send(b"hold request\r", RUNNING)
-            busy = b"Wait until the agent is ready to change settings"
-            for key in (b"c", b"m", b"p"):
-                send(b"\x03" + key, busy)
-            assert not Path(directory, "changes.json").exists()
+            # Settings stay available during a turn, and their replies do not end it.
+            send(b"\x03m", b"Assist")
+            send(b"\x03m", b"Observe")
+            focused(b"\x03c", "[ Done ]")
+            tty.send(b"\x07")
+            current_choice(b"\x03p", "Quartz")
             send(b"\x07", RUNNING)
             send(b"\x03\x03", READY)
 
@@ -1106,7 +1108,7 @@ def test_settings(executable):
             reviewed(b"\r", "Choose an engine", "Quartz")
             close_settings()
             assert json.loads(Path(directory, "changes.json").read_text(encoding="utf-8")) == [
-                ["policy", "b"], ["policy", "a"], ["engine", "m2"], ["reasoning_effort", "max"],
+                ["policy", "b"], ["policy", "a"], ["policy", "b"], ["policy", "a"], ["engine", "m2"], ["reasoning_effort", "max"],
                 ["reasoning_effort", "deep"], ["fixture-speed", True], ["engine", "m1"],
             ]
             send(b"\x18\x03", LEAVE_SCREEN)

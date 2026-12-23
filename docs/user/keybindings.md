@@ -99,8 +99,9 @@ keeps the selected session when you leave search.
 copying, external editing, and exit.
 
 `C-c m` and `C-c p` use the first setting with the ACP `mode` or
-`model` category, respectively, when the agent is ready. In the model picker,
-Enter applies the choice and opens the settings list. Escape closes the picker.
+`model` category, respectively. In the model picker, Enter applies the choice
+and opens the settings list. Escape closes the picker. Settings can also change
+[during a turn](usage.md#session-settings).
 
 Pause for half a second after `C-x` or `C-c` to see the available
 second keys and their action names. Complete the sequence or press

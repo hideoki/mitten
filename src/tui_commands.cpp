@@ -170,10 +170,7 @@ void Tui::run_local_command(LocalCommandId command, std::string_view argument) {
       handle_agent_setting_shortcut(true);
       break;
     case SessionSettings:
-      if (active_session().state() != State::Ready) {
-        say("Wait until the agent is ready to change settings.");
-
-      } else {
+      if (settings_available()) {
         active_view().config_browser = ConfigBrowser{active_session().config_options(),
                                                      static_cast<int>(active_session().config_options().size())};
       }

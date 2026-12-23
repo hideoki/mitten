@@ -258,10 +258,12 @@ void SessionManager::Impl::expire_deadlines() {
       auto& [id, request] = *expired;
       event_trace_.record(Trace::RpcTimeout, request.owner, generation, std::get<std::int64_t>(id), request.method);
       auto reason = "No response to " + request.method + " before its deadline.";
-      if (request.method == "session/list" || request.method == "session/options" ||
+      const bool configuring = request.method == "session/set_config_option";
+      if (configuring) reason += " The agent may still apply the change.";
+      if (configuring || request.method == "session/list" || request.method == "session/options" ||
           request.method == "session/set_title" || request.method == "quota/status") {
-        // Read-only queries and title changes can fail without disconnecting other sessions. A late title change
-        // remains visible through later listings.
+        // Read-only queries, title changes, and configuration changes can fail without disconnecting other sessions.
+        // A late title change remains visible through later listings.
         route_response(*connection, request,
                        rpc::Incoming{.jsonrpc = "2.0", .id = id, .method = {}, .params = {}, .result = {},
                                      .error = rpc::Error{.code = -32001, .message = std::move(reason)}});

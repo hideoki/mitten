@@ -77,7 +77,7 @@ enumeration.
 | `AuthenticationRequired` | A supported v1 operation reports that sign-in is required. An affected open retains its target and reservation. Agent sign-in enters `Authenticating`. A successful terminal sign-in starts a replacement child. |
 | `Authenticating` | A v1 `authenticate` request is in flight. Success retries an open blocked by sign-in or restores idle state. Failure returns to `AuthenticationRequired` when sign-in was required, or restores the previous idle state for optional sign-in. |
 | `LoggingOut` | A capability-gated `logout` request reserves the connection. Its response releases that reservation and restores idle state. |
-| `SettingConfig` | A configuration write is in flight. Its response restores idle state. On success Mitten applies the returned options. Initial preset settings can repeat this step before accepting a prompt. |
+| `SettingConfig` | A [configuration request](#change-configuration) is in flight while no turn is active. Its response restores idle state, and new foreground work enters `Running`. Initial preset settings can repeat this step before accepting a prompt. |
 | `ClosingSession` | A capable agent is closing an idle session. Success or an already-absent session clears the binding and lets the manager remove the buffer. A rejected close keeps the buffer. |
 | `DeletingSession` | The catalog asked a capable agent to delete saved history. The result returns to the prior idle state and updates the catalog on success or an already-absent session. Deleting the context's own remote session clears its binding. |
 | `Closed` | There is no attached remote session in this context. A catalog-only child uses this state after initialization and can still list sessions when supported. |
@@ -92,9 +92,10 @@ work. Check eligibility for the specific operation.
 | --- | --- |
 | `acp::SessionState` | Local lifecycle state shared by the session and its published snapshots. Use it with the operation's other guards. |
 | V2 foreground state and pending insertions | Agent-reported work and client-tracked submissions determine turn progress. See [v2 prompt delivery](acp-v2.md#deliver-a-prompt-and-follow-foreground-work). |
+| `Session::can_set_config()` | Accepts `Ready`, `Running`, and `Cancelling` when no configuration request or initial setting is pending. |
 | `Session::can_submit()` | Requires no pending initial settings. It accepts `Ready` in both versions and also accepts `Running` or `Cancelling` in v2. |
 | `Session::can_cancel()` | Allows cancellation of a running turn and, in v2, further cancellation when new work or uncancelled submissions remain while cancelling. |
-| `Session::has_pending_work()` | Checks one session for pending permissions, elicitations, submissions, initial settings, reported background work, and activity cancellations. It also treats states other than `Ready`, `Closed`, `Failed`, and `AuthenticationRequired` as pending work. |
+| `Session::has_pending_work()` | Checks one session for pending permissions, elicitations, submissions, configuration requests, initial settings, reported background work, and activity cancellations. It also treats states other than `Ready`, `Closed`, `Failed`, and `AuthenticationRequired` as pending work. |
 | Stopped child | Tracked separately from the session state. Snapshots disable submit and cancel while stopped. |
 | Connection transition and open reservation | Manager guards protect terminal sign-in, logout, and opens. Disruptive operations check pending work and competing opens across the affected connection. |
 
@@ -134,6 +135,24 @@ for malformed responses on a v2 connection.
 [ACP v2 replay and turn state](../../src/acp_v2.cpp),
 [Generation and message validation](../../src/agent_connection.cpp).
 
+### Change configuration
+
+`session/set_config_option` has its own pending ID, so it can run beside a
+turn in both ACP versions. Each session has at most one such request. The
+session stays in `Running` or `Cancelling` while the turn is active. If the
+turn settles first, the session enters `SettingConfig` until the response
+arrives, then publishes the turn's idle status.
+
+Options change only when a response or `config_option_update` reports them.
+An error, invalid response, or timeout keeps the last confirmed options and
+does not end the turn or the connection. The agent may still have applied the
+change, so Mitten sends the next request even if it matches the displayed
+value. An authentication-required error enters `AuthenticationRequired` only
+when the session is idle. Mitten does not send the legacy v1
+`session/set_mode` request.
+
+[Configuration requests](../../src/acp_session_config.cpp)
+
 ## Session state ownership
 
 `acp::Session` groups its private fields by lifetime, so a setup,
@@ -149,7 +168,7 @@ lists each group's main reset rule and the fields that are exceptions to it.
 | Attached session data | Remote ID, metadata, commands, configuration, initial settings, plans, context usage, cost | `clear_session_data` resets all but the remote ID when the attached remote session changes or closes. Only an open commit, a successful close or deletion of the attached session, or a non-restoring terminal sign-in reconnect replaces or clears the remote ID, so the old ID and metadata stay available during a restoring or rejected open. A disconnect clears only the pending initial settings. |
 | Turn execution | V2 foreground state and submissions, the v1 prompt, turn tools, activities, background work, turn timing | `clear_turn_state` resets them with the session data; a restoring reopen keeps turn timing. A disconnect settles outstanding submissions as uncertain, clears background work and pending activity cancellations, finishes turn timing, and keeps the last foreground state. The completed-turn counter is never reset. |
 | Interactions | Pending permissions, elicitations, accepted URL elicitations | Answered or cancelled one by one during normal work. A disconnect reports recorded questions as interrupted, then `clear_interactions` drops them; a terminal sign-in reconnect drops them too. Sequence counters never reset, so a stale answer cannot match a newer question. |
-| Side requests | Catalog query and reply, title requests and changes | Run beside lifecycle work and do not use the lifecycle RPC. A disconnect clears the catalog query and reports pending titles as uncertain failures. Title requests are connection-scoped and move with the handle when another session takes it over on the same connection. |
+| Side requests | Catalog query and reply, title requests and changes, the configuration request | Run beside lifecycle work and do not use the lifecycle RPC. A disconnect clears the catalog query and configuration request and reports pending titles as uncertain failures. Title requests are connection-scoped and move with the handle when another session takes it over on the same connection. |
 | Manager hand-off | Completed deletion | The manager takes it after a successful or already-absent deletion. |
 | Transcript output | Transcript epoch and unread events | `clear_transcript` starts a new epoch when a different session or a replay replaces the history. |
 
@@ -565,6 +584,7 @@ as appropriate. Other buffers on the replaced child become disconnected.
 | A fatal protocol decoding error stops dispatch of the receive batch and preserves the protocol failure classification. | `SessionManager.StopsRoutingAReceiveBatchAfterAFatalProtocolError` |
 | A title response updates only the same session on the sending connection or in the same directory. A title timeout cannot fail a turn on the same connection, and one session has at most one pending rename. | `SessionManager.AppliesAConfirmedTitleToTheMatchingBufferAndKeepsTitleTimeoutsLocal`, `SessionManager.AppliesATitleOnlyToTheSameSessionAcrossDedicatedConnections`, `AcpV1.SetsTitlesDuringATurnAndKeepsThePersistedTitle` |
 | A pending rename survives catalog dismissal and promotion, blocks close until it settles, and reports an uncertain failure on disconnect. Opened and queued buffers install the confirmed title. | `SessionManager.KeepsADismissedCatalogUntilItsTitleReplyArrives`, `SessionManager.HandsAPendingCatalogTitleToThePromotedOpen`, `SessionManager.RejectsClosingAPromotedBufferUntilItsRenameSettles`, `SessionManager.ReportsAPendingTitleWhenADismissedCatalogDisconnects`, `SessionManager.AppliesAConfirmedTitleToAQueuedOpen`, `Mitten.MultiSession.RenameSessions` |
+| A configuration request can settle before or after the turn it overlaps. Rejection and timeout keep the turn and the last confirmed options. | `AcpV1TurnConfig.*`, `AcpV2.ChangesSettingsDuringATurnWithoutBlockingFollowUps`, `SessionManager.KeepsTheTurnWhenAConfigurationChangeTimesOut` |
 | A list timeout cannot fail an unrelated turn. Cancellation timeout preserves the ability to process a late completion. | `SessionManager.RetriesATimedOutListAndIgnoresItsLateResponse`, `SessionManager.ReportsStalledCancellationAndAcceptsLateCompletionInBothVersions` |
 | Closing or restarting one connection affects only its buffers. Reopening keeps the saved identity and local draft associated with the invoking handle. | `SessionManager.BlocksDisruptiveActionsOnAWhileBIsBusyAndReopensOnlyAAfterRestart`, [multi-session PTY tests](../../tests/tui_multi_session_test.py) |
 

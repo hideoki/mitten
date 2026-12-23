@@ -303,7 +303,7 @@ whether automatically generated titles can replace it later.
 
 ### Session settings
 
-When the agent is ready, press `C-c c` or run `M-x session-settings` to view
+Press `C-c c` or run `M-x session-settings` to view
 options such as model, reasoning effort, and mode. A new session accepts
 changes before its first prompt, and the first prompt uses them. Press Enter to open a
 setting, then choose a value and press Enter to apply it. The list stays
@@ -311,6 +311,13 @@ open with the agent's updated choices. Each current value appears below its
 setting name. In the choice list, `(*)` marks the current value and `>` marks
 keyboard focus. **Done** has initial focus. Escape
 goes back one level. Press `C-g` to leave settings.
+
+You can change settings while the agent is working. The turn continues, and the
+agent decides whether the change affects the current work or only later work.
+Mitten shows the new value after the agent confirms it. If the agent rejects
+the change, the transcript shows the error and the previous value stays. Wait
+for one change to finish before making another. If the turn ends first, Mitten
+accepts the next prompt once the change finishes.
 
 From the prompt, `C-c m` cycles modes and `C-c p` opens the model picker
 when the agent provides the corresponding settings. `M-x cycle-mode` also
@@ -791,7 +798,8 @@ command starts a fresh session in the startup directory.
 
 Mitten waits up to 30 seconds for control replies such as initialization,
 listing and closing, and up to 2 minutes for session creation, reopening and
-authentication. A timed-out list request can be retried on the same connection.
+authentication. A timed-out list request or settings change can be retried on
+the same connection. The agent may still have applied the settings change.
 Other control timeouts disconnect the affected connection. Regular prompts
 can run indefinitely. If cancellation is still pending after 10 seconds,
 Mitten shows a recovery message.
