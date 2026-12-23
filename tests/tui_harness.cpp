@@ -120,7 +120,9 @@ ScreenSnapshot TuiHarness::wait_screen(const std::function<bool(const ScreenSnap
     auto snapshot = send(Event::Custom);
     if (predicate(snapshot)) return snapshot;
     std::unique_lock lock(mutex_);
-    if (!changed_.wait_until(lock, deadline, [this] { return woken_; })) {
+    // A pending wake satisfies the wait even after the deadline, so check the time as well.
+    if (!changed_.wait_until(lock, deadline, [this] { return woken_; }) ||
+        std::chrono::steady_clock::now() >= deadline) {
       throw std::runtime_error(std::format("Timed out waiting for {}\n{}", description, snapshot.numbered()));
     }
   }
