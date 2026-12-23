@@ -60,8 +60,9 @@ bool Session::set_config(std::string_view id, const ConfigValue& value) {
 }
 
 bool Session::set_config(std::string_view id, const ConfigValue& value, bool initial) {
-  if (state_ != State::Ready) {
-    report("Wait until the agent is ready to change settings.");
+  if (!initial && !can_set_config()) {
+    report(pending_config_ ? "Wait for the current settings change to finish."
+                           : "Wait until the agent is ready to change settings.");
     return false;
   }
   const auto option = std::ranges::find(config_options_, id, &ConfigOption::id);
@@ -69,12 +70,13 @@ bool Session::set_config(std::string_view id, const ConfigValue& value, bool ini
     report("The setting '" + std::string(id) + "' or its requested value is unavailable in this session.");
     return false;
   }
-  if (option->current == value) return true;
+  if (option->current == value && !config_unconfirmed_) return true;
   auto type = use_v2() ? std::optional<std::string_view>{"id"} : std::nullopt;
   if (std::holds_alternative<bool>(value)) type = "boolean";
+  std::optional<rpc::Id> request_id;
   const bool sent = std::visit(
       [&](const auto& choice) {
-        return request("session/set_config_option", SetConfigParams{session_id_, id, choice, type});
+        return request("session/set_config_option", SetConfigParams{session_id_, id, choice, type}, request_id);
       },
       value);
   if (!sent) {
@@ -85,13 +87,14 @@ bool Session::set_config(std::string_view id, const ConfigValue& value, bool ini
     }
     return false;
   }
-  state_ = State::SettingConfig;
-  status_ = "Updating settings";
+  pending_config_ = PendingConfig{std::move(*request_id), initial};
+  if (state_ == State::Ready) set_idle();
   return true;
 }
 
 void Session::replace_config(const std::vector<rpc::Raw>& options) {
   config_options_.clear();
+  config_unconfirmed_ = false;
   for (const auto& raw : options) {
     auto entry = rpc::read<ConfigEntry>(raw.str);
     if (!entry || entry->name.empty() || !entry->current_value) continue;
@@ -206,17 +209,28 @@ void Session::authentication_failed(std::string reason) {
   }
 }
 
-void Session::on_config_response(const rpc::Incoming& message) {
-  restore_idle_state();
+bool Session::on_config_response(const rpc::Incoming& message) {
+  if (!pending_config_ || message.id != pending_config_->id) return false;
+  auto idle_status = std::move(std::exchange(pending_config_, {})->idle_status);
+  if (!cancel_elicitations(message.id, false)) return true;
+  if (state_ == State::SettingConfig) set_idle(std::move(idle_status));
+  if (!use_v2() && state_ == State::Ready && message.error && message.error->code == AUTH_REQUIRED) {
+    config_unconfirmed_ = true;
+    report_authentication_required("Agent: " + message.error->message);
+    return true;
+  }
   if (message.error) {
+    config_unconfirmed_ = true;
     if (state_ == State::Ready) status_ = "Ready · setting failed";
     report("Agent error " + std::to_string(message.error->code) + ": " + message.error->message);
   } else if (const auto result = rpc::read<SessionConfig>(message.result.str); result && result->config_options) {
     replace_config(*result->config_options);
   } else {
+    config_unconfirmed_ = true;
     report("Invalid session/set_config_option response");
   }
   apply_initial_settings();
+  return true;
 }
 
 void Session::on_logout_response(const rpc::Incoming& message) {

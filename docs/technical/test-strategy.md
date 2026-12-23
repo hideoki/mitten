@@ -212,7 +212,7 @@ in a comment where the choice is not obvious.
 | `Mitten.MultiSession.CatalogSearch` | v2: the delete capability reaches the switcher through v2 negotiation and saved sessions reopen with `session/resume`. | List paging, delete, and `session/load` in the `AcpV1` tests. |
 | `Mitten.MultiSession.CombinedSwitcher` | v1: saved sessions reopen with `session/load`. | List paging and `session/resume` in the `AcpV2` tests. |
 | `Mitten.PromptAttachmentShortcut` | v2. | The v1 image capability and prompt blocks in `AcpV1.SendsAttachmentsAsPromptContentBlocks`, and the v2 equivalents in `AcpV2.UsesV2ImageCapabilityObject`. |
-| `Mitten.SessionKeybindings` | v1, which adds the busy and permission states. | Typed v2 option values in `AcpV2.ReadsInitialSettingsAndSendsTypedConfigValues` and `AcpV2PresetSettings.WaitsForIdleAndContinuesAfterAnAgentRejectsASetting`. |
+| `Mitten.SessionKeybindings` | v1, which adds the running and permission states. | Typed v2 option values in `AcpV2.ReadsInitialSettingsAndSendsTypedConfigValues` and `AcpV2PresetSettings.WaitsForIdleAndContinuesAfterAnAgentRejectsASetting`. |
 | `Mitten.MultiSession.BackgroundNotices` | v1. | A v2 idle state completing a turn in `AcpV2.PublishesInterleavedMessageEventsAndSettlesTurn`, and a pending v2 form in `AcpV2.CancelsOnlyTheWithdrawnInteractionAndIgnoresRepeatedNotifications`. |
 
 PermissionReview, SessionSettings, and SessionSystemPrompts exercise both ACP

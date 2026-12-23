@@ -70,7 +70,10 @@ public:
   }
   void bind_connection(AgentConnection& connection) {
     // Request IDs are scoped to a connection.
-    if (connection_ != &connection) pending_titles_.clear();
+    if (connection_ != &connection) {
+      pending_titles_.clear();
+      pending_config_.reset();
+    }
     connection_ = &connection;
   }
   bool needs_v1_fallback() const { return connection_->needs_v1_fallback(); }
@@ -120,6 +123,12 @@ public:
   void apply_title(std::string_view session_id, const std::string& title);
   std::vector<TitleChange> take_title_changes() { return std::exchange(title_changes_, {}); }
   bool can_authenticate() const;
+  // Agents accept configuration changes during a turn. One request runs at a time.
+  bool can_set_config() const {
+    return initial_settings_.empty() && !pending_config_ &&
+           (state_ == State::Ready || state_ == State::Running || state_ == State::Cancelling);
+  }
+  bool has_pending_config() const { return pending_config_.has_value(); }
   bool load_session(const SessionInfo& session);
   std::optional<CatalogReply> take_catalog_reply();
   bool set_config(std::string_view id, const ConfigValue& value);
@@ -215,7 +224,7 @@ private:
   bool on_session_list_response(const rpc::Incoming& message);
   bool on_set_title_response(const rpc::Incoming& message);
   void on_session_end_response(const rpc::Incoming& message);
-  void on_config_response(const rpc::Incoming& message);
+  bool on_config_response(const rpc::Incoming& message);
   void open_v1_session();
   void open_v2_session();
   std::expected<void, std::string> resolve_system_prompt();
@@ -246,7 +255,9 @@ private:
   std::expected<void, std::string_view> send_cancel(const std::string& session_id);
   void refresh_v2_turn_state();
   void on_prompt_response(std::string_view payload);
-  void set_turn_ready();
+  void set_turn_ready(std::string status = "Ready");
+  // Enters Ready with this status, or SettingConfig until an outstanding configuration request settles.
+  void set_idle(std::string status = "Ready");
   void finish_turn_timing();
   void on_request(const rpc::Id& id, std::string_view method, std::string_view params);
   void on_elicitation_request(const rpc::Id& id, std::string_view params);
@@ -327,7 +338,7 @@ private:
   // Submissions with unknown delivery. They outlive disconnects and connection replacement until taken or retried.
   std::vector<UnansweredPrompt> unanswered_prompts_;
 
-  // Lifecycle. pending_ is the one outstanding lifecycle RPC (initialize, open, v1 prompt, config, close, delete).
+  // Lifecycle. pending_ is the one outstanding lifecycle RPC (initialize, open, v1 prompt, close, delete).
   State state_ = State::Starting;
   std::string status_ = "Initializing ACP v1";
   std::optional<rpc::Id> pending_;
@@ -354,6 +365,8 @@ private:
   bool awaiting_first_prompt_ = true;
   std::vector<Command> commands_;
   std::vector<ConfigOption> config_options_;
+  // Set when a request fails, because the agent may have applied it. The next reported options clear it.
+  bool config_unconfirmed_ = false;
   AgentSettings initial_settings_;
   std::vector<Plan> plans_;
   std::optional<ContextUsage> context_usage_;
@@ -384,12 +397,19 @@ private:
   std::uint64_t permission_sequence_ = 0;
   std::uint64_t next_elicitation_sequence_ = 0;
 
-  // Side requests. Catalog and title requests run beside lifecycle work and do not use pending_. A disconnect clears
-  // the catalog query and reports title requests as uncertain failures. Title requests are scoped to the connection
+  // Side requests. Catalog, title, and configuration requests run beside lifecycle work and do not use pending_. A
+  // disconnect clears the catalog query and configuration request and reports title requests as uncertain failures. Title requests are scoped to the connection
   // and can move to the session that takes over this handle.
   std::optional<rpc::Id> pending_catalog_;
   std::optional<CatalogReply> catalog_reply_;
   std::map<rpc::Id, TitleTarget> pending_titles_;
+  // A configuration request runs beside a turn. When the session is idle it holds SettingConfig instead of Ready.
+  struct PendingConfig {
+    rpc::Id id;
+    bool initial = false;  // A preset setting, which must settle before the first prompt.
+    std::string idle_status = "Ready";
+  };
+  std::optional<PendingConfig> pending_config_;
   std::vector<TitleChange> title_changes_;
 
   // Completed deletion handed off to the manager through take_deleted_session.

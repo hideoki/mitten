@@ -78,7 +78,7 @@ bool is_active(const ToolCall& tool) {
 using namespace wire;
 
 bool Session::can_submit() const {
-  return initial_settings_.empty() &&
+  return initial_settings_.empty() && !(pending_config_ && pending_config_->initial) &&
          (state_ == State::Ready || (use_v2() && (state_ == State::Running || state_ == State::Cancelling)));
 }
 
@@ -164,21 +164,31 @@ std::expected<void, std::string> Session::cancel() {
 void Session::on_prompt_response(std::string_view payload) {
   if (!cancel_permissions()) return;
   const auto result = rpc::read<v1::PromptResult>(payload);
-  set_turn_ready();
   if (!result || result->stop_reason.empty()) {
-    status_ = "Ready · invalid prompt response";
+    set_turn_ready("Ready · invalid prompt response");
     report("Invalid session/prompt response");
   } else if (result->stop_reason == "end_turn") {
-    status_ = "Ready";
+    set_turn_ready();
   } else {
-    status_ = "Ready · " + result->stop_reason;
+    set_turn_ready("Ready · " + result->stop_reason);
   }
 }
 
-void Session::set_turn_ready() {
+void Session::set_turn_ready(std::string status) {
   finish_turn_timing();
   if (state_ == State::Running || state_ == State::Cancelling) ++completed_turns_;
-  state_ = State::Ready;
+  set_idle(std::move(status));
+}
+
+void Session::set_idle(std::string status) {
+  if (pending_config_) {
+    pending_config_->idle_status = std::move(status);
+    state_ = State::SettingConfig;
+    status_ = "Updating settings";
+  } else {
+    state_ = State::Ready;
+    status_ = std::move(status);
+  }
 }
 
 void Session::finish_turn_timing() {
@@ -379,7 +389,8 @@ void Session::on_elicitation_request(const rpc::Id& id, std::string_view params)
   if (std::ranges::contains(elicitations_, id, &PendingElicitation::id)) {
     return;
   }
-  if (!use_v2() && state_ == State::Cancelling) {
+  const bool for_config = pending_config_ && request->request_id == pending_config_->id;
+  if (!use_v2() && state_ == State::Cancelling && !for_config) {
     send_elicitation_answer(id, FormAction::Cancel);
     return;
   }

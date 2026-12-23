@@ -137,7 +137,7 @@ void Session::on_load_success(const rpc::Incoming& message) {
 }
 
 void Session::on_response(const rpc::Incoming& message) {
-  if (on_session_list_response(message) || on_set_title_response(message)) return;
+  if (on_session_list_response(message) || on_set_title_response(message) || on_config_response(message)) return;
   if (!pending_ || message.id != pending_) {
     return;
   }
@@ -183,16 +183,10 @@ void Session::on_response(const rpc::Incoming& message) {
     return;
   }
 
-  if (state_ == State::SettingConfig) {
-    on_config_response(message);
-    return;
-  }
-
   if (message.error) {
     const auto& error = *message.error;
     if (state_ == State::Cancelling && error.code == REQUEST_CANCELLED) {
-      set_turn_ready();
-      status_ = "Ready · cancelled";
+      set_turn_ready("Ready · cancelled");
       return;
     }
 
@@ -210,11 +204,11 @@ void Session::on_response(const rpc::Incoming& message) {
         }
       } else {
         if (in_turn) {
-          set_turn_ready();
+          set_turn_ready("Ready · prompt failed");
         } else {
           state_ = State::Failed;
+          status_ = "Setup failed";
         }
-        status_ = in_turn ? "Ready · prompt failed" : "Setup failed";
         report(std::move(description));
       }
     }

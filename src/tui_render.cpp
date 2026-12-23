@@ -743,7 +743,7 @@ std::string Tui::view_hint(const ViewContext& context) {
     if (active_view().config_browser->choice) {
       return std::format("↑/↓ select · Enter apply · {} {}", escape, active_view().config_browser->direct ? "close" : "back");
     }
-    if (session.state() == State::SettingConfig) {
+    if (!session.can_set_config()) {
       return std::format("{} close", escape);
     }
     return std::format("↑/↓ select · Enter open · {} close", escape);

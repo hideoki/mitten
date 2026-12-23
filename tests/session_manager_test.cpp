@@ -1252,6 +1252,41 @@ TEST(SessionManager, AppliesAConfirmedTitleToTheMatchingBufferAndKeepsTitleTimeo
   EXPECT_EQ(manager.snapshot(*b_handle)->state(), State::Ready);
 }
 
+TEST(SessionManager, KeepsTheTurnWhenAConfigurationChangeTimesOut) {
+  const std::string script = R"(
+    IFS= read -r init
+    printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}'
+    IFS= read -r open
+    printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"a","configOptions":[{"id":"fast","name":"Fast","type":"boolean","currentValue":false}]}}'
+    IFS= read -r prompt
+    IFS= read -r unanswered
+    IFS= read -r retry
+    printf '%s\n' '{"jsonrpc":"2.0","id":4,"result":{"configOptions":[]}}'
+    printf '%s\n' '{"jsonrpc":"2.0","id":5,"result":{"configOptions":[{"id":"fast","name":"Fast","type":"boolean","currentValue":true}]}}'
+    printf '%s\n' '{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}'
+    cat >/dev/null
+  )";
+  SessionManager manager({{"/bin/sh", "-c", script}, {}}, "/workspace", {}, {}, false, {.control = 300ms});
+  manager.start(false);
+  const auto ready = wait_for_snapshot(manager, [](const auto& s) { return s.state() == State::Ready; });
+  ASSERT_TRUE(ready);
+  ASSERT_TRUE(manager.submit_prompt(ready->target(), "Work").value_or(false));
+  ASSERT_TRUE(manager.set_config(ready->target(), "fast", true).value_or(false));
+  EXPECT_TRUE(manager.snapshot()->has_pending_config());
+  const auto expired = wait_for_snapshot(manager, [](const auto& s) { return !s.has_pending_config(); });
+  ASSERT_TRUE(expired);
+  EXPECT_EQ(expired->state(), State::Running);
+  EXPECT_EQ(expired->config_options().at(0).current, acp::ConfigValue{false});
+  EXPECT_TRUE(expired->can_set_config());
+
+  ASSERT_TRUE(manager.set_config(ready->target(), "fast", true).value_or(false));
+  const auto done = wait_for_snapshot(manager, [](const auto& s) { return s.completed_turns() == 1; });
+  ASSERT_TRUE(done);
+  EXPECT_EQ(done->state(), State::Ready);
+  ASSERT_EQ(done->config_options().size(), 1u);
+  EXPECT_EQ(done->config_options()[0].current, acp::ConfigValue{true});
+}
+
 TEST(SessionManager, SharesConnectionQuotaAcrossBuffersAndKeepsQuotaTimeoutsLocal) {
   const std::string script = R"(
     IFS= read -r init

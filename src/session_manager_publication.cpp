@@ -65,6 +65,8 @@ SessionSnapshot::SessionSnapshot(SessionTarget target, std::uint64_t revision, c
       cancel_timed_out_(cancel_timed_out),
       can_submit_(!agent_stopped && session.can_submit()),
       can_cancel_(!agent_stopped && session.can_cancel()),
+      can_set_config_(!agent_stopped && session.can_set_config()),
+      has_pending_config_(session.has_pending_config()),
       can_delete_sessions_(session.can_delete_sessions()),
       can_set_title_(!agent_stopped && session.can_set_title()),
       can_reopen_sessions_(session.can_reopen_sessions()),

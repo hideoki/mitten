@@ -174,7 +174,7 @@ std::string_view Session::attached_id() const {
 }
 
 bool Session::has_pending_work() const {
-  if (!permissions_.empty() || !elicitations_.empty() || !v2_prompts_.empty() || v1_prompt_ ||
+  if (!permissions_.empty() || !elicitations_.empty() || !v2_prompts_.empty() || v1_prompt_ || pending_config_ ||
       !initial_settings_.empty() || (background_ && !background_->empty()) || activities_.has_pending_cancellations())
     return true;
   return state_ != State::Ready && state_ != State::Closed && state_ != State::Failed &&
@@ -241,6 +241,7 @@ std::optional<std::string> Session::reconnect_after_terminal_authentication(Agen
     clear_session_data();
   }
   clear_interactions();
+  pending_config_.reset();
   early_updates_ = {};
   state_ = State::Starting;
   status_ = "Initializing ACP v1";
@@ -428,6 +429,8 @@ void Session::clear_session_data(bool preserve_turn_timing) {
   session_metadata_ = {};
   commands_.clear();
   config_options_.clear();
+  config_unconfirmed_ = false;
+  pending_config_.reset();
   initial_settings_.clear();
   plans_.clear();
   context_usage_.reset();
@@ -504,9 +507,13 @@ void Session::session_ready(std::string session_id) {
 }
 
 void Session::restore_idle_state() {
-  state_ = session_closed_ ? State::Closed : State::Ready;
-  status_ = session_closed_ ? "Session closed" : "Ready";
-  if (use_v2() && !session_closed_) refresh_v2_turn_state();
+  if (session_closed_) {
+    state_ = State::Closed;
+    status_ = "Session closed";
+    return;
+  }
+  set_idle();
+  if (use_v2()) refresh_v2_turn_state();
 }
 
 void Session::receive(std::string_view line) {
@@ -727,6 +734,7 @@ void Session::disconnected(std::string reason) {
   pending_.reset();
   connection_->clear_pending(handle_);
   initial_settings_.clear();
+  pending_config_.reset();
   pending_catalog_.reset();
   catalog_reply_.reset();
   fail_pending_titles();

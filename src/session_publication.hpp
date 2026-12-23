@@ -66,6 +66,8 @@ public:
   bool cancel_timed_out() const { return cancel_timed_out_; }
   bool can_submit() const { return can_submit_; }
   bool can_cancel() const { return can_cancel_; }
+  bool can_set_config() const { return can_set_config_; }
+  bool has_pending_config() const { return has_pending_config_; }
   bool can_delete_sessions() const { return can_delete_sessions_; }
   bool can_set_title() const { return can_set_title_; }
   bool can_reopen_sessions() const { return can_reopen_sessions_; }
@@ -128,6 +130,8 @@ private:
   bool cancel_timed_out_ = false;
   bool can_submit_ = false;
   bool can_cancel_ = false;
+  bool can_set_config_ = false;
+  bool has_pending_config_ = false;
   bool can_delete_sessions_ = false;
   bool can_set_title_ = false;
   bool can_reopen_sessions_ = false;

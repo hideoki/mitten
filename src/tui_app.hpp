@@ -536,6 +536,8 @@ private:
   void handle_sessions(const ftxui::Event& event);
   void handle_config(const ftxui::Event& event);
   void select_config_option(int index);
+  // Explains in the echo line why settings cannot change now.
+  bool settings_available();
   void handle_agent_setting_shortcut(bool cycle_mode);
   void handle_tools(const ftxui::Event& event, int scroll);
   std::vector<acp::ActivityId> tool_choices() const;

@@ -225,7 +225,8 @@ void Tui::move_choice(int step) {
 
 void Tui::update_config_browser() {
   if (!active_view().config_browser) return;
-  if (active_session().state() != State::Ready && active_session().state() != State::SettingConfig) {
+  const auto state = active_session().state();
+  if (state != State::Ready && state != State::SettingConfig && state != State::Running && state != State::Cancelling) {
     active_view().config_browser.reset();
     return;
   }
@@ -266,7 +267,7 @@ void Tui::handle_config(const Event& event) {
     browser.choice.reset();
     return;
   }
-  if (active_session().state() != State::Ready) return;
+  if (!active_session().can_set_config()) return;
   if (browser.choice) {
     const auto& option = browser.options[browser.selected];
     const int page = std::max(1, pane_height_ - 1);
@@ -297,11 +298,15 @@ void Tui::select_config_option(int index) {
   browser.choice = current == selected.choices.end() ? 0 : static_cast<int>(current - selected.choices.begin());
 }
 
+bool Tui::settings_available() {
+  if (active_session().can_set_config()) return true;
+  binding_notice_ = active_session().has_pending_config() ? "Wait for the current settings change to finish"
+                                                          : "Wait until the agent is ready to change settings";
+  return false;
+}
+
 void Tui::handle_agent_setting_shortcut(bool cycle_mode) {
-  if (active_session().state() != State::Ready) {
-    binding_notice_ = "Wait until the agent is ready to change settings";
-    return;
-  }
+  if (!settings_available()) return;
   const auto& options = active_session().config_options();
   const std::string_view category = cycle_mode ? "mode" : "model";
   const auto option =
