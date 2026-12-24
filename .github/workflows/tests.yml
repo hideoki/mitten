@@ -5,12 +5,64 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      ctest-parallel:
+        # Serial runs remain available to diagnose a failure that may depend on concurrent tests.
+        description: Number of tests CTest runs at once
+        type: choice
+        options: ['2', '1']
+        default: '2'
 
 permissions:
   contents: read
 
+# Cancel superseded pull request runs. Pushes to main and manual runs get a unique group and stay independent.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
+  changes:
+    name: Detect build-relevant changes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      run_ci: ${{ steps.detect.outputs.run_ci }}
+    steps:
+      # The build jobs below are skipped instead of filtered at the workflow level, so required checks report
+      # success rather than staying pending. A pull request runs CI when it touches build inputs or when its
+      # file list is unavailable; pushes and manual runs always run CI. Keep the path list below in step with
+      # the build inputs (see docs/technical/test-strategy.md#current-ci).
+      - name: Detect
+        id: detect
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          run_ci=true
+          if [ "$EVENT" = pull_request ]; then
+            if files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --jq '.[] | .filename, (.previous_filename // empty)') && [ -n "$files" ]; then
+              run_ci=false
+              while IFS= read -r file; do
+                case "$file" in
+                  src/* | libs/* | tests/* | cmake/* | tools/* | benchmarks/* | .github/* | CMakeLists.txt) run_ci=true ;;
+                esac
+              done <<EOF
+          $files
+          EOF
+            fi
+          fi
+          echo "run_ci=$run_ci" >> "$GITHUB_OUTPUT"
+
   debian:
+    needs: changes
+    # Run CI unless detection succeeded and explicitly returned run_ci=false, so a failed detection job cannot
+    # skip the build jobs and satisfy required checks. !cancelled() keeps superseded runs cancellable.
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.run_ci != 'false') }}
     name: Debian 13
     runs-on: ubuntu-24.04
     container: debian:13-slim
@@ -19,22 +71,48 @@ jobs:
       - name: Install build tools
         run: |
           apt-get update
-          apt-get install -y --no-install-recommends ca-certificates cmake g++ git ninja-build
+          apt-get install -y --no-install-recommends ca-certificates cmake g++ git ninja-build python3 python3-venv
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
+      # Screen-level PTY tests need pyte. MITTEN_REQUIRE_PYTE makes configuration fail instead of skipping them.
+      - name: Install test dependencies
+        run: |
+          python3 -m venv .venv
+          .venv/bin/python -m pip install --disable-pip-version-check -r tests/requirements.txt
+
       - name: Configure
-        run: cmake -S . -B build -G Ninja -DBUILD_TESTING=ON
+        run: >-
+          cmake -S . -B build -G Ninja -DBUILD_TESTING=ON
+          -DMITTEN_REQUIRE_PYTE=ON -DPython3_EXECUTABLE="$PWD/.venv/bin/python"
 
       - name: Build
         run: cmake --build build --parallel 2
 
       - name: Test
-        run: ctest --test-dir build --output-on-failure --no-tests=error
+        env:
+          # Pull requests run the core and smoke selections. Pushes to main and manual runs run everything.
+          LABELS: ${{ github.event_name == 'pull_request' && 'core|smoke' || '' }}
+          PARALLEL: ${{ inputs.ctest-parallel || '2' }}
+        run: ctest --test-dir build --output-on-failure --no-tests=error --parallel "$PARALLEL" ${LABELS:+-L "$LABELS"}
+
+      # Failed PTY tests keep their raw terminal logs here; successful runs remove them.
+      - name: Upload PTY logs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pty-logs-debian
+          path: build/tests/pty-logs/
+          if-no-files-found: ignore
+          retention-days: 7
 
   macos:
+    needs: changes
+    # Run CI unless detection succeeded and explicitly returned run_ci=false, so a failed detection job cannot
+    # skip the build jobs and satisfy required checks. !cancelled() keeps superseded runs cancellable.
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.run_ci != 'false') }}
     name: macOS 26
     runs-on: macos-26
     timeout-minutes: 15
@@ -43,11 +121,36 @@ jobs:
         with:
           persist-credentials: false
 
+      # Screen-level PTY tests need pyte. MITTEN_REQUIRE_PYTE makes configuration fail instead of skipping them.
+      - name: Install test dependencies
+        run: |
+          python3 -m venv .venv
+          .venv/bin/python -m pip install --disable-pip-version-check -r tests/requirements.txt
+
       - name: Configure
-        run: cmake -S . -B build -G Ninja -DBUILD_TESTING=ON -DCMAKE_CXX_COMPILER=/usr/bin/clang++
+        run: >-
+          cmake -S . -B build -G Ninja -DBUILD_TESTING=ON -DCMAKE_CXX_COMPILER=/usr/bin/clang++
+          -DMITTEN_REQUIRE_PYTE=ON -DPython3_EXECUTABLE="$PWD/.venv/bin/python"
 
       - name: Build
         run: cmake --build build --parallel 2
 
+      # Pull requests only build here. Run the workflow manually on the candidate revision when the policy in
+      # docs/technical/test-strategy.md requires a macOS check before merging.
       - name: Test
-        run: ctest --test-dir build --output-on-failure --no-tests=error
+        if: github.event_name != 'pull_request'
+        env:
+          # Pushes to main run the core and platform-sensitive selections. Manual runs run everything.
+          LABELS: ${{ github.event_name == 'push' && 'core|platform-sensitive' || '' }}
+          PARALLEL: ${{ inputs.ctest-parallel || '2' }}
+        run: ctest --test-dir build --output-on-failure --no-tests=error --parallel "$PARALLEL" ${LABELS:+-L "$LABELS"}
+
+      # Failed PTY tests keep their raw terminal logs here; successful runs remove them.
+      - name: Upload PTY logs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pty-logs-macos
+          path: build/tests/pty-logs/
+          if-no-files-found: ignore
+          retention-days: 7

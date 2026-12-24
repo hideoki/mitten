@@ -1,15 +1,18 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <ftxui/screen/terminal.hpp>
+#include <glaze/json.hpp>
 #include <utility>
 
+#include "interactive_command.hpp"
 #include "tui_app.hpp"
 #include "tui_view.hpp"
 
 namespace mitten::tui {
 namespace {
 
-bool valid_terminal_method(const acp_v1::AuthMethod& method) {
+bool valid_terminal_method(const acp::AuthMethod& method) {
   if (method.args && std::ranges::any_of(*method.args, [](const auto& arg) { return arg.contains('\0'); })) {
     return false;
   }
@@ -23,18 +26,14 @@ std::string json_string(const std::string& value) { return glz::write_json(value
 
 }  // namespace
 
-bool Tui::terminal_auth_available() const {
-  const auto program = std::filesystem::path(command_.argv.front()).filename().string();
-  constexpr std::string_view wrappers[] = {"ash",  "bash",   "busybox",    "csh",   "dash",  "doas", "docker",
-                                           "env",  "fish",   "ksh",        "login", "mosh",  "node", "nu",
-                                           "perl", "podman", "powershell", "pwsh",  "rsh",   "ruby", "sh",
-                                           "ssh",  "su",     "sudo",       "tcsh",  "xargs", "zsh"};
-  return isatty(STDIN_FILENO) && isatty(STDOUT_FILENO) && !std::ranges::contains(wrappers, program) &&
-         !program.starts_with("python");
+bool Tui::terminal_auth_available(const AgentCommand& command) {
+  return isatty(STDIN_FILENO) && isatty(STDOUT_FILENO) && command.allows_terminal_auth();
 }
 
 void Tui::authenticate(std::string_view id) {
-  const auto& methods = client_.auth_methods();
+  auto& interaction = *interaction_view();
+  const auto& snapshot = *interaction.snapshot;
+  const auto& methods = snapshot.auth_methods();
   if (id.empty()) {
     std::string text;
     for (const auto& method : methods) {
@@ -48,72 +47,107 @@ void Tui::authenticate(std::string_view id) {
     return;
   }
 
-  const auto method = std::ranges::find(methods, id, &acp_v1::AuthMethod::id);
-  if (method == methods.end() || method->type != "terminal" || !client_.can_authenticate()) {
-    client_.authenticate(id);
+  const auto method = std::ranges::find(methods, id, &acp::AuthMethod::id);
+  if (method == methods.end() || method->type != "terminal" || !snapshot.can_authenticate()) {
+    auto result = manager_.authenticate(snapshot.target(), id);
+    if (!result) report_auth_review(std::move(result.error()));
   } else if (!valid_terminal_method(*method)) {
-    say("The agent provided invalid terminal sign-in arguments or environment variables.");
+    report_auth_review("The agent provided invalid terminal sign-in arguments or environment variables.");
   } else {
-    auth_review_ = AuthReview{*method};
+    auto command = manager_.connection_command(snapshot.target());
+    if (!command || command->argv.empty()) {
+      report_auth_review("The session connection changed.");
+      return;
+    }
+    interaction.auth_review = AuthReview{*method, std::move(*command)};
+  }
+}
+
+std::vector<const acp::AuthMethod*> Tui::catalog_auth_methods() const {
+  const auto* snapshot = session_browser_->snapshot();
+  std::vector<const acp::AuthMethod*> methods;
+  if (snapshot && snapshot->catalog_only() && snapshot->state() == State::AuthenticationRequired) {
+    for (const auto& method : snapshot->auth_methods()) {
+      if (method.type != "terminal" || valid_terminal_method(method)) methods.push_back(&method);
+    }
+  }
+  return methods;
+}
+
+void Tui::report_auth_review(std::string message) {
+  if (session_browser_) {
+    session_browser_->error = std::move(message);
+  } else {
+    say(std::move(message));
   }
 }
 
 void Tui::handle_auth_review(const ftxui::Event& event) {
   using ftxui::Event;
-  auto& review = *auth_review_;
+  auto& interaction = *interaction_view();
+  auto& review = *interaction.auth_review;
+  auto& coverage = review.coverage;
   const auto page = std::max(1, pane_height_ - 1);
-  if (vi_mode_ && event == Event::ArrowUp) review.top = std::max(0, review.top - 1);
-  if (vi_mode_ && event == Event::ArrowDown) review.top = std::min(review.bottom, review.top + 1);
-  if (event == Event::PageUp) review.top = std::max(0, review.top - page);
-  if (event == Event::PageDown) review.top = std::min(review.bottom, review.top + page);
-  if (event == Event::Escape || event == Event::CtrlC || event == Event::CtrlG || event == Event::Character('n')) {
-    auth_review_.reset();
+  if (event == Event::PageUp) coverage.top = std::max(0, coverage.top - page);
+  if (event == Event::PageDown) coverage.top = std::min(coverage.bottom, coverage.top + page);
+  if (event == Event::Escape || event == Event::CtrlC || event == Event::Character('n')) {
+    interaction.auth_review.reset();
     return;
   }
-  if (event != Event::Character('y') || !review.reviewed) return;
+  const auto [width, height] = terminal_size_();
+  if (event != Event::Character('y') || !coverage.reviewed || !coverage.matches_terminal(width, height)) return;
 
-  AgentCommand command{command_.argv, command_.env};
+  AgentCommand command{review.command.argv, review.command.env};
   if (const auto& args = review.method.args) {
     command.argv.insert(command.argv.end(), args->begin(), args->end());
   }
   if (review.method.env) {
     for (const auto& [name, value] : *review.method.env) command.env.insert_or_assign(name, value);
   }
-  auth_review_.reset();
+  interaction.auth_review.reset();
 
-  std::expected<void, std::string> result;
-  screen_.WithRestoredIO([&] { result = run_interactive_command(std::move(command), "Terminal sign-in"); })();
-  if (!result) {
-    say(result.error());
+  const auto target = interaction.snapshot->target();
+  if (auto reserved = manager_.begin_terminal_auth(target); !reserved) {
+    report_auth_review(std::move(reserved.error()));
     return;
   }
-  start_transport();
-  restart_session_ = client_.reconnect_after_terminal_authentication();
-  say("Terminal sign-in completed. Reconnecting to the agent.");
+  std::expected<void, std::string> result;
+  with_external_terminal([&] { result = run_interactive_command(std::move(command), "Terminal sign-in"); });
+  auto reopened = manager_.finish_terminal_auth(target, result.has_value());
+  if (!result) {
+    report_auth_review(std::move(result.error()));
+    return;
+  }
+  if (!reopened) {
+    report_auth_review(std::move(reopened.error()));
+    return;
+  }
+  if (!session_browser_) {
+    say("Terminal sign-in completed. Reconnecting to the agent.");
+  }
 }
 
 ftxui::Element Tui::render_auth_review(int width) {
-  auto& review = *auth_review_;
+  auto& review = *interaction_view()->auth_review;
   std::vector<Row> rows;
-  wrap(rows, "Run terminal sign-in for " + review.method.name, width, ACCENT, true);
+  wrap(rows, "Run terminal sign-in for " + review.method.name, width, StyleRole::Heading);
   if (review.method.description) wrap(rows, *review.method.description, width);
-  wrap(rows, json_string(command_.argv.front()), width, ftxui::Color::Default, false, "Program  ");
+  wrap(rows, json_string(review.command.argv.front()), width, StyleRole::Plain, "Program  ");
   if (review.method.args && !review.method.args->empty()) {
-    rows.push_back({"Additional arguments", ACCENT, true});
+    rows.push_back({"Additional arguments", StyleRole::Heading});
     for (const auto& arg : *review.method.args) wrap(rows, json_string(arg), width);
   }
   if (review.method.env && !review.method.env->empty()) {
-    rows.push_back({"Environment overrides", ACCENT, true});
+    rows.push_back({"Environment overrides", StyleRole::Heading});
     for (const auto& [name, value] : *review.method.env) {
       const bool sensitive = name.ends_with("_TOKEN") || name.ends_with("_KEY") || name.ends_with("_PASSWORD") ||
                              name.ends_with("_SECRET");
       wrap(rows, json_string(name) + " = " + (sensitive ? "<hidden>" : json_string(value)), width);
     }
   }
-  review.bottom = last_page(rows.size(), pane_height_);
-  review.top = std::clamp(review.top, 0, review.bottom);
-  review.reviewed = review.top == review.bottom || review.reviewed;
-  return render_rows(rows, review.top, pane_height_);
+  const auto terminal = terminal_size_();
+  review.coverage.update(width, static_cast<int>(rows.size()), pane_height_, terminal.dimx, terminal.dimy);
+  return render_rows(rows, review.coverage.top, pane_height_);
 }
 
 }  // namespace mitten::tui

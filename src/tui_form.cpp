@@ -1,290 +1,207 @@
-#include <fcntl.h>
-#include <spawn.h>
-#include <sys/wait.h>
-#include <unistd.h>
-
 #include <algorithm>
-#include <cerrno>
 #include <cctype>
-#include <format>
 #include <ftxui/component/component.hpp>
+#include <ftxui/screen/string.hpp>
+#include <ftxui/screen/terminal.hpp>
 #include <ranges>
-#include <system_error>
-#include <thread>
 #include <utility>
 
 #include "tui_app.hpp"
-
-extern char** environ;
 
 namespace mitten::tui {
 
 using namespace ftxui;
 
-namespace {
-
-std::expected<void, std::string> open_browser(std::string url) {
-#if defined(__APPLE__)
-  std::string opener = "/usr/bin/open";
-#else
-  std::string opener = "/usr/bin/xdg-open";
-#endif
-  posix_spawn_file_actions_t files;
-  if (const auto error = posix_spawn_file_actions_init(&files)) {
-    return std::unexpected("Could not prepare the browser launcher: " + std::generic_category().message(error));
+FormEditor* Tui::form_editor(InteractionView* interaction) {
+  if (interaction && interaction->form_editor) {
+    return &*interaction->form_editor;
   }
-  int error = 0;
-  for (const int fd : {STDIN_FILENO, STDOUT_FILENO, STDERR_FILENO}) {
-    error = posix_spawn_file_actions_addopen(&files, fd, "/dev/null", fd == STDIN_FILENO ? O_RDONLY : O_WRONLY, 0);
-    if (error) break;
-  }
-  char* args[]{opener.data(), url.data(), nullptr};
-  pid_t pid{};
-  if (!error) error = posix_spawn(&pid, opener.c_str(), &files, nullptr, args, environ);
-  posix_spawn_file_actions_destroy(&files);
-  if (error) return std::unexpected("Could not start the browser launcher: " + std::generic_category().message(error));
-
-  // Desktop launchers can stay alive while the browser runs.
-  std::thread([pid] {
-    while (waitpid(pid, nullptr, 0) == -1 && errno == EINTR) {
-    }
-  }).detach();
-  return {};
+  if (session_browser_ || active_session().state() == State::ClosingSession) return nullptr;
+  if (active_view().directory_editor) return &active_view().directory_editor->editor;
+  if (active_view().workspace_editor) return &active_view().workspace_editor->editor;
+  if (active_view().schedule_editor) return &active_view().schedule_editor->editor;
+  return active_view().snippet_editor ? &active_view().snippet_editor->form : nullptr;
 }
 
-std::string form_value_label(const FormField& field, const FormValue& value) {
-  const auto choice_label = [&](const std::string& item) {
-    const auto found = std::ranges::find(field.choices, item, &acp_v1::FormChoice::value);
-    return found == field.choices.end() ? item : found->title;
-  };
-  if (const auto* text = std::get_if<std::string>(&value)) return choice_label(*text);
-  if (const auto* integer = std::get_if<std::int64_t>(&value)) return std::to_string(*integer);
-  if (const auto* number = std::get_if<double>(&value)) return std::format("{}", *number);
-  if (const auto* boolean = std::get_if<bool>(&value)) return *boolean ? "Yes" : "No";
-  std::string result;
-  for (const auto& choice : std::get<std::vector<std::string>>(value)) {
-    if (!result.empty()) result += ", ";
-    result += choice_label(choice);
+const ElicitationForm& Tui::active_form() {
+  if (auto* interaction = interaction_view(); interaction && interaction->form_editor) {
+    return *interaction->question()->form();
   }
-  return result.empty() ? "None" : result;
-}
-
-}  // namespace
-
-Tui::FormEditor::FormEditor(const ElicitationForm& form) {
-  auto options = InputOption::Default();
-  options.cursor_position = &cursor;
-  input = Input(&text, "Enter a value", options);
-  for (const auto& field : form.fields) {
-    if (field.initial) values.emplace(field.name, *field.initial);
-  }
-}
-
-void Tui::store_form_value(FormEditor& editor, const FormField& field, FormValue value) {
-  if (!acp_v1::valid_form_value(field, value)) {
-    editor.error = "Check the value for " + field.title;
-    return;
-  }
-  editor.values.insert_or_assign(field.name, std::move(value));
-  editor.mode = FormEditor::Mode::Review;
-  editor.error.clear();
-}
-
-void Tui::handle_form_edit(const Event& event, FormEditor& editor, const FormField& field) {
-  if (editor.mode == FormEditor::Mode::Text) {
-    if (event != Event::Return) {
-      editor.input->OnEvent(event);
-    } else if (field.type == FormField::Type::Text) {
-      store_form_value(editor, field, editor.text);
-    } else if (const auto number = acp_v1::read_form_value(field.type, editor.text)) {
-      store_form_value(editor, field, *number);
-    } else {
-      editor.error = field.type == FormField::Type::Integer ? "Enter a 64-bit integer" : "Enter a number";
-    }
-    return;
-  }
-
-  editor.choice =
-      move_selection(event, editor.choice, static_cast<int>(field.choices.size()), std::max(1, pane_height_ - 3));
-  const auto& choice = field.choices[editor.choice];
-  if (field.type == FormField::Type::Select && event == Event::Return) {
-    store_form_value(editor, field, choice.value);
-  } else if (field.type == FormField::Type::MultiSelect) {
-    if (event == Event::Character(' ')) {
-      if (std::erase(editor.checked, choice.value) == 0) editor.checked.push_back(choice.value);
-    } else if (event == Event::Return) {
-      store_form_value(editor, field, editor.checked);
-    }
-  }
-}
-
-Tui::FormEditor* Tui::active_form_editor() {
-  if (form_editor_) return &*form_editor_;
-  return snippet_editor_ ? &snippet_editor_->form : nullptr;
-}
-
-const ElicitationForm& Tui::active_form() const {
-  return form_editor_ ? *client_.form() : snippet_editor_->snippet.form;
+  if (active_view().directory_editor) return active_view().directory_editor->form;
+  if (active_view().workspace_editor) return active_view().workspace_editor->form;
+  if (active_view().schedule_editor) return active_view().schedule_editor->form;
+  return active_view().snippet_editor->snippet.form;
 }
 
 void Tui::finish_form(FormEditor& editor, FormAction action) {
-  if (form_editor_) {
-    if (const auto result = client_.answer_form(action, editor.values); !result) editor.error = result.error();
+  if (auto* interaction = interaction_view(); interaction && interaction->form_editor) {
+    if (const auto result = answer_elicitation(action, editor.values()); !result) editor.set_error(result.error());
+    return;
+  }
+  if (active_view().directory_editor) {
+    finish_directory(editor, action);
+    return;
+  }
+  if (active_view().workspace_editor) {
+    finish_workspace(editor, action);
+    return;
+  }
+  if (active_view().schedule_editor) {
+    finish_schedule(editor, action);
     return;
   }
   if (action == FormAction::Accept) {
-    const auto expanded = expand_prompt_snippet(snippet_editor_->snippet, editor.values);
+    const auto expanded =
+        expand_prompt_snippet(active_view().snippet_editor->snippet, snippet_context(), editor.values());
     if (!expanded) {
-      editor.error = expanded.error();
+      editor.set_error(expanded.error());
       return;
     }
     insert_draft(*expanded);
   }
-  snippet_editor_.reset();
+  active_view().snippet_editor.reset();
 }
 
-void Tui::handle_form(const Event& event, FormEditor& editor) {
-  const auto& fields = active_form().fields;
-  if (event == Event::CtrlG || event == Event::CtrlC ||
-      (event == Event::Escape && editor.mode == FormEditor::Mode::Review)) {
-    finish_form(editor, FormAction::Cancel);
-    return;
-  }
-  if (event == Event::Escape) {
-    editor.mode = FormEditor::Mode::Review;
-    editor.error.clear();
-    return;
-  }
-  if (editor.mode != FormEditor::Mode::Review) {
-    handle_form_edit(event, editor, fields[editor.selected]);
-    return;
-  }
-  const auto field_count = static_cast<int>(fields.size());
-  editor.selected = move_selection(event, editor.selected, field_count + 2, std::max(1, pane_height_ - 3));
-  if (editor.selected >= field_count) {
-    if (event == Event::Return) {
-      const auto action = editor.selected == field_count ? FormAction::Accept : FormAction::Decline;
-      finish_form(editor, action);
+FormEditor::TextEditing Tui::form_text_editing() {
+  return [this](const Event& event, const FormEditor::TextField& field) {
+    return handle_text_editing(event, {field.text, field.cursor, field.input, field.multiline, field.private_cut});
+  };
+}
+
+Tui::WorkspaceEditor* Tui::editing_primary_directory() {
+  auto& workspace = active_view().workspace_editor;
+  if (palette_open_ || !workspace || !workspace->editing_primary_directory()) return nullptr;
+  return form_editor(interaction_view()) == &workspace->editor ? &*workspace : nullptr;
+}
+
+void Tui::sync_directory_field(bool adopt) {
+  // The palette owns the directory search while it is open.
+  if (palette_open_) return;
+  auto* workspace = editing_primary_directory();
+  if (!workspace) {
+    if (directory_query_) {
+      workspace_file_search_.cancel();
+      directory_query_.reset();
+      directory_choices_.reset();
     }
     return;
   }
-  const auto& field = fields[editor.selected];
-  if (event == Event::Backspace || event == Event::Delete) {
-    editor.values.erase(field.name);
-    editor.error.clear();
-    return;
+  const auto& text = workspace->editor.text_field()->text;
+  if (directory_query_ != text) {
+    directory_query_ = text;
+    directory_choices_.reset();
+    directory_field_selected_ = 0;
+    workspace_file_search_.request_directories(workspace->base, text);
   }
-  if (event != Event::Return) {
-    return;
-  }
-  editor.error.clear();
-  const auto current = editor.values.find(field.name);
-  if (field.type == FormField::Type::Boolean) {
-    store_form_value(editor, field, current == editor.values.end() || !std::get<bool>(current->second));
-  } else if (!field.choices.empty()) {
-    editor.mode = FormEditor::Mode::Choices;
-    editor.choice = 0;
-    editor.checked.clear();
-    if (current != editor.values.end()) {
-      if (const auto* selected = std::get_if<std::string>(&current->second)) {
-        const auto choice = std::ranges::find(field.choices, *selected, &acp_v1::FormChoice::value);
-        if (choice != field.choices.end()) editor.choice = static_cast<int>(choice - field.choices.begin());
-      } else {
-        editor.checked = std::get<std::vector<std::string>>(current->second);
-      }
-    }
-  } else {
-    editor.mode = FormEditor::Mode::Text;
-    editor.text = current == editor.values.end() ? "" : form_value_label(field, current->second);
-    editor.cursor = static_cast<int>(editor.text.size());
-  }
+  // Results are adopted only while rendering, so selection and Tab act on candidates the user has seen.
+  if (adopt && !directory_choices_) directory_choices_ = workspace_file_search_.take_matches();
 }
 
-void Tui::handle_url(const Event& event, const acp_v1::UrlElicitation& request) {
-  const auto page = std::max(1, pane_height_ - 1);
-  auto& review = url_review_;
-  if (vi_mode_ && event == Event::ArrowUp) review.top = std::max(0, review.top - 1);
-  if (vi_mode_ && event == Event::ArrowDown) review.top = std::min(review.bottom, review.top + 1);
-  if (event == Event::PageUp) review.top = std::max(0, review.top - page);
-  if (event == Event::PageDown) review.top = std::min(review.bottom, review.top + page);
+bool Tui::handle_directory_field(const Event& event, FormEditor& editor) {
+  auto* workspace = editing_primary_directory();
+  if (!workspace || &workspace->editor != &editor) return false;
+  sync_directory_field(false);
+  const int count = directory_choice_count();
+  if (event == Event::ArrowUp || event == Event::ArrowDown || event == Event::CtrlP || event == Event::CtrlN) {
+    if (count) directory_field_selected_ = move_selection(event, directory_field_selected_, count, 1);
+    return true;
+  }
+  if (event != Event::Tab) return false;
+  if (directory_field_selected_ < count) {
+    const auto field = editor.text_field();
+    field->text = directory_choice(directory_field_selected_).name;
+    field->cursor = static_cast<int>(field->text.size());
+  }
+  return true;
+}
+
+void Tui::handle_form(const Event& event, FormEditor& editor, int scroll) {
+  if (handle_directory_field(event, editor)) return;
+  const auto& form = active_form();
+  const auto edit_text = form_text_editing();
+  const auto action = editor.inline_fields() ? editor.handle_inline(event, form, scroll, edit_text)
+                                             : editor.handle(event, form, std::max(1, pane_height_ - 3), edit_text);
+  if (action) finish_form(editor, *action);
+}
+
+void Tui::handle_url(const Event& event, const acp::UrlElicitation& request, int scroll) {
+  auto& review = interaction_view()->url_review;
+  if (scroll) review.top = std::clamp(review.top + scroll, 0, review.bottom);
+  const auto [width, height] = terminal_size_();
   std::optional<FormAction> action;
-  if (event == Event::Escape || event == Event::CtrlG || event == Event::CtrlC) {
+  if (event == Event::Escape || event == Event::CtrlC) {
     action = FormAction::Cancel;
   } else if (event == Event::Character('d')) {
     action = FormAction::Decline;
-  } else if (event == Event::Character('o') && review.reviewed) {
-    if (const auto result = open_browser(request.url); !result) {
+  } else if (event == Event::Character('o') && review.reviewed && review.matches_terminal(width, height)) {
+    AgentCommand command{.argv = desktop_open_command(settings_.open_url_command, request.url), .env = {}};
+    if (const auto result = link_openers_.open(std::move(command), {}, 0); !result) {
       review.error = result.error();
       return;
     }
     action = FormAction::Accept;
   }
   if (action) {
-    if (const auto result = client_.answer_url(*action); !result) say(result.error());
+    if (const auto result = answer_elicitation(*action, std::nullopt); !result) review.error = result.error();
   }
 }
 
-Element Tui::render_url(int width, const acp_v1::UrlElicitation& request) {
+Element Tui::render_url(int width, const acp::UrlElicitation& request, int& height, bool framed) {
+  auto& interaction = *interaction_view();
   std::vector<Row> rows;
-  wrap(rows, "Browser request from " + agent_name(), width, ACCENT, true);
+  if (!framed) {
+    const auto heading = interaction_heading(ViewSurface::Url);
+    wrap(rows, heading.text, width, heading.role);
+  }
   wrap(rows, request.message, width);
-  wrap(rows, request.host, width, ACCENT, true, "Host  ");
-  wrap(rows, request.url, width, Color::Default, false, "URL   ");
-  if (request.url.starts_with("http://")) wrap(rows, "This URL uses unencrypted HTTP.", width, ATTENTION);
+  wrap(rows, request.host, width, StyleRole::Heading, "Host  ");
+  wrap(rows, request.url, width, StyleRole::Plain, "URL   ");
+  if (request.url.find(':') == 4) wrap(rows, "This URL uses unencrypted HTTP.", width, StyleRole::Warning);
   auto host = request.host;
   std::ranges::transform(host, host.begin(), [](unsigned char c) { return std::tolower(c); });
   if (host.starts_with("xn--") || host.contains(".xn--")) {
-    wrap(rows, "This hostname contains Punycode. Check the destination carefully.", width, ATTENTION);
+    wrap(rows, "This hostname contains Punycode. Check the destination carefully.", width, StyleRole::Warning);
   }
-  auto& review = url_review_;
-  const auto height = std::max(1, pane_height_ - !review.error.empty());
-  review.bottom = last_page(rows.size(), height);
-  review.top = std::clamp(review.top, 0, review.bottom);
-  review.reviewed = review.reviewed || review.top == review.bottom;
-  Elements layout{render_rows(rows, review.top, height)};
-  if (!review.error.empty()) layout.push_back(text(display_text(review.error, false)) | color(ATTENTION));
+  auto& review = interaction.url_review;
+  const bool error = !review.error.empty() && height > 1;
+  height = std::min(height, static_cast<int>(rows.size()) + error);
+  const int visible = height - error;
+  const auto terminal = terminal_size_();
+  review.update(width, static_cast<int>(rows.size()), visible, terminal.dimx, terminal.dimy);
+  Elements layout{render_rows(rows, review.top, visible)};
+  if (error) layout.push_back(text(fit_head(display_text(review.error, false), width)) | style(StyleRole::Warning));
   return vbox(std::move(layout));
 }
 
 Element Tui::render_form(int width, const FormEditor& editor) {
-  const auto& form = active_form();
-  const bool snippet = !form_editor_;
-  std::vector<Row> rows;
-  wrap(rows, snippet ? "Prompt snippet" : "Question from " + agent_name(), width, ACCENT, true);
-  wrap(rows, form.message, width);
-  int selection = static_cast<int>(rows.size());
-  const bool editing_text = editor.mode == FormEditor::Mode::Text;
-  if (editor.mode == FormEditor::Mode::Review) {
-    selection += editor.selected;
-    for (const auto& field : form.fields) {
-      const auto value = editor.values.find(field.name);
-      const auto label = display_text(field.title, false) + (field.required ? " (required)" : "");
-      const auto response = value == editor.values.end() ? "—" : form_value_label(field, value->second);
-      rows.push_back({label + "  " + display_text(response, false)});
+  const auto labels = [&]() -> FormEditor::Labels {
+    if (const auto* interaction = interaction_view(); interaction && interaction->form_editor) {
+      return {"Question from " + agent_name(*interaction->snapshot), "Submit answer", "Decline"};
     }
-    rows.push_back({snippet ? "Insert into prompt" : "Submit answer", ACCENT});
-    rows.push_back({snippet ? "Cancel" : "Decline", ATTENTION});
-  } else {
-    const auto& field = form.fields[editor.selected];
-    wrap(rows, field.title, width, ACCENT, true);
-    if (!field.description.empty()) wrap(rows, field.description, width, MUTED);
-    if (field.format) wrap(rows, "Format  " + *field.format, width, MUTED);
-    selection = static_cast<int>(rows.size()) + editor.choice;
-    for (const auto& choice : field.choices) {
-      const auto prefix = field.type == FormField::Type::MultiSelect
-                              ? (std::ranges::contains(editor.checked, choice.value) ? "[x] " : "[ ] ")
-                              : "";
-      rows.push_back({prefix + display_text(choice.title, false)});
+    if (const auto& workspace = active_view().workspace_editor; workspace && !active_view().directory_editor) {
+      const auto heading = workspace->mode == WorkspaceEditor::Mode::New       ? "Session options for new session"
+                           : workspace->mode == WorkspaceEditor::Mode::Pending ? "Review additional workspace roots"
+                                                                               : "Session options for reopening";
+      return {heading, "Submit", "Cancel", WorkspaceEditor::DIRECTORY_FIELD_PREFIX};
     }
+    if (active_view().schedule_editor) return {"Schedule prompt", "Schedule prompt", "Cancel"};
+    return {"Prompt snippet", "Insert into prompt", "Cancel"};
+  };
+  if (editing_primary_directory()) {
+    const int choices = std::clamp(directory_choice_count(), 1, std::max(1, pane_height_ / 2));
+    return vbox({editor.render(active_form(), width, pane_height_ - choices, labels()),
+                 render_rows(directory_choice_rows(width, choices, directory_field_selected_), 0, choices)});
   }
-  const bool error = !editor.error.empty();
-  const auto height = std::max(1, pane_height_ - editing_text - error);
-  Elements layout{render_menu(rows, height, selection)};
-  if (editing_text) {
-    layout.push_back(hbox({text("› ") | color(ACCENT), editor.input->Render() | flex}));
+  return editor.render(active_form(), width, pane_height_, labels());
+}
+
+Element Tui::render_inline_form(int width, FormEditor& editor, int& height, bool framed) {
+  std::optional<FormEditor::Heading> heading;
+  if (!framed) {
+    auto [text, role] = interaction_heading(ViewSurface::Form);
+    heading.emplace(std::move(text), role);
   }
-  if (error) layout.push_back(text(display_text(editor.error, false)) | color(ATTENTION));
-  return vbox(std::move(layout));
+  return editor.render_inline(active_form(), width, height, heading);
 }
 
 }  // namespace mitten::tui

@@ -5,6 +5,8 @@
 #include <cstdlib>
 #include <fstream>
 
+#include "working_directory.hpp"
+
 namespace mitten {
 namespace {
 
@@ -24,6 +26,38 @@ protected:
   std::filesystem::path directory;
 };
 
+TEST_F(PromptAttachment, CompletesPathsRelativeToTheSessionDirectory) {
+  const auto nested = directory / "project notes";
+  std::filesystem::create_directory(nested);
+  std::ofstream(nested / "meeting notes.md") << "Notes";
+  std::ofstream(nested / ".hidden.md") << "Hidden notes";
+  std::ofstream(directory / "README.md") << "Read me";
+
+  EXPECT_EQ(complete_path(directory, "", PathKind::Directories), (std::vector<std::string>{"project notes/"}));
+  EXPECT_EQ(complete_path(nested, (directory / "pro").string(), PathKind::Directories),
+            (std::vector<std::string>{nested.string() + "/"}));
+  EXPECT_EQ(complete_path(directory, "", PathKind::FilesAndDirectories),
+            (std::vector<std::string>{"README.md", "project notes/"}));
+  EXPECT_EQ(complete_path(directory, "project notes/me", PathKind::FilesAndDirectories),
+            (std::vector<std::string>{"project notes/meeting notes.md"}));
+  EXPECT_EQ(complete_path(directory, "./project notes/.", PathKind::FilesAndDirectories),
+            (std::vector<std::string>{"./project notes/.hidden.md"}));
+  EXPECT_EQ(complete_path(nested, "../READ", PathKind::FilesAndDirectories),
+            (std::vector<std::string>{"../README.md"}));
+  EXPECT_TRUE(complete_path(directory, "README.md/", PathKind::FilesAndDirectories).empty());
+}
+
+TEST_F(PromptAttachment, KeepsLiteralTildeDirectoryDistinctFromHome) {
+  const auto literal = directory / "~";
+  std::filesystem::create_directory(literal);
+  const auto paths = complete_path(directory, "", PathKind::Directories);
+  ASSERT_EQ(paths, (std::vector<std::string>{"./~/"}));
+  EXPECT_EQ(resolve_directory(directory.string(), expand_session_path(paths.front())),
+            std::filesystem::canonical(literal).string());
+  EXPECT_EQ(complete_path(directory, "~", PathKind::Directories), paths);
+  EXPECT_EQ(complete_path(directory, "", PathKind::FilesAndDirectories), (std::vector<std::string>{"~/"}));
+}
+
 TEST_F(PromptAttachment, EncodesResourceUrisAndPreservesTheUserVisibleName) {
   std::ofstream(directory / "a file#.txt") << "Contents";
   const auto resource = prepare_attachment(directory, "a file#.txt", true);
@@ -35,6 +69,34 @@ TEST_F(PromptAttachment, EncodesResourceUrisAndPreservesTheUserVisibleName) {
   EXPECT_EQ(resource->type, "resource_link");
   EXPECT_FALSE(resource->data);
   EXPECT_FALSE(prepare_attachment(directory, ".", true));
+}
+
+TEST_F(PromptAttachment, EscapesMentionPathsAndResolvesThemAtTheirTextPosition) {
+  const std::string name = "a \"quote\"\\.png";
+  std::ofstream(directory / name) << "image";
+  std::filesystem::create_directory(directory / "sub directory");
+  const auto mention = format_file_mention(directory, name);
+  ASSERT_TRUE(mention) << mention.error();
+  EXPECT_EQ(*mention, R"(@"a \"quote\"\\.png")");
+  const auto blocks = prompt_with_file_mentions(directory, "Look at " + *mention + R"( under @"sub directory/" now)");
+  ASSERT_EQ(blocks.size(), 5u);
+  EXPECT_EQ(blocks[0].text, "Look at " + *mention);
+  EXPECT_EQ(blocks[1].type, "resource_link");
+  EXPECT_EQ(blocks[1].name, name);
+  EXPECT_FALSE(blocks[1].data);
+  EXPECT_EQ(blocks[2].text, R"( under @"sub directory/")");
+  EXPECT_EQ(blocks[3].type, "resource_link");
+  ASSERT_TRUE(blocks[3].uri);
+  EXPECT_TRUE(blocks[3].uri->ends_with("/sub%20directory/"));
+  EXPECT_EQ(blocks[4].text, " now");
+}
+
+TEST_F(PromptAttachment, LeavesLiteralAndUnresolvableMentionsInText) {
+  std::ofstream(directory / "file.txt") << "file";
+  const std::string text = "user@example.test " R"(@literal prefix@"file.txt" @"deleted.txt" @"unfinished)";
+  const auto blocks = prompt_with_file_mentions(directory, text);
+  ASSERT_EQ(blocks.size(), 1u);
+  EXPECT_EQ(blocks[0].text, text);
 }
 
 TEST_F(PromptAttachment, EmbedsAnImageOnlyWhenSupportedAndCapsItsSize) {

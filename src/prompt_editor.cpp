@@ -9,7 +9,7 @@
 #include <system_error>
 #include <utility>
 
-#include "stdio_transport.hpp"
+#include "interactive_command.hpp"
 
 namespace mitten {
 namespace {
@@ -34,7 +34,10 @@ std::string_view preferred_editor() {
 
 }  // namespace
 
-std::expected<std::string, std::string> edit_prompt_in_editor(std::string_view draft, std::string_view editor) {
+std::expected<std::string, std::string> edit_prompt_in_editor(std::string_view draft,
+                                                              std::span<const std::string> editor,
+                                                              const std::function<void()>& on_wait,
+                                                              std::string_view cwd) {
   if (draft.size() > MAX_PROMPT_SIZE) return std::unexpected("The prompt draft exceeds 8 MiB.");
   std::error_code error;
   const auto temporary = std::filesystem::temp_directory_path(error);
@@ -53,9 +56,14 @@ std::expected<std::string, std::string> edit_prompt_in_editor(std::string_view d
   output.close();
   if (!output) return std::unexpected("Could not write the temporary prompt file.");
 
-  if (editor.empty()) editor = preferred_editor();
-  AgentCommand command{{"/bin/sh", "-c", std::string(editor) + " \"$@\"", "mitten-editor", file.string()}, {}};
-  if (auto result = run_interactive_command(std::move(command), "Prompt editor"); !result) {
+  AgentCommand command;
+  if (editor.empty()) {
+    command.argv = {"/bin/sh", "-c", std::string(preferred_editor()) + " \"$@\"", "mitten-editor"};
+  } else {
+    command.argv.assign(editor.begin(), editor.end());
+  }
+  command.argv.push_back(file.string());
+  if (auto result = run_interactive_command(std::move(command), "Prompt editor", on_wait, cwd); !result) {
     return std::unexpected(std::move(result.error()));
   }
 

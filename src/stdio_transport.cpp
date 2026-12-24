@@ -4,58 +4,95 @@
 #include <poll.h>
 #include <pthread.h>
 #include <signal.h>
-#include <spawn.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
+#if defined(__APPLE__)
+#include <sys/acl.h>
+#endif
+
 #include <array>
-#include <atomic>
 #include <cerrno>
 #include <chrono>
 #include <cstring>
+#include <format>
+#include <glaze/glaze.hpp>
 #include <system_error>
 #include <utility>
 
-extern char** environ;
+#include "file_descriptor.hpp"
+#include "process_spawn.hpp"
 
 namespace mitten {
 namespace {
 
+using namespace process;
 using namespace std::chrono_literals;
 using Clock = std::chrono::steady_clock;
-constexpr std::size_t MAX_MESSAGE = 8 * 1024 * 1024;
-constexpr std::size_t MAX_QUEUED = 2 * MAX_MESSAGE;
+constexpr std::size_t MAX_QUEUED = 2 * StdioTransport::MAX_FRAME_BYTES;
 constexpr std::size_t MAX_FRAMES = 8192;
 constexpr std::size_t MAX_STDERR = 4096;
+constexpr auto FINAL_OUTPUT_IDLE_TIMEOUT = 1s;
 
-class FileDescriptor {
-public:
-  explicit FileDescriptor(int fd = -1) : fd_(fd) {}
-  ~FileDescriptor() { reset(); }
-  FileDescriptor(const FileDescriptor&) = delete;
-  FileDescriptor& operator=(const FileDescriptor&) = delete;
-
-  int get() const { return fd_; }
-  void reset(int fd = -1) {
-    if (fd_ != -1) {
-      close(fd_);
-    }
-    fd_ = fd;
+#if defined(__APPLE__)
+void check_protocol_log_acl(int fd, const std::string& path) {
+  const auto acl = acl_get_fd_np(fd, ACL_TYPE_EXTENDED);
+  if (acl == nullptr) {
+    const int error = errno;
+    if (error != ENOENT && error != ENOTSUP) check_error(error, "Inspect protocol log ACL " + path);
+    return;
   }
-
-private:
-  int fd_;
-};
-
-void check_error(int error, const std::string& operation) {
-  if (error != 0) {
-    throw std::system_error(error, std::generic_category(), operation);
+  acl_entry_t entry;
+  const bool has_entries = acl_get_entry(acl, ACL_FIRST_ENTRY, &entry) == 0;
+  acl_free(acl);
+  if (has_entries) {
+    check_error(EACCES, "Unsafe protocol log " + path + ". Use a file without an extended ACL (chmod -N)");
   }
 }
+#endif
 
-void check_syscall(int result, const char* operation) {
-  if (result == -1) {
-    check_error(errno, operation);
+void append_malformed_frame(std::string& record, std::string_view frame) {
+  constexpr std::string_view HEX = "0123456789abcdef";
+  const bool escape_non_ascii = !glz::validate_utf8(frame.data(), frame.size());
+  record.push_back('"');
+  for (const unsigned char byte : frame) {
+    if (byte < 0x20 || (escape_non_ascii && byte >= 0x80)) {
+      record.append("\\u00").push_back(HEX[byte >> 4]);
+      record.push_back(HEX[byte & 0xf]);
+    } else {
+      if (byte == '"' || byte == '\\') record.push_back('\\');
+      record.push_back(static_cast<char>(byte));
+    }
+  }
+  record.push_back('"');
+}
+
+void log_frame(int fd, std::uint64_t generation, std::string_view direction, std::string_view frame) {
+  if (fd == -1) return;
+
+  const auto timestamp = std::chrono::floor<std::chrono::microseconds>(std::chrono::system_clock::now());
+  auto record = std::format(R"({{"timestamp":"{:%FT%T}Z","generation":{},"direction":"{}","message":)", timestamp,
+                            generation, direction);
+  record.reserve(record.size() + frame.size() + 2);
+  constexpr glz::opts_validate VALIDATE_FRAME{{.null_terminated = false}};
+  glz::skip value;
+  if (!glz::read<VALIDATE_FRAME>(value, frame)) {
+    auto json = std::string(frame);
+    record += glz::minify_json(json);
+  } else {
+    append_malformed_frame(record, frame);
+  }
+  record += "}\n";
+
+  static std::mutex log_mutex;
+  std::lock_guard lock(log_mutex);
+  std::string_view remaining = record;
+  while (!remaining.empty()) {
+    const auto count = write(fd, remaining.data(), remaining.size());
+    if (count == -1 && errno == EINTR) continue;
+    if (count <= 0) check_error(count == 0 ? EIO : errno, "Write protocol log");
+    remaining.remove_prefix(static_cast<std::size_t>(count));
   }
 }
 
@@ -79,83 +116,6 @@ struct Pipe {
   }
 };
 
-struct SpawnOptions {
-  posix_spawn_file_actions_t files;
-  posix_spawnattr_t attributes;
-
-  SpawnOptions() {
-    check_error(posix_spawn_file_actions_init(&files), "Initialize agent file actions");
-    const int error = posix_spawnattr_init(&attributes);
-    if (error != 0) {
-      posix_spawn_file_actions_destroy(&files);
-      check_error(error, "Initialize agent spawn attributes");
-    }
-  }
-
-  ~SpawnOptions() {
-    posix_spawn_file_actions_destroy(&files);
-    posix_spawnattr_destroy(&attributes);
-  }
-
-  void set_flags(short flags) {
-#if defined(__APPLE__)
-    flags |= POSIX_SPAWN_CLOEXEC_DEFAULT;
-#elif defined(__linux__)
-    check_error(posix_spawn_file_actions_addclosefrom_np(&files, STDERR_FILENO + 1),
-                "Close inherited agent file descriptors");
-#endif
-    check_error(posix_spawnattr_setflags(&attributes, flags), "Set agent spawn flags");
-  }
-
-  pid_t spawn(AgentCommand& command) {
-    std::vector<char*> argv;
-    for (auto& arg : command.argv) argv.push_back(arg.data());
-    argv.push_back(nullptr);
-
-    std::vector<char*> env;
-    std::vector<std::string> overrides;
-    if (!command.env.empty()) {
-      for (auto entry = environ; *entry; ++entry) {
-        const std::string_view variable(*entry);
-        if (!command.env.contains(variable.substr(0, variable.find('=')))) env.push_back(*entry);
-      }
-      overrides.reserve(command.env.size());
-      for (const auto& [key, value] : command.env) {
-        overrides.push_back(key + "=" + value);
-        env.push_back(overrides.back().data());
-      }
-      env.push_back(nullptr);
-    }
-
-    pid_t pid = -1;
-    check_error(posix_spawnp(&pid, argv.front(), &files, &attributes, argv.data(), env.empty() ? environ : env.data()),
-                "Start " + command.argv.front());
-    return pid;
-  }
-};
-
-static_assert(std::atomic<bool>::is_always_lock_free);
-std::atomic<bool> interactive_interrupted = false;
-
-void remember_interrupt(int) { interactive_interrupted.store(true, std::memory_order_relaxed); }
-
-class InteractiveSignal {
-public:
-  explicit InteractiveSignal(int signum) : signum_(signum) {
-    struct sigaction action {};
-    action.sa_handler = remember_interrupt;
-    sigemptyset(&action.sa_mask);
-    check_syscall(sigaction(signum, &action, &previous_), "Handle interactive command interruption");
-  }
-  ~InteractiveSignal() { sigaction(signum_, &previous_, nullptr); }
-  InteractiveSignal(const InteractiveSignal&) = delete;
-  InteractiveSignal& operator=(const InteractiveSignal&) = delete;
-
-private:
-  int signum_;
-  struct sigaction previous_ {};
-};
-
 void make_nonblocking(const FileDescriptor& fd) {
   check_syscall(fcntl(fd.get(), F_SETFL, O_NONBLOCK), "Set nonblocking mode");
 }
@@ -164,6 +124,17 @@ bool exited(pid_t pid) {
   siginfo_t info{};
   const int result = waitid(P_PID, static_cast<id_t>(pid), &info, WEXITED | WNOHANG | WNOWAIT);
   return result == 0 && info.si_pid != 0;
+}
+
+std::optional<StdioTransport::JobControl> job_control_change(pid_t pid) {
+  siginfo_t info{};
+  // Consume stop/continue notifications while leaving exit status available for reaping.
+  if (waitid(P_PID, static_cast<id_t>(pid), &info, WSTOPPED | WCONTINUED | WNOHANG) != 0 || info.si_pid == 0) {
+    return {};
+  }
+  if (info.si_code == CLD_STOPPED) return StdioTransport::JobControl{info.si_status};
+  if (info.si_code == CLD_CONTINUED) return StdioTransport::JobControl{};
+  return {};
 }
 
 struct AgentStderr {
@@ -198,7 +169,10 @@ struct Child {
   int finish() {
     // Keep the group leader unreaped until after signaling its process group.
     wait_for_exit(150ms);
-    kill(-pid, SIGTERM);
+    if (kill(-pid, SIGTERM) == 0) {
+      // Continue stopped group members only after requesting termination, so they can handle SIGTERM.
+      kill(-pid, SIGCONT);
+    }
     wait_for_exit(250ms);
     kill(-pid, SIGKILL);
     int status = 0;
@@ -214,56 +188,15 @@ struct Child {
   }
 };
 
-std::string process_status(int status) {
-  if (WIFEXITED(status)) {
-    return "exit " + std::to_string(WEXITSTATUS(status));
-  }
-  if (WIFSIGNALED(status)) {
-    return "signal " + std::to_string(WTERMSIG(status));
-  }
-  return "unknown exit status";
-}
-
 }  // namespace
 
-std::expected<void, std::string> run_interactive_command(AgentCommand command, std::string_view action) {
-  try {
-    SpawnOptions options;
-    for (const int fd : {STDIN_FILENO, STDOUT_FILENO, STDERR_FILENO}) {
-      check_error(posix_spawn_file_actions_adddup2(&options.files, fd, fd), "Inherit terminal descriptor");
-    }
-    sigset_t signals;
-    sigemptyset(&signals);
-    sigaddset(&signals, SIGINT);
-    sigaddset(&signals, SIGQUIT);
-    check_error(posix_spawnattr_setsigdefault(&options.attributes, &signals), "Set interactive command signals");
-    options.set_flags(POSIX_SPAWN_SETSIGDEF);
-
-    interactive_interrupted.store(false, std::memory_order_relaxed);
-    const InteractiveSignal interrupt(SIGINT);
-    const InteractiveSignal quit(SIGQUIT);
-    // The child shares Mitten's foreground process group, so terminal signals reach both.
-    const auto pid = options.spawn(command);
-    int status = 0;
-    while (waitpid(pid, &status, 0) == -1) {
-      if (errno != EINTR) check_error(errno, "Wait for interactive command");
-    }
-    if (interactive_interrupted.load(std::memory_order_relaxed)) {
-      return std::unexpected(std::string(action) + " cancelled.");
-    }
-    if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
-      return std::unexpected(std::string(action) + " failed (" + process_status(status) + ").");
-    }
-    return {};
-  } catch (const std::system_error& error) {
-    return std::unexpected(error.what());
-  }
-}
-
-StdioTransport::StdioTransport(AgentCommand command, std::function<void()> wake_ui)
-    : wake_ui_(std::move(wake_ui)), worker_([this, command = std::move(command)](std::stop_token stop) mutable {
+StdioTransport::StdioTransport(AgentCommand command, std::function<void()> wake_ui, std::string protocol_log_path,
+                               std::uint64_t generation)
+    : wake_ui_(std::move(wake_ui)),
+      generation_(generation),
+      worker_([this, command = std::move(command), path = std::move(protocol_log_path)](std::stop_token stop) mutable {
         try {
-          run(stop, std::move(command));
+          run(stop, std::move(command), path);
         } catch (const std::system_error& error) {
           stop_sending();
           report_disconnect(error.what());
@@ -272,48 +205,61 @@ StdioTransport::StdioTransport(AgentCommand command, std::function<void()> wake_
 
 StdioTransport::~StdioTransport() = default;
 
-bool StdioTransport::send(std::string message) {
+std::expected<void, StdioTransport::SendError> StdioTransport::send(std::string message) {
+  if (message.size() > MAX_FRAME_BYTES) return std::unexpected(SendError::FrameTooLarge);
   std::lock_guard lock(mutex_);
-  if (!accepting_writes_ || message.size() > MAX_MESSAGE || outgoing_.size() >= MAX_FRAMES ||
-      outgoing_bytes_ + message.size() + 1 > MAX_QUEUED) {
-    return false;
+  if (!accepting_writes_) return std::unexpected(SendError::Closed);
+  if (outgoing_.size() >= MAX_FRAMES || outgoing_.bytes() + message.size() + 1 > MAX_QUEUED) {
+    return std::unexpected(SendError::QueueFull);
   }
   message.push_back('\n');
-  outgoing_bytes_ += message.size();
-  outgoing_.push_back(std::move(message));
-  return true;
+  outgoing_.push(std::move(message));
+  return {};
 }
 
-StdioTransport::Batch StdioTransport::drain() {
+StdioTransport::Batch StdioTransport::drain(std::size_t limit) {
   std::lock_guard lock(mutex_);
-  incoming_bytes_ = 0;
-  return std::exchange(incoming_, {});
+  Batch batch{.messages = incoming_.drain(limit), .disconnect_reason = {}, .more = !incoming_.empty()};
+  if (!batch.more) {
+    batch.disconnect_reason = std::exchange(disconnect_reason_, {});
+    batch.job_control = std::exchange(job_control_, {});
+  }
+  return batch;
 }
 
-bool StdioTransport::receive(std::string_view bytes, std::string& partial) {
+std::optional<StdioTransport::QueueStats> StdioTransport::try_queue_stats() {
+  const std::unique_lock lock(mutex_, std::try_to_lock);
+  if (!lock) return {};
+  return QueueStats{outgoing_.size(), outgoing_.bytes(), incoming_.size(), incoming_.bytes(), child_pid_};
+}
+
+void StdioTransport::request_stop() { worker_.request_stop(); }
+
+void StdioTransport::stop() {
+  if (!worker_.joinable()) return;
+  worker_.request_stop();
+  worker_.join();
+}
+
+bool StdioTransport::receive(std::string_view bytes, std::string& partial, int protocol_log) {
   bool wake = false;
-  {
-    std::lock_guard lock(mutex_);
-    wake = incoming_.messages.empty();
-    while (!bytes.empty()) {
-      const auto newline = bytes.find('\n');
-      partial.append(bytes.substr(0, newline));
-      if (partial.size() > MAX_MESSAGE) {
-        return false;
-      }
-      if (newline == std::string_view::npos) {
-        break;
-      }
-      if (incoming_.messages.size() >= MAX_FRAMES || incoming_bytes_ + partial.size() > MAX_QUEUED) {
-        return false;
-      }
-      if (!partial.empty()) {
-        incoming_bytes_ += partial.size();
-        incoming_.messages.push_back(std::exchange(partial, {}));
-      }
-      bytes.remove_prefix(newline + 1);
+  while (!bytes.empty()) {
+    const auto newline = bytes.find('\n');
+    partial.append(bytes.substr(0, newline));
+    if (partial.size() > MAX_FRAME_BYTES) {
+      return false;
     }
-    wake = wake && !incoming_.messages.empty();
+    if (newline == std::string_view::npos) {
+      break;
+    }
+    log_frame(protocol_log, generation_, "recv", partial);
+    bytes.remove_prefix(newline + 1);
+
+    std::lock_guard lock(mutex_);
+    if (!partial.empty()) {
+      wake = wake || incoming_.empty();
+      incoming_.push(std::exchange(partial, {}));
+    }
   }
   if (wake) {
     wake_ui_();
@@ -321,22 +267,54 @@ bool StdioTransport::receive(std::string_view bytes, std::string& partial) {
   return true;
 }
 
+bool StdioTransport::receive_queue_full() {
+  std::lock_guard lock(mutex_);
+  return incoming_.size() >= MAX_FRAMES || incoming_.bytes() >= MAX_QUEUED;
+}
+
 void StdioTransport::stop_sending() {
   std::lock_guard lock(mutex_);
   accepting_writes_ = false;
   outgoing_.clear();
-  outgoing_bytes_ = 0;
 }
 
 void StdioTransport::report_disconnect(std::string reason) {
   {
     std::lock_guard lock(mutex_);
-    incoming_.disconnect_reason = std::move(reason);
+    child_pid_ = 0;
+    disconnect_reason_ = std::move(reason);
   }
   wake_ui_();
 }
 
-void StdioTransport::run(std::stop_token stop, AgentCommand command) {
+void StdioTransport::report_job_control(JobControl event) {
+  {
+    std::lock_guard lock(mutex_);
+    job_control_ = event;
+  }
+  wake_ui_();
+}
+
+void StdioTransport::run(std::stop_token stop, AgentCommand command, const std::string& protocol_log_path) {
+  FileDescriptor protocol_log;
+  if (!protocol_log_path.empty()) {
+    const int fd = open(protocol_log_path.c_str(), O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC | O_NONBLOCK, 0600);
+    if (fd == -1) check_error(errno, "Open protocol log " + protocol_log_path);
+    protocol_log.reset(fd);
+    struct stat info{};
+    check_syscall(fstat(fd, &info), "Inspect protocol log");
+    if (!S_ISREG(info.st_mode)) {
+      check_error(EINVAL, "Use a regular file for the protocol log " + protocol_log_path);
+    }
+    if (info.st_uid != geteuid() || (info.st_mode & (S_IRWXG | S_IRWXO)) != 0) {
+      check_error(EACCES, "Unsafe protocol log " + protocol_log_path +
+                              ". Use a file you own with owner-only permissions (chmod 600)");
+    }
+#if defined(__APPLE__)
+    check_protocol_log_acl(fd, protocol_log_path);
+#endif
+  }
+
   Pipe input;
   Pipe output;
   Pipe errors;
@@ -353,18 +331,26 @@ void StdioTransport::run(std::stop_token stop, AgentCommand command) {
               "Redirect stdout");
   check_error(posix_spawn_file_actions_adddup2(&options.files, errors.write_end.get(), STDERR_FILENO),
               "Redirect stderr");
-  check_error(posix_spawnattr_setpgroup(&options.attributes, 0), "Set agent process group");
-  options.set_flags(POSIX_SPAWN_SETPGROUP);
+  sigset_t signals;
+  sigemptyset(&signals);
+  check_error(posix_spawnattr_setsigmask(&options.attributes, &signals), "Clear agent signal mask");
+  for (int signal : {SIGTERM, SIGPIPE, SIGTSTP, SIGTTIN, SIGTTOU, SIGCONT}) sigaddset(&signals, signal);
+  check_error(posix_spawnattr_setsigdefault(&options.attributes, &signals), "Reset agent signal dispositions");
+  // A session leader has its own process group and starts without a controlling terminal.
+  options.set_flags(POSIX_SPAWN_SETSID | POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK);
   const auto pid = options.spawn(command);
   AgentStderr agent_stderr{errors.read_end, {}};
   Child child{pid, agent_stderr};
+  {
+    std::lock_guard lock(mutex_);
+    child_pid_ = pid;
+  }
   input.read_end.reset();
   output.write_end.reset();
   errors.write_end.reset();
 
 #if defined(__linux__)
   // Keep SIGPIPE blocked until this worker exits so writes report EPIPE.
-  // Block it after spawning so the agent inherits the original signal mask.
   sigset_t blocked;
   sigemptyset(&blocked);
   sigaddset(&blocked, SIGPIPE);
@@ -375,16 +361,15 @@ void StdioTransport::run(std::stop_token stop, AgentCommand command) {
   std::size_t written = 0;
   std::string partial;
   std::string failure;
+  int stopped_signal = 0;
   std::array<char, 8192> buffer;
   auto shutdown_deadline = Clock::time_point::max();
   auto output_deadline = Clock::time_point::max();
   while (Clock::now() < output_deadline) {
     if (frame.empty()) {
       std::lock_guard lock(mutex_);
-      if (!outgoing_.empty()) {
-        frame = std::move(outgoing_.front());
-        outgoing_.pop_front();
-        outgoing_bytes_ -= frame.size();
+      if (auto next = outgoing_.pop()) {
+        frame = std::move(*next);
         written = 0;
       }
     }
@@ -393,13 +378,21 @@ void StdioTransport::run(std::stop_token stop, AgentCommand command) {
       if (shutdown_deadline == Clock::time_point::max()) {
         shutdown_deadline = Clock::now() + 100ms;
       }
-      if (frame.empty() || Clock::now() >= shutdown_deadline) {
-        break;
+      if (input.write_end.get() >= 0 && (frame.empty() || Clock::now() >= shutdown_deadline)) {
+        stop_sending();
+        input.write_end.reset();
+        frame.clear();
+        output_deadline = Clock::now() + 100ms;
       }
     }
 
+    // Apply backpressure between reads. One completed frame and the rest of this read can exceed the threshold.
+    const bool read_paused = receive_queue_full();
+    if (read_paused && input.write_end.get() == -1 && !stop.stop_requested()) {
+      output_deadline = Clock::now() + FINAL_OUTPUT_IDLE_TIMEOUT;
+    }
     std::array<pollfd, 3> fds{{
-        {output.read_end.get(), POLLIN, 0},
+        {read_paused ? -1 : output.read_end.get(), POLLIN, 0},
         {errors.read_end.get(), POLLIN, 0},
         {frame.empty() ? -1 : input.write_end.get(), POLLOUT, 0},
     }};
@@ -411,6 +404,11 @@ void StdioTransport::run(std::stop_token stop, AgentCommand command) {
       break;
     }
 
+    if (const auto change = job_control_change(pid)) {
+      stopped_signal = change->stop_signal;
+      if (!stop.stop_requested()) report_job_control(*change);
+    }
+
     if (fds[1].revents) {
       agent_stderr.read_chunk();
     }
@@ -418,8 +416,11 @@ void StdioTransport::run(std::stop_token stop, AgentCommand command) {
     if (fds[0].revents) {
       const auto count = read(output.read_end.get(), buffer.data(), buffer.size());
       if (count > 0) {
-        if (!receive({buffer.data(), static_cast<std::size_t>(count)}, partial)) {
-          failure = "Agent message or receive queue exceeded its size limit";
+        if (input.write_end.get() == -1 && !stop.stop_requested()) {
+          output_deadline = Clock::now() + FINAL_OUTPUT_IDLE_TIMEOUT;
+        }
+        if (!receive({buffer.data(), static_cast<std::size_t>(count)}, partial, protocol_log.get())) {
+          failure = "Agent message exceeded its size limit";
           break;
         }
       } else if (count == 0) {
@@ -428,7 +429,7 @@ void StdioTransport::run(std::stop_token stop, AgentCommand command) {
         failure = "Read agent output: " + std::string(std::strerror(errno));
         break;
       }
-    } else if (exited(pid) && poll(fds.data(), 1, 0) == 0) {
+    } else if (!read_paused && exited(pid) && poll(fds.data(), 1, 0) == 0) {
       break;
     }
 
@@ -437,6 +438,7 @@ void StdioTransport::run(std::stop_token stop, AgentCommand command) {
       if (count > 0) {
         written += static_cast<std::size_t>(count);
         if (written == frame.size()) {
+          log_frame(protocol_log.get(), generation_, "send", std::string_view(frame).substr(0, frame.size() - 1));
           frame.clear();
         }
       } else if (count < 0 && errno != EINTR && errno != EAGAIN) {
@@ -444,8 +446,8 @@ void StdioTransport::run(std::stop_token stop, AgentCommand command) {
         stop_sending();
         input.write_end.reset();
         frame.clear();
-        // The agent can still be writing its final frames after closing stdin.
-        output_deadline = Clock::now() + 150ms;
+        // Let the agent finish writing, with an idle timeout for agents that keep stdout open.
+        output_deadline = Clock::now() + FINAL_OUTPUT_IDLE_TIMEOUT;
       }
     }
   }
@@ -454,6 +456,10 @@ void StdioTransport::run(std::stop_token stop, AgentCommand command) {
   input.write_end.reset();
   output.read_end.reset();
   const auto status = child.finish();
+  {
+    std::lock_guard lock(mutex_);
+    child_pid_ = 0;
+  }
   if (!stop.stop_requested()) {
     // A descendant can inherit stderr and outlive the process group.
     const auto deadline = Clock::now() + 50ms;
@@ -462,6 +468,7 @@ void StdioTransport::run(std::stop_token stop, AgentCommand command) {
     if (failure.empty()) {
       failure = partial.empty() ? "Agent disconnected" : "Agent disconnected during a JSON-RPC message";
     }
+    if (stopped_signal != 0) failure += " while stopped by signal " + std::to_string(stopped_signal);
     failure += " (" + process_status(status) + ")";
     if (!agent_stderr.tail.empty()) {
       failure += "\nAgent stderr:\n" + agent_stderr.tail;

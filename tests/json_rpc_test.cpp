@@ -28,5 +28,22 @@ TEST(JsonRpc, RejectsMalformedMessagesAndConflictingResults) {
   EXPECT_FALSE(rpc::parse(R"({"jsonrpc":"2.0","method":"a"} false)"));
 }
 
+TEST(JsonRpc, PreservesRawLexemesAndDistinguishesNullFromOmission) {
+  constexpr std::string_view response = R"({"jsonrpc":"2.0","id":1,"result":{"text":"\u0061", "number":1.20e+02}})";
+  auto parsed = rpc::parse(response);
+  ASSERT_TRUE(parsed.has_value()) << parsed.error();
+  EXPECT_EQ(parsed->result.str, R"({"text":"\u0061", "number":1.20e+02})");
+  const auto encoded = glz::write_json(rpc::Response<rpc::Raw>{.id = *parsed->id, .result = std::move(parsed->result)});
+  ASSERT_TRUE(encoded.has_value());
+  EXPECT_EQ(*encoded, response);
+
+  const auto omitted = rpc::parse(R"({"jsonrpc":"2.0","method":"test"})");
+  ASSERT_TRUE(omitted.has_value());
+  EXPECT_TRUE(omitted->params.str.empty());
+  const auto explicit_null = rpc::parse(R"({"jsonrpc":"2.0","method":"test","params":null})");
+  ASSERT_TRUE(explicit_null.has_value());
+  EXPECT_EQ(explicit_null->params.str, "null");
+}
+
 }  // namespace
 }  // namespace mitten
