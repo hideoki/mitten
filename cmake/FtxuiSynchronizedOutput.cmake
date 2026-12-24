@@ -1,5 +1,6 @@
 # FTXUI 7.0.3 has no frame output hook. Patch the build's copy of App::Draw
-# to synchronize frame output and use a steady white block for the visible cursor.
+# to synchronize frame output and use a steady white cursor. The cursor is a block unless an element asks for the
+# steady bar, which marks vi Insert mode. FTXUI's own input asks for the blinking shapes.
 block()
     set(app_source src/ftxui/component/app.cpp)
     get_target_property(component_sources component SOURCES)
@@ -29,7 +30,9 @@ block()
     string(REPLACE "${frame_end}" [=[  TerminalSend(set_cursor_position_);
   TerminalSend("\033[?2026l");
   TerminalFlush();]=] app "${app}")
-    string(REPLACE "${cursor_shape}" "std::to_string(int(Screen::Cursor::Block))" app "${app}")
+    string(REPLACE "${cursor_shape}" [=[std::to_string(int(
+              public_->cursor_.shape == Screen::Cursor::Bar ? Screen::Cursor::Bar : Screen::Cursor::Block))]=]
+           app "${app}")
 
     set(enter_alternate_screen [=[    enable({
         DECMode::kAlternateScreen,

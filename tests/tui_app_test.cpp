@@ -183,5 +183,101 @@ TEST(TuiApp, DebugSnapshotOmitsPromptsAndPathsAndKeepsTheDraft) {
   EXPECT_TRUE(restored.contains("unsent secret")) << restored.numbered();
 }
 
+TuiHarness::Options vi_options(std::string keybindings = {}, std::string scenario = "message") {
+  AppSettings settings;
+  settings.vi_mode = true;
+  return {.scenario = std::move(scenario), .keybindings = std::move(keybindings), .settings = std::move(settings)};
+}
+
+TEST(TuiApp, EditsAndSendsThePromptInViMode) {
+  TuiHarness tui(vi_options());
+  EXPECT_TRUE(tui.begin_session().contains("INSERT"));
+  tui.type("one two?");
+  const auto normal = tui.send(Event::Escape);
+  EXPECT_TRUE(normal.contains("NORMAL")) << normal.numbered();
+  tui.type("b");
+  // Unbound keys, `?` and `@` do not insert text or open an Insert mode view.
+  tui.type("@");
+  const auto pending = tui.type("\"_d");
+  EXPECT_TRUE(pending.contains("NORMAL \"_d") && pending.contains("one two?")) << pending.numbered();
+  const auto deleted = tui.type("b");
+  EXPECT_TRUE(deleted.contains("two?") && !deleted.contains("one")) << deleted.numbered();
+  const auto visual = tui.type("v");
+  EXPECT_TRUE(visual.contains("VISUAL") && visual.contains("two?")) << visual.numbered();
+  // Enter does not send a selection.
+  EXPECT_TRUE(tui.send(ENTER).contains("VISUAL"));
+  tui.send(Event::Escape);
+  tui.send(ENTER);
+  const auto sent = tui.wait_screen([](const auto& screen) { return screen.ready(); }, "completed reply");
+  EXPECT_TRUE(sent.contains("INSERT")) << sent.numbered();
+
+  tui.type("next");
+  // Escape and k in quick succession arrive as one Meta key.
+  EXPECT_TRUE(tui.send(Event::Special("\x1bk")).contains("two?"));
+  EXPECT_TRUE(tui.type("j").contains("next"));
+}
+
+TEST(TuiApp, ScrollsAndSearchesTheConversationInViMode) {
+  TuiHarness tui(vi_options());
+  fill_transcript(tui);
+  tui.send(Event::Escape);
+  EXPECT_TRUE(shows_page(tui.send(Event::CtrlU), false));
+  EXPECT_TRUE(shows_page(tui.send(Event::CtrlD), true));
+  EXPECT_TRUE(shows_page(tui.type("gg"), false));
+  EXPECT_TRUE(shows_page(tui.type("G"), true));
+
+  const auto empty = tui.type("?");
+  EXPECT_TRUE(empty.contains("Backward transcript search")) << empty.numbered();
+  EXPECT_FALSE(tui.send(Event::Backspace).contains("transcript search"));
+  tui.type("?marker-01");
+  const auto found = tui.send(ENTER);
+  EXPECT_TRUE(found.contains("?marker-01 · n next · N previous")) << found.numbered();
+  EXPECT_TRUE(found.contains("scroll-marker-019")) << found.numbered();
+  EXPECT_FALSE(found.contains(LAST_LINE)) << found.numbered();
+  tui.type("nN");
+  // Any other key keeps the position and acts as usual.
+  const auto left = tui.type("x");
+  EXPECT_TRUE(left.contains("NORMAL") && left.contains("scroll-marker-019")) << left.numbered();
+  EXPECT_FALSE(left.contains("kept draft")) << left.numbered();
+  EXPECT_TRUE(tui.type("n").contains("?marker-01 · n next"));
+  EXPECT_TRUE(tui.send(Event::Escape).contains("NORMAL"));
+}
+
+TEST(TuiApp, RunsCommandsAndNavigatesViewsInViMode) {
+  TuiHarness tui(vi_options());
+  tui.begin_session();
+  tui.send(Event::Escape);
+  const auto line = tui.type(":ls");
+  EXPECT_TRUE(line.contains(":ls") && line.contains("switch-session")) << line.numbered();
+  EXPECT_FALSE(line.contains("M-x ls")) << line.numbered();
+  const auto switcher = tui.send(ENTER);
+  EXPECT_TRUE(switcher.contains("d close")) << switcher.numbered();
+  tui.type("/");
+  EXPECT_TRUE(tui.type("jq").contains("jq"));
+  tui.send(Event::Escape);
+  EXPECT_TRUE(tui.type("q").contains("NORMAL"));
+
+  tui.type(":h");
+  const auto help = tui.send(ENTER);
+  EXPECT_TRUE(help.contains("Local commands")) << help.numbered();
+  const auto bottom = tui.type("G");
+  EXPECT_NE(bottom.lines, help.lines);
+  EXPECT_EQ(tui.type("gg").lines, help.lines);
+  EXPECT_NE(tui.type("j").lines, help.lines);
+  EXPECT_EQ(tui.type("k").lines, help.lines);
+  EXPECT_TRUE(tui.type("q").contains("NORMAL"));
+  tui.type(":bd");
+  EXPECT_TRUE(tui.send(Event::Special("\x1b\x1b")).contains("NORMAL"));
+  tui.type(":");
+  EXPECT_TRUE(tui.send(Event::Backspace).contains("NORMAL"));
+}
+
+TEST(TuiApp, PrefersCustomBindingsToViKeys) {
+  TuiHarness tui(vi_options("bindings:\n  \"C-u\": help\n"));
+  tui.begin_session();
+  tui.send(Event::Escape);
+  EXPECT_FALSE(tui.send(Event::CtrlU).contains("NORMAL"));
+}
+
 }  // namespace
 }  // namespace mitten::tui

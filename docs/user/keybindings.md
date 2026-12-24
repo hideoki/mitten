@@ -125,6 +125,83 @@ information, use the arrow keys or Page Up and Page Down to scroll. Press
 `w` or `M-w` to copy the full text, and Escape or `C-g` to close the view.
 In help, Tab switches between local help and the agent's slash commands.
 
+## Vi mode
+
+Vi mode is experimental. Set `editing-mode: vi` in
+[`config.yml`](configuration.md#mitten-settings), or launch with `--vi`.
+The status row shows the mode and the keys of an unfinished command.
+
+Prompts start in Insert mode, which keeps the
+[prompt editing keys](#prompt-editing) above. Escape enters Normal mode. Enter
+sends the prompt from both modes. In Normal mode, C-j or Shift-Enter moves down
+instead of adding a line. Switch to Insert mode before you paste: Normal mode
+runs pasted text as commands.
+
+### Prompt in Normal mode
+
+| Action | Keys |
+| --- | --- |
+| Insert | i, a, I, A, o, O |
+| Move | h, j, k, l, w, b, e, ge, W, B, E, gE, 0, ^, $, gg, G, {, }, % |
+| Find a character in the line | f, F, t, T, then ; and , |
+| Delete, change, or yank | d, c, y with a motion or text object, or dd, cc, yy |
+| Text objects | i or a with w, W, p, a quote, or a bracket. b and B stand for ( and { |
+| Shortcuts | x, X, D, C, s, S, Y, r, ~, J |
+| Put the last cut | p, P |
+| Undo, redo, or repeat a change | u, C-r, . |
+| Select characters or lines | v, V, then an operator, u, U, ~, r, J, p, or o to switch ends |
+| Skip the cut buffer, or also copy to the system clipboard | `"_`, `"+` before a command |
+| Recall older or newer prompts | k from the first line, j from the last line |
+
+At the prompt, a Meta key without a binding acts as Escape followed by that key,
+because terminals send both the same way. M-b, M-f, M-d, and bound keys such as
+M-x, M-p, M-v, and M-w keep their meaning, so pause after Escape before you type
+one of those letters.
+
+Counts work before commands and motions, as in `3w` or `d2w`. Vi mode and the
+other inputs share one cut buffer.
+
+### Conversation and commands in Normal mode
+
+| Action | Keys |
+| --- | --- |
+| Scroll by half a page, a page, or a line | C-u and C-d, C-b and C-f, C-y and C-e |
+| Go to the start of the conversation or follow new output | gg and G while the draft has one line |
+| Search forward or backward | / or ?, then Enter |
+| Find the next match in the same or opposite direction | n, N |
+| Select a heading. Expand or collapse all details | za, zR, zM |
+| Browse links | gx |
+| Open the local command palette | : |
+| Quit, with the usual confirmation | ZZ, ZQ, or `:q` |
+
+An empty search repeats the last one. After `:`, Mitten accepts its own command
+names and these names from Vim: `q`, `qa`, `wq`, `x`, `h`, `ls`, `b`, `buffers`,
+`bd`, and `enew`. Shortcuts that start with C-x, C-c, or Meta work in both modes.
+
+### Other views
+
+These keys apply in the session switcher, help, tool details, links, settings,
+reviews, and heading selection.
+
+| Action | Keys |
+| --- | --- |
+| Move by a row, half a page, or a page | j and k, C-d and C-u, C-f and C-b |
+| Go to the first or last row | gg, G |
+| Go back or close the view | q, except in reviews and agent requests |
+| Search sessions, or close the selected open session | / and d in the switcher |
+| Toggle the selected heading | za, zo, zc |
+| Copy the full text | y in help and other information views |
+
+Text fields, such as the search and title fields, have no Normal mode. Your
+[custom keybindings](#custom-keybindings) take precedence over vi keys.
+
+### Differences from Vim
+
+There are no named registers, macros, marks, Replace mode, block selection, or
+indent operators. `"+p` does nothing because Mitten does not read the clipboard.
+Use the terminal's paste key in Insert mode. `N%` does not jump, and
+a counted `a` or `i` text object uses only the first object.
+
 ## Terminal behavior
 
 Shift-Enter inserts a newline if the terminal sends a distinct CSI u or
@@ -217,5 +294,6 @@ bindings:
   "C-x d": delete-saved-session
 ```
 
-Mitten reads the file at startup. If the file is invalid, Mitten shows an
+Mitten reads the file at startup. The file has no editing mode setting. Use
+[`editing-mode`](configuration.md#mitten-settings) in `config.yml`. If the file is invalid, Mitten shows an
 error above the prompt and uses the defaults.

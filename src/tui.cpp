@@ -132,7 +132,7 @@ Tui::Tui(TuiEnvironment environment, AgentCommand command, LoadAgentCommand load
 
 Component Tui::component() {
   return CatchEvent(Renderer(input_, [this] { return render(); }),
-                    [this](Event event) { return handle(std::move(event)); });
+                    [this](Event event) { return handle_event(std::move(event)); });
 }
 
 void Tui::start(std::function<void()> wake) {

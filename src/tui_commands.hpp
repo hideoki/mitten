@@ -4,6 +4,7 @@
 #include <array>
 #include <span>
 #include <string_view>
+#include <utility>
 
 namespace mitten::tui {
 
@@ -163,6 +164,26 @@ constexpr const LocalCommand& local_command(LocalCommandId id) { return LOCAL_CO
 constexpr const LocalCommand* find_local_command(std::string_view name) {
   const auto found = std::ranges::find(LOCAL_COMMANDS, name, &LocalCommand::name);
   return found == LOCAL_COMMANDS.end() ? nullptr : &*found;
+}
+
+// Vim's names for commands on the vi command line, or null for any other name.
+constexpr const LocalCommand* find_vi_command(std::string_view name) {
+  constexpr std::array NAMES{
+      std::pair{std::string_view("b"), LocalCommandId::SwitchSession},
+      std::pair{std::string_view("bd"), LocalCommandId::CloseSession},
+      std::pair{std::string_view("buffers"), LocalCommandId::SwitchSession},
+      std::pair{std::string_view("enew"), LocalCommandId::NewSession},
+      std::pair{std::string_view("h"), LocalCommandId::Help},
+      std::pair{std::string_view("ls"), LocalCommandId::SwitchSession},
+      std::pair{std::string_view("q"), LocalCommandId::Quit},
+      std::pair{std::string_view("q!"), LocalCommandId::Quit},
+      std::pair{std::string_view("qa"), LocalCommandId::Quit},
+      std::pair{std::string_view("qa!"), LocalCommandId::Quit},
+      std::pair{std::string_view("wq"), LocalCommandId::Quit},
+      std::pair{std::string_view("x"), LocalCommandId::Quit},
+  };
+  const auto found = std::ranges::find(NAMES, name, [](const auto& entry) { return entry.first; });
+  return found == NAMES.end() ? nullptr : &local_command(found->second);
 }
 
 struct LocalCommandQuery {

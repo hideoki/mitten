@@ -31,6 +31,7 @@
 #include "tui_single_flight.hpp"
 #include "tui_transcript.hpp"
 #include "tui_view_context.hpp"
+#include "vi_prompt.hpp"
 #include "working_directory.hpp"
 #include "workspace_file_search.hpp"
 
@@ -63,6 +64,9 @@ struct TuiEnvironment {
   Directory state_directory;
   std::function<ftxui::Dimensions()> terminal_size = ftxui::Terminal::Size;
 };
+
+// The name of a key in keybindings.yml, or an empty string when it cannot be bound.
+std::string keybinding_stroke(const ftxui::Event& event);
 
 class Tui {
 public:
@@ -222,6 +226,8 @@ private:
 
     std::string draft;
     int cursor = 0;
+    // The editing mode and undo history of the draft, used with editing-mode: vi.
+    ViPrompt vi;
     std::uint64_t edited = 0;
     std::uint64_t link_operation = 0;
     std::uint64_t visited = 0;
@@ -521,7 +527,25 @@ private:
   bool handle_text_editing(const ftxui::Event& event, TextInput input);
   void kill_text(TextInput input, std::size_t begin, std::size_t end);
   void run_text_binding(std::string_view action, TextInput input);
+  // Handles an event and then keeps the vi cursor valid. The component calls this instead of handle().
+  bool handle_event(ftxui::Event event);
   bool handle(ftxui::Event event);
+  // Vi mode either consumes a key, or translates it to the event or scroll distance that the ordinary handlers expect.
+  bool handle_vi(ftxui::Event& event, const ViewContext& context, bool newline, int& scroll);
+  bool handle_vi_prompt(ftxui::Event& event, bool newline);
+  bool handle_vi_view(ftxui::Event& event, const ViewContext& context, int& scroll);
+  // Handles n and N while an accepted search still shows its match.
+  bool handle_vi_search_result(const ftxui::Event& event);
+  void repeat_vi_search(bool same_direction);
+  void run_vi_action(ViAction action);
+  // A terminal sends the same bytes for a Meta key and for Escape followed closely by a key. True for a Meta key that
+  // has no meaning of its own, which is then taken as the latter.
+  bool is_quick_escape(const ftxui::Event& event);
+  // True when the user bound this key, which then takes precedence over its vi meaning.
+  bool vi_overridden(const ftxui::Event& event) const;
+  ViPrompt::Draft vi_draft();
+  std::string vi_mode_label() const;
+  ftxui::Element render_vi_draft();
   bool showing_session_intro() const;
   ViewContext view_context();
   bool keybinding_available(const NamedValues::value_type& binding, const ViewContext& context) const;
@@ -663,6 +687,13 @@ private:
   std::optional<std::expected<PromptSnippetFiles, std::string>> snippet_files_;
   bool palette_open_ = false;
   PaletteMode palette_mode_ = PaletteMode::Commands;
+  // Opened with `:` in vi mode. It accepts Vim's names for some commands.
+  bool palette_command_line_ = false;
+  bool vi_command_line_requested_ = false;
+  char vi_view_prefix_ = 0;
+  std::string vi_search_query_;
+  bool vi_search_forward_ = true;
+  bool vi_search_result_ = false;
   std::string palette_query_;
   std::string palette_placeholder_;
   std::vector<std::string> mention_matches_;
@@ -701,6 +732,7 @@ private:
   Separator separator_{};
   int drawn_activity_ = -1;
   std::string drawn_elapsed_;
+  std::string echo_mode_;
   std::string echo_status_;
   std::string echo_hint_;
   bool echo_hint_keyed_ = false;

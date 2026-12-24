@@ -65,6 +65,18 @@ void Transcript::repeat_search(bool forward) {
   search_->follow_output = false;
 }
 
+bool Transcript::resume_search(bool forward, std::string_view query) {
+  if (!start_search(forward)) return false;
+  search_->query = query;
+  search_->edited = true;
+  // Scrolling away starts the search from the visible rows again.
+  if (last_match_ && last_match_->row >= search_->first_visible && last_match_->row <= search_->last_visible) {
+    search_->match = last_match_;
+    search_->repeat = true;
+  }
+  return true;
+}
+
 void Transcript::edit_search(std::string query) {
   search_->query = std::move(query);
   search_->edited = true;
@@ -85,6 +97,7 @@ void Transcript::finish_search(bool keep_position) {
     scroll_anchor_.reset();
     restore_viewport_ = false;
     leave_details();
+    last_match_ = search_->match;
   }
   search_.reset();
 }

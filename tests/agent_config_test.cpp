@@ -476,6 +476,22 @@ TEST_F(AgentConfig, LoadsAlwaysConfirmQuitAndKeepsLegacyPresets) {
   }
 }
 
+TEST_F(AgentConfig, LoadsEditingModeAndKeepsLegacyPresets) {
+  write(R"({"agents":{"demo":{"command":"json-agent"}}})");
+  for (const bool vi : {true, false}) {
+    SCOPED_TRACE(vi);
+    write(vi ? "editing-mode: vi\n" : "editing-mode: emacs\n", "config.yml");
+    const auto settings = load_app_settings(directory);
+    ASSERT_TRUE(settings) << settings.error();
+    EXPECT_EQ(settings->vi_mode, vi);
+    EXPECT_TRUE(load_agent_preset(directory, "demo"));
+  }
+  write("editing-mode: nano\n", "config.yml");
+  const auto invalid = load_app_settings(directory);
+  ASSERT_FALSE(invalid);
+  EXPECT_TRUE(invalid.error().contains("Use emacs or vi"));
+}
+
 TEST_F(AgentConfig, LoadsYamlWithCommentsArgumentsAndEnvironment) {
   write(R"(
 # Preset for the fixture agent

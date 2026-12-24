@@ -745,8 +745,7 @@ bool Tui::handle_buffers(const ftxui::Event& key) {
   if (restart_confirmation_) {
     auto& review = *restart_confirmation_;
     const auto page = std::max(1, pane_height_ - 1);
-    if (event == Event::PageUp) review.top = std::max(0, review.top - page);
-    if (event == Event::PageDown) review.top = std::min(review.bottom, review.top + page);
+    review.top = move_selection(event, review.top, review.bottom + 1, page);
     if (event == Event::Character('y')) {
       const auto approved = *std::exchange(restart_confirmation_, {});
       perform_restart(approved.target, approved.mode, true);

@@ -48,6 +48,25 @@ constexpr std::array SWITCHER_KEY_HELP{
     CommandSuggestion{"Escape", "Leave search or close the switcher"},
 };
 
+constexpr std::array VI_KEY_HELP{
+    CommandSuggestion{"Escape / i a I A o O", "Enter Normal mode / return to Insert mode"},
+    CommandSuggestion{"h j k l w b e ge 0 ^ $", "Move in the draft, with W B E for space-separated words"},
+    CommandSuggestion{"f F t T ; , % { }", "Find a character, a matching bracket or a paragraph"},
+    CommandSuggestion{"d c y + motion", "Delete, change or yank. Add i or a with w \" ' ` ( [ { < or p for objects"},
+    CommandSuggestion{"x X D C s S J r ~ p P", "Edit characters and lines, or put the last cut"},
+    CommandSuggestion{"u / C-r / .", "Undo / redo / repeat the last change"},
+    CommandSuggestion{"v V", "Select characters or lines"},
+    CommandSuggestion{"j k", "Past the last or first line, recall newer or older prompts"},
+    CommandSuggestion{"C-u C-d C-b C-f C-y C-e", "Scroll by half a page, a page or a line"},
+    CommandSuggestion{"gg G", "Go to the first or last line, or scroll the conversation from a single-line draft"},
+    CommandSuggestion{"/ ? n N", "Search the conversation"},
+    CommandSuggestion{":", "Open local commands. q, ls, bd, enew and h are short names"},
+    CommandSuggestion{"za zR zM", "Select a heading, or expand or collapse all details"},
+    CommandSuggestion{"gx", "Browse links"},
+    CommandSuggestion{"ZZ", "Quit"},
+    CommandSuggestion{"Other views", "j k gg G C-u C-d C-b C-f move, / searches sessions, d closes one, q goes back"},
+};
+
 // Copy renders rows at this width so that values such as paths and session IDs are not split across lines.
 constexpr int COPY_WIDTH = 1 << 20;
 constexpr int FIELD_LABEL_WIDTH = 19;
@@ -183,6 +202,13 @@ void Tui::append_help_rows(std::vector<Row>& rows, int width, bool agent_command
     help_row(rows, std::string(entry.name), entry.description, width, indent);
   }
   rows.push_back({});
+  if (settings_.vi_mode) {
+    rows.push_back({"Vi Normal mode", StyleRole::Heading});
+    for (const auto& entry : VI_KEY_HELP) {
+      help_row(rows, std::string(entry.name), entry.description, width, std::min(26, width / 2));
+    }
+    rows.push_back({});
+  }
   rows.push_back({"Session switcher", StyleRole::Heading});
   for (const auto& entry : SWITCHER_KEY_HELP) {
     help_row(rows, std::string(entry.name), entry.description, width, indent);

@@ -15,7 +15,11 @@
 
 namespace mitten::tui {
 
-// Moves a list selection for the arrow, Ctrl+P/N and page keys, clamped to [0, count).
+// Internal events for half-page moves, which no terminal key sends directly.
+inline const auto HALF_PAGE_UP = ftxui::Event::Special("half-page-up");
+inline const auto HALF_PAGE_DOWN = ftxui::Event::Special("half-page-down");
+
+// Moves a list selection for the arrow, Ctrl+P/N, Home, End, page and half-page keys, clamped to [0, count).
 int move_selection(const ftxui::Event& event, int selected, int count, int page_size);
 // Each review field uses one row for its label and one for its value.
 int form_review_page_size(int available_rows);

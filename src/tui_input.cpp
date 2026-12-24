@@ -15,25 +15,6 @@ using namespace ftxui;
 
 namespace {
 
-std::string keybinding_stroke(const Event& event) {
-  const auto& input = event.input();
-  if (event == Event::TabReverse || input == "\x1b[9;2u" || input == "\x1b[27;2;9~") return "Shift-Tab";
-  if (input.size() == 1) {
-    const char ch = input.front();
-    if (ch >= 1 && ch <= 26) return "C-" + std::string(1, static_cast<char>('a' + ch - 1));
-    if (event.is_character() && ch >= '!' && ch <= '~') return input;
-  }
-  if (input.size() == 2 && input.front() == '\x1b' && input.back() >= 'a' && input.back() <= 'z') {
-    return "M-" + input.substr(1);
-  }
-  static const std::array function_keys{Event::F1, Event::F2, Event::F3, Event::F4,  Event::F5,  Event::F6,
-                                        Event::F7, Event::F8, Event::F9, Event::F10, Event::F11, Event::F12};
-  if (const auto key = std::ranges::find(function_keys, event); key != function_keys.end()) {
-    return "F" + std::to_string(key - function_keys.begin() + 1);
-  }
-  return {};
-}
-
 bool is_text_binding(std::string_view action) {
   return action == KILL_LINE_START_BINDING || action == KILL_WORD_BACKWARD_BINDING ||
          action == KILL_WORD_FORWARD_BINDING;
@@ -62,12 +43,32 @@ std::size_t forward_word_end(std::string_view text, std::size_t position) {
 
 }  // namespace
 
+std::string keybinding_stroke(const Event& event) {
+  const auto& input = event.input();
+  if (event == Event::TabReverse || input == "\x1b[9;2u" || input == "\x1b[27;2;9~") return "Shift-Tab";
+  if (input.size() == 1) {
+    const char ch = input.front();
+    if (ch >= 1 && ch <= 26) return "C-" + std::string(1, static_cast<char>('a' + ch - 1));
+    if (event.is_character() && ch >= '!' && ch <= '~') return input;
+  }
+  if (input.size() == 2 && input.front() == '\x1b' && input.back() >= 'a' && input.back() <= 'z') {
+    return "M-" + input.substr(1);
+  }
+  static const std::array function_keys{Event::F1, Event::F2, Event::F3, Event::F4,  Event::F5,  Event::F6,
+                                        Event::F7, Event::F8, Event::F9, Event::F10, Event::F11, Event::F12};
+  if (const auto key = std::ranges::find(function_keys, event); key != function_keys.end()) {
+    return "F" + std::to_string(key - function_keys.begin() + 1);
+  }
+  return {};
+}
+
 void Tui::submit() {
   if (reject_locked_prompt()) return;
   if (send_prompt(active_view(), draft_, active_view().attachments)) {
     active_view().attachments.clear();
     draft_.clear();
     cursor_ = 0;
+    active_view().vi.reset();
   }
 }
 
@@ -135,6 +136,7 @@ void Tui::submit_startup_prompt() {
   if (!send_prompt(view, draft, {})) return cancel();
   draft.clear();
   cursor = 0;
+  view.vi.reset();
 }
 
 bool Tui::reject_locked_prompt() {
@@ -734,6 +736,7 @@ bool Tui::handle(Event event) {
     return true;
   }
   if (drawn->target().handle != active_session().target().handle) return true;
+  if (handle_vi_search_result(event)) return true;
   const auto before_replay = view_context();
   const auto* next = before_replay.interaction ? before_replay.interaction->snapshot.get() : nullptr;
   const auto next_permission = before_replay.layers.sessions ? std::nullopt : active_session().permission_sequence();
@@ -756,6 +759,8 @@ bool Tui::handle(Event event) {
   const bool modal = layers.input_modal();
   const bool page_transcript = transcript_paging_available(layers);
   using enum ViewSurface;
+  int scroll = 0;
+  if (handle_vi(event, context, newline, scroll)) return true;
   if (layers.local_allowed()) {
     if (keybinding_stroke(event) == "M-w" && pending_key_.empty()) {
       if (const auto text = transcript.selected_text()) copy_transcript_text(*text);
@@ -775,7 +780,6 @@ bool Tui::handle(Event event) {
     handle_config(Event::CtrlC);
     return true;
   }
-  int scroll = 0;
   const int page = std::max(1, (modal ? pane_height_ : transcript.viewport_height()) - 1);
   if (event == Event::PageUp) scroll = -page;
   if (event == Event::PageDown) scroll = page;
@@ -975,6 +979,10 @@ bool Tui::handle(Event event) {
   }
 
   if (layers.selecting_details) {
+    if (event == Event::Home)
+      active_view().transcript.move_details(-static_cast<int>(transcript.content().entries().size()));
+    if (event == Event::End)
+      active_view().transcript.move_details(static_cast<int>(transcript.content().entries().size()));
     if (event == Event::ArrowUp || event == Event::CtrlP) active_view().transcript.move_details(-1);
     if (event == Event::ArrowDown || event == Event::CtrlN) active_view().transcript.move_details(1);
     if (event == Event::Return || event == Event::Character(' ')) active_view().transcript.toggle_selected_details();

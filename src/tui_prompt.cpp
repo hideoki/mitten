@@ -296,6 +296,9 @@ Element Tui::render_settings_line(int width) const {
 Element Tui::render_echo(int width, const ViewContext& context, Clock::time_point now) {
   const auto& session = *context.session;
   const bool stopped = context.layers.agent_stopped || session.cancel_timed_out();
+  echo_mode_ = context.layers.input_target() == ViewSurface::Prompt && !context.layers.selecting_details
+                   ? vi_mode_label()
+                   : std::string{};
   echo_hint_ = view_hint(context);
   const auto status = session.status();
   const bool routine = status == "Ready" || status == "Ready · cancelled" || status == "Ready · canceled" ||
@@ -317,7 +320,8 @@ Element Tui::render_echo(int width, const ViewContext& context, Clock::time_poin
 Element Tui::render_echo_line(int width, std::string_view elapsed) const {
   const int elapsed_width = string_width(std::string(elapsed));
   const bool show_elapsed = elapsed_width > 0 && width >= elapsed_width + 3;
-  const int row_width = width - (show_elapsed ? elapsed_width + 2 : 0);
+  const int mode_width = echo_mode_.empty() ? 0 : string_width(echo_mode_) + 2;
+  const int row_width = width - (show_elapsed ? elapsed_width + 2 : 0) - mode_width;
   const auto separator = std::format(" {} ", glyph::ECHO_SEPARATOR);
   const int separator_width = string_width(separator);
   constexpr int NOTICE_GAP = 2;
@@ -336,7 +340,8 @@ Element Tui::render_echo_line(int width, std::string_view elapsed) const {
   if (!notice.completed.empty()) {
     notice_parts.push_back(text(notice.completed) | style(StyleRole::ActivitySucceeded, true));
   }
-  return hbox({text(std::move(status)) | style(StyleRole::EchoStatus),
+  return hbox({text(echo_mode_.empty() ? std::string{} : echo_mode_ + "  ") | bold,
+               text(std::move(status)) | style(StyleRole::EchoStatus),
                render_hint_text(hint, echo_hint_keyed_, separator), filler(), hbox(std::move(notice_parts)),
                text(show_elapsed ? std::string(NOTICE_GAP, ' ') + std::string(elapsed) : std::string{}) |
                    style(StyleRole::Secondary)});

@@ -88,8 +88,7 @@ void Tui::handle_auth_review(const ftxui::Event& event) {
   auto& review = *interaction.auth_review;
   auto& coverage = review.coverage;
   const auto page = std::max(1, pane_height_ - 1);
-  if (event == Event::PageUp) coverage.top = std::max(0, coverage.top - page);
-  if (event == Event::PageDown) coverage.top = std::min(coverage.bottom, coverage.top + page);
+  coverage.top = move_selection(event, coverage.top, coverage.bottom + 1, page);
   if (event == Event::Escape || event == Event::CtrlC || event == Event::Character('n')) {
     interaction.auth_review.reset();
     return;

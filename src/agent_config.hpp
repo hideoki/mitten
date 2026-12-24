@@ -67,6 +67,7 @@ struct AppSettings {
   int acp_version = 1;
   bool prompt_history = true;
   bool always_confirm_quit = false;
+  bool vi_mode = false;
   std::vector<std::string> editor{};
   std::vector<std::string> pager{};
   std::vector<std::string> open_url_command{};

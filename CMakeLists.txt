@@ -154,6 +154,7 @@ add_library(mitten_tui_app STATIC
     src/tui_render.cpp
     src/tui_schedule.cpp
     src/tui_sessions.cpp
+    src/tui_vi.cpp
 )
 
 set(MITTEN_COMPILER_NAME "${CMAKE_CXX_COMPILER_ID}")

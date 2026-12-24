@@ -29,6 +29,7 @@ struct Args {
   cli::Flag<"acp-v2"> acp_v2{{.help = "Try the ACP v2 preview for text conversations"}};
   cli::IntOption<"acp-version"> acp_version{{.help = "Override the configured ACP version (1 or 2)"}};
   cli::Flag<"no-prompt-history"> no_prompt_history{{.help = "Keep sent prompt history only in memory for this launch"}};
+  cli::Flag<"vi"> vi{{.help = "Use vi editing for this launch"}};
   cli::ListOption<std::string, "add-dir", '\0', cli::nargs::one> add_dir{
       {.help = "Set an additional workspace root (repeat to supply multiple directories)"}};
   cli::Flag<"clear-add-dirs"> clear_add_dirs{{.help = "Explicitly use no additional workspace roots"}};
@@ -124,6 +125,7 @@ int main(int argc, char** argv) {
   } else if (args.acp_v2.value()) {
     settings.acp_version = 2;
   }
+  if (args.vi.value()) settings.vi_mode = true;
   if (args.no_prompt_history.value()) settings.prompt_history = false;
 
   const auto end = argv + argc;

@@ -234,8 +234,7 @@ void Tui::handle_sessions(const Event& event) {
     auto& coverage = browser.confirm_delete->coverage;
     const auto [width, height] = terminal_size_();
     const int page = std::max(1, pane_height_ - 1);
-    if (event == Event::PageUp) coverage.top = std::max(0, coverage.top - page);
-    if (event == Event::PageDown) coverage.top = std::min(coverage.bottom, coverage.top + page);
+    coverage.top = move_selection(event, coverage.top, coverage.bottom + 1, page);
     if (event == Event::Character('y') && coverage.reviewed && coverage.matches_terminal(width, height)) {
       auto target = std::move(std::exchange(browser.confirm_delete, {})->target);
       const auto choices = buffer_choices();

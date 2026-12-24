@@ -159,6 +159,17 @@ the prompt input. Short terminals can omit parts of the prompt area.
   the overlay, with the input cursor preserved.
   [View context rules](../../src/tui_view_context.hpp), [Dispatch](../../src/tui_input.cpp),
   [Default bindings](../user/keybindings.md).
+- **Vi mode.** With `editing-mode: vi`, the dispatcher offers each key to
+  the vi layer after deriving the view context. The layer consumes the key,
+  or translates it to the event that the ordinary view handlers expect, so
+  their guards still apply. It leaves the second key of a pending sequence,
+  custom bindings, and text fields to the ordinary handlers.
+  Normal mode ignores unknown keys instead of inserting them. Each buffer owns
+  its mode and undo history, and sending a prompt resets both. The draft engine
+  has no view dependencies. It returns an action for commands that act on
+  the conversation or a view.
+  [Draft engine](../../src/vi_prompt.cpp), [Vi input and rendering](../../src/tui_vi.cpp),
+  [Vi keys](../user/keybindings.md#vi-mode).
 - **Drafts.** The TUI prompt input holds the active draft and cursor.
   Buffer switches save them in the outgoing view and restore them from
   the incoming view. Closing a buffer or applying an editor result
@@ -304,7 +315,8 @@ policy below that size. Do not add layout code, checks, or tests for smaller
 terminals. Keep authorization and identity guards independent of layout.
 
 CMake substitutes patched FTXUI source for synchronized frame output, a
-steady block cursor, and distinct CR and LF input. Upstream source changes
+steady cursor, and distinct CR and LF input. The cursor is a block, or a bar in vi Insert mode.
+Upstream source changes
 can break configuration or alter terminal behavior. Keep the workaround
 review in [#43](https://github.com/hideoki/mitten/issues/43) separate from
 the current behavior.

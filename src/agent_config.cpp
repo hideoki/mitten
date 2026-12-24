@@ -47,6 +47,7 @@ struct File {
   std::optional<int> acp_version;
   std::optional<bool> prompt_history;
   std::optional<bool> always_confirm_quit;
+  std::optional<std::string> editing_mode;
   std::optional<Command> editor;
   std::optional<Command> pager;
   std::optional<Command> open_url_command;
@@ -71,12 +72,12 @@ struct glz::meta<mitten::config::Preset> {
 template <>
 struct glz::meta<mitten::config::File> {
   using T = mitten::config::File;
-  static constexpr auto value =
-      glz::object("agents", &T::agents, "spinner-type", &T::spinner_type, "acp-version", &T::acp_version, "editor",
-                  &T::editor, "pager", &T::pager, "open-url-cmnd", &T::open_url_command, "prompt-history",
-                  &T::prompt_history, "transcript-detail-level", &T::transcript_detail_level, "file-openers",
-                  &T::file_openers, "directory-opener", &T::directory_opener, "launchers", &T::launchers,
-                  "clipboard-command", &T::clipboard_command, "always-confirm-quit", &T::always_confirm_quit);
+  static constexpr auto value = glz::object(
+      "agents", &T::agents, "spinner-type", &T::spinner_type, "acp-version", &T::acp_version, "editor", &T::editor,
+      "pager", &T::pager, "open-url-cmnd", &T::open_url_command, "prompt-history", &T::prompt_history,
+      "transcript-detail-level", &T::transcript_detail_level, "file-openers", &T::file_openers, "directory-opener",
+      &T::directory_opener, "launchers", &T::launchers, "clipboard-command", &T::clipboard_command,
+      "always-confirm-quit", &T::always_confirm_quit, "editing-mode", &T::editing_mode);
 };
 
 namespace mitten {
@@ -304,6 +305,10 @@ std::expected<AppSettings, std::string> load_app_settings(const std::filesystem:
     return std::unexpected("Invalid transcript-detail-level in " + path.string() +
                            ". Use expanded, collapsed, or compact.");
   }
+  settings.vi_mode = config->editing_mode == "vi";
+  if (config->editing_mode && !settings.vi_mode && config->editing_mode != "emacs") {
+    return std::unexpected("Invalid editing-mode in " + path.string() + ". Use emacs or vi.");
+  }
   if (!assign_command(settings.editor, std::move(config->editor))) {
     return std::unexpected("Invalid editor command in " + path.string());
   }
@@ -373,7 +378,8 @@ std::expected<AgentCommand, std::string> load_agent_preset(const std::filesystem
     if (filename == CONFIG_YML && !config->agents &&
         (config->spinner_type || config->acp_version || config->editor || config->pager || config->open_url_command ||
          config->prompt_history || config->transcript_detail_level || config->file_openers || config->launchers ||
-         config->directory_opener || config->clipboard_command || config->always_confirm_quit)) {
+         config->directory_opener || config->clipboard_command || config->always_confirm_quit ||
+         config->editing_mode)) {
       continue;
     }
     if (config->agents) {

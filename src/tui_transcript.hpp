@@ -33,8 +33,12 @@ public:
   bool searching() const { return search_.has_value(); }
   bool start_search(bool forward);
   void repeat_search(bool forward);
+  // Starts a search for an earlier query and moves past the match it last showed.
+  bool resume_search(bool forward, std::string_view query);
+  bool search_matched() const { return search_->match.has_value(); }
   void edit_search(std::string query);
   std::string_view search_query() const { return search_->query; }
+  bool searching_forward() const { return search_->forward; }
   void finish_search(bool keep_position);
   std::string search_hint() const;
   int viewport_height() const { return height_; }
@@ -136,6 +140,7 @@ private:
   bool reveal_selected_details_ = true;
   std::optional<DetailsHeading> scroll_anchor_;
   std::optional<Search> search_;
+  std::optional<RowMatch> last_match_;
   ftxui::Box box_{};
   std::optional<TextSelection> text_selection_;
   int preview_height_ = 0;

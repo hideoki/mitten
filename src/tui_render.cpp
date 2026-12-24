@@ -554,10 +554,13 @@ Element Tui::render() {
   if (interaction_body) layout.push_back(std::move(interaction_body) | reflect(interaction_box_));
   if (input_height) {
     if (palette) {
-      layout.push_back(
-          hbox({text(mention ? "@ File path " : "M-x ") | style(StyleRole::Heading), palette_input_->Render() | flex}));
+      layout.push_back(hbox({text(mention                 ? "@ File path "
+                                  : palette_command_line_ ? ":"
+                                                          : "M-x ") |
+                                 style(StyleRole::Heading),
+                             palette_input_->Render() | flex}));
     } else {
-      auto draft = input_->Render();
+      auto draft = settings_.vi_mode ? render_vi_draft() : input_->Render();
       // Keep the draft scrolled to its caret while the pane owns terminal focus.
       if (modal) draft = std::make_shared<UnfocusedElement>(std::move(draft));
       layout.push_back(hbox({text(std::format("{} ", glyph::PROMPT_MARKER)) | style(StyleRole::PromptMarker),
@@ -685,7 +688,7 @@ std::string Tui::view_hint(const ViewContext& context) {
                         can_review_options && !edit_options ? "Shift-Enter options" : ""});
     }
     return key_hints({choice && (!choice->create || can_create_from_switcher()) ? open : "",
-                      choice && choice->handle ? "C-d close" : "",
+                      choice && choice->handle ? (settings_.vi_mode ? "d close" : "C-d close") : "",
                       choice && can_delete_choice(*choice) ? "D remove" : "",
                       choice && can_rename(*choice) ? "r rename" : "", can_create_from_switcher() ? "n new" : "",
                       !search_key.empty() ? search_key + " search" : "", "Esc close", "Tab scope",
@@ -779,6 +782,11 @@ std::string Tui::view_hint(const ViewContext& context) {
     return "↑/↓ select · Tab complete · Enter open or insert · Esc cancel · @@ insert @";
   }
   if (palette) return "↑/↓ select · Tab complete · Enter run · Esc close";
+  if (vi_search_result_ && layers.transcript_searching) {
+    return std::format("{}{}{} · n next · N previous", vi_search_forward_ ? "/" : "?",
+                       display_text(vi_search_query_, false),
+                       active_view().transcript.search_matched() ? "" : " (not found)");
+  }
   if (layers.transcript_searching) return active_view().transcript.search_hint();
   if (layers.selecting_details) return std::format("↑/↓ select · Enter/Space toggle · {} back to prompt", escape);
   if (layers.history_searching) {

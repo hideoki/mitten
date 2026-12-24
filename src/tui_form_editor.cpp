@@ -37,6 +37,10 @@ int move_selection(const Event& event, int selected, int count, int page_size) {
   if (event == Event::ArrowDown || event == Event::CtrlN) ++selected;
   if (event == Event::PageUp) selected -= page_size;
   if (event == Event::PageDown) selected += page_size;
+  if (event == HALF_PAGE_UP) selected -= std::max(1, page_size / 2);
+  if (event == HALF_PAGE_DOWN) selected += std::max(1, page_size / 2);
+  if (event == Event::Home) selected = 0;
+  if (event == Event::End) selected = count - 1;
   return std::clamp(selected, 0, count - 1);
 }
 

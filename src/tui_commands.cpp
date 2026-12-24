@@ -337,6 +337,7 @@ void Tui::open_palette(std::string query, PaletteMode mode) {
   palette_selected_ = 0;
   snippet_files_.reset();
   palette_mode_ = mode;
+  palette_command_line_ = false;
   palette_display_ = palette_offers_display();
   palette_selection_stale_ = false;
   palette_placeholder_ = mode == PaletteMode::FileMention ? "" : "Local command";
@@ -446,8 +447,11 @@ std::vector<CommandSuggestion> Tui::local_suggestions(bool display) {
 
   const auto scope = palette_mode_ == PaletteMode::Recovery ? LocalCommandScope::Recovery : LocalCommandScope::Commands;
   std::vector<CommandSuggestion> matches;
+  const auto* named =
+      palette_command_line_ && scope == LocalCommandScope::Commands ? find_vi_command(palette_query_) : nullptr;
+  if (named) matches.push_back({named->name, named->description, named->accepts_argument()});
   for (const auto& command : LOCAL_COMMANDS) {
-    if (query.matches(command, scope, display))
+    if (&command != named && query.matches(command, scope, display))
       matches.push_back({command.name, command.description, command.accepts_argument()});
   }
   return matches;
