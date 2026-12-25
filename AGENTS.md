@@ -46,7 +46,7 @@ Use the [documentation index](docs/README.md) to find the references for the tas
 
 GitHub Actions runs the [Tests workflow](.github/workflows/tests.yml) on pushes to `main`,
 pull requests, and manual dispatches.
-For build-relevant pull requests, Debian builds and runs the core and smoke tests. macOS builds only. See the [test strategy](docs/technical/test-strategy.md#current-ci) for the selections, the pull request path selection, and the manual-check rule.
+For build-relevant pull requests, Debian builds and runs the unit, protocol, integration, and smoke tests. macOS builds only. See the [test strategy](docs/technical/test-strategy.md#current-ci) for the selections, the pull request path selection, and the manual-check rule.
 
 ## Git
 
