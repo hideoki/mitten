@@ -93,10 +93,19 @@ jobs:
 
       - name: Test
         env:
-          # Pull requests run the core and smoke selections. Pushes to main and manual runs run everything.
-          LABELS: ${{ github.event_name == 'pull_request' && 'core|smoke' || '' }}
+          # Pull requests run every layer except pty, plus the smoke tests. Pushes to main and manual runs run everything.
+          LABELS: ${{ github.event_name == 'pull_request' && 'unit|protocol|integration|smoke' || '' }}
           PARALLEL: ${{ inputs.ctest-parallel || '2' }}
-        run: ctest --test-dir build --output-on-failure --no-tests=error --parallel "$PARALLEL" ${LABELS:+-L "$LABELS"}
+        run: |
+          # Only pty tests may fall outside the selection. Fail if any other test lost its label.
+          if [ -n "$LABELS" ]; then
+            listing=$(ctest --test-dir build --show-only -LE "$LABELS|pty")
+            if ! printf '%s\n' "$listing" | grep -qx 'Total Tests: 0'; then
+              printf 'Tests missing from the selection %s:\n%s\n' "$LABELS" "$listing" >&2
+              exit 1
+            fi
+          fi
+          ctest --test-dir build --output-on-failure --no-tests=error --parallel "$PARALLEL" ${LABELS:+-L "$LABELS"}
 
       # Failed PTY tests keep their raw terminal logs here; successful runs remove them.
       - name: Upload PTY logs
@@ -140,10 +149,19 @@ jobs:
       - name: Test
         if: github.event_name != 'pull_request'
         env:
-          # Pushes to main run the core and platform-sensitive selections. Manual runs run everything.
-          LABELS: ${{ github.event_name == 'push' && 'core|platform-sensitive' || '' }}
+          # Pushes to main run every layer except pty, plus the platform-sensitive tests. Manual runs run everything.
+          LABELS: ${{ github.event_name == 'push' && 'unit|protocol|integration|platform-sensitive' || '' }}
           PARALLEL: ${{ inputs.ctest-parallel || '2' }}
-        run: ctest --test-dir build --output-on-failure --no-tests=error --parallel "$PARALLEL" ${LABELS:+-L "$LABELS"}
+        run: |
+          # Only pty tests may fall outside the selection. Fail if any other test lost its label.
+          if [ -n "$LABELS" ]; then
+            listing=$(ctest --test-dir build --show-only -LE "$LABELS|pty")
+            if ! printf '%s\n' "$listing" | grep -qx 'Total Tests: 0'; then
+              printf 'Tests missing from the selection %s:\n%s\n' "$LABELS" "$listing" >&2
+              exit 1
+            fi
+          fi
+          ctest --test-dir build --output-on-failure --no-tests=error --parallel "$PARALLEL" ${LABELS:+-L "$LABELS"}
 
       # Failed PTY tests keep their raw terminal logs here; successful runs remove them.
       - name: Upload PTY logs

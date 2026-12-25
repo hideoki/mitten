@@ -26,15 +26,17 @@ target_link_libraries(mitten_tests PRIVATE mitten_core glaze::glaze GTest::gtest
 
 # Every GoogleTest case gets exactly one layer label. The patterns below are disjoint: the unit filter is their
 # complement. Suites that begin with AcpV1 or AcpV2 are protocol tests.
+# Pass a single label to gtest_discover_tests: CMake 3.31 flattens a list in PROPERTIES, which drops the later labels and
+# misaligns the properties after them.
 set(MITTEN_PROTOCOL_SUITES "JsonRpc.*:AcpV1*:AcpV2*")
 set(MITTEN_INTEGRATION_SUITES
     "SessionManager.*:StdioTransport.*:ProtocolLog.*:PromptArchiveTest.*:PromptEditor.*")
 gtest_discover_tests(mitten_tests TEST_FILTER "${MITTEN_PROTOCOL_SUITES}"
-    TEST_LIST mitten_protocol_tests PROPERTIES LABELS "protocol;core")
+    TEST_LIST mitten_protocol_tests PROPERTIES LABELS protocol)
 gtest_discover_tests(mitten_tests TEST_FILTER "${MITTEN_INTEGRATION_SUITES}"
-    TEST_LIST mitten_integration_tests PROPERTIES LABELS "integration;core")
+    TEST_LIST mitten_integration_tests PROPERTIES LABELS integration)
 gtest_discover_tests(mitten_tests TEST_FILTER "-${MITTEN_PROTOCOL_SUITES}:${MITTEN_INTEGRATION_SUITES}"
-    TEST_LIST mitten_unit_tests PROPERTIES LABELS "unit;core")
+    TEST_LIST mitten_unit_tests PROPERTIES LABELS unit)
 
 add_executable(mitten_tui_tests
     tui_commands_test.cpp
@@ -47,7 +49,7 @@ add_executable(mitten_tui_tests
     tui_view_context_test.cpp
 )
 target_link_libraries(mitten_tui_tests PRIVATE mitten_tui_form GTest::gtest_main)
-gtest_discover_tests(mitten_tui_tests PROPERTIES LABELS "unit;core")
+gtest_discover_tests(mitten_tui_tests PROPERTIES LABELS unit)
 
 add_test(NAME Mitten.BuildInfo
     COMMAND "${CMAKE_COMMAND}"
@@ -55,7 +57,7 @@ add_test(NAME Mitten.BuildInfo
         "-DMITTEN_EXPECTED_COMPILER=${MITTEN_COMPILER_NAME} ${CMAKE_CXX_COMPILER_VERSION}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/build_info_test.cmake"
 )
-set_tests_properties(Mitten.BuildInfo PROPERTIES LABELS "integration;core")
+set_tests_properties(Mitten.BuildInfo PROPERTIES LABELS integration)
 
 # Configures, builds, and runs a separate project that sees only libs/queues.
 add_test(NAME Queues.ExternalConsumer
@@ -68,7 +70,7 @@ add_test(NAME Queues.ExternalConsumer
             "-DMITTEN_QUEUES_DIR=${PROJECT_SOURCE_DIR}/libs/queues"
         --test-command queues_consumer
 )
-set_tests_properties(Queues.ExternalConsumer PROPERTIES LABELS "integration;core" TIMEOUT 60)
+set_tests_properties(Queues.ExternalConsumer PROPERTIES LABELS integration TIMEOUT 60)
 
 if(GIT_FOUND)
     add_test(NAME BuildVersion.DisplayVersion
@@ -77,7 +79,7 @@ if(GIT_FOUND)
             "-DMITTEN_TEST_DIRECTORY=${CMAKE_CURRENT_BINARY_DIR}/build_version_fixture"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/build_version_test.cmake"
     )
-    set_tests_properties(BuildVersion.DisplayVersion PROPERTIES LABELS "unit;core")
+    set_tests_properties(BuildVersion.DisplayVersion PROPERTIES LABELS unit)
 endif()
 
 find_package(Python3 QUIET COMPONENTS Interpreter)
@@ -102,10 +104,10 @@ set(MITTEN_PYTE_TESTS
     Mitten.MultiSession.Matrix.v2.per-session
     Mitten.TranscriptDetails)
 if(Python3_Interpreter_FOUND)
-    # The scripted-agent fixture checks need no executable or terminal, so they run with the core tests.
+    # The scripted-agent fixture checks need no executable or terminal, so they run with the unit tests.
     add_test(NAME AcpFixture.Controls
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/acp_fixture_test.py")
-    set_tests_properties(AcpFixture.Controls PROPERTIES LABELS "unit;core" TIMEOUT 20)
+    set_tests_properties(AcpFixture.Controls PROPERTIES LABELS unit TIMEOUT 20)
 
     # These tests run Tui in-process against a scripted agent, without a terminal.
     add_executable(mitten_tui_app_tests tui_app_test.cpp tui_harness.cpp)
@@ -113,7 +115,7 @@ if(Python3_Interpreter_FOUND)
     target_compile_definitions(mitten_tui_app_tests PRIVATE
         MITTEN_TEST_PYTHON="${Python3_EXECUTABLE}"
         MITTEN_TEST_AGENT="${PROJECT_SOURCE_DIR}/tools/tui_check_agent.py")
-    gtest_discover_tests(mitten_tui_app_tests PROPERTIES LABELS "integration;core" TIMEOUT 30)
+    gtest_discover_tests(mitten_tui_app_tests PROPERTIES LABELS integration TIMEOUT 30)
 
     execute_process(
         COMMAND "${Python3_EXECUTABLE}" -c "import importlib.metadata, pyte; print(importlib.metadata.version('pyte'))"
@@ -137,7 +139,7 @@ if(Python3_Interpreter_FOUND)
     if(MITTEN_PYTE_FOUND)
         add_test(NAME TestSupport.PtyScreen
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/pty_screen_test.py")
-        set_tests_properties(TestSupport.PtyScreen PROPERTIES TIMEOUT 30 LABELS "unit;core"
+        set_tests_properties(TestSupport.PtyScreen PROPERTIES TIMEOUT 30 LABELS unit
             ENVIRONMENT "MITTEN_PTY_LOG_DIR=${CMAKE_CURRENT_BINARY_DIR}/pty-logs/TestSupport.PtyScreen")
 
         add_test(NAME Mitten.TuiCheck

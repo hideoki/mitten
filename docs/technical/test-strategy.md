@@ -17,10 +17,14 @@ check whether a failure depends on concurrent tests. The
 [CI performance record](../benchmarks/ci-performance.md#parallel-ctest-on-ci-runners)
 holds the measurements behind this setting.
 
+Before running a label selection, each job lists the tests that match neither
+the selection nor `pty`, and fails if there are any. A test that loses its
+layer label therefore fails CI instead of being skipped silently.
+
 | Trigger | Debian 13 | macOS 26 |
 | --- | --- | --- |
-| Pull request | Build, then `core` and `smoke` tests. | Build only. |
-| Push to `main` | Build, then the full suite. | Build, then `core` and `platform-sensitive` tests. |
+| Pull request | Build, then `unit`, `protocol`, `integration`, and `smoke` tests. | Build only. |
+| Push to `main` | Build, then the full suite. | Build, then `unit`, `protocol`, `integration`, and `platform-sensitive` tests. |
 | Manual dispatch | Build, then the full suite. | Build, then the full suite. |
 
 | Job | Runner | Notes |
@@ -90,13 +94,15 @@ the pull request head when it changes any of these areas:
 
 If the workflow cannot run on the revision, reproduce the full suite for it on
 both supported platforms. The remaining pull requests rely on the Debian
-`core` and `smoke` result. A regression outside that selection surfaces after
-the merge, on the `main` push run.
+result for the pull request selection. A regression outside that selection
+surfaces after the merge, on the `main` push run.
 
 ## CTest labels
 
-Every test carries one layer label. Select a layer with `ctest -L LABEL`, or
-exclude one with `-LE LABEL`.
+Every test carries one layer label: `unit`, `protocol`, `integration`, or
+`pty`. PTY tests can also carry `smoke` and `platform-sensitive`. Select a
+label with `ctest -L LABEL`, or exclude one with `-LE LABEL`. `ctest -LE pty`
+selects every test outside the PTY layer.
 
 | Label | Tests |
 | --- | --- |
@@ -104,12 +110,13 @@ exclude one with `-LE LABEL`.
 | `protocol` | `JsonRpc.*` and suites beginning with `AcpV1` or `AcpV2`. |
 | `integration` | `SessionManager.*`, `StdioTransport.*`, `ProtocolLog.*`, `PromptArchiveTest.*`, `PromptEditor.*`, `TuiApp.*`, `Mitten.BuildInfo`, and `Queues.ExternalConsumer`, which builds and runs a [separate CMake project](../../tests/queues_consumer/CMakeLists.txt) against `libs/queues`. |
 | `pty` | The Python PTY registrations that run the built executable, including `Mitten.TuiCheck`. |
-| `core` | Every `unit`, `protocol`, and `integration` test. |
 | `smoke` | `Mitten.PromptKeybindings`, `Mitten.MultiSession.DedicatedLifecycle`, `Mitten.MultiSession.Matrix.v2.shared`, `Mitten.AgentJobControl.restart`, and `Mitten.ExternalTerminal.editor-screen`. |
 | `platform-sensitive` | `Mitten.AgentJobControl.*`, `Mitten.ExternalTerminal.*`, `Mitten.Spinner.braille`, `Mitten.Spinner.Monochrome`, `Mitten.MultiSession.Matrix.v2.shared`, `Mitten.PromptKeybindings`, `Mitten.TextInputKeybindings`, `Mitten.PrefixKeyHints`, `Mitten.PromptFile`, and `Mitten.TranscriptDetails`. |
 
 [Registration](../../tests/CMakeLists.txt) assigns GoogleTest labels through
-disjoint `TEST_FILTER` patterns, so each case is discovered once. It assigns
+disjoint `TEST_FILTER` patterns, so each case is discovered once. Pass only one
+label to `gtest_discover_tests`: CMake 3.31 flattens a label list, which drops
+the later labels and misaligns the properties after them. Registration assigns
 the PTY labels with test properties. Compare `ctest --show-only=json-v1`
 before and after a change to registration.
 
