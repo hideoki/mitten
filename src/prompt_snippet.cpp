@@ -37,9 +37,8 @@ void visit_placeholders(std::string_view text, Visit visit) {
 }
 
 std::string_view setting_name(std::span<const acp::ConfigOption> settings, std::string_view category) {
-  const auto option =
-      std::ranges::find_if(settings, [category](const auto& entry) { return entry.category == category; });
-  if (option == settings.end()) return {};
+  const auto* option = acp::find_config_option(settings, category);
+  if (!option) return {};
   const auto* value = std::get_if<std::string>(&option->current);
   if (!value || value->empty()) return {};
   const auto choice = std::ranges::find(option->choices, option->current, &acp::ConfigChoice::value);

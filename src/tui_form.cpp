@@ -178,7 +178,11 @@ Element Tui::render_form(int width, const FormEditor& editor) {
     if (const auto* interaction = interaction_view(); interaction && interaction->form_editor) {
       return {"Question from " + agent_name(*interaction->snapshot), "Submit answer", "Decline"};
     }
-    if (const auto& workspace = active_view().workspace_editor; workspace && !active_view().directory_editor) {
+    if (const auto& directory = active_view().directory_editor) {
+      return {"Directory for saved session", directory->edit_options ? "Continue to session options" : "Open session",
+              "Cancel"};
+    }
+    if (const auto& workspace = active_view().workspace_editor) {
       const auto heading = workspace->mode == WorkspaceEditor::Mode::New       ? "Session options for new session"
                            : workspace->mode == WorkspaceEditor::Mode::Pending ? "Review additional workspace roots"
                                                                                : "Session options for reopening";

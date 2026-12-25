@@ -19,16 +19,6 @@ namespace {
 using namespace ftxui;
 using Clock = std::chrono::steady_clock;
 
-const acp::ConfigOption* config_option(const std::vector<acp::ConfigOption>& options, std::string_view category) {
-  const auto categorized =
-      std::ranges::find_if(options, [category](const auto& option) { return option.category == category; });
-  if (categorized != options.end()) return &*categorized;
-  if (category != "model" && category != "mode") return nullptr;
-  const auto legacy = std::ranges::find_if(
-      options, [category](const auto& option) { return !option.category && option.id == category; });
-  return legacy == options.end() ? nullptr : &*legacy;
-}
-
 std::string config_label(const acp::ConfigOption* option) {
   if (!option) return {};
   const auto choice = std::ranges::find(option->choices, option->current, &acp::ConfigChoice::value);
@@ -259,7 +249,7 @@ Element Tui::render_settings_line(int width) const {
   Elements right;
   int right_width = 0;
   for (const auto& [category, role] : MODE_FIELDS) {
-    auto label = config_label(config_option(options, category));
+    auto label = config_label(acp::find_config_option(options, category));
     if (right.empty()) label = fit_head(std::move(label), right_limit);
     if (label.empty()) continue;
     const int label_width = string_width(label);
@@ -277,7 +267,7 @@ Element Tui::render_settings_line(int width) const {
   Elements row{text(std::move(name)) | style(StyleRole::SettingsAgent)};
   bool have_setting = false;
   for (const auto& [category, role] : MODEL_FIELDS) {
-    const auto* option = config_option(options, category);
+    const auto* option = acp::find_config_option(options, category);
     auto label = role == StyleRole::SettingsSpeed ? speed_label(option) : config_label(option);
     if (label.empty()) continue;
     const auto separator = have_setting ? " " : std::format(" {} ", glyph::SETTINGS_SEPARATOR);
@@ -299,11 +289,9 @@ Element Tui::render_echo(int width, const ViewContext& context, Clock::time_poin
   echo_hint_ = view_hint(context);
   const auto status = session.status();
   const bool routine = status == "Ready" || status == "Ready · cancelled" || status == "Ready · canceled" ||
-                       status == "Running" || status == "Cancelling" ||
-                       session.state() == State::Starting || session.state() == State::CreatingSession ||
-                       session.state() == State::LoadingSession || status == "Updating settings" ||
-                       status == "Closing session" || status == "Deleting session" || status == "Waiting for action" ||
-                       status == "Waiting for agent";
+                       status == "Running" || status == "Cancelling" || setting_up(session.state()) ||
+                       status == "Updating settings" || status == "Closing session" || status == "Deleting session" ||
+                       status == "Waiting for action" || status == "Waiting for agent";
   echo_status_ = routine && !stopped ? std::string{} : display_text(status, false);
   echo_status_priority_ = !context.layers.quit_confirmation &&
                           (stopped || session.state() == State::Cancelling || session.state() == State::Failed ||

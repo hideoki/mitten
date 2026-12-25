@@ -2,6 +2,7 @@
 
 Mitten reads its configuration from `~/.config/mitten/`, or from
 `$XDG_CONFIG_HOME/mitten/` when `XDG_CONFIG_HOME` is an absolute path.
+`HOME` must also be an absolute path when Mitten uses it.
 This directory also holds `keybindings.yml` and the `prompts/` directory.
 [Usage guide](usage.md) · [Keybindings](keybindings.md#custom-keybindings) ·
 [Prompt snippets](usage.md#insert-prompt-snippets)

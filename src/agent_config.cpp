@@ -265,10 +265,10 @@ std::expected<std::filesystem::path, std::string> agent_config_directory() {
   if (const auto* xdg = std::getenv("XDG_CONFIG_HOME"); xdg && std::filesystem::path(xdg).is_absolute()) {
     return std::filesystem::path(xdg) / "mitten";
   }
-  if (const auto* home = std::getenv("HOME"); home && *home) {
+  if (const auto* home = std::getenv("HOME"); home && std::filesystem::path(home).is_absolute()) {
     return std::filesystem::path(home) / ".config" / "mitten";
   }
-  return std::unexpected("Set HOME or an absolute XDG_CONFIG_HOME to find the mitten configuration directory.");
+  return std::unexpected("Set HOME or XDG_CONFIG_HOME to an absolute path to find the mitten configuration directory.");
 }
 
 std::expected<AppSettings, std::string> load_app_settings(const std::filesystem::path& directory) {

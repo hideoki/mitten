@@ -50,6 +50,12 @@ using acp::FormValue;
 using acp::Message;
 using State = acp::SessionState;
 
+// Whether setup is under way. The session pane shows the status of these states, so the echo line omits it.
+constexpr bool setting_up(State state) {
+  return state == State::Starting || state == State::LoadingOptions || state == State::CreatingSession ||
+         state == State::LoadingSession;
+}
+
 inline constexpr auto SPINNER_INTERVAL = std::chrono::milliseconds(120);
 inline constexpr auto SEPARATOR_INTERVAL = std::chrono::milliseconds(80);
 // Relative times show whole minutes, so this redraw keeps them at most half a minute behind without polling the agent.

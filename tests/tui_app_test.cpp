@@ -1,11 +1,13 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <filesystem>
 #include <format>
 #include <fstream>
 #include <ftxui/component/event.hpp>
 #include <functional>
 #include <string>
+#include <utility>
 
 #include "tui_harness.hpp"
 
@@ -158,6 +160,41 @@ TEST(TuiApp, BindingArgumentsWaitForPendingInteractions) {
   // Running the command would report either the missing file or that the agent is not ready.
   const auto ignored = tui.send(Event::F4);
   EXPECT_FALSE(ignored.contains("missing.md") || ignored.contains("attach a file")) << ignored.numbered();
+}
+
+TEST(TuiApp, DirectoryFormNamesItsTaskAndNextStep) {
+  for (const auto& [key, action] :
+       {std::pair{ENTER, "[ Open session ]"}, std::pair{Event::Character('e'), "[ Continue to session options ]"}}) {
+    TuiHarness tui({.scenario = "setup"});
+    tui.wait_text("Saved without directory");
+    tui.send(Event::ArrowDown);
+    const auto form = tui.send(key);
+    EXPECT_TRUE(form.contains("Directory for saved session") && form.contains(action)) << form.numbered();
+  }
+}
+
+TEST(TuiApp, ShowsTheSettingsLoadingStatusOnce) {
+  TuiHarness tui({.scenario = "setup", .session = {.agent_settings = {{"model", std::string("second")}}}});
+  tui.wait_text("Tab scope");
+  tui.send(ENTER);
+  const auto loading = tui.wait_text("Loading session settings");
+  EXPECT_EQ(
+      std::ranges::count_if(loading.lines, [](const auto& line) { return line.contains("Loading session settings"); }),
+      1)
+      << loading.numbered();
+}
+
+TEST(TuiApp, SettingShortcutsAcceptOptionsWithoutACategory) {
+  TuiHarness tui({.scenario = "setup"});
+  const auto ready = tui.begin_session();
+  EXPECT_TRUE(ready.contains("First model") && ready.contains("First mode")) << ready.numbered();
+  tui.send(Event::CtrlC);
+  const auto picker = tui.type("p");
+  EXPECT_TRUE(picker.contains("Second model")) << picker.numbered();
+  tui.send(Event::Escape);
+  tui.send(Event::CtrlC);
+  tui.type("m");
+  tui.wait_text("Fixture setting: mode");
 }
 
 TEST(TuiApp, DebugSnapshotOmitsPromptsAndPathsAndKeepsTheDraft) {

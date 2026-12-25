@@ -414,11 +414,14 @@ unavailable built-ins stop expansion and identify the placeholder in the error.
 | Placeholder | Value |
 | --- | --- |
 | `{{_agent_name}}` | Agent's reported name, with the command's executable name as a fallback |
-| `{{_model_name}}` | Selected option in the ACP `model` category, when known |
+| `{{_model_name}}` | Selected option of the model setting, when known |
 | `{{_thought_level}}` | Selected option in the ACP `thought_level` category, when known |
 | `{{_preset_name}}` | Active agent preset name, when using a preset |
 | `{{_cwd}}` | Session's primary working directory |
 
+The model setting is the first one in the ACP `model` category. If there is
+none, it is the setting without a category whose ID is `model`. The settings line
+and [`C-c p`](keybindings.md#agent-settings-and-execution) use the same rule.
 Model and thought-level values use the selected choice's name when supplied
 by the agent, and use its value otherwise. A new session has no reported
 model or thought level before setup. Opening saved history has those values

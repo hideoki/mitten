@@ -114,6 +114,24 @@ TEST_F(PromptSnippets, ExpandsBuiltInsWithoutEditableFieldsOrOverrides) {
   EXPECT_FALSE(expand_prompt_snippet(*snippet, context, {{"_cwd", std::string("spoofed")}}));
 }
 
+TEST(ConfigOptionLookup, FallsBackToTheIdOfAnUncategorizedModelOrMode) {
+  const auto option = [](std::string id, std::optional<std::string> category) {
+    return acp::ConfigOption{.id = std::move(id),
+                             .name = "Setting",
+                             .category = std::move(category),
+                             .current = std::string("m1"),
+                             .choices = {}};
+  };
+  std::vector<acp::ConfigOption> settings{option("model", {}), option("mode", "other"), option("thought_level", {})};
+  EXPECT_EQ(prompt_snippet_context("agent", "preset", "/test", settings).model_name, "m1");
+  EXPECT_EQ(acp::find_config_option(settings, "model"), &settings[0]);
+  EXPECT_EQ(acp::find_config_option(settings, "mode"), nullptr);
+  EXPECT_EQ(acp::find_config_option(settings, "thought_level"), nullptr);
+  // A declared category wins over an earlier matching ID.
+  settings.push_back(option("engine", "model"));
+  EXPECT_EQ(acp::find_config_option(settings, "model"), &settings.back());
+}
+
 TEST_F(PromptSnippets, ReportsUnknownAndUnavailableBuiltIns) {
   const auto path = directory / "reserved.txt";
   std::ofstream(path) << "Use {{_model}}.";
