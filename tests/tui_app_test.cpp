@@ -174,14 +174,18 @@ TEST(TuiApp, DirectoryFormNamesItsTaskAndNextStep) {
 }
 
 TEST(TuiApp, ShowsTheSettingsLoadingStatusOnce) {
-  TuiHarness tui({.scenario = "setup", .session = {.agent_settings = {{"model", std::string("second")}}}});
-  tui.wait_text("Tab scope");
-  tui.send(ENTER);
-  const auto loading = tui.wait_text("Loading session settings");
-  EXPECT_EQ(
-      std::ranges::count_if(loading.lines, [](const auto& line) { return line.contains("Loading session settings"); }),
-      1)
-      << loading.numbered();
+  constexpr std::string_view STATUS = "Loading session settings";
+  // A nonfatal diagnostic replaces the session pane with the transcript while the request is still pending.
+  for (const auto& [scenario, marker] :
+       {std::pair{"setup", STATUS}, std::pair{"setup-diagnostic", std::string_view("Agent connection")}}) {
+    TuiHarness tui({.scenario = scenario, .session = {.agent_settings = {{"model", std::string("second")}}}});
+    tui.wait_text("Tab scope");
+    tui.send(ENTER);
+    const auto loading = tui.wait_text(marker);
+    EXPECT_EQ(std::ranges::count_if(loading.lines, [&](const auto& line) { return line.contains(STATUS); }), 1)
+        << scenario << '\n'
+        << loading.numbered();
+  }
 }
 
 TEST(TuiApp, SettingShortcutsAcceptOptionsWithoutACategory) {

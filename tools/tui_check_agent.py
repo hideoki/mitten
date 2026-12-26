@@ -8,7 +8,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests"))
 from acp_mock import send, send_update
 
-SCENARIOS = ("message", "activity", "markdown", "permission", "form", "setup")
+SCENARIOS = ("message", "activity", "markdown", "permission", "form", "setup", "setup-diagnostic")
 SESSION = "tui-check"
 # An account quota snapshot with a plan window near its limit and an unavailable extra usage pool.
 QUOTA = {"pools": [
@@ -44,6 +44,7 @@ def agent(version, scenario):
 
     turn = 0
     pending = None
+    setup = scenario in {"setup", "setup-diagnostic"}
     for line in sys.stdin:
         request = json.loads(line)
         method = request.get("method")
@@ -54,29 +55,31 @@ def agent(version, scenario):
                 result.update(info=info, capabilities={"session": {"title": {}}, "quota": {}})
             else:
                 result.update(agentInfo=info, agentCapabilities={"sessionCapabilities": {"title": {}}, "quota": {}})
-            if scenario == "setup":
+            if setup:
                 if version == 2:
                     result["capabilities"]["session"]["options"] = {}
                 else:
                     result["agentCapabilities"]["sessionCapabilities"].update(options={}, list={}, resume={})
             reply(request, result)
-        elif method == "session/options" and scenario == "setup":
-            pass  # Leave the session loading its settings.
+        elif method == "session/options" and setup:
+            # Leave the session loading its settings.
+            if scenario == "setup-diagnostic":
+                print("not a JSON-RPC message", flush=True)
         elif method == "session/new":
             result = {"sessionId": SESSION}
-            if scenario == "setup":
+            if setup:
                 result["configOptions"] = [
                     {"configId" if version == 2 else "id": option, "name": option.title(), "type": "select",
                      "currentValue": "first", "options": [{"value": "first", "name": f"First {option}"},
                                                           {"value": "second", "name": f"Second {option}"}]}
                     for option in ("model", "mode")]
             reply(request, result)
-        elif method == "session/set_config_option" and scenario == "setup":
+        elif method == "session/set_config_option" and setup:
             send({"id": request["id"], "error": {
                 "code": -32602, "message": f"Fixture setting: {request['params']['configId']}"}})
         elif method == "session/list":
             saved = {"sessionId": "no-directory", "title": "Saved without directory"}
-            reply(request, {"sessions": [saved] if scenario == "setup" else []})
+            reply(request, {"sessions": [saved] if setup else []})
         elif method == "session/close":
             reply(request, {})
         elif method == "quota/status":

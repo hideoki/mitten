@@ -288,10 +288,14 @@ Element Tui::render_echo(int width, const ViewContext& context, Clock::time_poin
   const bool stopped = context.layers.agent_stopped || session.cancel_timed_out();
   echo_hint_ = view_hint(context);
   const auto status = session.status();
+  // A diagnostic or another view can replace the session pane while the agent prepares its settings. The echo line then
+  // carries the status.
+  const bool setup_shown = session.state() == State::LoadingOptions ? context.layers.pane() == ViewSurface::SessionIntro
+                                                                    : setting_up(session.state());
   const bool routine = status == "Ready" || status == "Ready · cancelled" || status == "Ready · canceled" ||
-                       status == "Running" || status == "Cancelling" || setting_up(session.state()) ||
-                       status == "Updating settings" || status == "Closing session" || status == "Deleting session" ||
-                       status == "Waiting for action" || status == "Waiting for agent";
+                       status == "Running" || status == "Cancelling" || setup_shown || status == "Updating settings" ||
+                       status == "Closing session" || status == "Deleting session" || status == "Waiting for action" ||
+                       status == "Waiting for agent";
   echo_status_ = routine && !stopped ? std::string{} : display_text(status, false);
   echo_status_priority_ = !context.layers.quit_confirmation &&
                           (stopped || session.state() == State::Cancelling || session.state() == State::Failed ||

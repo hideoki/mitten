@@ -50,7 +50,7 @@ using acp::FormValue;
 using acp::Message;
 using State = acp::SessionState;
 
-// Whether setup is under way. The session pane shows the status of these states, so the echo line omits it.
+// Whether setup is under way. The session pane shows the status of these states while the transcript is empty.
 constexpr bool setting_up(State state) {
   return state == State::Starting || state == State::LoadingOptions || state == State::CreatingSession ||
          state == State::LoadingSession;
