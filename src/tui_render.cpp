@@ -170,9 +170,7 @@ void Tui::review_permission_frame(std::optional<RenderedPermission>& previous, i
 
 bool Tui::showing_session_intro() const {
   if (!active_handle_ || !active_view().transcript.empty() || active_session().agent_stopped()) return false;
-  const auto state = active_session().state();
-  return state == State::Starting || state == State::CreatingSession || state == State::LoadingSession ||
-         state == State::LoadingOptions;
+  return setting_up(active_session().state());
 }
 
 Element Tui::render_session_intro(int width) const {
@@ -793,10 +791,7 @@ std::string Tui::view_hint(const ViewContext& context) {
   if (navigation_ && navigation_->sequence == navigation_sequence_) {
     if (const auto opening = views_.find(navigation_->target); opening != views_.end()) {
       const auto& snapshot = *opening->second.snapshot;
-      const auto state = snapshot.state();
-      if (state == State::Starting || state == State::CreatingSession || state == State::LoadingSession) {
-        return display_text(snapshot.status(), false);
-      }
+      if (setting_up(snapshot.state())) return display_text(snapshot.status(), false);
     }
   }
 

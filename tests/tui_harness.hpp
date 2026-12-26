@@ -44,6 +44,7 @@ public:
     std::string scenario = "message";
     std::string keybindings{};  // The contents of keybindings.yml.
     AppSettings settings{};
+    SessionOptions session{};
   };
 
   TuiHarness();

@@ -7,6 +7,7 @@
 #include <iterator>
 
 #include "keybindings.hpp"
+#include "prompt_archive.hpp"
 
 namespace mitten {
 namespace {
@@ -20,6 +21,41 @@ TEST(AgentCommandTest, DeterminesTerminalAuthEligibilityFromTheExecutable) {
   }
   command.argv = {"/opt/agents/sh-agent", "python3"};
   EXPECT_TRUE(command.allows_terminal_auth());
+}
+
+class HomeDirectories : public testing::Test {
+protected:
+  void SetUp() override {
+    for (const auto* name : {"HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME"}) {
+      const auto* value = std::getenv(name);
+      previous_.emplace_back(name, value ? std::optional<std::string>{value} : std::nullopt);
+      unsetenv(name);
+    }
+  }
+
+  void TearDown() override {
+    for (const auto& [name, value] : previous_) {
+      if (value) {
+        setenv(name, value->c_str(), 1);
+      } else {
+        unsetenv(name);
+      }
+    }
+  }
+
+private:
+  std::vector<std::pair<const char*, std::optional<std::string>>> previous_;
+};
+
+TEST_F(HomeDirectories, RequireAnAbsoluteHome) {
+  for (const auto* home : {"", "relative/home"}) {
+    setenv("HOME", home, 1);
+    EXPECT_FALSE(agent_config_directory()) << home;
+    EXPECT_FALSE(prompt_state_directory()) << home;
+  }
+  setenv("HOME", "/home/test", 1);
+  EXPECT_EQ(agent_config_directory(), std::filesystem::path("/home/test/.config/mitten"));
+  EXPECT_EQ(prompt_state_directory(), std::filesystem::path("/home/test/.local/state/mitten"));
 }
 
 class AgentConfig : public testing::Test {

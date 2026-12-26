@@ -1,9 +1,11 @@
 #pragma once
 
+#include <algorithm>
 #include <compare>
 #include <cstdint>
 #include <expected>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <variant>
@@ -241,6 +243,17 @@ struct ConfigOption {
   ConfigValue current;
   std::vector<ConfigChoice> choices;
 };
+
+// Finds the first option in an ACP category. The category is optional on the wire, so an uncategorized option whose ID
+// is `model` or `mode` also matches when no option declares that category.
+inline const ConfigOption* find_config_option(std::span<const ConfigOption> options, std::string_view category) {
+  auto found = std::ranges::find_if(options, [&](const auto& option) { return option.category == category; });
+  if (found == options.end() && (category == "model" || category == "mode")) {
+    found =
+        std::ranges::find_if(options, [&](const auto& option) { return !option.category && option.id == category; });
+  }
+  return found == options.end() ? nullptr : &*found;
+}
 
 struct PlanEntry {
   std::string content;

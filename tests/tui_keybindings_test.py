@@ -276,7 +276,7 @@ def test_text_inputs(executable):
             send(b"\x03b", b"Saved without directory")
             send(b"\x1b[B\r", b"Enter the directory")
             send(b"\r", b"Enter keep value")
-            send(b"X" + os.fsencode(root) + b"\x01\x04\r", b"Insert into prompt")
+            send(b"X" + os.fsencode(root) + b"\x01\x04\r", b"Open session")
             send(b"\x1b[B\r", READY)
             wait_for_file(root / "load.json")
             assert json.loads((root / "load.json").read_text())["cwd"] == str(root)

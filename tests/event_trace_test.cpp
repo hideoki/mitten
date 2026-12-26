@@ -31,6 +31,13 @@ TEST(EventTrace, RetainsTheNewestEventsAndCountsOverwrites) {
   EXPECT_TRUE(std::ranges::is_sorted(snapshot.entries, {}, &EventTrace::Entry::elapsed));
 }
 
+TEST(EventTrace, NamesOnlyKnownRequestMethods) {
+  for (const std::string_view method :
+       {"session/options", "session/set_config_option", "tool_call/cancel", "terminal/cancel"})
+    EXPECT_EQ(diagnostic_rpc_method(method), method);
+  EXPECT_EQ(diagnostic_rpc_method("private/method"), "other");
+}
+
 TEST(EventTrace, SerializesConcurrentEventsAndCountsContendedProducers) {
   EventTrace trace;
   trace.set_enabled(true);

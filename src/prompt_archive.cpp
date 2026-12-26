@@ -130,7 +130,7 @@ std::expected<fs::path, std::string> prompt_state_directory() {
   if (const auto* home = std::getenv("HOME"); home && fs::path(home).is_absolute()) {
     return fs::path(home) / ".local/state/mitten";
   }
-  return std::unexpected("Set HOME or an absolute XDG_STATE_HOME for prompt history.");
+  return std::unexpected("Set HOME or XDG_STATE_HOME to an absolute path for prompt history.");
 }
 
 PromptArchive::PromptArchive(fs::path directory) : directory_(std::move(directory)) {}

@@ -308,17 +308,15 @@ bool Tui::settings_available() {
 void Tui::handle_agent_setting_shortcut(bool cycle_mode) {
   if (!settings_available()) return;
   const auto& options = active_session().config_options();
-  const std::string_view category = cycle_mode ? "mode" : "model";
-  const auto option =
-      std::ranges::find_if(options, [category](const auto& entry) { return entry.category == category; });
-  if (option == options.end()) {
+  const auto* option = acp::find_config_option(options, cycle_mode ? "mode" : "model");
+  if (!option) {
     binding_notice_ =
         cycle_mode ? "The agent did not provide a mode selector" : "The agent did not provide a model selector";
     return;
   }
   if (!cycle_mode) {
     active_view().config_browser = ConfigBrowser{.options = options, .direct = true};
-    select_config_option(static_cast<int>(option - options.begin()));
+    select_config_option(static_cast<int>(option - options.data()));
     return;
   }
   const auto& choices = option->choices;

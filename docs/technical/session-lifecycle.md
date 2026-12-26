@@ -69,6 +69,7 @@ enumeration.
 | --- | --- |
 | `Starting` | A buffer is reserved or a child is initializing. After negotiation, Mitten can open a new or saved session or enter `Closed` for a catalog-only context. An ACP v2 fallback starts a fresh child with ACP v1. Initialization failure leads to `Failed`. |
 | `ReviewingRoots` | The opening buffer is looking up or waiting for confirmation of a saved session's workspace roots. |
+| `LoadingOptions` | A new session with preset agent settings waits for `session/options` before `session/new`. A valid reply or a method-not-found error enters `CreatingSession`. Other failures follow the open failure rules below. |
 | `CreatingSession` | Starts with `session/new`. A valid reply establishes the remote ID and enters `Ready`. Creation failure follows the open failure rules below. |
 | `LoadingSession` | Starts with `session/load` or `session/resume`. The buffer adopts the session only after a valid reply and the replay required by the negotiated protocol. Load failure follows the open failure rules below. |
 | `Ready` | An attached session can accept a new turn when the applicable guards pass. See [operation eligibility](#operation-eligibility) for pending work and connection guards. |

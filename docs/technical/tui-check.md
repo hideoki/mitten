@@ -80,10 +80,11 @@ on any run.
 
 ## Scenarios
 
-Each prompt triggers the selected scenario. The default is `message` over
-ACP v2. Use `--acp-version 1` to check v1. In every scenario, the agent
-advertises account quota and answers `quota/status` with a fixed snapshot for
-`M-x quota`.
+Each prompt triggers the selected scenario, except that the setup scenarios
+affect session setup and echo prompts as `message` does. The default is
+`message` over ACP v2. Use `--acp-version 1` to check v1. In every scenario,
+the agent advertises account quota and answers `quota/status` with a fixed
+snapshot for `M-x quota`.
 
 | Scenario | Behavior |
 | --- | --- |
@@ -92,6 +93,8 @@ advertises account quota and answers `quota/status` with a fixed snapshot for
 | `markdown` | Replies with a heading, list, Unicode text, and a fenced code block. |
 | `permission` | Presents Allow once and Reject once, then reports the selection or dismissal in the transcript. |
 | `form` | Uses ACP v2 to request a required name and a target with two choices, then reports the submitted values. |
+| `setup` | Lists a saved session without a working directory, creates sessions whose `model` and `mode` settings have no category, and rejects changes to them. If preset settings make Mitten request `session/options`, the agent never answers. |
+| `setup-diagnostic` | Behaves like `setup`, and also writes an invalid message when it receives `session/options`. |
 
 For the form, run the tool with `--scenario form` and enter these commands.
 

@@ -53,7 +53,7 @@ TuiHarness::TuiHarness(const Options& options) {
   std::filesystem::create_directories(workspace);
   if (!options.keybindings.empty()) std::ofstream(config / "keybindings.yml") << options.keybindings;
 
-  const AgentCommand command{{MITTEN_TEST_PYTHON, MITTEN_TEST_AGENT, "1", options.scenario}, {}};
+  const AgentCommand command{{MITTEN_TEST_PYTHON, MITTEN_TEST_AGENT, "1", options.scenario}, {}, options.session};
   tui_.emplace(
       TuiEnvironment{.config_directory = config,
                      .state_directory = directory() / "state",
